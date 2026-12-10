@@ -1,0 +1,99 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Push: the server delivers through Expo's push service, which takes an Expo token.
+/// A native app can still get one by exchanging its raw APNs token over HTTPS, so the
+/// server side needs no change. The Expo project id is device configuration (Settings →
+/// Notifications), never part of this repository.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    weak var app: AppModel?
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in await app?.push.didReceiveAPNs(token: hex) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in app?.push.status = "Registration failed: \(error.localizedDescription)" }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        // Expo nests custom data under "body"; accept it at the top level as well.
+        let data = (info["body"] as? [String: Any]) ?? (info as? [String: Any]) ?? [:]
+        if let novel = data["novelId"] as? String {
+            await MainActor.run { app?.openNovelFromPush = novel }
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class PushManager {
+    private let defaults: UserDefaults
+    @ObservationIgnored weak var app: AppModel?
+    var status = ""
+    var registeredToken: String? { didSet { defaults.set(registeredToken, forKey: "push.token") } }
+    var projectId: String { didSet { defaults.set(projectId, forKey: "push.projectId") } }
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        projectId = defaults.string(forKey: "push.projectId") ?? ""
+        registeredToken = defaults.string(forKey: "push.token")
+    }
+
+    var isRegistered: Bool { registeredToken != nil }
+
+    func enable() async {
+        guard !projectId.trimmingCharacters(in: .whitespaces).isEmpty else {
+            status = "Add the push project id first."
+            return
+        }
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+        guard granted else { status = "Notifications are turned off for Novelette in iOS Settings."; return }
+        status = "Registering…"
+        UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    func disable() async {
+        guard let token = registeredToken, let app else { return }
+        try? await app.api.unregisterDevice(token: token)
+        registeredToken = nil
+        status = "Push notifications are off."
+    }
+
+    func didReceiveAPNs(token: String) async {
+        guard let app else { return }
+        struct Body: Encodable {
+            let type = "apns"; let deviceId: String; let development = false
+            let projectId: String; let appId: String; let deviceToken: String
+        }
+        struct Reply: Decodable { struct D: Decodable { let expoPushToken: String }; let data: D }
+        do {
+            var request = URLRequest(url: URL(string: "https://exp.host/--/api/v2/push/getExpoPushToken")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(Body(
+                deviceId: UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString,
+                projectId: projectId.trimmingCharacters(in: .whitespaces),
+                appId: Bundle.main.bundleIdentifier ?? "", deviceToken: token))
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let expo = try JSONDecoder().decode(Reply.self, from: data).data.expoPushToken
+            try await app.api.registerDevice(token: expo)
+            registeredToken = expo
+            status = "Registered for new-chapter alerts."
+        } catch {
+            status = "Could not register: \(error.localizedDescription)"
+        }
+    }
+}

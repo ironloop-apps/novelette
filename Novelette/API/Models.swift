@@ -1,0 +1,272 @@
+import Foundation
+
+// Wire models for the aggregator API (`/api/v1`). Go marshals nil slices as `null`,
+// so every array is optional on the wire and normalised by the accessors below.
+
+enum NsfwCoverMode: String, Codable, Hashable { case auto, blur, show }
+
+struct NovelSummary: Codable, Hashable, Identifiable {
+    var id: String
+    var source: String
+    var alternateSources: [String]?
+    var title: String
+    var cover: String?
+    var tags: [String]?
+    var nsfwCover: Bool?
+    var nsfwCoverMode: NsfwCoverMode?
+    var latestChapter: String?
+    var lastUpdated: String?
+    var latestChapterAt: String?
+    var unreadCount: Int?
+    var status: String?
+}
+
+struct LibraryNovel: Codable, Hashable, Identifiable {
+    var id: String
+    var source: String
+    var title: String
+    var cover: String?
+    var tags: [String]?
+    var nsfwCover: Bool?
+    var nsfwCoverMode: NsfwCoverMode?
+    var latestChapter: String?
+    var lastUpdated: String?
+    var latestChapterAt: String?
+    var unreadCount: Int?
+    var status: String?
+    var addedAt: String?
+    var lastReadAt: String?
+    var notifyNewChapters: Bool
+    var autoDownloadNewChapters: Bool
+    var categoryIds: [Int]?
+
+    var summary: NovelSummary {
+        NovelSummary(id: id, source: source, title: title, cover: cover, tags: tags, nsfwCover: nsfwCover,
+                     nsfwCoverMode: nsfwCoverMode, latestChapter: latestChapter, lastUpdated: lastUpdated,
+                     latestChapterAt: latestChapterAt, unreadCount: unreadCount, status: status)
+    }
+}
+
+struct ReadingProgress: Codable, Hashable {
+    var novelId: String
+    var source: String?
+    var title: String?
+    var cover: String?
+    var lastReadChapterId: String?
+    var lastReadChapter: String?
+    var resumeChapterId: String?
+    var resumeChapter: String?
+    var resumeChapterNumber: Double?
+    var lastReadAt: String?
+    var unreadCount: Int?
+}
+
+struct Category: Codable, Hashable, Identifiable {
+    var id: Int
+    var name: String
+    var position: Int?
+    var novelCount: Int?
+}
+
+struct NovelDetail: Codable, Hashable {
+    var id: String
+    var source: String
+    var title: String
+    var cover: String?
+    var tags: [String]?
+    var nsfwCover: Bool?
+    var nsfwCoverMode: NsfwCoverMode?
+    var latestChapter: String?
+    var status: String?
+    var description: String?
+    var author: String?
+    var chapterCount: Int?
+    var chaptersHydrated: Bool?
+    var url: String?
+    var imageChapters: Bool?
+
+    var summary: NovelSummary {
+        NovelSummary(id: id, source: source, title: title, cover: cover, tags: tags, nsfwCover: nsfwCover,
+                     nsfwCoverMode: nsfwCoverMode, latestChapter: latestChapter, status: status)
+    }
+}
+
+struct ChapterSummary: Codable, Hashable, Identifiable {
+    var id: String
+    var novelId: String
+    var source: String?
+    var title: String
+    var number: Double
+    var publishedAt: String?
+    var cached: Bool?
+    var lastReadAt: String?
+    var chapterIndex: Int?
+    var hasImages: Bool?
+
+    var isRead: Bool { lastReadAt != nil }
+}
+
+struct ChapterBlock: Codable, Hashable {
+    var tag: String
+    var text: String
+    var html: String?
+}
+
+struct ChapterNav: Codable, Hashable {
+    var id: String
+    var title: String
+    var number: Double?
+}
+
+struct ChapterDetail: Codable, Hashable {
+    var id: String
+    var novelId: String
+    var source: String?
+    var title: String
+    var number: Double
+    var contentParagraphs: [String]?
+    var contentBlocks: [ChapterBlock]?
+    var previousChapter: ChapterNav?
+    var nextChapter: ChapterNav?
+    var wordCount: Int?
+    var estimatedMinutes: Int?
+    var lastReadAt: String?
+}
+
+struct SearchResponse: Codable {
+    var items: [NovelSummary]?
+    var hasNextPage: Bool?
+    var failedSources: [String]?
+    var timedOutSources: [String]?
+}
+
+struct HomeResponse: Codable {
+    var updates: [NovelSummary]?
+}
+
+struct HistoryGroup: Codable, Hashable, Identifiable {
+    var day: String
+    var novelId: String
+    var novelTitle: String
+    var novelCover: String?
+    var source: String
+    var nsfwCover: Bool?
+    var nsfwCoverMode: NsfwCoverMode?
+    var chapterCount: Int
+    var lastChapterNumber: Double?
+    var lastChapterId: String?
+    var lastChapterTitle: String?
+    var lastReadAt: String
+
+    var id: String { "\(novelId)|\(day)" }
+}
+
+struct HistoryResponse: Codable {
+    var items: [HistoryGroup]?
+    var hasMore: Bool?
+}
+
+struct ListingDescriptor: Codable, Hashable { var key: String; var label: String }
+
+struct SourceInfo: Codable, Hashable, Identifiable {
+    var key: String
+    var name: String
+    var enabled: Bool
+    var supportedListings: [ListingDescriptor]?
+    var id: String { key }
+}
+
+struct Items<T: Codable>: Codable { var items: [T]? }
+
+struct LibraryBulkRequest: Codable {
+    var action: String
+    var novelIds: [String]
+    var enabled: Bool?
+}
+
+struct LibraryBulkResponse: Codable {
+    var requested: Int?
+    var applied: Int?
+}
+
+// MARK: Publications (Books)
+
+struct Publication: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var author: String?
+    var seriesTitle: String?
+    var seriesIndex: Double?
+    var description: String?
+    var format: String?
+    var activeRevisionId: String
+    var cover: String?
+    var totalProgression: Double?
+    var lastReadAt: String?
+    var finished: Bool?
+}
+
+struct PublicationResource: Codable, Hashable {
+    var id: String
+    var href: String?
+    var mediaType: String?
+    var contentHtml: String?
+    var textLength: Int?
+}
+
+struct PublicationReadingOrderItem: Codable, Hashable {
+    var position: Int
+    var resource: PublicationResource
+    var linear: Bool?
+    var readable: Bool?
+    var textOffset: Int?
+    var navigationTitle: String?
+}
+
+struct PublicationContentPage: Codable {
+    var publicationId: String
+    var revisionId: String
+    var start: Int
+    var items: [PublicationReadingOrderItem]?
+    var total: Int
+    var next: Int?
+    var totalTextLength: Int?
+}
+
+struct PublicationLocator: Codable, Hashable {
+    var revisionId: String
+    var resourceId: String
+    var href: String?
+    var progression: Double?
+    var totalProgression: Double?
+    var updatedAt: String?
+}
+
+struct LocatorEnvelope: Codable { var locator: PublicationLocator? }
+
+// MARK: Dates
+
+enum WireDate {
+    private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    private static let plain = ISO8601DateFormatter()
+
+    static func parse(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        return fractional.date(from: string) ?? plain.date(from: string)
+    }
+
+    static func relative(_ string: String?) -> String? {
+        guard let date = parse(string) else { return nil }
+        let f = RelativeDateTimeFormatter(); f.unitsStyle = .short
+        return f.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+extension Double {
+    /// Chapter numbers are whole for almost every source; show "12.5" only when needed.
+    var chapterLabel: String {
+        self == rounded() ? String(Int(self)) : String(format: "%g", self)
+    }
+}

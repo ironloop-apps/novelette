@@ -1,0 +1,86 @@
+name: Novelette
+options:
+  bundleIdPrefix: app.ironloop
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  Novelette:
+    type: application
+    platform: iOS
+    sources:
+      - path: Novelette
+    info:
+      path: Novelette/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Novelette+
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes: [remote-notification, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [app.ironloop.Novelette.refresh]
+        NSFaceIDUsageDescription: Unlock Novelette.
+        UIAppFonts:
+          - Literata_400Regular.ttf
+          - Literata_400Regular_Italic.ttf
+          - Literata_700Bold.ttf
+          - Literata_700Bold_Italic.ttf
+          - AtkinsonHyperlegible_400Regular.ttf
+          - AtkinsonHyperlegible_400Regular_Italic.ttf
+          - AtkinsonHyperlegible_700Bold.ttf
+          - AtkinsonHyperlegible_700Bold_Italic.ttf
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_NAME: Novelette
+        PRODUCT_BUNDLE_IDENTIFIER: app.ironloop.Novelette
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  NoveletteTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [NoveletteTests]
+    dependencies:
+      - target: Novelette
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+  NoveletteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [NoveletteUITests]
+    dependencies:
+      - target: Novelette
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: Novelette
+schemes:
+  Novelette:
+    build:
+      targets:
+        Novelette: all
+    test:
+      targets:
+        - NoveletteTests
+        - NoveletteUITests
+      gatherCoverageData: false

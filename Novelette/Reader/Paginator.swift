@@ -1,0 +1,103 @@
+import UIKit
+
+/// A chapter laid out into fixed-size pages with TextKit 1. Every page is a text
+/// container on one shared layout manager, so the glyphs a page draws are exactly
+/// the glyphs measured for it — no re-layout of substrings, no drift between
+/// measuring and painting (the class of bug the old JS paginator kept hitting).
+final class ChapterLayout {
+    let chapterId: String
+    let storage: NSTextStorage
+    let layoutManager: NSLayoutManager
+    let pageSize: CGSize
+    private(set) var containers: [NSTextContainer] = []
+    private(set) var characterRanges: [NSRange] = []
+
+    var pageCount: Int { containers.count }
+    var length: Int { storage.length }
+
+    init(chapterId: String, text: NSAttributedString, pageSize: CGSize) {
+        self.chapterId = chapterId
+        self.pageSize = pageSize
+        storage = NSTextStorage(attributedString: text)
+        layoutManager = NSLayoutManager()
+        layoutManager.usesFontLeading = true
+        storage.addLayoutManager(layoutManager)
+        paginate()
+    }
+
+    private func paginate() {
+        guard pageSize.width > 20, pageSize.height > 40 else { return }
+        let totalGlyphs = layoutManager.numberOfGlyphs
+        var guardCount = 0
+        while guardCount < 4000 {
+            guardCount += 1
+            let container = NSTextContainer(size: pageSize)
+            container.lineFragmentPadding = 0
+            container.widthTracksTextView = false
+            container.heightTracksTextView = false
+            layoutManager.addTextContainer(container)
+            let glyphs = layoutManager.glyphRange(for: container)
+            if glyphs.length == 0 {
+                // Nothing fit (e.g. an image taller than the page that TextKit refuses);
+                // drop the empty container and stop rather than loop forever.
+                layoutManager.removeTextContainer(at: layoutManager.textContainers.count - 1)
+                break
+            }
+            containers.append(container)
+            characterRanges.append(layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+            if NSMaxRange(glyphs) >= totalGlyphs { break }
+        }
+        if containers.isEmpty {
+            // Empty chapter: keep one blank page so the reader always has something to show.
+            let container = NSTextContainer(size: pageSize)
+            container.lineFragmentPadding = 0
+            layoutManager.addTextContainer(container)
+            containers.append(container)
+            characterRanges.append(NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Page containing a character offset (clamped).
+    func page(containing offset: Int) -> Int {
+        guard !characterRanges.isEmpty else { return 0 }
+        let target = max(0, min(offset, max(length - 1, 0)))
+        var lo = 0, hi = characterRanges.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if characterRanges[mid].location <= target { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
+    func startOffset(ofPage page: Int) -> Int {
+        guard characterRanges.indices.contains(page) else { return 0 }
+        return characterRanges[page].location
+    }
+
+    func glyphRange(ofPage page: Int) -> NSRange {
+        guard containers.indices.contains(page) else { return NSRange(location: 0, length: 0) }
+        return layoutManager.glyphRange(for: containers[page])
+    }
+}
+
+/// Draws one page of a `ChapterLayout`.
+final class PageTextView: UIView {
+    var layout: ChapterLayout? { didSet { setNeedsDisplay() } }
+    var page = 0 { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        contentMode = .redraw
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let layout else { return }
+        let glyphs = layout.glyphRange(ofPage: page)
+        guard glyphs.length > 0 else { return }
+        layout.layoutManager.drawBackground(forGlyphRange: glyphs, at: .zero)
+        layout.layoutManager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+    }
+}

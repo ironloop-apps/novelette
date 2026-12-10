@@ -1,0 +1,196 @@
+import SwiftUI
+import LocalAuthentication
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        NavigationStack {
+            Form {
+                Section {
+                    NavigationLink(value: Route.connection) {
+                        LabeledContent {
+                            Text(app.credentials.isComplete ? host : "Not set").foregroundStyle(.secondary)
+                        } label: {
+                            Label("Server", systemImage: "server.rack")
+                        }
+                    }
+                    .accessibilityIdentifier("settings.connection")
+                }
+                Section("Reading") {
+                    NavigationLink {
+                        ReaderSettingsSheet(copyText: "")
+                    } label: { Label("Reader", systemImage: "textformat.size") }
+                    .accessibilityIdentifier("settings.reader")
+                    Toggle(isOn: $app.blurNsfwCovers) { Label("Blur sensitive covers", systemImage: "eye.slash") }
+                }
+                Section {
+                    Toggle(isOn: Binding(get: { app.lockEnabled }, set: { setLock($0) })) {
+                        Label("Require Face ID", systemImage: "faceid")
+                    }
+                } footer: {
+                    Text("Locks Novelette when it goes to the background and hides it in the app switcher. This is a privacy screen, not encryption.")
+                }
+                Section {
+                    NavigationLink { NotificationSettingsView() } label: { Label("Notifications", systemImage: "bell.badge") }
+                    NavigationLink { StorageSettingsView() } label: { Label("Downloads & Storage", systemImage: "internaldrive") }
+                        .accessibilityIdentifier("settings.storage")
+                }
+                Section {
+                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationDestination(for: Route.self) { routeDestination($0) }
+        }
+    }
+
+    private var host: String { URL(string: app.credentials.baseURL)?.host ?? app.credentials.baseURL }
+
+    private func setLock(_ on: Bool) {
+        guard on else { app.lockEnabled = false; return }
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on app lock") { ok, _ in
+            DispatchQueue.main.async { if ok { app.lockEnabled = true } }
+        }
+    }
+}
+
+struct ConnectionSettingsView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var url = ""
+    @State private var key = ""
+    @State private var status: String?
+    @State private var ok = false
+    @State private var testing = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("https://reader.example.com", text: $url)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("connection.url")
+                SecureField("API key", text: $key)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("connection.key")
+            } footer: {
+                Text("The address is scheme and host only. The key is stored in the iOS Keychain on this device.")
+            }
+            Section {
+                Button {
+                    Task { await test() }
+                } label: {
+                    HStack {
+                        Text("Test & Save")
+                        Spacer()
+                        if testing { ProgressView() }
+                    }
+                }
+                .disabled(url.isEmpty || key.isEmpty || testing)
+                .accessibilityIdentifier("connection.save")
+                if let status {
+                    Label(status, systemImage: ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(ok ? .green : .red)
+                }
+            }
+        }
+        .navigationTitle("Connection")
+        .onAppear {
+            url = app.credentials.baseURL
+            key = app.credentials.apiKey
+        }
+    }
+
+    private func test() async {
+        testing = true
+        defer { testing = false }
+        let candidate = Credentials(baseURL: Credentials.normalise(url), apiKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
+        let probe = APIClient(transport: app.isUITesting ? SampleTransport() : URLSessionTransport(), credentials: candidate)
+        do {
+            try await probe.testConnection()
+            app.saveCredentials(candidate)
+            url = candidate.baseURL
+            ok = true
+            status = "Connected"
+            await app.loadLibrary()
+        } catch {
+            ok = false
+            status = error.localizedDescription
+        }
+    }
+}
+
+struct NotificationSettingsView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var push = app.push
+        Form {
+            Section {
+                TextField("Push project id", text: $push.projectId)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            } footer: {
+                Text("The server sends new-chapter alerts through Expo's push service. Paste the project id used by the server's push setup. Alerts only arrive when this app is signed with a push-enabled profile.")
+            }
+            Section {
+                if app.push.isRegistered {
+                    Button("Turn Off Push Alerts", role: .destructive) { Task { await app.push.disable() } }
+                } else {
+                    Button("Turn On Push Alerts") { Task { await app.push.enable() } }
+                }
+                if !app.push.status.isEmpty { Text(app.push.status).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("Notifications")
+    }
+}
+
+struct StorageSettingsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var downloads: Int64 = 0
+    @State private var count = 0
+    @State private var covers: Int64 = 0
+    @State private var confirm = false
+
+    var body: some View {
+        Form {
+            Section("Downloads") {
+                LabeledContent("Chapters", value: "\(count)")
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: downloads, countStyle: .file))
+                if app.downloads.pendingCount > 0 {
+                    LabeledContent("Downloading", value: "\(app.downloads.pendingCount) left")
+                    Button("Cancel Downloads", role: .destructive) { app.downloads.cancelAll() }
+                }
+                if !app.downloads.failed.isEmpty {
+                    Button("Retry \(app.downloads.failed.count) Failed") { app.downloads.retryFailed() }
+                }
+                Button("Delete All Downloads", role: .destructive) { confirm = true }
+                    .disabled(count == 0)
+            }
+            Section {
+                LabeledContent("Cover cache", value: ByteCountFormatter.string(fromByteCount: covers, countStyle: .file))
+                Button("Clear Cover Cache") { CoverCache.shared.clear(); measure() }
+            } footer: {
+                Text("Covers re-download as you browse.")
+            }
+        }
+        .navigationTitle("Storage")
+        .onAppear(perform: measure)
+        .onChange(of: app.downloads.revision) { _, _ in measure() }
+        .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete All", role: .destructive) {
+                app.store.deleteAllDownloads()
+                measure()
+            }
+        }
+    }
+
+    private func measure() {
+        downloads = app.store.downloadsSize()
+        count = app.store.downloadedChapterCount()
+        covers = CoverCache.shared.diskSize()
+    }
+}

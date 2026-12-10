@@ -1,0 +1,214 @@
+import Foundation
+import UIKit
+
+/// In-process fake server used only with `-uiTesting`. Every title, author and line
+/// of prose here is invented for screenshots; nothing comes from a real catalogue.
+struct SampleTransport: Transport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw APIError.network("bad url")
+        }
+        let path = comps.path
+        let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        let method = request.httpMethod ?? "GET"
+        func ok(_ object: Any) -> (Data, HTTPURLResponse) {
+            let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let empty = (Data(), HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)!)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        if method != "GET" { return empty }
+        switch true {
+        case path == "/api/v1/covers":
+            return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        case path == "/api/v1/genres":
+            return ok([["source": "sample", "genres": ["Fantasy"]]])
+        case path == "/api/v1/admin/library":
+            return ok(["items": Sample.novels.prefix(7).enumerated().map { i, n in Sample.libraryJSON(n, index: i) }])
+        case path == "/api/v1/admin/categories":
+            return ok(["items": Sample.categories])
+        case path == "/api/v1/admin/reading-progress":
+            return ok(["items": Sample.novels.prefix(5).map { ["novelId": $0.id, "resumeChapterId": "\($0.id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3] }])
+        case path.hasPrefix("/api/v1/admin/reading-progress/"):
+            let id = String(path.split(separator: "/").last ?? "")
+            return ok(["novelId": id, "resumeChapterId": "\(id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3])
+        case path == "/api/v1/home":
+            return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n in
+                Sample.summaryJSON(n, extra: ["unreadCount": [3, 1, 12, 2][i], "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
+            }])
+        case path == "/api/v1/admin/history":
+            return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n in [
+                "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
+                "source": "sample", "chapterCount": i + 1, "lastChapterNumber": 3 + i, "lastChapterId": "\(n.id)-c\(3 + i)",
+                "lastChapterTitle": "Chapter \(3 + i)", "firstReadAt": Sample.iso(hoursAgo: Double(i * 12 + 2)),
+                "lastReadAt": Sample.iso(hoursAgo: Double(i * 12 + 1)),
+            ] }, "hasMore": false])
+        case path == "/api/v1/admin/sources":
+            return ok(["items": [
+                ["key": "lanternhall", "name": "Lantern Hall", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"], ["key": "popular", "label": "Popular"]]],
+                ["key": "quietpress", "name": "Quiet Press", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"]]],
+            ]])
+        case path == "/api/v1/search", path == "/api/v1/live/listing":
+            let term = (q["q"] ?? "").lowercased()
+            let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
+            return ok(["items": hits.map { Sample.summaryJSON($0) }, "hasNextPage": false])
+        case path == "/api/v1/publications":
+            return ok(["items": Sample.books])
+        case path.hasSuffix("/you-may-like"):
+            return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) }])
+        case path.hasSuffix("/chapters") && path.hasPrefix("/api/v1/novels/"):
+            let id = String(path.split(separator: "/")[3])
+            return ok(["items": (1...Sample.chapterCount).map { Sample.chapterSummaryJSON(novel: id, number: $0) }])
+        case path.hasPrefix("/api/v1/novels/"):
+            let id = String(path.split(separator: "/")[3])
+            guard let n = Sample.novels.first(where: { $0.id == id }) else { break }
+            var json = Sample.summaryJSON(n)
+            json["description"] = n.blurb
+            json["author"] = n.author
+            json["chapterCount"] = Sample.chapterCount
+            json["chaptersHydrated"] = true
+            return ok(json)
+        case path.hasPrefix("/api/v1/chapters/"):
+            let id = String(path.split(separator: "/")[3])
+            return ok(Sample.chapterJSON(id))
+        default:
+            break
+        }
+        return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+enum Sample {
+    struct Novel { let id, title, author, blurb: String; let hue: Double; let nsfw: Bool }
+
+    static let chapterCount = 24
+
+    static let novels: [Novel] = [
+        Novel(id: "n-ember", title: "The Ember Cartographer", author: "Ilse Marrow", blurb: "A mapmaker who can only draw places that are burning sets out to chart the last cold city.\n\nSlow-burn adventure with *a lot* of tea.", hue: 0.05, nsfw: false),
+        Novel(id: "n-tide", title: "Tidewright", author: "Oren Pell", blurb: "Every seventh wave remembers something. Nell intends to find out what.", hue: 0.55, nsfw: false),
+        Novel(id: "n-glass", title: "A Garden of Glass Bells", author: "Mira Tolland", blurb: "A quiet story about a bell-maker, a borrowed orchard, and the winter that would not end.", hue: 0.33, nsfw: false),
+        Novel(id: "n-iron", title: "Iron Owl Academy", author: "Dex Hallam", blurb: "The academy takes one student a year. This year it took two by mistake.", hue: 0.62, nsfw: true),
+        Novel(id: "n-lamp", title: "Lamplighter's Debt", author: "Corin Vale", blurb: "Owing a favour to the city's lamplighters is never cheap.", hue: 0.12, nsfw: false),
+        Novel(id: "n-moss", title: "Moss and Meridian", author: "Juno Abara", blurb: "Two surveyors, one map, and a forest that keeps moving.", hue: 0.27, nsfw: false),
+        Novel(id: "n-salt", title: "Salt Crown Regent", author: "Tamsin Rook", blurb: "A regent with no crown and a crown with no kingdom.", hue: 0.75, nsfw: false),
+        Novel(id: "n-quill", title: "The Hundredth Quill", author: "Pell Arden", blurb: "A scribe copies the same book ninety-nine times. The hundredth copy is different.", hue: 0.9, nsfw: false),
+    ]
+
+    static let categories: [[String: Any]] = [
+        ["id": 1, "name": "Reading", "position": 0, "novelCount": 4],
+        ["id": 2, "name": "Plan to read", "position": 1, "novelCount": 2],
+        ["id": 3, "name": "Favourites", "position": 2, "novelCount": 1],
+    ]
+
+    static let books: [[String: Any]] = [
+        ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
+        ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "cover": "sample://b-2", "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
+    ]
+
+    static func iso(hoursAgo: Double) -> String {
+        ISO8601DateFormatter().string(from: Date().addingTimeInterval(-hoursAgo * 3600))
+    }
+
+    static func day(daysAgo: Int) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date().addingTimeInterval(Double(-daysAgo) * 86400))
+    }
+
+    static func summaryJSON(_ n: Novel, extra: [String: Any] = [:]) -> [String: Any] {
+        var json: [String: Any] = [
+            "id": n.id, "source": "lanternhall", "title": n.title, "cover": "sample://\(n.id)",
+            "tags": ["Fantasy", "Adventure", "Slow Burn"], "nsfwCover": n.nsfw, "latestChapter": "Chapter \(chapterCount)",
+            "status": n.id == "n-glass" ? "completed" : "ongoing",
+        ]
+        for (k, v) in extra { json[k] = v }
+        return json
+    }
+
+    static func libraryJSON(_ n: Novel, index: Int) -> [String: Any] {
+        summaryJSON(n, extra: [
+            "addedAt": iso(hoursAgo: Double(500 - index * 30)),
+            "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) : NSNull(),
+            "notifyNewChapters": index % 2 == 0, "autoDownloadNewChapters": index == 1,
+            "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
+            "unreadCount": [3, 0, 12, 2, 0, 5, 0][index],
+        ])
+    }
+
+    static func chapterSummaryJSON(novel: String, number: Int) -> [String: Any] {
+        var json: [String: Any] = [
+            "id": "\(novel)-c\(number)", "novelId": novel, "source": "lanternhall",
+            "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)", "number": number,
+            "publishedAt": iso(hoursAgo: Double((chapterCount - number) * 30)),
+        ]
+        if number < 3 { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
+        return json
+    }
+
+    static let prose: [String] = [
+        "The map was still warm when Wren unrolled it across the counting-house table, and the ink of the northern quarter had not yet stopped smoking.",
+        "She weighted the corners with whatever was nearest: a brass inkwell, a cold teacup, the stub of a candle that had never once agreed to stay lit.",
+        "“You drew this last night,” said the clerk. It was not a question, and she did not answer it.",
+        "Outside, the bells of the lower town began their slow argument about the hour. Nobody in the city had trusted them for years, but everyone still listened.",
+        "There is a particular kind of quiet that settles over a room when two people are both deciding how much to lie. Wren had learned to enjoy it.",
+        "The clerk turned the map toward the window. In the grey light the burning streets looked almost peaceful, like embers banked for the night.",
+        "“The cold city isn't on any chart,” he said at last. “Not one that survived, anyway.”",
+        "“Then I'll be the first,” she said, and folded the map along creases that had not been there a moment before.",
+        "They walked the length of the harbour wall without speaking. Gulls wheeled overhead, complaining about everything, which seemed fair.",
+        "By the time the lamplighters came out, the plan had become something with edges. Not a good plan, but one that could be held.",
+    ]
+
+    static func chapterJSON(_ id: String) -> [String: Any] {
+        let parts = id.components(separatedBy: "-c")
+        let novel = parts.first ?? "n-ember"
+        let number = Int(parts.last ?? "1") ?? 1
+        var paragraphs: [String] = []
+        var blocks: [[String: Any]] = []
+        func add(_ tag: String, _ text: String, html: String? = nil) {
+            paragraphs.append(text)
+            var b: [String: Any] = ["tag": tag, "text": text]
+            if let html { b["html"] = html }
+            blocks.append(b)
+        }
+        add("h2", "Part \(number): Embers")
+        for round in 0..<4 {
+            for (i, p) in prose.enumerated() {
+                if round == 0 && i == 2 {
+                    add("p", "It was, she thought, entirely too warm for a map.",
+                        html: "It was, she thought, <em>entirely</em> too warm for a <strong>map</strong>.")
+                }
+                if round == 1 && i == 5 { add("blockquote", "Draw only what burns, and burn only what you have drawn.") }
+                add("p", p)
+            }
+        }
+        var json: [String: Any] = [
+            "id": id, "novelId": novel, "source": "lanternhall", "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)",
+            "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
+        ]
+        if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] }
+        if number < chapterCount { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] }
+        return json
+    }
+
+    static func coverPNG(for url: String) -> Data {
+        let id = url.replacingOccurrences(of: "sample://", with: "")
+        let hue = novels.first { $0.id == id }?.hue ?? 0.45
+        let title = novels.first { $0.id == id }?.title ?? (id == "b-1" ? "Notes from a Lighthouse" : "The Patient Orchard")
+        let size = CGSize(width: 300, height: 450)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            let top = UIColor(hue: hue, saturation: 0.55, brightness: 0.55, alpha: 1)
+            let bottom = UIColor(hue: hue, saturation: 0.7, brightness: 0.25, alpha: 1)
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])!
+            ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            UIColor(white: 1, alpha: 0.18).setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: 60, y: 90, width: 180, height: 180))
+            let style = NSMutableParagraphStyle(); style.alignment = .center
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont(name: "Literata-Bold", size: 30) ?? UIFont.boldSystemFont(ofSize: 30),
+                .foregroundColor: UIColor.white, .paragraphStyle: style,
+            ]
+            (title as NSString).draw(in: CGRect(x: 24, y: 300, width: size.width - 48, height: 140), withAttributes: attrs)
+        }
+        return image.pngData() ?? Data()
+    }
+}

@@ -1,0 +1,159 @@
+import XCTest
+@testable import Novelette
+
+final class InlineHTMLTests: XCTestCase {
+    func testEmphasisAndBreaks() {
+        let runs = InlineHTML.parse("A <em>quiet</em> and <strong>bold <em>both</em></strong><br/>line &amp; more")
+        XCTAssertEqual(runs.map(\.text).joined(), "A quiet and bold both\u{2028}line & more")
+        XCTAssertTrue(runs.contains { $0.text == "quiet" && $0.italic && !$0.bold })
+        XCTAssertTrue(runs.contains { $0.text == "both" && $0.italic && $0.bold })
+    }
+
+    func testLiteralAsterisksStayProse() {
+        let chapter = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1,
+                                    contentParagraphs: ["Iron*5 and *not emphasis*"],
+                                    contentBlocks: [ChapterBlock(tag: "p", text: "Iron*5 and *not emphasis*", html: nil)])
+        let blocks = ChapterContent.blocks(for: chapter)
+        XCTAssertEqual(blocks.first?.runs, [InlineRun(text: "Iron*5 and *not emphasis*")])
+    }
+
+    func testEntities() {
+        XCTAssertEqual(InlineHTML.decodeEntities("&#34;hi&#39; &hellip; &#x2014;"), "\"hi' … —")
+        XCTAssertEqual(InlineHTML.decodeEntities("a & b"), "a & b")
+    }
+}
+
+final class ChapterContentTests: XCTestCase {
+    func testTagsImagesAndFences() {
+        let paragraphs = ["Heading", "Body text", "", "```", "let x = 1", "```", "Quote"]
+        let blocks = [
+            ChapterBlock(tag: "h2", text: "Heading", html: nil),
+            ChapterBlock(tag: "p", text: "Body text", html: "Body <em>text</em>"),
+            ChapterBlock(tag: "p", text: "", html: "<img src=\"https://img.example.invalid/a.png\" alt=\"Map\">"),
+            ChapterBlock(tag: "p", text: "```", html: nil),
+            ChapterBlock(tag: "p", text: "let x = 1", html: nil),
+            ChapterBlock(tag: "p", text: "```", html: nil),
+            ChapterBlock(tag: "blockquote", text: "Quote", html: nil),
+        ]
+        let chapter = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1, contentParagraphs: paragraphs, contentBlocks: blocks)
+        let out = ChapterContent.blocks(for: chapter)
+        XCTAssertEqual(out.count, 5)
+        XCTAssertEqual(out[0].kind, .heading(2))
+        XCTAssertEqual(out[2].kind, .image(src: "https://img.example.invalid/a.png", alt: "Map"))
+        XCTAssertEqual(out[3].kind, .pre)
+        XCTAssertEqual(out[3].runs.first?.text, "let x = 1")
+        XCTAssertEqual(out[4].kind, .quote)
+    }
+
+    func testParagraphsOnlyAndBlocksOnly() {
+        let a = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1, contentParagraphs: ["One", "Two"], contentBlocks: nil)
+        XCTAssertEqual(ChapterContent.blocks(for: a).count, 2)
+        let b = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1, contentParagraphs: nil,
+                              contentBlocks: [ChapterBlock(tag: "p", text: "Only", html: nil)])
+        XCTAssertEqual(ChapterContent.blocks(for: b).first?.runs.first?.text, "Only")
+    }
+}
+
+final class PaginationTests: XCTestCase {
+    private func sampleText(size: Double = 19) -> NSAttributedString {
+        let detail = try! JSONDecoder().decode(ChapterDetail.self, from: JSONSerialization.data(withJSONObject: Sample.chapterJSON("n-ember-c2")))
+        var settings = ReaderSettings()
+        settings.fontSize = size
+        let renderer = ChapterRenderer(settings: settings, palette: .resolve(.light, systemDark: false), contentWidth: 330)
+        return renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail))
+    }
+
+    func testPagesCoverAllTextContiguously() {
+        let text = sampleText()
+        let layout = ChapterLayout(chapterId: "c", text: text, pageSize: CGSize(width: 330, height: 560))
+        XCTAssertGreaterThan(layout.pageCount, 3)
+        var expected = 0
+        for range in layout.characterRanges {
+            XCTAssertEqual(range.location, expected, "pages must not skip or repeat text")
+            XCTAssertGreaterThan(range.length, 0)
+            expected = NSMaxRange(range)
+        }
+        XCTAssertEqual(expected, text.length)
+    }
+
+    func testPageLookupAndRelayoutKeepsPlace() {
+        let small = ChapterLayout(chapterId: "c", text: sampleText(), pageSize: CGSize(width: 330, height: 560))
+        let page = small.pageCount / 2
+        let offset = small.startOffset(ofPage: page)
+        XCTAssertEqual(small.page(containing: offset), page)
+        XCTAssertEqual(small.page(containing: offset + 1), page)
+        XCTAssertEqual(small.page(containing: Int.max), small.pageCount - 1)
+
+        let big = ChapterLayout(chapterId: "c", text: sampleText(size: 26), pageSize: CGSize(width: 330, height: 560))
+        XCTAssertGreaterThan(big.pageCount, small.pageCount)
+        let after = big.page(containing: offset)
+        XCTAssertTrue(big.characterRanges[after].location <= offset && offset < NSMaxRange(big.characterRanges[after]))
+    }
+
+    func testEmptyChapterHasOnePage() {
+        let layout = ChapterLayout(chapterId: "c", text: NSAttributedString(string: ""), pageSize: CGSize(width: 300, height: 500))
+        XCTAssertEqual(layout.pageCount, 1)
+    }
+}
+
+final class ModelTests: XCTestCase {
+    func testNullArraysAndMissingFields() throws {
+        let json = #"{"id":"c1","novelId":"n","title":"Ch","number":3,"contentParagraphs":null,"contentBlocks":null}"#
+        let c = try JSONDecoder().decode(ChapterDetail.self, from: Data(json.utf8))
+        XCTAssertNil(c.contentParagraphs)
+        XCTAssertEqual(c.number.chapterLabel, "3")
+        XCTAssertEqual(12.5.chapterLabel, "12.5")
+    }
+
+    func testCredentialNormalisation() {
+        XCTAssertEqual(Credentials.normalise(" reader.example.invalid/api/v1/ "), "https://reader.example.invalid")
+        XCTAssertEqual(Credentials.normalise("http://10.0.0.5:8080/"), "http://10.0.0.5:8080")
+    }
+
+    func testQueryEncodingKeepsPlus() throws {
+        let api = APIClient(transport: SampleTransport(), credentials: Credentials(baseURL: "https://x.example.invalid", apiKey: "k"))
+        let url = try api.makeURL("/api/v1/search", query: ["q": "a+b c"])
+        XCTAssertEqual(url.query, "q=a%2Bb%20c")
+    }
+}
+
+/// Fails every request until `online` is set.
+final class FlakyTransport: Transport, @unchecked Sendable {
+    var online = false
+    var calls: [String] = []
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        calls.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+        guard online else { throw URLError(.notConnectedToInternet) }
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+@MainActor
+final class OutboxTests: XCTestCase {
+    func testQueuedReadMarksReplayInOrderOnceOnline() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = OfflineStore(root: dir)
+        let transport = FlakyTransport()
+        let api = APIClient(transport: transport, credentials: Credentials(baseURL: "https://x.example.invalid", apiKey: "k"))
+        let outbox = ReadOutbox(store: store)
+        outbox.enqueue(chapterId: "a", read: true)
+        outbox.enqueue(chapterId: "b", read: true)
+        outbox.enqueue(chapterId: "a", read: false) // latest intent wins
+        await outbox.drain(using: api)
+        XCTAssertEqual(outbox.pending.count, 2)
+
+        store.flush()
+        XCTAssertEqual(ReadOutbox(store: store).pending, outbox.pending, "queue must survive a relaunch")
+
+        transport.online = true
+        await outbox.drain(using: api)
+        XCTAssertTrue(outbox.pending.isEmpty)
+        XCTAssertEqual(transport.calls.suffix(2), ["POST /api/v1/admin/mark-read/chapter/b", "DELETE /api/v1/admin/mark-read/chapter/a"])
+    }
+
+    func testPositionsRoundTrip() {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.setPosition(.init(offset: 420, fraction: 0.3), chapter: "id/with:odd chars")
+        XCTAssertEqual(store.position(chapter: "id/with:odd chars"), .init(offset: 420, fraction: 0.3))
+    }
+}

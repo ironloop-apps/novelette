@@ -1,0 +1,229 @@
+import SwiftUI
+import UIKit
+
+struct ReaderRequest: Identifiable, Equatable {
+    let novelId: String
+    let novelTitle: String
+    let chapterId: String
+    var id: String { novelId + "|" + chapterId }
+}
+
+/// Where the reader view should go next. A new token forces a re-layout even when
+/// the chapter id is unchanged (e.g. re-opening the same chapter from the list).
+struct ReaderJump: Equatable {
+    var chapterId: String
+    var offset: Int
+    var token = UUID()
+}
+
+@MainActor
+@Observable
+final class ReaderModel {
+    let app: AppModel
+    let novelId: String
+    let novelTitle: String
+
+    private(set) var currentId: String
+    private(set) var details: [String: ChapterDetail] = [:]
+    private(set) var images: [String: UIImage] = [:]
+    /// Bumped whenever content the renderer depends on changes (images arriving).
+    private(set) var renderVersion = 0
+    private(set) var jump: ReaderJump?
+    private(set) var isLoading = true
+    private(set) var loadError: String?
+    private(set) var offlineCopy = false
+
+    var chromeVisible = false
+    var showSettings = false
+    var showChapters = false
+    var pageIndex = 0
+    var pageCount = 1
+    var progress: Double = 0
+    var notice: String?
+
+    var chapters: [ChapterSummary] = []
+    private var recorded: Set<String> = []
+    private var markedRead: Set<String> = []
+    private var loading: [String: Task<ChapterDetail?, Never>] = [:]
+    private var failures: [String: String] = [:]
+
+    init(app: AppModel, request: ReaderRequest) {
+        self.app = app
+        novelId = request.novelId
+        novelTitle = request.novelTitle
+        currentId = request.chapterId
+    }
+
+    var current: ChapterDetail? { details[currentId] }
+    var settings: ReaderSettings { app.reader }
+
+    func start() async {
+        isLoading = true
+        loadError = nil
+        guard let detail = await load(currentId, record: true) else {
+            isLoading = false
+            if loadError == nil { loadError = "This chapter could not be loaded." }
+            return
+        }
+        let saved = app.store.position(chapter: detail.id)
+        jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
+        isLoading = false
+        preloadNeighbours()
+        if chapters.isEmpty {
+            chapters = (try? await app.api.chapters(novelId)) ?? []
+        }
+    }
+
+    /// Fetch a chapter: memory → device download → network. `record` marks a real open,
+    /// which feeds the server's history and resume point; preloads never record.
+    @discardableResult
+    func load(_ id: String, record: Bool) async -> ChapterDetail? {
+        if let hit = details[id] {
+            if record { recordOpen(id) }
+            return hit
+        }
+        if let running = loading[id] { return await running.value }
+        let api = app.api
+        let store = app.store
+        let task = Task<ChapterDetail?, Never> {
+            if let local = store.chapter(id) { return local }
+            do {
+                return try await api.chapter(id, record: record)
+            } catch {
+                self.failures[id] = error.localizedDescription
+                return nil
+            }
+        }
+        loading[id] = task
+        let detail = await task.value
+        loading[id] = nil
+        guard let detail else {
+            if id == currentId { loadError = failures[id] }
+            return nil
+        }
+        details[id] = detail
+        if app.store.hasChapter(id) {
+            if id == currentId { offlineCopy = true }
+            if record { recordOpen(id) }
+        } else if record {
+            recorded.insert(id)
+        }
+        loadImages(for: detail)
+        return detail
+    }
+
+    private func recordOpen(_ id: String) {
+        guard !recorded.contains(id) else { return }
+        recorded.insert(id)
+        let api = app.api
+        Task.detached { _ = try? await api.chapter(id, prefetch: 0, record: true) }
+    }
+
+    func preloadNeighbours() {
+        guard let detail = current else { return }
+        for nav in [detail.nextChapter, detail.previousChapter].compactMap({ $0 }) {
+            Task { await load(nav.id, record: false) }
+        }
+    }
+
+    private func loadImages(for detail: ChapterDetail) {
+        let sources = ChapterContent.blocks(for: detail).compactMap { block -> String? in
+            if case .image(let src, _) = block.kind { return src }
+            return nil
+        }.filter { images[$0] == nil }
+        guard !sources.isEmpty else { return }
+        Task {
+            for src in sources {
+                if let image = await CoverCache.shared.image(for: src, api: app.api) {
+                    images[src] = image
+                }
+            }
+            renderVersion += 1
+        }
+    }
+
+    // MARK: Called by the reader views
+
+    /// The visible page or scroll position moved into another chapter (by swiping).
+    func crossed(into id: String) {
+        guard id != currentId else { return }
+        let previous = currentId
+        if settings.markReadAtEnd, details[previous]?.nextChapter?.id == id { markRead(previous) }
+        currentId = id
+        offlineCopy = app.store.hasChapter(id)
+        recordOpen(id)
+        preloadNeighbours()
+    }
+
+    func reportPosition(chapter id: String, offset: Int, fraction: Double) {
+        progress = fraction
+        app.store.setPosition(.init(offset: offset, fraction: fraction), chapter: id)
+    }
+
+    func reachedEnd(of id: String) {
+        guard settings.markReadAtEnd else { return }
+        // In paged mode the last page is "the end"; the read mark lands when the
+        // reader actually leaves for the next chapter or closes the book there.
+        pendingEnd = id
+    }
+
+    private var pendingEnd: String?
+
+    func markRead(_ id: String) {
+        guard !markedRead.contains(id) else { return }
+        markedRead.insert(id)
+        app.markChapter(id, novel: novelId, read: true)
+        if let i = chapters.firstIndex(where: { $0.id == id }) {
+            chapters[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
+        }
+    }
+
+    func close() {
+        if let id = pendingEnd, id == currentId { markRead(id) }
+        app.store.flush()
+    }
+
+    // MARK: Navigation commands
+
+    func open(_ id: String, atEnd: Bool = false) async {
+        showChapters = false
+        if details[id] == nil { isLoading = true }
+        guard let detail = await load(id, record: true) else {
+            isLoading = false
+            notice = app.store.hasChapter(id) ? nil : "That chapter isn't available offline."
+            return
+        }
+        if settings.markReadAtEnd, current?.nextChapter?.id == id { markRead(currentId) }
+        currentId = id
+        offlineCopy = app.store.hasChapter(id)
+        isLoading = false
+        loadError = nil
+        let offset = atEnd ? Int.max : (app.store.position(chapter: detail.id)?.offset ?? 0)
+        jump = ReaderJump(chapterId: id, offset: offset)
+        preloadNeighbours()
+    }
+
+    func next() async {
+        guard let id = current?.nextChapter?.id else { notice = "This is the latest chapter."; return }
+        await open(id)
+    }
+
+    func previous() async {
+        guard let id = current?.previousChapter?.id else { return }
+        await open(id)
+    }
+
+    func retry() async { await start() }
+
+    /// Re-issue the current position, for a freshly created reader view (mode switch).
+    func reanchor() {
+        app.store.flush()
+        jump = ReaderJump(chapterId: currentId, offset: app.store.position(chapter: currentId)?.offset ?? 0)
+    }
+
+    /// The rendered plain text of the current chapter, for "Copy chapter text".
+    func plainText() -> String {
+        guard let detail = current else { return "" }
+        return detail.title + "\n\n" + ChapterContent.plainText(ChapterContent.blocks(for: detail))
+    }
+}

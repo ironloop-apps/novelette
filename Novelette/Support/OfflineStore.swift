@@ -1,0 +1,144 @@
+import Foundation
+
+/// File-backed JSON store for everything the app needs with no network:
+/// last-known library, novel details, chapter lists, downloaded chapters,
+/// per-chapter reading positions, and the pending read-state outbox.
+///
+/// Everything lives under Application Support (not Caches), so iOS never purges
+/// downloads the user explicitly asked for.
+final class OfflineStore: @unchecked Sendable {
+    let root: URL
+    private let queue = DispatchQueue(label: "offline-store")
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(root: URL? = nil) {
+        let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Novelette", isDirectory: true)
+        self.root = base
+        for dir in ["cache", "chapters", "positions"] {
+            try? FileManager.default.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+    }
+
+    private func safe(_ key: String) -> String {
+        // Ids are opaque server strings; hex-encode so any character is a valid file name.
+        key.utf8.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func url(_ folder: String, _ key: String) -> URL {
+        root.appendingPathComponent(folder).appendingPathComponent(safe(key) + ".json")
+    }
+
+    func write<T: Encodable>(_ value: T, folder: String = "cache", key: String) {
+        let target = url(folder, key)
+        guard let data = try? encoder.encode(value) else { return }
+        queue.async { try? data.write(to: target, options: .atomic) }
+    }
+
+    func read<T: Decodable>(_ type: T.Type, folder: String = "cache", key: String) -> T? {
+        queue.sync {
+            guard let data = try? Data(contentsOf: url(folder, key)) else { return nil }
+            return try? decoder.decode(T.self, from: data)
+        }
+    }
+
+    func remove(folder: String, key: String) {
+        let target = url(folder, key)
+        queue.async { try? FileManager.default.removeItem(at: target) }
+    }
+
+    func flush() { queue.sync {} }
+
+    // MARK: Downloads
+
+    func saveChapter(_ chapter: ChapterDetail) { write(chapter, folder: "chapters", key: chapter.id) }
+    func chapter(_ id: String) -> ChapterDetail? { read(ChapterDetail.self, folder: "chapters", key: id) }
+    func hasChapter(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: url("chapters", id).path)
+    }
+    func deleteChapter(_ id: String) { remove(folder: "chapters", key: id) }
+
+    func downloadedChapterCount() -> Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("chapters").path).count) ?? 0
+    }
+
+    func downloadsSize() -> Int64 {
+        let dir = root.appendingPathComponent("chapters")
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    func deleteAllDownloads() {
+        queue.sync {
+            let dir = root.appendingPathComponent("chapters")
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+    }
+
+    func wipe() {
+        queue.sync {
+            for dir in ["cache", "chapters", "positions"] {
+                let d = root.appendingPathComponent(dir)
+                try? FileManager.default.removeItem(at: d)
+                try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+        }
+    }
+
+    // MARK: Positions
+
+    /// A reading position is a fraction through the chapter's text plus the
+    /// character offset it came from. The offset is exact for the same layout;
+    /// the fraction survives font and size changes.
+    struct Position: Codable, Equatable {
+        var offset: Int
+        var fraction: Double
+    }
+
+    func position(chapter id: String) -> Position? { read(Position.self, folder: "positions", key: id) }
+    func setPosition(_ position: Position, chapter id: String) { write(position, folder: "positions", key: id) }
+}
+
+/// Chapter read marks made while offline (or while the request failed) are queued
+/// and replayed in order, so marking a chapter read never silently gets lost.
+@MainActor
+final class ReadOutbox {
+    struct Entry: Codable, Equatable { var chapterId: String; var read: Bool }
+
+    private let store: OfflineStore
+    private(set) var pending: [Entry]
+    private var draining = false
+
+    init(store: OfflineStore) {
+        self.store = store
+        pending = store.read([Entry].self, key: "outbox") ?? []
+    }
+
+    func enqueue(chapterId: String, read: Bool) {
+        // Only the latest intent for a chapter matters.
+        pending.removeAll { $0.chapterId == chapterId }
+        pending.append(Entry(chapterId: chapterId, read: read))
+        store.write(pending, key: "outbox")
+    }
+
+    func drain(using api: APIClient) async {
+        guard !draining else { return }
+        draining = true
+        defer { draining = false }
+        while let next = pending.first {
+            do {
+                try await api.markChapter(next.chapterId, read: next.read)
+            } catch let error as APIError where error.isOffline || error == .notConfigured {
+                return
+            } catch let error as APIError {
+                // 4xx other than auth means the server will never accept it (e.g. the
+                // chapter was deleted); drop it rather than block the queue forever.
+                if case .status(let code) = error, (400..<500).contains(code) {} else { return }
+            } catch { return }
+            pending.removeFirst()
+            store.write(pending, key: "outbox")
+        }
+    }
+}
