@@ -73,6 +73,17 @@ final class BookAssetHandler: NSObject, WKURLSchemeHandler {
     init(api: APIClient) { self.api = api }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        // Bundled reader fonts: WebKit cannot see fonts registered by the app process.
+        if let url = task.request.url, url.path.hasPrefix("/fonts/") {
+            let name = (url.lastPathComponent as NSString).deletingPathExtension
+            guard let file = Bundle.main.url(forResource: name, withExtension: "ttf"), let data = try? Data(contentsOf: file) else {
+                task.didFailWithError(URLError(.fileDoesNotExist)); return
+            }
+            task.didReceive(URLResponse(url: url, mimeType: "font/ttf", expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
+            return
+        }
         guard let url = task.request.url, let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path,
               path.hasPrefix("/api/v1/publications/"), let real = try? api.makeURL(path) else {
             task.didFailWithError(URLError(.badURL)); return
@@ -156,6 +167,19 @@ enum BookHTML {
         return String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
     }
 
+    static let fontFaces: String = {
+        let faces: [(String, String, Int, String)] = [
+            ("Literata", "Literata_400Regular", 400, "normal"), ("Literata", "Literata_400Regular_Italic", 400, "italic"),
+            ("Literata", "Literata_700Bold", 700, "normal"), ("Literata", "Literata_700Bold_Italic", 700, "italic"),
+            ("Atkinson Hyperlegible", "AtkinsonHyperlegible_400Regular", 400, "normal"),
+            ("Atkinson Hyperlegible", "AtkinsonHyperlegible_400Regular_Italic", 400, "italic"),
+            ("Atkinson Hyperlegible", "AtkinsonHyperlegible_700Bold", 700, "normal"),
+            ("Atkinson Hyperlegible", "AtkinsonHyperlegible_700Bold_Italic", 700, "italic"),
+        ]
+        return faces.map { "@font-face { font-family: '\($0.0)'; src: url('/fonts/\($0.1).ttf'); font-weight: \($0.2); font-style: \($0.3); }" }
+            .joined(separator: "\n")
+    }()
+
     static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette, publisherCSS: String) -> String {
         let family: String = {
             switch settings.font {
@@ -175,6 +199,7 @@ enum BookHTML {
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
         <style>\(safePublisher)</style>
         <style>
+        \(fontFaces)
         html { -webkit-text-size-adjust: 100%; }
         body { margin: 0 auto; max-width: 40em; padding: 72px \(Int(settings.margin))px 120px; background: \(hex(palette.background)) !important;
                color: \(hex(palette.text)) !important; font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;

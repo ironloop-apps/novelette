@@ -192,7 +192,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(element("result.n-ember").exists, "search should filter")
         sleep(1)
         snap("33-search-results")
-        app.buttons["Cancel"].firstMatch.tap()
+        // Clearing the query returns to the source list (the search bar has no Cancel on newer iOS).
+        search.buttons.firstMatch.tap()
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
