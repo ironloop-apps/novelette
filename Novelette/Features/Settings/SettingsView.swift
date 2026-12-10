@@ -20,7 +20,7 @@ struct SettingsView: View {
                 }
                 Section("Reading") {
                     NavigationLink {
-                        ReaderSettingsSheet(copyText: "")
+                        ReaderSettingsForm(copyText: "")
                     } label: { Label("Reader", systemImage: "textformat.size") }
                     .accessibilityIdentifier("settings.reader")
                     Toggle(isOn: $app.blurNsfwCovers) { Label("Blur sensitive covers", systemImage: "eye.slash") }
@@ -108,7 +108,8 @@ struct ConnectionSettingsView: View {
         testing = true
         defer { testing = false }
         let candidate = Credentials(baseURL: Credentials.normalise(url), apiKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
-        let probe = APIClient(transport: app.isUITesting ? SampleTransport() : URLSessionTransport(), credentials: candidate)
+        let transport: Transport = app.isUITesting ? SampleTransport() : URLSessionTransport()
+        let probe = APIClient(transport: transport, credentials: candidate)
         do {
             try await probe.testConnection()
             app.saveCredentials(candidate)

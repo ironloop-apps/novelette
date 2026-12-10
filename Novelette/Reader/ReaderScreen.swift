@@ -153,13 +153,20 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
+    let copyText: String
+
+    var body: some View {
+        NavigationStack { ReaderSettingsForm(copyText: copyText) }
+    }
+}
+
+struct ReaderSettingsForm: View {
     @Environment(AppModel.self) private var app
     let copyText: String
     @State private var copied = false
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack {
             Form {
                 Section {
                     Picker("Mode", selection: $app.reader.mode) {
@@ -200,17 +207,17 @@ struct ReaderSettingsSheet: View {
                     Toggle("Keep screen awake", isOn: $app.reader.keepAwake)
                         .onChange(of: app.reader.keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
                 }
-                Section {
-                    Button(copied ? "Copied" : "Copy Chapter Text") {
-                        UIPasteboard.general.string = copyText
-                        copied = true
+                if !copyText.isEmpty {
+                    Section {
+                        Button(copied ? "Copied" : "Copy Chapter Text") {
+                            UIPasteboard.general.string = copyText
+                            copied = true
+                        }
                     }
-                    .disabled(copyText.isEmpty)
                 }
             }
             .navigationTitle("Reading")
             .navigationBarTitleDisplayMode(.inline)
-        }
     }
 }
 

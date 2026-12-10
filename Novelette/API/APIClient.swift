@@ -156,7 +156,7 @@ final class APIClient: @unchecked Sendable {
     func chapters(_ novelId: String) async throws -> [ChapterSummary] { try await get("/api/v1/novels/\(esc(novelId))/chapters", as: Items<ChapterSummary>.self).items ?? [] }
     func chapter(_ id: String, prefetch: Int? = nil, fresh: Bool = false, record: Bool = true) async throws -> ChapterDetail {
         try await get("/api/v1/chapters/\(esc(id))", query: [
-            "prefetch": prefetch.map(String.init),
+            "prefetch": prefetch.map { String($0) },
             "record": record ? nil : "0",
             "_": fresh ? String(Int(Date().timeIntervalSince1970 * 1000)) : nil,
         ])

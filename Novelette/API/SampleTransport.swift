@@ -3,6 +3,8 @@ import UIKit
 
 /// In-process fake server used only with `-uiTesting`. Every title, author and line
 /// of prose here is invented for screenshots; nothing comes from a real catalogue.
+typealias J = [String: Any]
+
 struct SampleTransport: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -11,7 +13,7 @@ struct SampleTransport: Transport {
         let path = comps.path
         let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         let method = request.httpMethod ?? "GET"
-        func ok(_ object: Any) -> (Data, HTTPURLResponse) {
+        func ok(_ object: J) -> (Data, HTTPURLResponse) {
             let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
             return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -23,43 +25,44 @@ struct SampleTransport: Transport {
         case path == "/api/v1/covers":
             return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/genres":
-            return ok([["source": "sample", "genres": ["Fantasy"]]])
+            return ok(["items": [J]()])
         case path == "/api/v1/admin/library":
-            return ok(["items": Sample.novels.prefix(7).enumerated().map { i, n in Sample.libraryJSON(n, index: i) }])
+            return ok(["items": Sample.novels.prefix(7).enumerated().map { i, n -> J in Sample.libraryJSON(n, index: i) }])
         case path == "/api/v1/admin/categories":
             return ok(["items": Sample.categories])
         case path == "/api/v1/admin/reading-progress":
-            return ok(["items": Sample.novels.prefix(5).map { ["novelId": $0.id, "resumeChapterId": "\($0.id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3] }])
+            return ok(["items": Sample.novels.prefix(5).map { n -> J in ["novelId": n.id, "resumeChapterId": "\(n.id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3] }])
         case path.hasPrefix("/api/v1/admin/reading-progress/"):
             let id = String(path.split(separator: "/").last ?? "")
             return ok(["novelId": id, "resumeChapterId": "\(id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3])
         case path == "/api/v1/home":
-            return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n in
+            return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
                 Sample.summaryJSON(n, extra: ["unreadCount": [3, 1, 12, 2][i], "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
             }])
         case path == "/api/v1/admin/history":
-            return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n in [
+            return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
                 "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
                 "source": "sample", "chapterCount": i + 1, "lastChapterNumber": 3 + i, "lastChapterId": "\(n.id)-c\(3 + i)",
                 "lastChapterTitle": "Chapter \(3 + i)", "firstReadAt": Sample.iso(hoursAgo: Double(i * 12 + 2)),
                 "lastReadAt": Sample.iso(hoursAgo: Double(i * 12 + 1)),
             ] }, "hasMore": false])
         case path == "/api/v1/admin/sources":
-            return ok(["items": [
-                ["key": "lanternhall", "name": "Lantern Hall", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"], ["key": "popular", "label": "Popular"]]],
-                ["key": "quietpress", "name": "Quiet Press", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"]]],
-            ]])
+            let sources: [J] = [
+                ["key": "lanternhall", "name": "Lantern Hall", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"], ["key": "popular", "label": "Popular"]] as [J]],
+                ["key": "quietpress", "name": "Quiet Press", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"]] as [J]],
+            ]
+            return ok(["items": sources])
         case path == "/api/v1/search", path == "/api/v1/live/listing":
             let term = (q["q"] ?? "").lowercased()
             let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
-            return ok(["items": hits.map { Sample.summaryJSON($0) }, "hasNextPage": false])
+            return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
         case path == "/api/v1/publications":
             return ok(["items": Sample.books])
         case path.hasSuffix("/you-may-like"):
-            return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) }])
+            return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) } as [J]])
         case path.hasSuffix("/chapters") && path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
-            return ok(["items": (1...Sample.chapterCount).map { Sample.chapterSummaryJSON(novel: id, number: $0) }])
+            return ok(["items": (1...Sample.chapterCount).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
         case path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
             guard let n = Sample.novels.first(where: { $0.id == id }) else { break }
@@ -95,13 +98,13 @@ enum Sample {
         Novel(id: "n-quill", title: "The Hundredth Quill", author: "Pell Arden", blurb: "A scribe copies the same book ninety-nine times. The hundredth copy is different.", hue: 0.9, nsfw: false),
     ]
 
-    static let categories: [[String: Any]] = [
+    static let categories: [J] = [
         ["id": 1, "name": "Reading", "position": 0, "novelCount": 4],
         ["id": 2, "name": "Plan to read", "position": 1, "novelCount": 2],
         ["id": 3, "name": "Favourites", "position": 2, "novelCount": 1],
     ]
 
-    static let books: [[String: Any]] = [
+    static let books: [J] = [
         ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
         ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "cover": "sample://b-2", "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
     ]
@@ -128,7 +131,7 @@ enum Sample {
     static func libraryJSON(_ n: Novel, index: Int) -> [String: Any] {
         summaryJSON(n, extra: [
             "addedAt": iso(hoursAgo: Double(500 - index * 30)),
-            "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) : NSNull(),
+            "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) as Any : NSNull() as Any,
             "notifyNewChapters": index % 2 == 0, "autoDownloadNewChapters": index == 1,
             "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
             "unreadCount": [3, 0, 12, 2, 0, 5, 0][index],
@@ -185,8 +188,8 @@ enum Sample {
             "id": id, "novelId": novel, "source": "lanternhall", "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)",
             "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
         ]
-        if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] }
-        if number < chapterCount { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] }
+        if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] as J }
+        if number < chapterCount { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }
         return json
     }
 

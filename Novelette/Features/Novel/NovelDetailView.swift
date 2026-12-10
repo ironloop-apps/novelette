@@ -303,11 +303,11 @@ struct NovelDetailView: View {
         do {
             async let detail = app.api.novel(novelId)
             async let list = app.api.chapters(novelId)
-            async let progress = try? app.api.readingProgress(novel: novelId)
+            async let progress = app.api.readingProgress(novel: novelId)
             let (d, l) = try await (detail, list)
             novel = d
             chapters = l.sorted { $0.number < $1.number }
-            resume = await progress
+            resume = try? await progress
             fromCache = false
             error = nil
             app.store.write(d, key: "novel:\(novelId)")
