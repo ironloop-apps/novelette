@@ -15,7 +15,10 @@ for test in json.load(open(os.path.join(out, "manifest.json"))):
         src = os.path.join(out, a["exportedFileName"])
         name = a.get("suggestedHumanReadableName") or a["exportedFileName"]
         if os.path.exists(src):
-            os.replace(src, os.path.join(out, name.replace("/", "_")))
+            safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
+            os.replace(src, os.path.join(out, safe))
 PY
 fi
+# Anything left with characters artifact upload rejects gets renamed too.
+for f in "$OUT"/*; do b=$(basename "$f"); c=$(printf '%s' "$b" | tr -c 'A-Za-z0-9._-' '_'); [ "$b" = "$c" ] || mv "$f" "$OUT/$c"; done
 ls -la "$OUT"
