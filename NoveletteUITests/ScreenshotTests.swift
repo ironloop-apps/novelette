@@ -70,6 +70,12 @@ final class ScreenshotTests: XCTestCase {
         wait("book.b-1")
         sleep(1)
         snap("03-books")
+        element("book.b-1").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Part 2"].waitForExistence(timeout: 8), "book content should render")
+        sleep(2)
+        snap("05-book-reader")
+        wait("book.close").tap()
+        wait("book.b-1")
         app.segmentedControls.buttons["Novels"].tap()
 
         element("library.novel.n-tide").press(forDuration: 1.0)
@@ -104,7 +110,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertNotEqual(start, readerState)
 
         tapAt(0.5, 0.5)
-        wait("reader.chrome", 3)
+        wait("reader.close", 3)
         snap("14-reader-chrome")
 
         wait("reader.settings").tap()
@@ -150,7 +156,7 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("21-reader-scroll-dark-scrolled")
         tapAt(0.5, 0.5)
-        wait("reader.chrome", 3)
+        wait("reader.close", 3)
         XCTAssertNotEqual(element("reader.progress").label, "0%", "progress should move after scrolling")
         snap("22-reader-scroll-chrome")
         wait("reader.next").tap()

@@ -169,7 +169,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func pageController(_ id: String, page: Int) -> ReaderPageController? {
         guard let key, let layout = layout(for: id), layout.pageCount > 0 else { return nil }
         let clamped = max(0, min(page, layout.pageCount - 1))
-        let title = model.details[id]?.title ?? ""
+        let title = model.novelTitle
         return ReaderPageController(layout: layout, page: clamped, palette: key.palette, header: title,
                                     insets: contentInsets, showProgress: key.settings.showProgress)
     }

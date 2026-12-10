@@ -56,6 +56,17 @@ struct SampleTransport: Transport {
             let term = (q["q"] ?? "").lowercased()
             let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
             return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/content"):
+            let items: [J] = (0..<3).map { i in [
+                "position": i, "linear": true, "readable": true,
+                "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
+                             "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.prose.map { "<p>\($0)</p>" }.joined()] as J,
+            ] }
+            return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
+            return ok(["locator": ["revisionId": "r1", "resourceId": "res-1", "progression": 0.3, "totalProgression": 0.42] as J])
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/styles"):
+            return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/publications":
             return ok(["items": Sample.books])
         case path.hasSuffix("/you-may-like"):

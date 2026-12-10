@@ -116,7 +116,6 @@ struct ReaderScreen: View {
             .background(.regularMaterial)
         }
         .foregroundStyle(Color(palette.text))
-        .accessibilityIdentifier("reader.chrome")
     }
 
     private var progressText: String {

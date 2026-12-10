@@ -252,15 +252,18 @@ struct ChapterRenderer {
     private func paragraphStyle(for kind: ReaderBlock.Kind) -> NSMutableParagraphStyle {
         let size = CGFloat(settings.fontSize)
         let style = NSMutableParagraphStyle()
-        style.lineHeightMultiple = CGFloat(settings.lineSpacing)
+        // A fixed line height of size × spacing. `lineHeightMultiple` would multiply the
+        // font's own (tall, for Literata) line height and roughly double the spacing.
+        func fixed(_ height: CGFloat) { style.minimumLineHeight = height; style.maximumLineHeight = height }
+        fixed(size * CGFloat(settings.lineSpacing))
         style.paragraphSpacing = size * 0.85
         style.alignment = settings.justify ? .justified : .natural
         style.hyphenationFactor = settings.justify ? 0.25 : 0
         switch kind {
-        case .heading:
+        case .heading(let level):
             style.alignment = .left
             style.hyphenationFactor = 0
-            style.lineHeightMultiple = 1.2
+            fixed(size * (level == 2 ? 1.3 : (level == 3 ? 1.18 : 1.08)) * 1.25)
             style.paragraphSpacingBefore = size * 0.6
         case .quote, .listItem:
             style.firstLineHeadIndent = size
@@ -268,12 +271,13 @@ struct ChapterRenderer {
         case .pre:
             style.alignment = .left
             style.hyphenationFactor = 0
-            style.lineHeightMultiple = 1.15
+            fixed(size * 0.82 * 1.4)
             style.lineBreakMode = .byCharWrapping
         case .rule, .image:
             style.alignment = .center
             style.hyphenationFactor = 0
-            style.lineHeightMultiple = 1
+            style.minimumLineHeight = 0
+            style.maximumLineHeight = 0 // images keep their own height
         case .paragraph:
             break
         }
