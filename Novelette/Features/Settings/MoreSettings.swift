@@ -130,7 +130,9 @@ struct DictionariesSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.name)
-                            Text("\(entry.words.map { "\($0.formatted()) words · " } ?? "")\(ByteCountFormatter.string(fromByteCount: Int64(entry.bytes), countStyle: .file))")
+                            Text([entry.words.map { "\($0.formatted()) words" },
+                                  entry.bytes > 0 ? ByteCountFormatter.string(fromByteCount: Int64(entry.bytes), countStyle: .file) : nil]
+                                .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -259,7 +261,7 @@ struct WordbankView: View {
                                 Text(lemma).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if kind == .word, !entry.sentence.isEmpty {
+                        if kind == .word, !entry.sentence.isEmpty, entry.sentence.caseInsensitiveCompare(entry.word) != .orderedSame {
                             Text(entry.sentence).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
                         }
                         if let title = entry.publicationTitle {

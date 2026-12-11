@@ -4,7 +4,9 @@ import Foundation
 /// runs, download failures. Never sent anywhere; the Logs screen can copy or share them.
 /// Entries hold a method, a path and a status, never the server address or the key.
 final class DiagnosticLog: @unchecked Sendable {
-    static let shared = DiagnosticLog()
+    /// UI test launches keep their own log, so nothing from another run shows up on screen.
+    static let shared = DiagnosticLog(file: ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        ? FileManager.default.temporaryDirectory.appendingPathComponent("diagnostics-\(UUID().uuidString).json") : nil)
 
     struct Event: Codable, Hashable, Identifiable {
         var id = UUID()
