@@ -14,7 +14,59 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  # Unit tests gate the release; the UI screenshot tours run alongside and never hold it up.
+  release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Generate project
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+
+      - name: Pick simulator
+        id: sim
+        run: echo "udid=$(scripts/pick-sim.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild test \
+            -project Novelette.xcodeproj -scheme Novelette \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:NoveletteTests \
+            CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/unit.log 2>&1
+          status=$?
+          set -e
+          grep -E "error:|Test Case .*failed|Executed [0-9]+ test" build/unit.log | sed 's#^/Users/runner/work/[^ ]*/##' | head -n 100 || true
+          tail -n 15 build/unit.log
+          exit $status
+
+      - name: Build unsigned IPA
+        run: scripts/build-ipa.sh "$BUILD_NUMBER"
+
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$BUILD_NUMBER" build/Novelette.ipa \
+            --title "Build $BUILD_NUMBER" \
+            --notes "Unsigned build of ${GITHUB_SHA::7}. Signed for install by sideload." \
+            --target "$GITHUB_SHA"
+
+  ui:
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -37,18 +89,20 @@ jobs:
         id: sim
         run: echo "udid=$(scripts/pick-sim.sh)" >> "$GITHUB_OUTPUT"
 
-      - name: Test (unit + UI screenshots)
+      - name: UI tests and screenshots
         run: |
           mkdir -p build
           set +e
           xcodebuild test \
             -project Novelette.xcodeproj -scheme Novelette \
             -destination "id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:NoveletteUITests \
+            -parallel-testing-enabled YES -parallel-testing-worker-count 3 \
             -resultBundlePath build/Test.xcresult \
             CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/test.log 2>&1
           status=$?
           set -e
-          grep -E "error:|Test Case .*(passed|failed)|Executed [0-9]+ test" build/test.log | sed 's#^/Users/runner/work/[^ ]*/##' | head -n 200 || true
+          grep -E "error:|Test Case .*(passed|failed)|Executed [0-9]+ test|SLOW:" build/test.log | sed 's#^/Users/runner/work/[^ ]*/##' | head -n 200 || true
           tail -n 25 build/test.log
           exit $status
 
@@ -65,16 +119,3 @@ jobs:
             build/test.log
           retention-days: 14
           if-no-files-found: warn
-
-      - name: Build unsigned IPA
-        run: scripts/build-ipa.sh "$BUILD_NUMBER"
-
-      - name: Publish release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "build-$BUILD_NUMBER" build/Novelette.ipa \
-            --title "Build $BUILD_NUMBER" \
-            --notes "Unsigned build of ${GITHUB_SHA::7}. Signed for install by sideload." \
-            --target "$GITHUB_SHA"
