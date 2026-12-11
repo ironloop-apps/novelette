@@ -2,37 +2,39 @@ import XCTest
 
 /// Drives every screen against the in-app sample server, asserts that each interaction
 /// actually did something, and attaches a screenshot of each state for review.
-final class ScreenshotTests: XCTestCase {
-    private var app: XCUIApplication!
+/// Shared helpers. The tours live in subclasses so Xcode can run them on parallel simulators
+/// (it splits work by class).
+class ScreenshotTests: XCTestCase {
+    var app: XCUIApplication!
 
-    private func launch(_ extra: [String] = []) {
+    func launch(_ extra: [String] = []) {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchArguments += ["-uiTesting"] + extra
         app.launch()
     }
 
-    private func snap(_ name: String) {
+    func snap(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name + ".png"
         shot.lifetime = .keepAlways
         add(shot)
     }
 
-    private func element(_ id: String) -> XCUIElement {
+    func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
     @discardableResult
-    private func wait(_ id: String, _ timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    func wait(_ id: String, _ timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
         XCTAssertTrue(e.waitForExistence(timeout: timeout), "\(id) did not appear", file: file, line: line)
         return e
     }
 
-    private var readerState: String { element("reader.state").label }
+    var readerState: String { element("reader.state").label }
 
-    private func waitForState(containing text: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) {
+    func waitForState(containing text: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if readerState.contains(text) { return }
@@ -43,7 +45,7 @@ final class ScreenshotTests: XCTestCase {
 
     /// Swipes until a lazily built row exists and can be tapped.
     @discardableResult
-    private func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
         var tries = 0
         while !(e.exists && e.isHittable) && tries < 6 { app.swipeUp(); tries += 1 }
@@ -54,19 +56,15 @@ final class ScreenshotTests: XCTestCase {
     }
 
     /// The app's own timings (excluding test-tool overhead) and its worst main-thread stall.
-    private var perf: String { element("perf.probe").label }
+    var perf: String { element("perf.probe").label }
 
-    private func resetStall() {
-        // The probe resets its worst stall whenever it is asked to via this hidden control.
-        element("perf.reset").tap()
-    }
 
     /// The first element whose identifier starts with a prefix, whatever the sort order.
-    private func first(_ prefix: String) -> XCUIElement {
+    func first(_ prefix: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
     }
 
-    private func appTiming(_ name: String) -> Double? {
+    func appTiming(_ name: String) -> Double? {
         perf.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix(name + "=") }
             .flatMap { Double($0.dropFirst(name.count + 1).dropLast()) }
@@ -74,7 +72,7 @@ final class ScreenshotTests: XCTestCase {
 
     /// Speed limits are reported in the log and attached to the run, but do not block a
     /// release: the numbers come from a shared CI simulator, not a phone.
-    private func reportSlow(_ value: Double, _ limit: Double, _ message: String) {
+    func reportSlow(_ value: Double, _ limit: Double, _ message: String) {
         guard value >= limit else { return }
         print("SLOW: \(message)")
         let note = XCTAttachment(string: message)
@@ -83,18 +81,20 @@ final class ScreenshotTests: XCTestCase {
         add(note)
     }
 
-    private func tapAt(_ x: CGFloat, _ y: CGFloat) {
+    func tapAt(_ x: CGFloat, _ y: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
 
-    private func openFirstNovel() {
+    func openFirstNovel() {
         wait("library.novel.n-ember").tap()
         wait("novel.title")
         XCTAssertTrue(app.staticTexts["The Ember Cartographer"].waitForExistence(timeout: 5))
     }
 
     // MARK: Tours
+}
 
+final class LibraryTours: ScreenshotTests {
     func testLibraryTour() {
         launch()
         wait("library.novel.n-ember")
@@ -205,6 +205,43 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(element("library.bulk.count").waitForExistence(timeout: 2), "a successful bulk action ends selection")
     }
 
+    /// A library the size of a real one: 600 novels, 200 books, full-size covers.
+    /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
+    func testLargeLibrarySwitchesShelvesQuickly() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(3) // let the first screen of covers arrive
+        // Timed inside the app, with no test queries during the action: the test tool's own
+        // lookups run on the app's main thread and would inflate the result.
+        for round in 1...3 {
+            for (shelf, key) in [("Books", "shelf.books"), ("Novels", "shelf.novels")] {
+                app.segmentedControls.buttons[shelf].tap()
+                sleep(2)
+                let settled = appTiming(key) ?? 99, stall = appTiming("stall") ?? 99
+                print("round \(round) \(shelf): settled \(String(format: "%.3f", settled))s, worst freeze \(String(format: "%.3f", stall))s | \(perf)")
+                reportSlow(settled, 0.5, "\(shelf) took \(settled)s to settle")
+                reportSlow(stall, 0.5, "the main thread froze for \(stall)s switching to \(shelf)")
+            }
+        }
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
+        snap("68-large-library")
+        // Sorting 600 novels by date.
+        wait("library.sort").tap()
+        app.buttons["Last Read"].tap()
+        sleep(2)
+        let update = appTiming("library.update") ?? 99, sortStall = appTiming("stall") ?? 99
+        print("sort: update \(String(format: "%.3f", update))s, worst freeze \(String(format: "%.3f", sortStall))s | \(perf)")
+        reportSlow(update, 0.5, "re-sorting took \(update)s")
+        reportSlow(sortStall, 0.5, "the main thread froze for \(sortStall)s while sorting")
+        // Scroll through a few screens; covers decode off the main thread.
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        sleep(1)
+        print("scroll: worst freeze \(appTiming("stall") ?? 99)s")
+        snap("69-large-library-scrolled")
+    }
+}
+
+final class NovelTours: ScreenshotTests {
     func testNovelSelectionMigrateAndShelves() {
         launch()
         openFirstNovel()
@@ -239,44 +276,6 @@ final class ScreenshotTests: XCTestCase {
         snap("56-downloads")
     }
 
-    /// A library the size of a real one: 600 novels, 200 books, full-size covers.
-    /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
-    func testLargeLibrarySwitchesShelvesQuickly() {
-        launch(["-largeLibrary"])
-        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
-        sleep(3) // let the first screen of covers arrive
-        // Timed inside the app, with no test queries during the action: the test tool's own
-        // lookups run on the app's main thread and would inflate the result.
-        for round in 1...3 {
-            for (shelf, key) in [("Books", "shelf.books"), ("Novels", "shelf.novels")] {
-                resetStall()
-                app.segmentedControls.buttons[shelf].tap()
-                sleep(2)
-                let settled = appTiming(key) ?? 99, stall = appTiming("stall") ?? 99
-                print("round \(round) \(shelf): settled \(String(format: "%.3f", settled))s, worst freeze \(String(format: "%.3f", stall))s | \(perf)")
-                reportSlow(settled, 0.5, "\(shelf) took \(settled)s to settle")
-                reportSlow(stall, 0.5, "the main thread froze for \(stall)s switching to \(shelf)")
-            }
-        }
-        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
-        snap("68-large-library")
-        // Sorting 600 novels by date.
-        resetStall()
-        wait("library.sort").tap()
-        app.buttons["Last Read"].tap()
-        sleep(2)
-        let update = appTiming("library.update") ?? 99, sortStall = appTiming("stall") ?? 99
-        print("sort: update \(String(format: "%.3f", update))s, worst freeze \(String(format: "%.3f", sortStall))s | \(perf)")
-        reportSlow(update, 0.5, "re-sorting took \(update)s")
-        reportSlow(sortStall, 0.5, "the main thread froze for \(sortStall)s while sorting")
-        // Scroll through a few screens; covers decode off the main thread.
-        resetStall()
-        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
-        sleep(1)
-        print("scroll: worst freeze \(appTiming("stall") ?? 99)s")
-        snap("69-large-library-scrolled")
-    }
-
     /// Filtering a 3,000-chapter list must feel immediate. It used to check the disk once per chapter.
     func testLongChapterListFiltersQuickly() {
         launch(["-largeLibrary"])
@@ -290,7 +289,6 @@ final class ScreenshotTests: XCTestCase {
         print("long novel opened | app: \(perf)")
         app.swipeUp()
         for option in ["Unread", "Downloaded", "Any Download State", "Read", "Any Read State"] {
-            resetStall()
             wait("novel.filter").tap()
             let button = app.buttons[option]
             XCTAssertTrue(button.waitForExistence(timeout: 3), "\(option) should be in the filter menu")
@@ -305,6 +303,149 @@ final class ScreenshotTests: XCTestCase {
         snap("61b-long-chapter-list")
     }
 
+    func testDetailAndPagedReader() {
+        launch()
+        openFirstNovel()
+        sleep(1)
+        snap("10-detail")
+        app.swipeUp()
+        snap("11-detail-chapters")
+        app.swipeDown(); app.swipeDown()
+
+        wait("novel.read").tap()
+        wait("reader.state")
+        waitForState(containing: "n-ember-c3 page")
+        sleep(1)
+        snap("12-reader-paged")
+
+        let start = readerState
+        tapAt(0.9, 0.5)
+        waitForState(containing: "page 2 of")
+        snap("13-reader-paged-tap-next")
+        app.swipeLeft()
+        waitForState(containing: "page 3 of")
+        // The default "Edges" layout: both edges go forward, the bottom middle goes back.
+        tapAt(0.5, 0.88)
+        waitForState(containing: "page 2 of")
+        XCTAssertNotEqual(start, readerState)
+
+        tapAt(0.5, 0.5)
+        wait("reader.close", 3)
+        snap("14-reader-chrome")
+
+        wait("reader.settings").tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
+        snap("15-reader-settings")
+        app.buttons["Sepia"].tap()
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        snap("16-reader-sepia")
+
+        // Chrome may have been hidden by the sheet; reveal it again.
+        if !element("reader.chapters").exists { tapAt(0.5, 0.5) }
+        wait("reader.chapters").tap()
+        XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 3))
+        snap("17-reader-chapter-list")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Chapter 5")).firstMatch.tap()
+        waitForState(containing: "n-ember-c5 page 1 of")
+        snap("18-reader-jumped-chapter-5")
+
+        // Paging back from the first page crosses into the previous chapter's last page.
+        tapAt(0.5, 0.88)
+        waitForState(containing: "n-ember-c4 page")
+        let label = readerState
+        if let r = label.range(of: "page "), let ofR = label.range(of: " of ") {
+            XCTAssertEqual(String(label[r.upperBound..<ofR.lowerBound]), String(label[ofR.upperBound...]), "should land on the last page")
+        }
+        snap("19-reader-previous-chapter-end")
+
+        tapAt(0.5, 0.5)
+        wait("reader.close").tap()
+        XCTAssertTrue(wait("novel.title").exists, "closing the reader returns to the novel")
+    }
+}
+
+final class ReaderTours: ScreenshotTests {
+    func testPagedRightToLeftWithSideZones() {
+        launch(["-readerRTL", "-readerTapZones", "leftRight"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page 1 of")
+        // Right-to-left mirrors the layout: the left edge moves forward.
+        tapAt(0.08, 0.5)
+        waitForState(containing: "page 2 of")
+        app.swipeRight()
+        waitForState(containing: "page 3 of")
+        tapAt(0.92, 0.5)
+        waitForState(containing: "page 2 of")
+        snap("20-reader-rtl")
+
+        tapAt(0.5, 0.5)
+        wait("reader.settings").tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        XCTAssertTrue(wait("settings.preview").exists, "settings show a live preview")
+        snap("21-reader-settings-preview")
+        scrollTo("settings.tapGuide")
+        sleep(1)
+        snap("22-reader-settings-tap-guide")
+    }
+
+    /// Curl was never exercised: every other tour uses the default slide.
+    func testCurlPageTurn() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page 1 of")
+        // Switch to Curl the way a reader would, from the settings sheet.
+        tapAt(0.5, 0.4)
+        wait("reader.settings").tap()
+        let curl = scrollTo("settings.turn").buttons["Curl"]
+        curl.tap()
+        XCTAssertTrue(curl.isSelected, "Curl should be selected")
+        // Close the sheet by dragging its top edge down (a swipe only scrolls a long sheet).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertFalse(app.navigationBars["Reading"].waitForExistence(timeout: 2), "the settings sheet should close")
+        sleep(1)
+        if element("reader.close").exists { tapAt(0.5, 0.4) }
+        // Tap the right edge: the page should curl over and advance.
+        tapAt(0.92, 0.5)
+        snap("24-reader-curl-mid-turn")
+        waitForState(containing: "page 2 of")
+        sleep(1)
+        snap("25-reader-curl-turned")
+        // Dragging from the right edge curls too.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitForState(containing: "page 3 of")
+        // And back from the bottom middle.
+        tapAt(0.5, 0.88)
+        waitForState(containing: "page 2 of")
+    }
+
+    func testScrollReaderDark() {
+        launch(["-readerMode", "scroll", "-readerTheme", "dark"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        let text = wait("reader.scroll")
+        sleep(1)
+        snap("20-reader-scroll-dark")
+        text.swipeUp()
+        text.swipeUp()
+        sleep(1)
+        snap("21-reader-scroll-dark-scrolled")
+        tapAt(0.5, 0.5)
+        wait("reader.close", 3)
+        XCTAssertNotEqual(element("reader.progress").label, "0%", "progress should move after scrolling")
+        snap("22-reader-scroll-chrome")
+        wait("reader.next").tap()
+        XCTAssertTrue(app.staticTexts["Chapter 4"].waitForExistence(timeout: 5), "next chapter should load")
+        sleep(1)
+        snap("23-reader-scroll-next-chapter")
+    }
+}
+
+final class AppTours: ScreenshotTests {
     func testHistoryAndDiscover() {
         launch()
         app.tabBars.buttons["History"].tap()
@@ -386,145 +527,6 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
         XCTAssertTrue(wait("connection.clear").exists)
         snap("71-connection-key-shown")
-    }
-
-    func testDetailAndPagedReader() {
-        launch()
-        openFirstNovel()
-        sleep(1)
-        snap("10-detail")
-        app.swipeUp()
-        snap("11-detail-chapters")
-        app.swipeDown(); app.swipeDown()
-
-        wait("novel.read").tap()
-        wait("reader.state")
-        waitForState(containing: "n-ember-c3 page")
-        sleep(1)
-        snap("12-reader-paged")
-
-        let start = readerState
-        tapAt(0.9, 0.5)
-        waitForState(containing: "page 2 of")
-        snap("13-reader-paged-tap-next")
-        app.swipeLeft()
-        waitForState(containing: "page 3 of")
-        // The default "Edges" layout: both edges go forward, the bottom middle goes back.
-        tapAt(0.5, 0.88)
-        waitForState(containing: "page 2 of")
-        XCTAssertNotEqual(start, readerState)
-
-        tapAt(0.5, 0.5)
-        wait("reader.close", 3)
-        snap("14-reader-chrome")
-
-        wait("reader.settings").tap()
-        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
-        snap("15-reader-settings")
-        app.buttons["Sepia"].tap()
-        app.swipeDown(velocity: .fast)
-        sleep(1)
-        snap("16-reader-sepia")
-
-        // Chrome may have been hidden by the sheet; reveal it again.
-        if !element("reader.chapters").exists { tapAt(0.5, 0.5) }
-        wait("reader.chapters").tap()
-        XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 3))
-        snap("17-reader-chapter-list")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Chapter 5")).firstMatch.tap()
-        waitForState(containing: "n-ember-c5 page 1 of")
-        snap("18-reader-jumped-chapter-5")
-
-        // Paging back from the first page crosses into the previous chapter's last page.
-        tapAt(0.5, 0.88)
-        waitForState(containing: "n-ember-c4 page")
-        let label = readerState
-        if let r = label.range(of: "page "), let ofR = label.range(of: " of ") {
-            XCTAssertEqual(String(label[r.upperBound..<ofR.lowerBound]), String(label[ofR.upperBound...]), "should land on the last page")
-        }
-        snap("19-reader-previous-chapter-end")
-
-        tapAt(0.5, 0.5)
-        wait("reader.close").tap()
-        XCTAssertTrue(wait("novel.title").exists, "closing the reader returns to the novel")
-    }
-
-    func testPagedRightToLeftWithSideZones() {
-        launch(["-readerRTL", "-readerTapZones", "leftRight"])
-        openFirstNovel()
-        wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 page 1 of")
-        // Right-to-left mirrors the layout: the left edge moves forward.
-        tapAt(0.08, 0.5)
-        waitForState(containing: "page 2 of")
-        app.swipeRight()
-        waitForState(containing: "page 3 of")
-        tapAt(0.92, 0.5)
-        waitForState(containing: "page 2 of")
-        snap("20-reader-rtl")
-
-        tapAt(0.5, 0.5)
-        wait("reader.settings").tap()
-        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
-        XCTAssertTrue(wait("settings.preview").exists, "settings show a live preview")
-        snap("21-reader-settings-preview")
-        scrollTo("settings.tapGuide")
-        sleep(1)
-        snap("22-reader-settings-tap-guide")
-    }
-
-    /// Curl was never exercised: every other tour uses the default slide.
-    func testCurlPageTurn() {
-        launch()
-        openFirstNovel()
-        wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 page 1 of")
-        // Switch to Curl the way a reader would, from the settings sheet.
-        tapAt(0.5, 0.4)
-        wait("reader.settings").tap()
-        let curl = scrollTo("settings.turn").buttons["Curl"]
-        curl.tap()
-        XCTAssertTrue(curl.isSelected, "Curl should be selected")
-        // Close the sheet by dragging its top edge down (a swipe only scrolls a long sheet).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertFalse(app.navigationBars["Reading"].waitForExistence(timeout: 2), "the settings sheet should close")
-        sleep(1)
-        if element("reader.close").exists { tapAt(0.5, 0.4) }
-        // Tap the right edge: the page should curl over and advance.
-        tapAt(0.92, 0.5)
-        snap("24-reader-curl-mid-turn")
-        waitForState(containing: "page 2 of")
-        sleep(1)
-        snap("25-reader-curl-turned")
-        // Dragging from the right edge curls too.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
-        waitForState(containing: "page 3 of")
-        // And back from the bottom middle.
-        tapAt(0.5, 0.88)
-        waitForState(containing: "page 2 of")
-    }
-
-    func testScrollReaderDark() {
-        launch(["-readerMode", "scroll", "-readerTheme", "dark"])
-        openFirstNovel()
-        wait("novel.read").tap()
-        let text = wait("reader.scroll")
-        sleep(1)
-        snap("20-reader-scroll-dark")
-        text.swipeUp()
-        text.swipeUp()
-        sleep(1)
-        snap("21-reader-scroll-dark-scrolled")
-        tapAt(0.5, 0.5)
-        wait("reader.close", 3)
-        XCTAssertNotEqual(element("reader.progress").label, "0%", "progress should move after scrolling")
-        snap("22-reader-scroll-chrome")
-        wait("reader.next").tap()
-        XCTAssertTrue(app.staticTexts["Chapter 4"].waitForExistence(timeout: 5), "next chapter should load")
-        sleep(1)
-        snap("23-reader-scroll-next-chapter")
     }
 
     func testOtherTabs() {

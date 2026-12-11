@@ -18,6 +18,8 @@ final class PerfProbe {
     func begin(_ name: String) {
         guard enabled else { return }
         starts[name] = CFAbsoluteTimeGetCurrent()
+        // The worst stall reported is the worst since the latest measured action began.
+        maxStall = 0
     }
 
     func end(_ name: String) {
@@ -81,9 +83,6 @@ struct PerfProbeView: View {
                 .accessibilityElement()
                 .accessibilityIdentifier("perf.probe")
                 .accessibilityLabel(text)
-            // Tapped by tests before a timed action, so the stall reading belongs to that action.
-            Button { PerfProbe.shared.resetStall(); text = PerfProbe.shared.summary } label: { Color.clear.frame(width: 2, height: 2) }
-                .accessibilityIdentifier("perf.reset")
         }
         // Below the status bar, where taps reach the app.
         .padding(.top, 64)

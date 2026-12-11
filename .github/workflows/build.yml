@@ -102,6 +102,22 @@ jobs:
           tail -n 25 build/test.log
           exit $status
 
+      - name: Failure messages
+        if: failure()
+        run: |
+          xcrun xcresulttool get test-results tests --path build/Test.xcresult > build/tests.json || exit 0
+          python3 - <<'PY'
+          import json
+          def walk(n, path=""):
+              name = n.get("name", "")
+              if n.get("nodeType") == "Failure Message":
+                  print(f"FAIL {path}: {name}")
+              for c in n.get("children", []):
+                  walk(c, name if n.get("nodeType") == "Test Case" else path)
+          for t in json.load(open("build/tests.json")).get("testNodes", []):
+              walk(t)
+          PY
+
       - name: Export screenshots
         if: always()
         run: scripts/export-shots.sh build/Test.xcresult build/shots
