@@ -56,6 +56,7 @@ struct RootView: View {
                 BookReaderView(request: request).environment(app)
             }
         }
+        .overlay(alignment: .topLeading) { if app.isUITesting { PerfProbeView() } }
         .tint(accentHex.isEmpty ? nil : Color(hex: accentHex))
         .modifier(AppTextColors(main: textHex, sub: subHex))
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)

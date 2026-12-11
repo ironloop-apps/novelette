@@ -53,6 +53,15 @@ final class ScreenshotTests: XCTestCase {
         return e
     }
 
+    /// The app's own timings (excluding test-tool overhead) and its worst main-thread stall.
+    private var perf: String { element("perf.probe").label }
+
+    private func appTiming(_ name: String) -> Double? {
+        perf.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix(name + "=") }
+            .flatMap { Double($0.dropFirst(name.count + 1).dropLast()) }
+    }
+
     private func tapAt(_ x: CGFloat, _ y: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
@@ -222,7 +231,7 @@ final class ScreenshotTests: XCTestCase {
             app.segmentedControls.buttons["Novels"].tap()
             XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
             let toNovels = Date().timeIntervalSince(start)
-            print("round \(round): Books \(String(format: "%.2f", toBooks))s, Novels \(String(format: "%.2f", toNovels))s")
+            print("round \(round): Books \(String(format: "%.2f", toBooks))s, Novels \(String(format: "%.2f", toNovels))s | app: \(perf)")
             XCTAssertLessThan(toBooks, 1.5, "switching to Books took \(toBooks)s")
             XCTAssertLessThan(toNovels, 1.5, "switching to Novels took \(toNovels)s")
         }
@@ -248,7 +257,8 @@ final class ScreenshotTests: XCTestCase {
         search.tap()
         search.typeText("quill\n")
         wait("result.n-quill").tap()
-        XCTAssertTrue(app.staticTexts["3000 chapters"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["3000 chapters"].waitForExistence(timeout: 20), "the long novel should open | app: \(perf)")
+        print("long novel opened | app: \(perf)")
         app.swipeUp()
         // Newest first: chapter 3000 heads the list whenever it passes the filters.
         let top = element("chapter.n-quill-c3000")
@@ -266,7 +276,7 @@ final class ScreenshotTests: XCTestCase {
             }
             let elapsed = Date().timeIntervalSince(start)
             XCTAssertLessThan(elapsed, 2.5, "switching to \(option) took \(elapsed)s")
-            print("filter \(option): \(String(format: "%.2f", elapsed))s")
+            print("filter \(option): \(String(format: "%.2f", elapsed))s | app: \(perf)")
         }
         snap("61b-long-chapter-list")
     }

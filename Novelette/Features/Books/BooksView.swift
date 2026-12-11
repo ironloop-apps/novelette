@@ -87,6 +87,7 @@ struct BooksShelf: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("book.\(book.id)")
+                            .onAppear { if book.id == shown.first?.id { PerfProbe.shared.end("shelf.books") } }
                             .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
                         }
                     } header: {
@@ -117,7 +118,9 @@ struct BooksShelf: View {
 
     private func load() async {
         do {
+            PerfProbe.shared.begin("books.fetch")
             let fresh = try await app.api.publications()
+            PerfProbe.shared.end("books.fetch")
             if fresh != app.publications { app.publications = fresh }
             app.store.write(fresh, key: "books")
             reportSources(Array(Set(books.compactMap(\.source))).sorted())

@@ -199,7 +199,8 @@ struct LibraryView: View {
                     novelGrid
                 }
             }
-            .onChange(of: listKey, initial: true) { _, _ in novels = computeNovels() }
+            .onChange(of: listKey, initial: true) { _, _ in novels = PerfProbe.shared.measure("library.compute") { computeNovels() } }
+            .onChange(of: shelf) { _, new in PerfProbe.shared.begin("shelf.\(new == .novels ? "novels" : "books")") }
             .navigationTitle("Library")
             .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
@@ -306,6 +307,7 @@ struct LibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("library.novel.\(novel.id)")
+                        .onAppear { if novel.id == novels.first?.id { PerfProbe.shared.end("shelf.novels") } }
                     }
                 }
                 .padding(.horizontal)

@@ -121,7 +121,7 @@ struct NovelDetailView: View {
             }
         }
         .listStyle(.plain)
-        .onChange(of: listKey, initial: true) { _, _ in shownChapters = computeShown() }
+        .onChange(of: listKey, initial: true) { _, _ in shownChapters = PerfProbe.shared.measure("chapters.compute") { computeShown() } }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $migrating) {
             MigrateSheet(novelId: novelId, title: title) { target in
@@ -519,6 +519,8 @@ struct NovelDetailView: View {
         loading = true
         defer { loading = false }
         do {
+            PerfProbe.shared.begin("novel.load")
+            defer { PerfProbe.shared.end("novel.load") }
             async let detail = app.api.novel(novelId)
             async let list = app.api.chapters(novelId)
             async let progress = app.api.readingProgress(novel: novelId)
