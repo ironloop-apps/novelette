@@ -485,14 +485,17 @@ struct LibraryView: View {
                     Picker("Chapters", selection: $updateFilter) {
                         ForEach(UpdateFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                     Picker("Status", selection: $statusFilter) {
                         ForEach(StatusFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                     Menu {
                         Picker("Source", selection: $sourceFilter) {
                             Text("Any Source").tag("")
                             ForEach(Array(Set(app.library.map(\.source))).sorted(), id: \.self) { Text($0).tag($0) }
                         }
+                        .pickerStyle(.inline)
                         Toggle("Exclude This Source", isOn: $sourceExclude).disabled(sourceFilter.isEmpty)
                     } label: { Label(sourceFilter.isEmpty ? "Source" : (sourceExclude ? "Not \(sourceFilter)" : sourceFilter), systemImage: "globe") }
                     Menu {
@@ -519,25 +522,31 @@ struct LibraryView: View {
                     Picker("Sort", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                 } else {
                     Picker("Sort", selection: $bookSort) {
                         ForEach(BooksShelf.Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                     Picker("View As", selection: $bookView) {
                         ForEach(BooksShelf.ViewAs.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.inline)
                     Picker("Source", selection: $bookSource) {
                         Text("Any Source").tag("")
                         ForEach(bookSources, id: \.self) { Text($0).tag($0) }
                     }
+                    .pickerStyle(.inline)
                 }
                 Picker("Direction", selection: $oldestFirst) {
                     Text("Newest First").tag(false)
                     Text("Oldest First").tag(true)
                 }
+                .pickerStyle(.inline)
                 Picker("Grid", selection: Binding(get: { app.gridDensity }, set: { app.gridDensity = $0 })) {
                     ForEach(AppModel.GridDensity.allCases) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
             } label: {
                 Image(systemName: "arrow.up.arrow.down.circle")
             }

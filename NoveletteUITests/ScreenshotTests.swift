@@ -475,8 +475,13 @@ final class ScreenshotTests: XCTestCase {
         // Switch to Curl the way a reader would, from the settings sheet.
         tapAt(0.5, 0.4)
         wait("reader.settings").tap()
-        scrollTo("settings.turn").buttons["Curl"].tap()
-        app.swipeDown(velocity: .fast)
+        let curl = scrollTo("settings.turn").buttons["Curl"]
+        curl.tap()
+        XCTAssertTrue(curl.isSelected, "Curl should be selected")
+        // Close the sheet by dragging its top edge down (a swipe only scrolls a long sheet).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertFalse(app.navigationBars["Reading"].waitForExistence(timeout: 2), "the settings sheet should close")
         sleep(1)
         if element("reader.close").exists { tapAt(0.5, 0.4) }
         // Tap the right edge: the page should curl over and advance.

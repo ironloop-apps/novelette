@@ -90,37 +90,46 @@ struct NovelDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section { header.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
-                .listSectionSeparator(.hidden)
-            if let error, novel == nil {
-                Section {
-                    Text(error).foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await load() } }
-                }
-            }
-            if novel != nil || !chapters.isEmpty {
-                Section {
-                    ForEach(shownChapters) { chapter in chapterRow(chapter) }
-                    if chapters.isEmpty && !loading {
-                        Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
-                            .foregroundStyle(.secondary)
+        // A lazy stack, not a List: List paid about 0.3 ms per row on every change, so a
+        // 3,000-chapter novel froze for most of a second each time a filter was touched.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                header
+                if let error, novel == nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await load() } }
                     }
-                } header: {
-                    chapterHeader
+                    .padding(.horizontal, 20).padding(.vertical, 8)
                 }
-            }
-            if !linked.isEmpty || !related.isEmpty || !similar.isEmpty {
-                Section {
-                    if !linked.isEmpty {
-                        shelf("On Other Sources", linked.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
+                if novel != nil || !chapters.isEmpty {
+                    Section {
+                        ForEach(shownChapters) { chapter in
+                            chapterRow(chapter)
+                                .padding(.horizontal, 20).padding(.vertical, 10)
+                            Divider().padding(.leading, 20)
+                        }
+                        if chapters.isEmpty && !loading {
+                            Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 20).padding(.vertical, 12)
+                        }
+                    } header: {
+                        chapterHeader
                     }
-                    if !related.isEmpty { shelf("Related", related.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
-                    if !similar.isEmpty { shelf("You May Also Like", similar.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
+                }
+                if !linked.isEmpty || !related.isEmpty || !similar.isEmpty {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !linked.isEmpty {
+                            shelf("On Other Sources", linked.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
+                        }
+                        if !related.isEmpty { shelf("Related", related.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
+                        if !similar.isEmpty { shelf("You May Also Like", similar.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 16)
                 }
             }
         }
-        .listStyle(.plain)
         .onChange(of: listKey, initial: true) { _, _ in
             PerfProbe.shared.begin("chapters.update")
             shownChapters = PerfProbe.shared.measure("chapters.compute") { computeShown() }
@@ -253,22 +262,27 @@ struct NovelDetailView: View {
                 Picker("Read", selection: $readFilter) {
                     ForEach(ReadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
                 Picker("Downloads", selection: $downloadFilter) {
                     ForEach(DownloadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
                 Picker("Server Cache", selection: $cacheFilter) {
                     ForEach(CacheFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
                 if activeFilterCount > 0 {
                     Button("Clear Filters", role: .destructive) { readFilter = .any; downloadFilter = .any; cacheFilter = .any }
                 }
                 Picker("Sort By", selection: $sortMode) {
                     ForEach(SortMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
                 Toggle("Newest first", isOn: $newestFirst)
                 Picker("Titles", selection: $titleMode) {
                     ForEach(TitleMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.inline)
             } label: {
                 Label(activeFilterCount == 0 ? "Filter" : "Filters · \(activeFilterCount)",
                       systemImage: activeFilterCount == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
@@ -277,6 +291,7 @@ struct NovelDetailView: View {
             .accessibilityIdentifier("novel.filter")
         }
         .textCase(nil)
+        .font(.body)
         .padding(.vertical, 8)
         .padding(.horizontal, 20)
         // The header sticks while scrolling; without a background the rows show through it.
@@ -323,22 +338,6 @@ struct NovelDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chapter.\(chapter.id)")
-        .swipeActions(edge: .leading) {
-            Button {
-                setRead([chapter], read: !chapter.isRead)
-            } label: {
-                Label(chapter.isRead ? "Unread" : "Read", systemImage: chapter.isRead ? "eye.slash" : "eye")
-            }
-            .tint(.accentColor)
-        }
-        .swipeActions(edge: .trailing) {
-            if app.downloads.isDownloaded(chapter.id) {
-                Button(role: .destructive) { app.downloads.delete([chapter]) } label: { Label("Delete", systemImage: "trash") }
-            } else {
-                Button { app.downloads.enqueue([chapter], novelTitle: title) } label: { Label("Download", systemImage: "arrow.down.circle") }
-                    .tint(.indigo)
-            }
-        }
         .contextMenu {
             Button { setRead([chapter], read: !chapter.isRead) } label: {
                 Label(chapter.isRead ? "Mark Unread" : "Mark Read", systemImage: chapter.isRead ? "circle" : "checkmark.circle")
@@ -347,6 +346,11 @@ struct NovelDetailView: View {
             Button { setRead(chaptersUpTo(chapter), read: true) } label: { Label("Mark Read Up to Here", systemImage: "checkmark.circle") }
             Button { setRead(chaptersFrom(chapter), read: false) } label: { Label("Mark Unread From Here", systemImage: "circle") }
             Divider()
+            if app.downloads.isDownloaded(chapter.id) {
+                Button(role: .destructive) { app.downloads.delete([chapter]) } label: { Label("Delete Download", systemImage: "trash") }
+            } else {
+                Button { app.downloads.enqueue([chapter], novelTitle: title) } label: { Label("Download", systemImage: "arrow.down.circle") }
+            }
             Button { app.downloads.enqueue(chaptersFrom(chapter), novelTitle: title) } label: { Label("Download From Here", systemImage: "arrow.down.circle") }
             Button { serverCache([chapter]) } label: { Label("Cache on Server", systemImage: "externaldrive.badge.plus") }
             Button {
