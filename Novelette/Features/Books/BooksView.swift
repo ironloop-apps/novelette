@@ -197,7 +197,8 @@ struct BookCard: View {
                     if let format = book.format { Text(format.uppercased()).font(.caption2.weight(.semibold)).opacity(0.7) }
                 }
                 .foregroundStyle(.white)
-                .padding(.leading, 16).padding([.top, .trailing, .bottom], 10)
+                // Clear of the progress badge in the top corner.
+                .padding(.leading, 16).padding(.top, 34).padding([.trailing, .bottom], 10)
             }
         }
     }

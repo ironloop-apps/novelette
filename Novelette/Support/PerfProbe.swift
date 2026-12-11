@@ -70,14 +70,18 @@ final class PerfProbe {
 struct PerfProbeView: View {
     @State private var text = ""
     var body: some View {
-        Color.clear.frame(width: 1, height: 1)
-            .accessibilityElement()
-            .accessibilityIdentifier("perf.probe")
-            .accessibilityLabel(text)
-            .onAppear {
-                PerfProbe.shared.startWatchdog()
-                PerfProbe.shared.onChange = { text = PerfProbe.shared.summary }
-            }
-            .allowsHitTesting(false)
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityIdentifier("perf.probe")
+                .accessibilityLabel(text)
+            // Tapped by tests before a timed action, so the stall reading belongs to that action.
+            Button { PerfProbe.shared.resetStall(); text = PerfProbe.shared.summary } label: { Color.clear.frame(width: 2, height: 2) }
+                .accessibilityIdentifier("perf.reset")
+        }
+        .onAppear {
+            PerfProbe.shared.startWatchdog()
+            PerfProbe.shared.onChange = { text = PerfProbe.shared.summary }
+        }
     }
 }

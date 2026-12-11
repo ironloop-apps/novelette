@@ -199,7 +199,11 @@ struct LibraryView: View {
                     novelGrid
                 }
             }
-            .onChange(of: listKey, initial: true) { _, _ in novels = PerfProbe.shared.measure("library.compute") { computeNovels() } }
+            .onChange(of: listKey, initial: true) { _, _ in
+                PerfProbe.shared.begin("library.update")
+                novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
+                DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
+            }
             .onChange(of: shelf) { _, new in PerfProbe.shared.begin("shelf.\(new == .novels ? "novels" : "books")") }
             .navigationTitle("Library")
             .themedBackground()

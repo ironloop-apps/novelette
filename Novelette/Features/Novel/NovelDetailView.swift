@@ -121,7 +121,12 @@ struct NovelDetailView: View {
             }
         }
         .listStyle(.plain)
-        .onChange(of: listKey, initial: true) { _, _ in shownChapters = PerfProbe.shared.measure("chapters.compute") { computeShown() } }
+        .onChange(of: listKey, initial: true) { _, _ in
+            PerfProbe.shared.begin("chapters.update")
+            shownChapters = PerfProbe.shared.measure("chapters.compute") { computeShown() }
+            // Ends once the main thread is free again: the cost of SwiftUI applying the change.
+            DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
+        }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $migrating) {
             MigrateSheet(novelId: novelId, title: title) { target in

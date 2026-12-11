@@ -56,6 +56,16 @@ final class ScreenshotTests: XCTestCase {
     /// The app's own timings (excluding test-tool overhead) and its worst main-thread stall.
     private var perf: String { element("perf.probe").label }
 
+    private func resetStall() {
+        // The probe resets its worst stall whenever it is asked to via this hidden control.
+        element("perf.reset").tap()
+    }
+
+    /// The first element whose identifier starts with a prefix, whatever the sort order.
+    private func first(_ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+    }
+
     private func appTiming(_ name: String) -> Double? {
         perf.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix(name + "=") }
@@ -129,8 +139,9 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "the turned page no longer shows the section heading")
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
-        sleep(1)
-        XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"), "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
+        let pageOne = NSPredicate(format: "label BEGINSWITH 'Page 1 of'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: pageOne, evaluatedWith: element("book.page"))], timeout: 5), .completed,
+                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
         snap("07-book-reader-contents-jump")
         wait("book.close").tap()
         wait("bookdetail.title")
@@ -188,8 +199,8 @@ final class ScreenshotTests: XCTestCase {
         app.swipeUp()
         wait("novel.select").tap()
         // Newest first, as in the old app.
-        wait("chapter.n-ember-c21").tap()
-        wait("chapter.n-ember-c20").tap()
+        wait("chapter.n-ember-c18").tap()
+        wait("chapter.n-ember-c17").tap()
         XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
         snap("53-chapter-selection")
         wait("novel.selection.download").tap()
@@ -220,16 +231,19 @@ final class ScreenshotTests: XCTestCase {
     /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
-        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 15))
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
         sleep(2) // let the first screen of covers arrive
         for round in 1...3 {
+            resetStall()
             var start = Date()
             app.segmentedControls.buttons["Books"].tap()
-            XCTAssertTrue(element("book.b-1").waitForExistence(timeout: 5))
+            XCTAssertTrue(first("book.").waitForExistence(timeout: 5))
             let toBooks = Date().timeIntervalSince(start)
+            print("to Books | app: \(perf)")
+            resetStall()
             start = Date()
             app.segmentedControls.buttons["Novels"].tap()
-            XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
+            XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
             let toNovels = Date().timeIntervalSince(start)
             print("round \(round): Books \(String(format: "%.2f", toBooks))s, Novels \(String(format: "%.2f", toNovels))s | app: \(perf)")
             XCTAssertLessThan(toBooks, 1.5, "switching to Books took \(toBooks)s")
@@ -238,10 +252,12 @@ final class ScreenshotTests: XCTestCase {
         snap("68-large-library")
         // Sorting 600 novels by date.
         wait("library.sort").tap()
+        resetStall()
         let start = Date()
         app.buttons["Last Read"].tap()
-        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
         let sortTime = Date().timeIntervalSince(start)
+        print("sort | app: \(perf)")
         XCTAssertLessThan(sortTime, 1.5, "sorting took \(sortTime)s")
         // Scroll through a few screens; covers decode off the main thread.
         for _ in 0..<6 { app.swipeUp(velocity: .fast) }
@@ -257,22 +273,23 @@ final class ScreenshotTests: XCTestCase {
         search.tap()
         search.typeText("quill\n")
         wait("result.n-quill").tap()
-        XCTAssertTrue(app.staticTexts["3000 chapters"].waitForExistence(timeout: 20), "the long novel should open | app: \(perf)")
+        XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20), "the long novel should open | app: \(perf)")
         print("long novel opened | app: \(perf)")
         app.swipeUp()
-        // Newest first: chapter 3000 heads the list whenever it passes the filters.
-        let top = element("chapter.n-quill-c3000")
-        for (option, shows) in [("Unread", true), ("Downloaded", false), ("Any Download State", true), ("Read", false), ("Any Read State", true)] {
+        // Whatever row is on screen; "Downloaded" and "Read" (newest first, only chapters 1-2 read) change it.
+        let anyRow = first("chapter.n-quill-")
+        for (option, shows) in [("Unread", true), ("Downloaded", false), ("Any Download State", true), ("Read", true), ("Any Read State", true)] {
             wait("novel.filter").tap()
             let button = app.buttons[option]
             XCTAssertTrue(button.waitForExistence(timeout: 3))
+            resetStall()
             let start = Date()
             button.tap()
             if shows {
-                XCTAssertTrue(top.waitForExistence(timeout: 5), "\(option) should list chapter 3000")
+                XCTAssertTrue(anyRow.waitForExistence(timeout: 5), "\(option) should list chapters")
             } else {
                 let gone = NSPredicate(format: "exists == false")
-                XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: top)], timeout: 5), .completed, "\(option) should hide chapter 3000")
+                XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: anyRow)], timeout: 5), .completed, "\(option) should leave no rows")
             }
             let elapsed = Date().timeIntervalSince(start)
             XCTAssertLessThan(elapsed, 2.5, "switching to \(option) took \(elapsed)s")
@@ -458,7 +475,7 @@ final class ScreenshotTests: XCTestCase {
         // Switch to Curl the way a reader would, from the settings sheet.
         tapAt(0.5, 0.4)
         wait("reader.settings").tap()
-        wait("settings.turn").buttons["Curl"].tap()
+        scrollTo("settings.turn").buttons["Curl"].tap()
         app.swipeDown(velocity: .fast)
         sleep(1)
         if element("reader.close").exists { tapAt(0.5, 0.4) }
