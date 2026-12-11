@@ -202,11 +202,17 @@ final class APIClient: @unchecked Sendable {
     /// `keep`: "library" keeps history for Library novels, "none" clears everything.
     @discardableResult
     func clearHistory(keep: String) async throws -> Int {
-        try decode(try await raw("DELETE", "/api/v1/admin/history", query: ["keep": keep]), as: ClearHistoryResponse.self).removed ?? 0
+        let data = try await raw("DELETE", "/api/v1/admin/history", query: ["keep": keep])
+        let result: ClearHistoryResponse = try decode(data)
+        return result.removed ?? 0
     }
 
     // Discover
-    func genres() async throws -> [GenreGroup] { (try? decode(try await raw("GET", "/api/v1/genres"), as: [GenreGroup].self)) ?? [] }
+    func genres() async throws -> [GenreGroup] {
+        let data = try await raw("GET", "/api/v1/genres")
+        let groups: [GenreGroup]? = try? decode(data)
+        return groups ?? []
+    }
     func genre(_ genre: String, source: String?, page: Int) async throws -> SearchResponse {
         try await get("/api/v1/genres/\(esc(genre))", query: ["source": source, "page": String(page)])
     }
