@@ -114,6 +114,14 @@ struct LibraryView: View {
     /// The visible novels, rebuilt only when an input changes. Recomputing (and re-parsing
     /// dates) on every redraw made switching shelves and scrolling stutter on big libraries.
     @State private var novels: [LibraryNovel] = []
+    /// The grid's contents, rebuilt only when something it shows changes, never on a shelf switch.
+    @State private var gridSections: [CoverGridSection] = []
+    private struct GridKey: Equatable {
+        var novels: [LibraryNovel]; var selecting: Bool; var selected: Set<String>; var downloads: Int; var blur: Bool
+    }
+    private var gridKey: GridKey {
+        GridKey(novels: novels, selecting: selecting, selected: selected, downloads: app.downloads.revision, blur: app.blurNsfwCovers)
+    }
 
     private struct ListKey: Equatable {
         var library: [LibraryNovel]; var category: Int?; var update: UpdateFilter; var status: StatusFilter
@@ -211,6 +219,9 @@ struct LibraryView: View {
                 novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
                 DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
             }
+            .onChange(of: gridKey, initial: true) { _, _ in
+                gridSections = [CoverGridSection(title: "", items: buildGridItems())]
+            }
             .onChange(of: shelf) { _, new in
                 let key = "shelf.\(new == .novels ? "novels" : "books")"
                 PerfProbe.shared.begin(key)
@@ -303,7 +314,7 @@ struct LibraryView: View {
                 if app.libraryError != nil { Button("Try Again") { Task { await app.loadLibrary() } } }
             }
         } else {
-            CoverGrid(sections: [CoverGridSection(title: "", items: gridItems)], columns: app.gridColumnCount, api: app.api,
+            CoverGrid(sections: gridSections, columns: app.gridColumnCount, api: app.api,
                       onTap: { id in
                           if selecting { toggle(id) }
                           else if let novel = app.inLibrary(id) {
@@ -319,7 +330,7 @@ struct LibraryView: View {
 
     @AppStorage("app.color.novelTitle") private var titleHex = ""
 
-    private var gridItems: [CoverGridItem] {
+    private func buildGridItems() -> [CoverGridItem] {
         let downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
         return novels.map { novel in
             let blurred: Bool = {

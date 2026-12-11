@@ -70,7 +70,18 @@ struct BooksShelf: View {
 
     var open: (Publication) -> Void = { _ in }
 
-    private var sections: [CoverGridSection] {
+    /// Rebuilt only when what the shelf shows changes, so switching shelves costs nothing here.
+    @State private var sections: [CoverGridSection] = []
+    @State private var looseCount = 0
+    private struct ShelfKey: Equatable {
+        var books: [Publication]; var query: String; var sort: Sort; var view: ViewAs; var reversed: Bool; var source: String
+        var offline: [String: BookPackages.Summary]
+    }
+    private var shelfKey: ShelfKey {
+        ShelfKey(books: books, query: query, sort: sort, view: view, reversed: reversed, source: source, offline: app.books.installed)
+    }
+
+    private func buildSections() -> [CoverGridSection] {
         let offline = app.books.installed
         return groups.map { group in
             CoverGridSection(title: group.title, items: group.books.map { book in
@@ -89,8 +100,8 @@ struct BooksShelf: View {
                   onRefresh: { await app.loadPublications(force: true) },
                   titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)))
         .overlay(alignment: .top) {
-            if view == .series, shown.contains(where: { $0.seriesTitle?.isEmpty != false }) {
-                let loose = shown.filter { $0.seriesTitle?.isEmpty != false }.count
+            if view == .series, looseCount > 0 {
+                let loose = looseCount
                 Text("\(loose) standalone \(loose == 1 ? "book is" : "books are") not in a series. Choose All Books under View As to see \(loose == 1 ? "it" : "them").")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,6 +116,11 @@ struct BooksShelf: View {
             }
         }
         .task { await app.loadPublications() }
+        .onChange(of: shelfKey, initial: true) { _, _ in
+            let list = shown
+            sections = buildSections()
+            looseCount = view == .series ? list.filter { $0.seriesTitle?.isEmpty != false }.count : 0
+        }
         .onChange(of: app.publications) { _, list in reportSources(Array(Set(list.compactMap(\.source))).sorted()) }
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await app.loadPublications(force: true) } }
     }
