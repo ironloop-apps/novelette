@@ -19,6 +19,9 @@ def resolve(el):
 inclusive = collections.Counter()
 selfc = collections.Counter()
 ours_inclusive = collections.Counter()
+# Who calls these: the chain of callers above each, to find where the time comes from.
+WATCH = ["_os_log_impl", "swift_conformsToProtocolMaybeInstantiateSuperclasses", "updateFocusIfNeeded", "hostHeader"]
+callers = {w: collections.Counter() for w in WATCH}
 total = 0
 
 for event, el in ET.iterparse(path, events=("end",)):
@@ -40,6 +43,11 @@ for event, el in ET.iterparse(path, events=("end",)):
     if not names:
         continue
     total += 1
+    for w in WATCH:
+        i = next((k for k, n in enumerate(names) if w in n), None)
+        if i is not None:
+            chain = [n for n in names[i + 1:] if not n.startswith(("0x", "<dedup", "objc_", "swift_", "__swift"))][:6]
+            callers[w][" < ".join(c[:70] for c in chain)] += 1
     selfc[names[0]] += 1
     for n in set(names):
         inclusive[n] += 1
@@ -62,3 +70,8 @@ for n, c in inclusive.most_common(80):
 print("\n== innermost app frame ==")
 for n, c in ours_inclusive.most_common(40):
     print(ms(c), n[:160])
+
+for w in WATCH:
+    print(f"\n== callers of {w} ==")
+    for chain, c in callers[w].most_common(8):
+        print(ms(c), chain[:400])

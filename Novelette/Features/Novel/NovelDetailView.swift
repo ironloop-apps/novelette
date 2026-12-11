@@ -106,6 +106,12 @@ struct NovelDetailView: View {
             download: { id in
                 app.downloads.isDownloaded(id) ? .done : app.downloads.isQueued(id) ? .queued : .none
             },
+            headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
+                                 chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
+                                 continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error),
+            barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
+            footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
+                                 hydrated: novel?.chaptersHydrated, linked: linked, related: related, similar: similar),
             header: { pageHeader.modifier(HostedAppStyle(app: app)) },
             chapterHeader: { chapterHeader.modifier(HostedAppStyle(app: app)) },
             footer: { pageFooter.modifier(HostedAppStyle(app: app)) },
@@ -149,6 +155,17 @@ struct NovelDetailView: View {
     }
 
     // MARK: Header
+
+    /// Everything the hosted header shows that comes from this page (see ChapterListView).
+    private struct HeaderKey: Hashable {
+        var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
+        var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
+        var busy: Bool; var expanded: Bool; var error: String?
+    }
+    private struct FooterKey: Hashable {
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
+        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]
+    }
 
     struct PushTarget: Hashable, Identifiable { let id: String; let title: String }
     @State private var pushTarget: PushTarget?

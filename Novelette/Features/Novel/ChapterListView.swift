@@ -14,6 +14,11 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     var selected: Set<String>
     var numberTitles: Bool
     var download: (String) -> Download
+    /// The values each hosted part shows: it is rebuilt only when its key changes.
+    /// (App-wide settings and observed model reads inside it update it on their own.)
+    var headerKey: AnyHashable
+    var barKey: AnyHashable
+    var footerKey: AnyHashable
     var header: () -> Header
     var chapterHeader: () -> ChapterHeader
     var footer: () -> Footer
@@ -62,6 +67,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private weak var headerCell: UICollectionViewCell?
         private weak var footerCell: UICollectionViewCell?
         private weak var barCell: UICollectionViewCell?
+        /// Which key each hosting cell currently shows.
+        private var hosted: [ObjectIdentifier: AnyHashable] = [:]
 
         static var headerId: String { "page.header" }
         static var footerId: String { "page.footer" }
@@ -104,24 +111,23 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             dataSource = source
         }
 
-        private func hostHeader(_ cell: UICollectionViewCell) {
-            let view = parent.header()
+        /// Hosts content in a cell unless it already shows this exact content.
+        private func host<V: View>(_ cell: UICollectionViewCell, _ kind: String, _ key: AnyHashable, _ make: () -> V) {
+            let tag = AnyHashable([AnyHashable(kind), key])
+            guard hosted[ObjectIdentifier(cell)] != tag else { return }
+            hosted[ObjectIdentifier(cell)] = tag
+            let view = make()
             cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
         }
-        private func hostFooter(_ cell: UICollectionViewCell) {
-            let view = parent.footer()
-            cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
-        }
-        private func hostChapterHeader(_ cell: UICollectionViewCell) {
-            let view = parent.chapterHeader()
-            cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
-        }
+        private func hostHeader(_ cell: UICollectionViewCell) { host(cell, "header", parent.headerKey, parent.header) }
+        private func hostFooter(_ cell: UICollectionViewCell) { host(cell, "footer", parent.footerKey, parent.footer) }
+        private func hostChapterHeader(_ cell: UICollectionViewCell) { host(cell, "bar", parent.barKey, parent.chapterHeader) }
 
         func apply() {
             guard let dataSource else { return }
             let started = CFAbsoluteTimeGetCurrent()
             defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
-            // The hosted parts may depend on anything, so they are always refreshed.
+            // The hosted parts are rebuilt only if what they show changed.
             if let headerCell { hostHeader(headerCell) }
             if let footerCell { hostFooter(footerCell) }
             if let barCell { hostChapterHeader(barCell) }
