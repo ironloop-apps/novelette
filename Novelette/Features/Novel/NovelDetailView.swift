@@ -269,7 +269,7 @@ struct NovelDetailView: View {
 
     private var chapterHeader: some View {
         HStack {
-            Text("Chapters").font(.headline)
+            Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
             Spacer()
             Button(selecting ? "Done" : "Select") {
                 withAnimation { selecting.toggle(); selected = [] }
@@ -312,8 +312,6 @@ struct NovelDetailView: View {
         .font(.body)
         .padding(.vertical, 8)
         .padding(.horizontal, 20)
-        // The header sticks while scrolling; without a background the rows show through it.
-        .background(Color(.systemBackground))
         .listRowInsets(EdgeInsets())
     }
 

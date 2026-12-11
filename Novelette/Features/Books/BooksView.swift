@@ -639,6 +639,9 @@ final class BookReaderModel {
     }
 
     func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?) {
+        // One section is loaded at a time: a report about another one is from the page being
+        // replaced (it can still fire while the next section loads) and would show its page number.
+        if windowed, items.indices.contains(sectionIndex), resource != items[sectionIndex].resource.id { return }
         let total = bookFraction(resource: resource, progression: progression, pageTotal: total)
         progress = total
         self.page = page

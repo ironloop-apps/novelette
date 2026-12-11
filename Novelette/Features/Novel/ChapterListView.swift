@@ -61,10 +61,11 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private var lastShowChapters = false
         private weak var headerCell: UICollectionViewCell?
         private weak var footerCell: UICollectionViewCell?
-        private weak var pinnedHeader: UICollectionViewListCell?
+        private weak var barCell: UICollectionViewCell?
 
         static var headerId: String { "page.header" }
         static var footerId: String { "page.footer" }
+        static var barId: String { "page.chapterBar" }
 
         init(_ parent: ChapterListView) { self.parent = parent }
 
@@ -74,11 +75,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 if kind == "chapters" {
                     var config = UICollectionLayoutListConfiguration(appearance: .plain)
                     config.backgroundColor = .clear
-                    config.headerMode = .supplementary
-                    config.headerTopPadding = 0
-                    let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-                    for item in section.boundarySupplementaryItems { item.pinToVisibleBounds = true }
-                    return section
+                    return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
                 }
                 let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240))
                 let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
@@ -91,25 +88,18 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()
                 if id == Self.headerId { self.headerCell = cell; self.hostHeader(cell) }
+                else if id == Self.barId { self.barCell = cell; self.hostChapterHeader(cell) }
                 else { self.footerCell = cell; self.hostFooter(cell) }
             }
             let row = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
                 guard let self, let state = self.states[id] else { return }
                 Self.configure(cell, state)
             }
-            let pinned = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] cell, _, _ in
-                guard let self else { return }
-                self.pinnedHeader = cell
-                self.hostChapterHeader(cell)
-            }
             let source = UICollectionViewDiffableDataSource<String, String>(collectionView: view) { collectionView, indexPath, id in
-                if id == Self.headerId || id == Self.footerId {
+                if id == Self.headerId || id == Self.footerId || id == Self.barId {
                     return collectionView.dequeueConfiguredReusableCell(using: host, for: indexPath, item: id)
                 }
                 return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: id)
-            }
-            source.supplementaryViewProvider = { collectionView, _, indexPath in
-                collectionView.dequeueConfiguredReusableSupplementary(using: pinned, for: indexPath)
             }
             dataSource = source
         }
@@ -122,12 +112,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let view = parent.footer()
             cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
         }
-        private func hostChapterHeader(_ cell: UICollectionViewListCell) {
+        private func hostChapterHeader(_ cell: UICollectionViewCell) {
             let view = parent.chapterHeader()
             cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
-            var background = UIBackgroundConfiguration.clear()
-            background.backgroundColor = .systemBackground
-            cell.backgroundConfiguration = background
         }
 
         func apply() {
@@ -135,7 +122,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             // The hosted parts are cheap to refresh and may depend on anything, so they always are.
             if let headerCell { hostHeader(headerCell) }
             if let footerCell { hostFooter(footerCell) }
-            if let pinnedHeader { hostChapterHeader(pinnedHeader) }
+            if let barCell { hostChapterHeader(barCell) }
 
             let p = parent
             let list = p.showChapters ? p.chapters : []
@@ -157,6 +144,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 snapshot.appendSections(["header"])
                 snapshot.appendItems([Self.headerId], toSection: "header")
                 if p.showChapters {
+                    snapshot.appendSections(["bar"])
+                    snapshot.appendItems([Self.barId], toSection: "bar")
                     snapshot.appendSections(["chapters"])
                     snapshot.appendItems(ids, toSection: "chapters")
                 }
