@@ -270,11 +270,21 @@ final class ReaderPreferenceTests: XCTestCase {
 
     func testSentencePageBreaksStayContiguousAndEndOnSentences() {
         let sentence = "The lamplighters came out at dusk, one street at a time, and the city slowly remembered its shape again. "
+        // Paragraph spacing matters: the reader uses it, and it once pushed cut lines off the page.
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacing = 14
+        style.minimumLineHeight = 26
+        style.maximumLineHeight = 26
         let text = NSAttributedString(string: (0..<30).map { _ in String(repeating: sentence, count: 3) }.joined(separator: "\n"),
-                                      attributes: [.font: UIFont.systemFont(ofSize: 17)])
+                                      attributes: [.font: UIFont.systemFont(ofSize: 17), .paragraphStyle: style])
         let fill = ChapterLayout(chapterId: "c", text: text, pageSize: CGSize(width: 300, height: 400), pageBreak: .fill)
         let keep = ChapterLayout(chapterId: "c", text: text, pageSize: CGSize(width: 300, height: 400), pageBreak: .keepSentences)
         XCTAssertGreaterThanOrEqual(keep.pageCount, fill.pageCount)
+        // A cut page may give up at most the bottom two thirds, never more than that.
+        for i in 0..<(keep.pageCount - 1) {
+            let used = keep.layoutManager.usedRect(for: keep.containers[i]).height
+            XCTAssertGreaterThan(used, 400 * 0.3, "page \(i) is nearly empty")
+        }
         var next = 0
         let string = text.string as NSString
         for (i, range) in keep.characterRanges.enumerated() {

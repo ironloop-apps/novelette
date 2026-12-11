@@ -61,6 +61,8 @@ struct LibraryView: View {
     @AppStorage("library.filter.categories") private var categoryFilterJSON = "{}"
     @AppStorage("books.sort") private var bookSort = BooksShelf.Sort.lastRead
     @AppStorage("books.view") private var bookView = BooksShelf.ViewAs.books
+    @AppStorage("books.filter.source") private var bookSource = ""
+    @State private var bookSources: [String] = []
     @State private var query = ""
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -157,12 +159,14 @@ struct LibraryView: View {
                             .accessibilityIdentifier("library.connect")
                     }
                 } else if shelf == .books {
-                    BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst)
+                    BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource) { bookSources = $0 }
                 } else {
                     novelGrid
                 }
             }
             .navigationTitle("Library")
+            // Inline: the large title collapsed into a blank band under the shelf header.
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: shelf == .novels ? "Filter library" : "Filter books")
             .toolbar { toolbar }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -465,6 +469,7 @@ struct LibraryView: View {
                 .accessibilityIdentifier("library.filter")
             }
         }
+        if app.credentials.isComplete {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 if shelf == .novels {
@@ -477,6 +482,10 @@ struct LibraryView: View {
                     }
                     Picker("View As", selection: $bookView) {
                         ForEach(BooksShelf.ViewAs.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Source", selection: $bookSource) {
+                        Text("Any Source").tag("")
+                        ForEach(bookSources, id: \.self) { Text($0).tag($0) }
                     }
                 }
                 Picker("Direction", selection: $oldestFirst) {
@@ -492,6 +501,7 @@ struct LibraryView: View {
                 Image(systemName: "arrow.up.arrow.down.circle")
             }
             .accessibilityIdentifier("library.sort")
+        }
         }
     }
 
@@ -528,12 +538,14 @@ struct CategoryPicker: View {
                     ForEach(app.categories) { c in
                         Button { cycle(c.id) } label: {
                             HStack {
-                                Text(c.name).foregroundStyle(.primary)
+                                Text(c.name).foregroundStyle(Color.primary)
                                 Spacer()
                                 if chosen.contains(c.id) { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                                 else if removing.contains(c.id) { Image(systemName: "minus").foregroundStyle(.red) }
                             }
                         }
+                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                         .accessibilityIdentifier("categories.pick.\(c.name)")
                     }
                 } footer: {

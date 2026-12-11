@@ -74,7 +74,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let width = view.bounds.width - safe.left - safe.right
         let fraction = key?.settings.widthFraction(for: view.bounds.size) ?? 1
         let side = max(margin, (width - width * fraction) / 2)
-        return UIEdgeInsets(top: max(safe.top, 20) + 28, left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
+        return UIEdgeInsets(top: max(safe.top, 20) + 64, left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
     }
 
     private func rerender(keepOffset: Bool) {

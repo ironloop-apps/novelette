@@ -46,6 +46,7 @@ struct MigrateSheet: View {
                                     }
                                 }
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("migrate.\(candidate.targetId)")
                         }
                     }

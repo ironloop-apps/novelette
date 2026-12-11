@@ -61,7 +61,8 @@ struct NovelDetailView: View {
 
     var body: some View {
         List {
-            Section { header.listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+            Section { header.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+                .listSectionSeparator(.hidden)
             if let error, novel == nil {
                 Section {
                     Text(error).foregroundStyle(.secondary)
@@ -229,7 +230,11 @@ struct NovelDetailView: View {
             .accessibilityIdentifier("novel.filter")
         }
         .textCase(nil)
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 20)
+        // The header sticks while scrolling; without a background the rows show through it.
+        .background(Color(.systemBackground))
+        .listRowInsets(EdgeInsets())
     }
 
     private func displayTitle(_ chapter: ChapterSummary) -> String {

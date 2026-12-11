@@ -15,6 +15,8 @@ struct BooksShelf: View {
     var sort: Sort = .lastRead
     var view: ViewAs = .books
     var reversed = false
+    var source = ""
+    var reportSources: ([String]) -> Void = { _ in }
 
     enum Sort: String, CaseIterable {
         case lastRead = "Last Read", progress = "Progress", series = "Series", updated = "Updated", added = "Date Added",
@@ -30,9 +32,10 @@ struct BooksShelf: View {
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
 
     private var shown: [Publication] {
-        let list = query.isEmpty ? books : books.filter {
+        var list = query.isEmpty ? books : books.filter {
             $0.title.localizedCaseInsensitiveContains(query) || ($0.author ?? "").localizedCaseInsensitiveContains(query)
         }
+        if !source.isEmpty { list = list.filter { $0.source == source } }
         func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }
         func progress(_ b: Publication) -> Double { b.finished == true ? 1 : (b.totalProgression ?? 0) }
         let sorted: [Publication]
@@ -113,6 +116,7 @@ struct BooksShelf: View {
         do {
             books = try await app.api.publications()
             app.store.write(books, key: "books")
+            reportSources(Array(Set(books.compactMap(\.source))).sorted())
             error = nil
         } catch is CancellationError {
         } catch {

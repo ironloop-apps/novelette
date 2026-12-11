@@ -239,13 +239,6 @@ struct WordbankView: View {
 
     var body: some View {
         List {
-            Picker("Kind", selection: $kind) {
-                Text("Words").tag(WordbankEntry.Kind.word)
-                Text("Highlights").tag(WordbankEntry.Kind.passage)
-            }
-            .pickerStyle(.segmented)
-            .listRowBackground(Color.clear)
-            .accessibilityIdentifier("wordbank.kind")
             if list.isEmpty {
                 Text(kind == .word ? "Words you save from the dictionary appear here." : "Passages you highlight in books appear here.")
                     .foregroundStyle(.secondary)
@@ -275,6 +268,17 @@ struct WordbankView: View {
                 .accessibilityIdentifier("wordbank.entry.\(entry.word)")
             }
         }
+        .safeAreaInset(edge: .top) {
+            Picker("Kind", selection: $kind) {
+                Text("Words").tag(WordbankEntry.Kind.word)
+                Text("Highlights").tag(WordbankEntry.Kind.passage)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal).padding(.vertical, 8)
+            .background(.bar)
+            .accessibilityIdentifier("wordbank.kind")
+        }
+        .buttonStyle(.plain)
         .navigationTitle("Wordbank")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -323,7 +327,7 @@ struct BackgroundSettingsView: View {
                     .accessibilityIdentifier("background.enabled")
                 Picker("At most every", selection: $prefs.intervalMinutes) {
                     ForEach(BackgroundRefresh.intervals, id: \.self) { m in
-                        Text(m < 60 ? "\(m) minutes" : m == 60 ? "hour" : "\(m / 60) hours").tag(m)
+                        Text(m < 60 ? "\(m) minutes" : m == 60 ? "1 hour" : "\(m / 60) hours").tag(m)
                     }
                 }
                 .disabled(!prefs.enabled)

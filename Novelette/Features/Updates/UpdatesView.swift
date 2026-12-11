@@ -33,6 +33,7 @@ struct UpdatesView: View {
                         }
                     }
                     .accessibilityIdentifier("updates.\(novel.id)")
+                    .listRowSeparator(.hidden, edges: .top)
                 }
             }
             .listStyle(.plain)

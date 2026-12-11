@@ -134,10 +134,12 @@ struct HistoryView: View {
             HStack {
                 Text(entry.chapterTitle).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
                 Spacer()
-                if let date = WireDate.parse(entry.readAt) { Text(date, style: .time).font(.caption2).foregroundStyle(.tertiary) }
+                if let date = WireDate.parse(entry.readAt) { Text(date, style: .time).font(.caption2).foregroundStyle(.secondary) }
             }
             .padding(.leading, 52)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .swipeActions {
             Button(role: .destructive) {
                 entries[group.id]?.removeAll { $0.id == entry.id }

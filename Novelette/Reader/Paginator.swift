@@ -73,12 +73,14 @@ final class ChapterLayout {
         let enders = ".!?…\n\u{2028}".unicodeScalars
         // Lines that end a sentence, top to bottom, as (bottom edge, ends a sentence).
         var lines: [(maxY: CGFloat, ends: Bool)] = []
-        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, lineGlyphs, _ in
+        // The full fragment rect, not the used rect: a paragraph's last line carries the
+        // paragraph spacing, and a cut that excludes it pushes that line off the page.
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, lineGlyphs, _ in
             let chars = self.layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
             var j = NSMaxRange(chars) - 1
             while j > chars.location, let c = UnicodeScalar(text.character(at: j)), c == " " || closers.contains(c) { j -= 1 }
             let ends = j >= chars.location && UnicodeScalar(text.character(at: j)).map { enders.contains($0) } == true
-            lines.append((used.maxY, ends))
+            lines.append((fragment.maxY, ends))
         }
         guard let last = lines.last, !last.ends else { return nil }
         let floor = pageSize.height * (pageBreak == .preferSentences ? 0.75 : 0.34)
