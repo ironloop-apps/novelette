@@ -245,8 +245,8 @@ final class NovelTours: ScreenshotTests {
     func testNovelSelectionMigrateAndShelves() {
         launch()
         openFirstNovel()
+        scrollTo("novel.select").tap()
         app.swipeUp()
-        wait("novel.select").tap()
         // Newest first, as in the old app.
         wait("chapter.n-ember-c18").tap()
         wait("chapter.n-ember-c17").tap()

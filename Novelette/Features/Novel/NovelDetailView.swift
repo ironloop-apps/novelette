@@ -268,14 +268,24 @@ struct NovelDetailView: View {
     }
 
     private var chapterHeader: some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
+            if activeFilterCount > 0 {
+                Text("\(shownChapters.count) of \(chapters.count)").font(.subheadline).foregroundStyle(.secondary)
+            }
             Spacer()
             Button(selecting ? "Done" : "Select") {
                 withAnimation { selecting.toggle(); selected = [] }
             }
             .font(.subheadline)
             .accessibilityIdentifier("novel.select")
+        }
+        .padding(.top, 12).padding(.bottom, 6)
+        .padding(.horizontal, 20)
+    }
+
+    /// Filters live in the navigation bar, as in Mail, so they stay in reach on a long list.
+    private var filterMenu: some View {
             Menu {
                 Picker("Read", selection: $readFilter) {
                     ForEach(ReadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -307,12 +317,6 @@ struct NovelDetailView: View {
                     .font(.subheadline)
             }
             .accessibilityIdentifier("novel.filter")
-        }
-        .textCase(nil)
-        .font(.body)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 20)
-        .listRowInsets(EdgeInsets())
     }
 
     private func displayTitle(_ chapter: ChapterSummary) -> String {
@@ -436,6 +440,14 @@ struct NovelDetailView: View {
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            if selecting {
+                Button("Done") { withAnimation { selecting = false; selected = [] } }
+                    .accessibilityIdentifier("novel.selectDone")
+            } else {
+                filterMenu
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 if let entry = libraryEntry {
