@@ -79,6 +79,8 @@ struct PerfProbeView: View {
             Button { PerfProbe.shared.resetStall(); text = PerfProbe.shared.summary } label: { Color.clear.frame(width: 2, height: 2) }
                 .accessibilityIdentifier("perf.reset")
         }
+        // Below the status bar, where taps reach the app.
+        .padding(.top, 64)
         .onAppear {
             PerfProbe.shared.startWatchdog()
             PerfProbe.shared.onChange = { text = PerfProbe.shared.summary }

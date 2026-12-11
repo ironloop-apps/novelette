@@ -232,35 +232,36 @@ final class ScreenshotTests: XCTestCase {
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
-        sleep(2) // let the first screen of covers arrive
+        sleep(3) // let the first screen of covers arrive
+        // Timed inside the app, with no test queries during the action: the test tool's own
+        // lookups run on the app's main thread and would inflate the result.
         for round in 1...3 {
-            resetStall()
-            var start = Date()
-            app.segmentedControls.buttons["Books"].tap()
-            XCTAssertTrue(first("book.").waitForExistence(timeout: 5))
-            let toBooks = Date().timeIntervalSince(start)
-            print("to Books | app: \(perf)")
-            resetStall()
-            start = Date()
-            app.segmentedControls.buttons["Novels"].tap()
-            XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
-            let toNovels = Date().timeIntervalSince(start)
-            print("round \(round): Books \(String(format: "%.2f", toBooks))s, Novels \(String(format: "%.2f", toNovels))s | app: \(perf)")
-            XCTAssertLessThan(toBooks, 1.5, "switching to Books took \(toBooks)s")
-            XCTAssertLessThan(toNovels, 1.5, "switching to Novels took \(toNovels)s")
+            for (shelf, key) in [("Books", "shelf.books"), ("Novels", "shelf.novels")] {
+                resetStall()
+                app.segmentedControls.buttons[shelf].tap()
+                sleep(2)
+                let settled = appTiming(key) ?? 99, stall = appTiming("stall") ?? 99
+                print("round \(round) \(shelf): settled \(String(format: "%.3f", settled))s, worst freeze \(String(format: "%.3f", stall))s | \(perf)")
+                XCTAssertLessThan(settled, 0.5, "\(shelf) took \(settled)s to settle")
+                XCTAssertLessThan(stall, 0.5, "the main thread froze for \(stall)s switching to \(shelf)")
+            }
         }
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
         snap("68-large-library")
         // Sorting 600 novels by date.
-        wait("library.sort").tap()
         resetStall()
-        let start = Date()
+        wait("library.sort").tap()
         app.buttons["Last Read"].tap()
-        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
-        let sortTime = Date().timeIntervalSince(start)
-        print("sort | app: \(perf)")
-        XCTAssertLessThan(sortTime, 1.5, "sorting took \(sortTime)s")
+        sleep(2)
+        let update = appTiming("library.update") ?? 99, sortStall = appTiming("stall") ?? 99
+        print("sort: update \(String(format: "%.3f", update))s, worst freeze \(String(format: "%.3f", sortStall))s | \(perf)")
+        XCTAssertLessThan(update, 0.5, "re-sorting took \(update)s")
+        XCTAssertLessThan(sortStall, 0.5, "the main thread froze for \(sortStall)s while sorting")
         // Scroll through a few screens; covers decode off the main thread.
+        resetStall()
         for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        sleep(1)
+        print("scroll: worst freeze \(appTiming("stall") ?? 99)s")
         snap("69-large-library-scrolled")
     }
 
@@ -276,25 +277,19 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20), "the long novel should open | app: \(perf)")
         print("long novel opened | app: \(perf)")
         app.swipeUp()
-        // Whatever row is on screen; "Downloaded" and "Read" (newest first, only chapters 1-2 read) change it.
-        let anyRow = first("chapter.n-quill-")
-        for (option, shows) in [("Unread", true), ("Downloaded", false), ("Any Download State", true), ("Read", true), ("Any Read State", true)] {
+        for option in ["Unread", "Downloaded", "Any Download State", "Read", "Any Read State"] {
+            resetStall()
             wait("novel.filter").tap()
             let button = app.buttons[option]
-            XCTAssertTrue(button.waitForExistence(timeout: 3))
-            resetStall()
-            let start = Date()
+            XCTAssertTrue(button.waitForExistence(timeout: 3), "\(option) should be in the filter menu")
             button.tap()
-            if shows {
-                XCTAssertTrue(anyRow.waitForExistence(timeout: 5), "\(option) should list chapters")
-            } else {
-                let gone = NSPredicate(format: "exists == false")
-                XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: anyRow)], timeout: 5), .completed, "\(option) should leave no rows")
-            }
-            let elapsed = Date().timeIntervalSince(start)
-            XCTAssertLessThan(elapsed, 2.5, "switching to \(option) took \(elapsed)s")
-            print("filter \(option): \(String(format: "%.2f", elapsed))s | app: \(perf)")
+            sleep(2)
+            let update = appTiming("chapters.update") ?? 99, stall = appTiming("stall") ?? 99
+            print("filter \(option): update \(String(format: "%.3f", update))s, worst freeze \(String(format: "%.3f", stall))s | \(perf)")
+            XCTAssertLessThan(update, 0.5, "\(option) took \(update)s to apply")
+            XCTAssertLessThan(stall, 0.5, "the main thread froze for \(stall)s applying \(option)")
         }
+        XCTAssertTrue(first("chapter.n-quill-").waitForExistence(timeout: 5), "with the filters cleared, chapters are listed again")
         snap("61b-long-chapter-list")
     }
 

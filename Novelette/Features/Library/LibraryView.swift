@@ -311,7 +311,11 @@ struct LibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("library.novel.\(novel.id)")
-                        .onAppear { if novel.id == novels.first?.id { PerfProbe.shared.end("shelf.novels") } }
+                        .onAppear {
+                            guard novel.id == novels.first?.id else { return }
+                            // Settled: the first cell is up and the main thread has finished the pass.
+                            DispatchQueue.main.async { PerfProbe.shared.end("shelf.novels") }
+                        }
                     }
                 }
                 .padding(.horizontal)

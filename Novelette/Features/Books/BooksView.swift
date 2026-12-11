@@ -87,7 +87,10 @@ struct BooksShelf: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("book.\(book.id)")
-                            .onAppear { if book.id == shown.first?.id { PerfProbe.shared.end("shelf.books") } }
+                            .onAppear {
+                                guard book.id == shown.first?.id else { return }
+                                DispatchQueue.main.async { PerfProbe.shared.end("shelf.books") }
+                            }
                             .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
                         }
                     } header: {
