@@ -65,6 +65,10 @@ jobs:
   ui:
     runs-on: macos-15
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tours: [LibraryTours, NovelTours, ReaderTours, AppTours]
     env:
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
@@ -92,8 +96,7 @@ jobs:
           xcodebuild test \
             -project Novelette.xcodeproj -scheme Novelette \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NoveletteUITests \
-            -parallel-testing-enabled YES -parallel-testing-worker-count 3 \
+            -only-testing:NoveletteUITests/${{ matrix.tours }} \
             -resultBundlePath build/Test.xcresult \
             CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/test.log 2>&1
           status=$?
@@ -125,7 +128,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots-${{ github.run_number }}
+          name: screenshots-${{ github.run_number }}-${{ matrix.tours }}
           path: |
             build/shots
             build/test.log
