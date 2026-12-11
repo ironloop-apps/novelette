@@ -90,24 +90,47 @@ final class OfflineStore: @unchecked Sendable {
     func hasChapter(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: url("chapters", id).path)
     }
+    /// Cached novel pages and chapter lists (what the reader re-fetches anyway), never
+    /// downloads, positions, the wordbank or the saved Library.
+    private func readingCacheFiles() -> [URL] {
+        let dir = root.appendingPathComponent("cache")
+        return keys(in: "cache").filter { $0.key.hasPrefix("novel:") || $0.key.hasPrefix("chapters:") }
+            .map { dir.appendingPathComponent($0.file) }
+    }
+
+    func readingCacheSize() -> Int64 {
+        readingCacheFiles().reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    func clearReadingCache() {
+        let files = readingCacheFiles()
+        queue.sync { for f in files { try? FileManager.default.removeItem(at: f) } }
+    }
+
+    /// Decoded keys of a folder's files, with their file names.
+    private func keys(in folder: String) -> [(key: String, file: String)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)) ?? []
+        return names.compactMap { name in decode(name).map { ($0, name) } }
+    }
+
+    private func decode(_ name: String) -> String? {
+        guard name.hasSuffix(".json") else { return nil }
+        let hex = Array(name.dropLast(5).utf8)
+        guard hex.count % 2 == 0 else { return nil }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(hex.count / 2)
+        var i = 0
+        while i < hex.count {
+            guard let b = UInt8(String(decoding: hex[i..<i + 2], as: UTF8.self), radix: 16) else { return nil }
+            bytes.append(b)
+            i += 2
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
     /// Every downloaded chapter id, from one directory listing (file names are hex-encoded ids).
     func downloadedChapterIDs() -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("chapters").path)) ?? []
-        var ids = Set<String>()
-        for name in names where name.hasSuffix(".json") {
-            let hex = Array(name.dropLast(5).utf8)
-            guard hex.count % 2 == 0 else { continue }
-            var bytes: [UInt8] = []
-            bytes.reserveCapacity(hex.count / 2)
-            var i = 0
-            while i < hex.count {
-                guard let b = UInt8(String(decoding: hex[i..<i + 2], as: UTF8.self), radix: 16) else { break }
-                bytes.append(b)
-                i += 2
-            }
-            if bytes.count * 2 == hex.count { ids.insert(String(decoding: bytes, as: UTF8.self)) }
-        }
-        return ids
+        Set(keys(in: "chapters").map(\.key))
     }
 
     func deleteChapter(_ id: String) { remove(folder: "chapters", key: id); forgetDownloads([id]) }

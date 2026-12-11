@@ -34,7 +34,7 @@ struct ReaderScreen: View {
                 errorView(error)
             }
             if model.chromeVisible || model.current == nil { chrome.transition(.opacity) }
-            else if app.reader.mode == .scroll, app.reader.scrollProgress, model.current != nil { scrollProgressBar }
+            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { scrollProgressBar }
             if let notice = model.notice { noticeView(notice) }
         }
         .animation(.easeInOut(duration: 0.18), value: model.chromeVisible)
@@ -266,6 +266,8 @@ struct ReaderSettingsForm: View {
                         ForEach(ReaderSettings.PageBreak.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("Page numbers", isOn: $app.reader.showProgress)
+                    Toggle("Progress bar", isOn: $app.reader.pagedProgressBar)
+                    Toggle("Mark read on the last page", isOn: $app.reader.markReadOnLastPage)
                     Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
                     if UIDevice.current.userInterfaceIdiom == .pad {
                         Toggle("Two pages in landscape", isOn: $app.reader.spread)
@@ -289,6 +291,8 @@ struct ReaderSettingsForm: View {
             } else {
                 Section("Scrolling") {
                     Toggle("Progress bar", isOn: $app.reader.scrollProgress)
+                    Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom)
+                    Toggle("Swipe to change chapter", isOn: $app.reader.swipeChapters)
                 }
             }
             Section("Behaviour") {
@@ -298,7 +302,6 @@ struct ReaderSettingsForm: View {
                     Text("After 5 s").tag(5.0)
                 }
                 Toggle("Mark read when going to the next chapter", isOn: $app.reader.markReadOnNext)
-                Toggle("Mark read at the chapter's end", isOn: $app.reader.markReadAtEnd)
                 Toggle("Keep screen awake", isOn: $app.reader.keepAwake)
                     .onChange(of: app.reader.keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
                 Toggle("Copy button in the reader", isOn: $app.reader.showCopyButton)

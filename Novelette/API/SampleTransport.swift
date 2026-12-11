@@ -194,7 +194,7 @@ enum Sample {
     static let books: [J] = [
         ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "source": "shelf",
          "seriesTitle": "The Lighthouse Years", "seriesIndex": 1, "description": "Letters from a keeper who never once saw the ship she was waiting for.", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
-        ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "source": "shelf", "cover": "sample://b-2", "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
+        ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "source": "shelf", "totalProgression": 0.9, "finished": true, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
     ]
 
     static func iso(hoursAgo: Double) -> String {

@@ -47,10 +47,9 @@ struct SettingsView: View {
                     if app.lockEnabled {
                         Picker("Lock after", selection: $app.lockGrace) {
                             Text("Immediately").tag(0)
-                            Text("30 seconds").tag(30)
-                            Text("1 minute").tag(60)
-                            Text("5 minutes").tag(300)
-                            Text("15 minutes").tag(900)
+                            Text("After 1 minute").tag(60)
+                            Text("After 5 minutes").tag(300)
+                            Text("After 15 minutes").tag(900)
                         }
                     }
                 } footer: {
@@ -70,9 +69,11 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
                     LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
+                    LabeledContent("Memory in use", value: ByteCountFormatter.string(fromByteCount: Int64(memoryFootprint()), countStyle: .memory))
                 }
             }
             .navigationTitle("Settings")
+            .themedBackground()
             .navigationDestination(for: Route.self) { routeDestination($0) }
         }
     }
@@ -96,6 +97,8 @@ struct ConnectionSettingsView: View {
     @State private var status: String?
     @State private var ok = false
     @State private var testing = false
+    @State private var showKey = false
+    @State private var confirmClear = false
 
     var body: some View {
         Form {
@@ -103,9 +106,17 @@ struct ConnectionSettingsView: View {
                 TextField("https://reader.example.com", text: $url)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("connection.url")
-                SecureField("API key", text: $key)
+                HStack {
+                    Group {
+                        if showKey { TextField("API key", text: $key) } else { SecureField("API key", text: $key) }
+                    }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("connection.key")
+                    Button { showKey.toggle() } label: { Image(systemName: showKey ? "eye.slash" : "eye") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(showKey ? "Hide API key" : "Show API key")
+                        .accessibilityIdentifier("connection.showKey")
+                }
             } footer: {
                 Text("The address is scheme and host only. The key is stored in the iOS Keychain on this device.")
             }
@@ -127,7 +138,21 @@ struct ConnectionSettingsView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if app.credentials.isComplete {
+                Button("Clear Credentials", role: .destructive) { confirmClear = true }
+                    .padding()
+                    .accessibilityIdentifier("connection.clear")
+            }
+        }
+        .confirmationDialog("Clear the server address and key?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear Credentials", role: .destructive) {
+                app.saveCredentials(Credentials(baseURL: "", apiKey: ""))
+                url = ""; key = ""; status = nil
+            }
+        } message: { Text("Downloads and the saved Library for this server are removed from the device.") }
         .navigationTitle("Connection")
+        .themedBackground()
         .onAppear {
             url = app.credentials.baseURL
             key = app.credentials.apiKey
@@ -192,6 +217,7 @@ struct NotificationSettingsView: View {
             }
         }
         .navigationTitle("Notifications")
+        .themedBackground()
         .task { permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
     }
 }
@@ -201,6 +227,7 @@ struct StorageSettingsView: View {
     @State private var downloads: Int64 = 0
     @State private var count = 0
     @State private var covers: Int64 = 0
+    @State private var readingCache: Int64 = 0
     @State private var confirm = false
 
     var body: some View {
@@ -218,6 +245,13 @@ struct StorageSettingsView: View {
                 Button("Delete All Downloads", role: .destructive) { confirm = true }
                     .disabled(count == 0)
             }
+            Section {
+                LabeledContent("Reading cache", value: ByteCountFormatter.string(fromByteCount: readingCache, countStyle: .file))
+                Button("Clear Reading Cache") { app.store.clearReadingCache(); measure() }
+                    .accessibilityIdentifier("storage.clearReadingCache")
+            } header: { Text("Cache") } footer: {
+                Text("Saved novel pages and chapter lists. They are fetched again when needed; downloads and reading positions are kept.")
+            }
             Section("Books") {
                 LabeledContent("Offline books", value: "\(app.books.installed.count)")
                 LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: app.books.totalBytes, countStyle: .file))
@@ -232,6 +266,7 @@ struct StorageSettingsView: View {
             }
         }
         .navigationTitle("Storage")
+        .themedBackground()
         .onAppear(perform: measure)
         .onChange(of: app.downloads.revision) { _, _ in measure() }
         .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
@@ -246,5 +281,16 @@ struct StorageSettingsView: View {
         downloads = app.store.downloadsSize()
         count = app.store.downloadedChapterCount()
         covers = CoverCache.shared.diskSize()
+        readingCache = app.store.readingCacheSize()
     }
+}
+
+/// The app's physical memory footprint, as Xcode's memory gauge reports it.
+func memoryFootprint() -> UInt64 {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? info.phys_footprint : 0
 }

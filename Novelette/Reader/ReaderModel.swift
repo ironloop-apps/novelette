@@ -161,7 +161,7 @@ final class ReaderModel {
     }
 
     func reachedEnd(of id: String) {
-        guard settings.markReadAtEnd else { return }
+        guard settings.mode == .paged ? settings.markReadOnLastPage : settings.markReadAtBottom else { return }
         // In paged mode the last page is "the end"; the read mark lands when the
         // reader actually leaves for the next chapter or closes the book there.
         pendingEnd = id

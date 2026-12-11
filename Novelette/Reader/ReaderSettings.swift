@@ -97,6 +97,13 @@ struct ReaderSettings: Codable, Equatable {
     /// Seconds before the controls hide themselves; 0 keeps them until tapped.
     var autoHide: Double = 3.5
     var markReadOnNext = true
+    /// Scroll mode: mark read after scrolling to the end. Paged mode: on reaching the last page.
+    var markReadAtBottom = true
+    var markReadOnLastPage = true
+    /// Scroll mode: swipe left or right to change chapter.
+    var swipeChapters = true
+    /// Paged mode: a thin progress bar along the bottom, separate from the page number.
+    var pagedProgressBar = true
     var swipe = true
     var rightToLeft = false
     var tapZones: TapZonePreset = .edge
@@ -126,7 +133,10 @@ struct ReaderSettings: Codable, Equatable {
         paragraphSpacing = v(.paragraphSpacing, d.paragraphSpacing); letterSpacing = v(.letterSpacing, d.letterSpacing)
         widthPortrait = v(.widthPortrait, d.widthPortrait); widthLandscape = v(.widthLandscape, d.widthLandscape)
         themeColors = v(.themeColors, d.themeColors); autoHide = v(.autoHide, d.autoHide)
-        markReadOnNext = v(.markReadOnNext, d.markReadOnNext); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
+        markReadOnNext = v(.markReadOnNext, d.markReadOnNext)
+        // The single "mark read at end" switch from earlier builds seeds both of its successors.
+        markReadAtBottom = v(.markReadAtBottom, markReadAtEnd); markReadOnLastPage = v(.markReadOnLastPage, markReadAtEnd)
+        swipeChapters = v(.swipeChapters, d.swipeChapters); pagedProgressBar = v(.pagedProgressBar, d.pagedProgressBar); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
         tapZones = v(.tapZones, d.tapZones); tapInversion = v(.tapInversion, d.tapInversion); pageBreak = v(.pageBreak, d.pageBreak)
         spread = v(.spread, d.spread); spreadCoverAlone = v(.spreadCoverAlone, d.spreadCoverAlone); preloadNext = v(.preloadNext, d.preloadNext)
         showCopyButton = v(.showCopyButton, d.showCopyButton); scrollProgress = v(.scrollProgress, d.scrollProgress)

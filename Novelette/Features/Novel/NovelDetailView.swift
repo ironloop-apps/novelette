@@ -11,8 +11,10 @@ struct NovelDetailView: View {
     @State private var error: String?
     @State private var loading = true
     @State private var fromCache = false
-    @State private var newestFirst = false
-    @State private var filter = Filter.all
+    @AppStorage("novel.newestFirst") private var newestFirst = true
+    @AppStorage("novel.filter.read") private var readFilter = ReadFilter.any
+    @AppStorage("novel.filter.download") private var downloadFilter = DownloadFilter.any
+    @AppStorage("novel.filter.cache") private var cacheFilter = CacheFilter.any
     @State private var expanded = false
     @State private var busy = false
     @State private var confirmRemove = false
@@ -27,8 +29,13 @@ struct NovelDetailView: View {
     @AppStorage("novel.sort") private var sortMode = SortMode.number
     @AppStorage("novel.titles") private var titleMode = TitleMode.source
 
-    enum Filter: String, CaseIterable {
-        case all = "All", unread = "Unread", downloaded = "Downloaded", cached = "Cached on Server"
+    // Three independent filters that combine, as in the old app.
+    enum ReadFilter: String, CaseIterable { case any = "Any Read State", unread = "Unread", read = "Read" }
+    enum DownloadFilter: String, CaseIterable { case any = "Any Download State", downloaded = "Downloaded", notDownloaded = "Not Downloaded" }
+    enum CacheFilter: String, CaseIterable { case any = "Any Server Cache", cached = "Cached on Server", notCached = "Not Cached" }
+
+    private var activeFilterCount: Int {
+        (readFilter == .any ? 0 : 1) + (downloadFilter == .any ? 0 : 1) + (cacheFilter == .any ? 0 : 1)
     }
     enum SortMode: String, CaseIterable { case number = "Chapter Number", source = "Source Order", added = "Date Added" }
     enum TitleMode: String, CaseIterable { case source = "Source Title", number = "Chapter Number" }
@@ -41,23 +48,32 @@ struct NovelDetailView: View {
 
     private struct ListKey: Equatable {
         var count: Int; var readCount: Int; var cachedCount: Int; var downloads: Int
-        var filter: Filter; var sort: SortMode; var newestFirst: Bool
+        var read: ReadFilter; var download: DownloadFilter; var cache: CacheFilter; var sort: SortMode; var newestFirst: Bool
     }
 
     private var listKey: ListKey {
         ListKey(count: chapters.count, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
                 cachedCount: chapters.reduce(0) { $0 + ($1.cached == true ? 1 : 0) },
-                downloads: filter == .downloaded ? app.downloads.revision : 0,
-                filter: filter, sort: sortMode, newestFirst: newestFirst)
+                downloads: downloadFilter == .any ? 0 : app.downloads.revision,
+                read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst)
     }
 
     private func computeShown() -> [ChapterSummary] {
         var list = chapters
-        switch filter {
-        case .all: break
+        switch readFilter {
+        case .any: break
         case .unread: list = list.filter { !$0.isRead }
+        case .read: list = list.filter(\.isRead)
+        }
+        switch downloadFilter {
+        case .any: break
         case .downloaded: list = list.filter { app.downloads.isDownloaded($0.id) }
+        case .notDownloaded: list = list.filter { !app.downloads.isDownloaded($0.id) }
+        }
+        switch cacheFilter {
+        case .any: break
         case .cached: list = list.filter { $0.cached == true }
+        case .notCached: list = list.filter { $0.cached != true }
         }
         switch sortMode {
         case .number: break
@@ -117,6 +133,7 @@ struct NovelDetailView: View {
         .fullScreenCover(isPresented: $showCover) { CoverPreview(url: novel?.cover ?? libraryEntry?.cover, title: title) }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
+        .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
@@ -228,8 +245,17 @@ struct NovelDetailView: View {
             .font(.subheadline)
             .accessibilityIdentifier("novel.select")
             Menu {
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker("Read", selection: $readFilter) {
+                    ForEach(ReadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Downloads", selection: $downloadFilter) {
+                    ForEach(DownloadFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Server Cache", selection: $cacheFilter) {
+                    ForEach(CacheFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if activeFilterCount > 0 {
+                    Button("Clear Filters", role: .destructive) { readFilter = .any; downloadFilter = .any; cacheFilter = .any }
                 }
                 Picker("Sort By", selection: $sortMode) {
                     ForEach(SortMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -239,7 +265,8 @@ struct NovelDetailView: View {
                     ForEach(TitleMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             } label: {
-                Label(filter == .all ? "Filter" : filter.rawValue, systemImage: "line.3.horizontal.decrease.circle")
+                Label(activeFilterCount == 0 ? "Filter" : "Filters · \(activeFilterCount)",
+                      systemImage: activeFilterCount == 0 ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     .font(.subheadline)
             }
             .accessibilityIdentifier("novel.filter")

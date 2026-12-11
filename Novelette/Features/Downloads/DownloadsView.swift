@@ -92,6 +92,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
+        .themedBackground()
         .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
             Button("Delete All", role: .destructive) { app.downloads.deleteAll() }
         }

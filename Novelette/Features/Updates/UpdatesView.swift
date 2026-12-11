@@ -45,6 +45,7 @@ struct UpdatesView: View {
                 }
             }
             .navigationTitle("Updates")
+            .themedBackground()
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task { if !loaded { await load() } }
             .refreshable { await load() }

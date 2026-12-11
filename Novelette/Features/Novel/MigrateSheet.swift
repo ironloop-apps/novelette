@@ -55,6 +55,7 @@ struct MigrateSheet: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title on the other source")
             .onSubmit(of: .search) { Task { await search() } }
             .navigationTitle("Migrate Source")
+            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task {

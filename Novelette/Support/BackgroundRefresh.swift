@@ -56,6 +56,10 @@ enum BackgroundRefresh {
         schedule()
     }
 
+    static func isScheduled() async -> Bool {
+        await BGTaskScheduler.shared.pendingTaskRequests().contains { $0.identifier == identifier }
+    }
+
     static func schedule() {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
         let prefs = preferences

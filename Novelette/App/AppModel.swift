@@ -54,6 +54,31 @@ final class AppModel {
     var blurNsfwCovers: Bool { didSet { defaults.set(blurNsfwCovers, forKey: "covers.blurNsfw") } }
     var gridColumns: Int { didSet { defaults.set(gridColumns, forKey: "library.columns") } }
 
+    /// Grid density, as in the old app: Standard and Compact pick columns per device class,
+    /// Custom keeps a separate count for iPhone and iPad.
+    enum GridDensity: String, CaseIterable, Identifiable {
+        case standard = "Standard", compact = "Compact", custom = "Custom"
+        var id: String { rawValue }
+    }
+    var gridDensity: GridDensity { didSet { defaults.set(gridDensity.rawValue, forKey: "grid.density") } }
+    var customColumnsPhone: Int { didSet { defaults.set(customColumnsPhone, forKey: "grid.custom.phone") } }
+    var customColumnsPad: Int { didSet { defaults.set(customColumnsPad, forKey: "grid.custom.pad") } }
+
+    var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    var gridColumnCount: Int {
+        switch gridDensity {
+        case .standard: return isPad ? 4 : 2
+        case .compact: return isPad ? 5 : 3
+        case .custom: return isPad ? customColumnsPad : customColumnsPhone
+        }
+    }
+
+    /// Fixed columns for every novel and book grid (Library, Books, Browse, search, listings).
+    var gridItems: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: gridColumnCount)
+    }
+
     let defaults: UserDefaults
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
@@ -102,9 +127,12 @@ final class AppModel {
         self.credentials = creds
         self.reader = settings
         self.lockEnabled = testing ? false : defaults.bool(forKey: "lock.enabled")
-        self.lockGrace = defaults.integer(forKey: "lock.grace")
+        self.lockGrace = defaults.object(forKey: "lock.grace") as? Int ?? 60
         self.blurNsfwCovers = defaults.object(forKey: "covers.blurNsfw") as? Bool ?? true
         self.gridColumns = defaults.object(forKey: "library.columns") as? Int ?? 3
+        self.gridDensity = GridDensity(rawValue: defaults.string(forKey: "grid.density") ?? "") ?? .compact
+        self.customColumnsPhone = defaults.object(forKey: "grid.custom.phone") as? Int ?? 3
+        self.customColumnsPad = defaults.object(forKey: "grid.custom.pad") as? Int ?? 5
         self.push = PushManager(defaults: defaults)
         self.outbox = ReadOutbox(store: store)
         self.downloads = downloads

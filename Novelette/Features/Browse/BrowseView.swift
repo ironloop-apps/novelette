@@ -17,7 +17,7 @@ struct BrowseView: View {
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
-    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         NavigationStack {
@@ -41,6 +41,7 @@ struct BrowseView: View {
                 }
             }
             .navigationTitle("Browse")
+            .themedBackground()
             .searchable(text: $query, prompt: "Search all sources")
             .onSubmit(of: .search) { Task { await search() } }
             .onChange(of: query) { _, new in if new.isEmpty { searched = false; results = [] } }
@@ -151,7 +152,7 @@ struct SourceListingView: View {
     @State private var loading = false
     @State private var error: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         ScrollView {
@@ -181,6 +182,7 @@ struct SourceListingView: View {
             else if let error, items.isEmpty { ContentUnavailableView("Couldn't load", systemImage: "globe", description: Text(error)) }
         }
         .navigationTitle(source.name)
+        .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if listing.isEmpty { listing = source.supportedListings?.first?.key ?? "latest" }
@@ -236,7 +238,7 @@ struct NovelFeed: View {
     @State private var loading = false
     @State private var error: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         ScrollView {
@@ -298,6 +300,7 @@ struct GenreView: View {
         }
         .id(source)
         .navigationTitle(genre.capitalized)
+        .themedBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

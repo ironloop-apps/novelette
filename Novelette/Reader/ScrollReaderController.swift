@@ -35,6 +35,19 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
+        // Swipe left for the next chapter, right for the previous one.
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            swipe.direction = direction
+            swipe.delegate = self
+            textView.addGestureRecognizer(swipe)
+        }
+    }
+
+    @objc private func handleSwipe(_ swipe: UISwipeGestureRecognizer) {
+        guard key?.settings.swipeChapters ?? true else { return }
+        let forward = swipe.direction == .left
+        Task { if forward { await model.next() } else { await model.previous() } }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {

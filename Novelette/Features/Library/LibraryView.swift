@@ -16,6 +16,7 @@ struct NovelCard: View {
     var mode: NsfwCoverMode? = nil
     var badge: Int? = nil
     var subtitle: String? = nil
+    @AppStorage("app.color.novelTitle") private var titleHex = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -36,6 +37,7 @@ struct NovelCard: View {
                 .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
             Text(title)
                 .font(.footnote.weight(.medium))
+                .foregroundStyle(titleHex.isEmpty ? Color.primary : Color(hex: titleHex))
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
             if let subtitle {
@@ -109,7 +111,7 @@ struct LibraryView: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: app.gridColumns >= 4 ? 84 : (app.gridColumns == 3 ? 100 : 150), maximum: 190), spacing: 14, alignment: .top)]
+        app.gridItems
     }
 
     /// The visible novels, rebuilt only when an input changes. Recomputing (and re-parsing
@@ -199,6 +201,7 @@ struct LibraryView: View {
             }
             .onChange(of: listKey, initial: true) { _, _ in novels = computeNovels() }
             .navigationTitle("Library")
+            .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: shelf == .novels ? "Filter library" : "Filter books")
@@ -526,10 +529,8 @@ struct LibraryView: View {
                     Text("Newest First").tag(false)
                     Text("Oldest First").tag(true)
                 }
-                Picker("Grid", selection: Binding(get: { app.gridColumns }, set: { app.gridColumns = $0 })) {
-                    Text("Large covers").tag(2)
-                    Text("Medium covers").tag(3)
-                    Text("Small covers").tag(4)
+                Picker("Grid", selection: Binding(get: { app.gridDensity }, set: { app.gridDensity = $0 })) {
+                    ForEach(AppModel.GridDensity.allCases) { Text($0.rawValue).tag($0) }
                 }
             } label: {
                 Image(systemName: "arrow.up.arrow.down.circle")
@@ -605,6 +606,7 @@ struct CategoryPicker: View {
                 }
             }
             .navigationTitle("Categories")
+            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

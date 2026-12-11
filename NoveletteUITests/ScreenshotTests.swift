@@ -81,6 +81,8 @@ final class ScreenshotTests: XCTestCase {
         app.segmentedControls.buttons["Books"].tap()
         wait("book.b-1")
         sleep(1)
+        XCTAssertTrue(element("book.b-1").label.contains("42 percent read"), "progress is stated on the card: \(element("book.b-1").label)")
+        XCTAssertTrue(element("book.b-2").label.contains("finished"), "finished books say so: \(element("book.b-2").label)")
         snap("03-books")
         wait("library.sort").tap()
         app.buttons["By Series"].tap()
@@ -176,8 +178,9 @@ final class ScreenshotTests: XCTestCase {
         openFirstNovel()
         app.swipeUp()
         wait("novel.select").tap()
-        wait("chapter.n-ember-c8").tap()
-        wait("chapter.n-ember-c9").tap()
+        // Newest first, as in the old app.
+        wait("chapter.n-ember-c21").tap()
+        wait("chapter.n-ember-c20").tap()
         XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
         snap("53-chapter-selection")
         wait("novel.selection.download").tap()
@@ -247,16 +250,19 @@ final class ScreenshotTests: XCTestCase {
         wait("result.n-quill").tap()
         XCTAssertTrue(app.staticTexts["3000 chapters"].waitForExistence(timeout: 10))
         app.swipeUp()
-        for (option, expect) in [("Unread", "chapter.n-quill-c3"), ("Downloaded", nil), ("All", "chapter.n-quill-c1")] as [(String, String?)] {
+        // Newest first: chapter 3000 heads the list whenever it passes the filters.
+        let top = element("chapter.n-quill-c3000")
+        for (option, shows) in [("Unread", true), ("Downloaded", false), ("Any Download State", true), ("Read", false), ("Any Read State", true)] {
             wait("novel.filter").tap()
             let button = app.buttons[option]
             XCTAssertTrue(button.waitForExistence(timeout: 3))
             let start = Date()
             button.tap()
-            if let expect {
-                XCTAssertTrue(element(expect).waitForExistence(timeout: 5), "\(option) should list chapters")
+            if shows {
+                XCTAssertTrue(top.waitForExistence(timeout: 5), "\(option) should list chapter 3000")
             } else {
-                XCTAssertTrue(app.staticTexts["Downloaded"].waitForExistence(timeout: 5))
+                let gone = NSPredicate(format: "exists == false")
+                XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: top)], timeout: 5), .completed, "\(option) should hide chapter 3000")
             }
             let elapsed = Date().timeIntervalSince(start)
             XCTAssertLessThan(elapsed, 2.5, "switching to \(option) took \(elapsed)s")
@@ -326,13 +332,26 @@ final class ScreenshotTests: XCTestCase {
 
         scrollTo("settings.background").tap()
         wait("background.enabled")
+        XCTAssertTrue(wait("background.systemStatus").exists, "background refresh shows the iOS status")
         snap("65-background")
         app.navigationBars.buttons.firstMatch.tap()
         scrollTo("settings.display").tap()
+        wait("display.density").buttons["Custom"].tap()
+        XCTAssertTrue(wait("display.columns").exists, "custom density offers a column count")
         snap("66-display")
         app.navigationBars.buttons.firstMatch.tap()
         scrollTo("settings.logs").tap()
         snap("67-logs")
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("settings.storage").tap()
+        XCTAssertTrue(wait("storage.clearReadingCache").exists)
+        snap("70-storage")
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("settings.connection").tap()
+        wait("connection.showKey").tap()
+        XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
+        XCTAssertTrue(wait("connection.clear").exists)
+        snap("71-connection-key-shown")
     }
 
     func testDetailAndPagedReader() {

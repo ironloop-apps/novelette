@@ -29,7 +29,7 @@ struct BooksShelf: View {
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
 
-    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] { app.gridItems }
 
     private var shown: [Publication] {
         var list = query.isEmpty ? books : books.filter {
@@ -133,21 +133,130 @@ struct BooksShelf: View {
 
 struct BookCard: View {
     @Environment(AppModel.self) private var app
+    @AppStorage("app.color.novelTitle") private var titleHex = ""
     let book: Publication
+
+    private static let tints: [Color] = [0x3E63DD, 0x8B5CF6, 0xC2410C, 0x0F766E, 0xB91C1C, 0x7C3AED, 0x0369A1, 0x4D7C0F]
+        .map { Color(red: Double(($0 >> 16) & 0xff) / 255, green: Double(($0 >> 8) & 0xff) / 255, blue: Double($0 & 0xff) / 255) }
+
+    /// A stable tint per book, for books whose package has no cover.
+    private var tint: Color {
+        let hash = book.id.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value }
+        return Self.tints[Int(hash % UInt32(Self.tints.count))]
+    }
+
+    /// Absent progress means unread and stays unbadged, so a fresh catalogue looks clean.
+    private var progress: Double? { book.totalProgression.map { min(1, max(0, $0)) } }
+    private var finished: Bool { book.finished == true }
+
+    private enum Offline { case downloaded, saving, failed, update }
+    private var offline: Offline? {
+        if let job = app.books.jobs[book.id] { return job.failed == nil ? .saving : .failed }
+        guard let installed = app.books.installed[book.id] else { return nil }
+        return installed.revisionId == book.activeRevisionId ? .downloaded : .update
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            NovelCard(title: book.title, cover: book.cover, subtitle: book.author)
-                .overlay(alignment: .topLeading) {
-                    if app.books.installed[book.id] != nil {
-                        Image(systemName: "arrow.down.circle.fill").font(.caption)
-                            .foregroundStyle(.white, Color.accentColor).padding(5)
-                            .accessibilityLabel("Available offline")
-                    }
-                }
-            ProgressView(value: book.finished == true ? 1 : (book.totalProgression ?? 0))
-                .tint(book.finished == true ? .green : .accentColor)
-                .opacity(book.totalProgression == nil && book.finished != true ? 0 : 1)
+        VStack(alignment: .leading, spacing: 6) {
+            Color.clear
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .overlay { cover }
+                .overlay(alignment: .topTrailing) { progressBadge }
+                .overlay(alignment: .topLeading) { offlineBadge }
+                .overlay(alignment: .bottom) { progressBar }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+            Text(book.title)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(titleHex.isEmpty ? Color.primary : Color(hex: titleHex))
+                .lineLimit(2, reservesSpace: true)
+            if let author = book.author, !author.isEmpty {
+                Text(author).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    @ViewBuilder private var cover: some View {
+        if let url = book.cover, !url.isEmpty {
+            CoverImage(url: url, title: book.title)
+        } else {
+            // A typographic card: spine, title, author and format.
+            ZStack(alignment: .topLeading) {
+                tint
+                Rectangle().fill(.black.opacity(0.18)).frame(width: 6).frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(book.title).font(.system(.subheadline, design: .serif).weight(.bold)).lineLimit(4)
+                    if let author = book.author { Text(author).font(.caption2).opacity(0.85).lineLimit(2) }
+                    Spacer(minLength: 0)
+                    if let format = book.format { Text(format.uppercased()).font(.caption2.weight(.semibold)).opacity(0.7) }
+                }
+                .foregroundStyle(.white)
+                .padding(.leading, 16).padding([.top, .trailing, .bottom], 10)
+            }
+        }
+    }
+
+    /// Progress is stated twice, as in the old app: a percentage in the badge corner
+    /// and a bar heavy enough to read over cover art. Finished books get a mark instead.
+    @ViewBuilder private var progressBadge: some View {
+        if finished {
+            Image(systemName: "checkmark").font(.caption2.weight(.heavy)).foregroundStyle(.white)
+                .padding(6).background(Color.green, in: Circle()).padding(5)
+                .accessibilityIdentifier("book.\(book.id).finished")
+        } else if let progress {
+            Text("\(Int((progress * 100).rounded()))%")
+                .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(Color.accentColor, in: Capsule()).padding(5)
+                .accessibilityIdentifier("book.\(book.id).progress")
+        }
+    }
+
+    @ViewBuilder private var progressBar: some View {
+        if let progress, !finished {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.black.opacity(0.35))
+                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * max(0.03, progress))
+                }
+            }
+            .frame(height: 5)
+        }
+    }
+
+    @ViewBuilder private var offlineBadge: some View {
+        if let offline {
+            let (icon, label, color): (String, String, Color) = {
+                switch offline {
+                case .downloaded: return ("checkmark", "Offline", Color.black.opacity(0.6))
+                case .saving: return ("arrow.down", "Saving", Color.black.opacity(0.6))
+                case .failed: return ("exclamationmark", "Failed", Color.red)
+                case .update: return ("arrow.clockwise", "Update", Color.accentColor)
+                }
+            }()
+            Label(label, systemImage: icon)
+                .font(.caption2.weight(.bold)).labelStyle(.titleAndIcon).foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(color, in: Capsule()).padding(5)
+                .accessibilityIdentifier("book.\(book.id).offline")
+        }
+    }
+
+    private var accessibilityText: String {
+        var parts = [book.title]
+        if let author = book.author { parts.append("by \(author)") }
+        if finished { parts.append("finished") } else if let progress { parts.append("\(Int(progress * 100)) percent read") }
+        switch offline {
+        case .downloaded: parts.append("downloaded")
+        case .saving: parts.append("downloading")
+        case .failed: parts.append("download failed")
+        case .update: parts.append("download update available")
+        case nil: break
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -284,6 +393,7 @@ struct BookDetailView: View {
         }
         .listStyle(.plain)
         .navigationTitle(book.title)
+        .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -359,6 +469,7 @@ struct ContentsSheet: View {
                 .accessibilityIdentifier("contents.\(row.item.id)")
             }
             .navigationTitle("Contents")
+            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -1343,6 +1454,7 @@ struct WordLookupSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .navigationTitle(passage ? "Highlight" : "Definition")
+            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -1388,6 +1500,7 @@ struct HighlightSheet: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
             .navigationTitle("Highlight")
+            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

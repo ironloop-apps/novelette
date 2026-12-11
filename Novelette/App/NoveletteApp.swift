@@ -24,6 +24,8 @@ struct RootView: View {
     @State private var backgroundedAt: Date?
     @AppStorage("app.appearance") private var appearance = "system"
     @AppStorage("app.accent") private var accentHex = ""
+    @AppStorage("app.color.text") private var textHex = ""
+    @AppStorage("app.color.textSecondary") private var subHex = ""
 
     var body: some View {
         @Bindable var app = app
@@ -55,6 +57,7 @@ struct RootView: View {
             }
         }
         .tint(accentHex.isEmpty ? nil : Color(hex: accentHex))
+        .modifier(AppTextColors(main: textHex, sub: subHex))
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .overlay {
             if app.lockEnabled && (locked || obscured) {
@@ -108,6 +111,20 @@ struct LockScreen: View {
                 Text("Novelette is locked").font(.headline)
                 if locked { Button("Unlock", action: unlock).buttonStyle(.borderedProminent) }
             }
+        }
+    }
+}
+
+/// Main and sub text colours from Display & Theme; untouched when neither is set.
+struct AppTextColors: ViewModifier {
+    let main: String
+    let sub: String
+    func body(content: Content) -> some View {
+        if main.isEmpty && sub.isEmpty {
+            content
+        } else {
+            content.foregroundStyle(main.isEmpty ? Color.primary : Color(hex: main),
+                                    sub.isEmpty ? Color.secondary : Color(hex: sub))
         }
     }
 }

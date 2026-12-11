@@ -52,6 +52,7 @@ struct HistoryView: View {
                 }
             }
             .navigationTitle("History")
+            .themedBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

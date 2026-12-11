@@ -48,6 +48,7 @@ struct CategoriesSettingsView: View {
             if let error { Text(error).foregroundStyle(.red).font(.footnote) }
         }
         .navigationTitle("Categories")
+        .themedBackground()
         .toolbar { EditButton() }
         .alert("Rename Category", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
@@ -151,6 +152,7 @@ struct DictionariesSettingsView: View {
             }
         }
         .navigationTitle("Dictionaries")
+        .themedBackground()
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $lookup) { WordLookupSheet(selection: $0) }
@@ -211,6 +213,7 @@ struct PronunciationSettingsView: View {
             }
         }
         .navigationTitle("Pronunciation")
+        .themedBackground()
     }
 
     private func row(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -280,6 +283,7 @@ struct WordbankView: View {
         }
         .buttonStyle(.plain)
         .navigationTitle("Wordbank")
+        .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -320,9 +324,26 @@ struct BackgroundSettingsView: View {
     @State private var loaded = false
     @State private var running = false
     @State private var lastRun: Date?
+    @State private var systemStatus = UIBackgroundRefreshStatus.available
+    @State private var scheduled = false
 
     var body: some View {
         Form {
+            Section("Status") {
+                LabeledContent("System status", value: {
+                    switch systemStatus {
+                    case .available: return "Allowed"
+                    case .denied: return "Off in iOS Settings"
+                    case .restricted: return "Restricted"
+                    @unknown default: return "Unknown"
+                    }
+                }())
+                .accessibilityIdentifier("background.systemStatus")
+                LabeledContent("Task scheduled", value: scheduled ? "Yes" : "No")
+                if systemStatus == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("Open iOS Settings", destination: url)
+                }
+            }
             Section {
                 Toggle("Refresh Library in Background", isOn: $prefs.enabled)
                     .accessibilityIdentifier("background.enabled")
@@ -355,6 +376,11 @@ struct BackgroundSettingsView: View {
             }
         }
         .navigationTitle("Background Refresh")
+        .themedBackground()
+        .task {
+            systemStatus = UIApplication.shared.backgroundRefreshStatus
+            scheduled = await BackgroundRefresh.isScheduled()
+        }
         .onAppear {
             prefs = BackgroundRefresh.preferences
             lastRun = BackgroundRefresh.lastRun
@@ -369,18 +395,34 @@ struct BackgroundSettingsView: View {
 struct DisplaySettingsView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("app.appearance") private var appearance = "system"
-    @AppStorage("app.accent") private var accentHex = ""
+    @State private var confirmReset = false
 
     var body: some View {
         @Bindable var app = app
         Form {
-            Section("Covers") {
+            Section {
                 Toggle("Blur sensitive covers", isOn: $app.blurNsfwCovers)
-                Picker("Library grid", selection: $app.gridColumns) {
-                    Text("Large covers").tag(2)
-                    Text("Medium covers").tag(3)
-                    Text("Small covers").tag(4)
+            } header: { Text("Covers") } footer: {
+                Text("Blur covers flagged as sensitive, unless the source explicitly allows them.")
+            }
+            Section {
+                Picker("Density", selection: $app.gridDensity) {
+                    ForEach(AppModel.GridDensity.allCases) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("display.density")
+                if app.gridDensity == .custom {
+                    if app.isPad {
+                        Stepper(value: $app.customColumnsPad, in: 3...8) { LabeledContent("Columns on iPad", value: "\(app.customColumnsPad)") }
+                    } else {
+                        Stepper(value: $app.customColumnsPhone, in: 2...5) { LabeledContent("Columns on iPhone", value: "\(app.customColumnsPhone)") }
+                            .accessibilityIdentifier("display.columns")
+                    }
+                }
+            } header: { Text("Library Grid") } footer: {
+                Text(app.gridDensity == .custom
+                     ? "The other device class keeps its own custom value."
+                     : "Standard is 2 columns on iPhone and 4 on iPad; Compact is 3 and 5. Applies to Library, Books, Browse and search.")
             }
             Section {
                 Picker("Appearance", selection: $appearance) {
@@ -388,19 +430,105 @@ struct DisplaySettingsView: View {
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
                 }
-                ColorPicker("Accent colour", selection: Binding(
-                    get: { accentHex.isEmpty ? Color.accentColor : Color(hex: accentHex) },
-                    set: { accentHex = $0.hexString }
-                ), supportsOpacity: false)
-                if !accentHex.isEmpty {
-                    Button("Reset Accent Colour") { accentHex = "" }
-                }
+                ForEach(AppTheme.Field.allCases) { field in ThemeColorRow(field: field) }
             } header: { Text("Theme") } footer: {
                 Text("Reader colours are set separately in Reader settings.")
             }
+            Section {
+                Button("Reset to Defaults", role: .destructive) { confirmReset = true }
+            }
         }
-        .navigationTitle("Display")
+        .navigationTitle("Display & Theme")
+        .themedBackground()
+        .confirmationDialog("Reset grid and colours?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Reset", role: .destructive) {
+                app.gridDensity = .compact; app.customColumnsPhone = 3; app.customColumnsPad = 5
+                appearance = "system"
+                AppTheme.Field.allCases.forEach { UserDefaults.standard.removeObject(forKey: $0.key) }
+            }
+        }
     }
+}
+
+/// The five app colours from the old app's Theme screen. Each is empty (theme default) or a hex.
+enum AppTheme {
+    enum Field: String, CaseIterable, Identifiable {
+        case accent, text, textSecondary, background, novelTitle
+        var id: String { rawValue }
+        var key: String { self == .accent ? "app.accent" : "app.color.\(rawValue)" }
+        var label: String {
+            switch self {
+            case .accent: return "Accent"
+            case .text: return "Main text"
+            case .textSecondary: return "Sub text"
+            case .background: return "Background"
+            case .novelTitle: return "Novel title"
+            }
+        }
+        var hint: String {
+            switch self {
+            case .accent: return "Buttons, highlights, and active controls"
+            case .text: return "Titles and primary text"
+            case .textSecondary: return "Subtitles and muted labels"
+            case .background: return "App and screen background"
+            case .novelTitle: return "Novel and book titles under covers"
+            }
+        }
+        var fallback: Color {
+            switch self {
+            case .accent: return .accentColor
+            case .text, .novelTitle: return Color(.label)
+            case .textSecondary: return Color(.secondaryLabel)
+            case .background: return Color(.systemGroupedBackground)
+            }
+        }
+    }
+}
+
+struct ThemeColorRow: View {
+    let field: AppTheme.Field
+    @AppStorage private var hex: String
+
+    init(field: AppTheme.Field) {
+        self.field = field
+        _hex = AppStorage(wrappedValue: "", field.key)
+    }
+
+    var body: some View {
+        HStack {
+            ColorPicker(selection: Binding(get: { hex.isEmpty ? field.fallback : Color(hex: hex) }, set: { hex = $0.hexString }),
+                        supportsOpacity: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(field.label)
+                    Text(hex.isEmpty ? field.hint : "#" + hex.uppercased()).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !hex.isEmpty {
+                Button { hex = "" } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Reset \(field.label)")
+            }
+        }
+        .accessibilityIdentifier("theme.\(field.rawValue)")
+    }
+}
+
+/// Applies the custom app background, when one is set, behind lists and grids.
+struct ThemedBackground: ViewModifier {
+    @AppStorage("app.color.background") private var hex = ""
+    func body(content: Content) -> some View {
+        if hex.isEmpty {
+            content
+        } else {
+            content
+                .scrollContentBackground(.hidden)
+                .background(Color(hex: hex).ignoresSafeArea())
+        }
+    }
+}
+
+extension View {
+    func themedBackground() -> some View { modifier(ThemedBackground()) }
 }
 
 extension Color {
@@ -437,6 +565,7 @@ struct LogsView: View {
             }
         }
         .navigationTitle("Logs")
+        .themedBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
