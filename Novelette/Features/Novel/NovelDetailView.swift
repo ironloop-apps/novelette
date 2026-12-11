@@ -112,6 +112,8 @@ struct NovelDetailView: View {
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
                                  hydrated: novel?.chaptersHydrated, linked: linked, related: related, similar: similar),
+            orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
+                       AnyHashable(sortMode), AnyHashable(newestFirst)],
             header: { pageHeader.modifier(HostedAppStyle(app: app)) },
             chapterHeader: { chapterHeader.modifier(HostedAppStyle(app: app)) },
             footer: { pageFooter.modifier(HostedAppStyle(app: app)) },

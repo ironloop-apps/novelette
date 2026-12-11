@@ -300,6 +300,7 @@ final class NovelTours: ScreenshotTests {
             reportSlow(stall, 0.5, "the main thread froze for \(stall)s applying \(option)")
         }
         XCTAssertTrue(first("chapter.n-quill-").waitForExistence(timeout: 5), "with the filters cleared, chapters are listed again")
+        XCTAssertTrue(element("novel.select").isHittable, "after a filter change the chapter list's top is in view, not the shelves below it")
         snap("61b-long-chapter-list")
     }
 

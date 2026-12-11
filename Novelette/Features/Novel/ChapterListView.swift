@@ -19,6 +19,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     var headerKey: AnyHashable
     var barKey: AnyHashable
     var footerKey: AnyHashable
+    /// The filter and sort in effect: when it changes, the top of the chapter list is
+    /// brought into view (as in Mail), instead of staying anchored to whatever was visible.
+    var orderKey: AnyHashable
     var header: () -> Header
     var chapterHeader: () -> ChapterHeader
     var footer: () -> Footer
@@ -64,6 +67,10 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private var states: [String: RowState] = [:]
         private var lastIds: [String] = []
         private var lastShowChapters = false
+        private var lastOrderKey: AnyHashable?
+        /// The filter or sort changed; its new rows arrive in a later update.
+        private var revealPending = false
+        private weak var collectionView: UICollectionView?
         private weak var headerCell: UICollectionViewCell?
         private weak var footerCell: UICollectionViewCell?
         private weak var barCell: UICollectionViewCell?
@@ -95,6 +102,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         }
 
         func attach(_ view: UICollectionView) {
+            collectionView = view
             let host = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()
@@ -154,6 +162,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
             states = next
             let ids = list.map(\.id)
+            let orderChanged = lastOrderKey != nil && p.orderKey != lastOrderKey
+            if orderChanged { revealPending = true }
+            lastOrderKey = p.orderKey
             if p.showChapters != lastShowChapters || dataSource.snapshot().numberOfSections == 0 {
                 // The page's layout itself changed (first load, or chapters appearing).
                 lastIds = ids
@@ -178,6 +189,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                     var section = NSDiffableDataSourceSectionSnapshot<String>()
                     section.append(ids)
                     dataSource.apply(section, to: "chapters", animatingDifferences: false)
+                    if revealPending { revealPending = false; revealChapterTop() }
+                } else if revealPending && !orderChanged {
+                    revealPending = false // the new filter shows the same rows: nothing moves
                 }
                 let visible = changed.filter { next[$0] != nil }
                 if !visible.isEmpty {
@@ -185,6 +199,18 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                     snapshot.reconfigureItems(visible)
                     dataSource.apply(snapshot, animatingDifferences: false)
                 }
+            }
+        }
+
+        /// If the list was scrolled past the "Chapters" row, put that row back at the top.
+        private func revealChapterTop() {
+            guard let view = collectionView, let dataSource,
+                  let bar = dataSource.indexPath(for: Self.barId) else { return }
+            view.layoutIfNeeded()
+            guard let frame = view.layoutAttributesForItem(at: bar)?.frame else { return }
+            let top = frame.minY - view.adjustedContentInset.top
+            if view.contentOffset.y > top {
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: top), animated: false)
             }
         }
 
