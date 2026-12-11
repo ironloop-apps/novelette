@@ -439,6 +439,34 @@ final class ScreenshotTests: XCTestCase {
         snap("22-reader-settings-tap-guide")
     }
 
+    /// Curl was never exercised: every other tour uses the default slide.
+    func testCurlPageTurn() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page 1 of")
+        // Switch to Curl the way a reader would, from the settings sheet.
+        tapAt(0.5, 0.4)
+        wait("reader.settings").tap()
+        wait("settings.turn").buttons["Curl"].tap()
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        if element("reader.close").exists { tapAt(0.5, 0.4) }
+        // Tap the right edge: the page should curl over and advance.
+        tapAt(0.92, 0.5)
+        snap("24-reader-curl-mid-turn")
+        waitForState(containing: "page 2 of")
+        sleep(1)
+        snap("25-reader-curl-turned")
+        // Dragging from the right edge curls too.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        waitForState(containing: "page 3 of")
+        // And back from the bottom middle.
+        tapAt(0.5, 0.88)
+        waitForState(containing: "page 2 of")
+    }
+
     func testScrollReaderDark() {
         launch(["-readerMode", "scroll", "-readerTheme", "dark"])
         openFirstNovel()

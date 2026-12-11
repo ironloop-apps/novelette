@@ -260,6 +260,8 @@ struct ReaderSettingsForm: View {
                     Picker("Page turn", selection: $app.reader.turn) {
                         ForEach(ReaderSettings.Turn.allCases) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.turn")
                     Toggle("Swipe to turn pages", isOn: $app.reader.swipe)
                     Toggle("Right-to-left", isOn: $app.reader.rightToLeft)
                     Picker("Page breaks", selection: $app.reader.pageBreak) {
