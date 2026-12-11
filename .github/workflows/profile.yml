@@ -1,0 +1,79 @@
+name: profile
+
+# Manual only: records Time Profiler while the perf tours run on a Release build and
+# prints where the app's main thread spent its time.
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Tests to run (space separated, -only-testing form)"
+        default: "NoveletteUITests/LibraryTours/testLargeLibrarySwitchesShelvesQuickly NoveletteUITests/NovelTours/testLongChapterListFiltersQuickly"
+
+jobs:
+  profile:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+
+      - name: Generate project
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+
+      - name: Pick and boot simulator
+        id: sim
+        run: |
+          UDID=$(scripts/pick-sim.sh)
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Build for testing
+        run: |
+          mkdir -p build
+          xcodebuild build-for-testing -configuration Release \
+            -project Novelette.xcodeproj -scheme Novelette \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd > build/build.log 2>&1 || { tail -n 40 build/build.log; exit 1; }
+
+      - name: Run tours under Time Profiler
+        run: |
+          ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
+          xcrun xctrace record --template 'Time Profiler' --all-processes \
+            --output build/profile.trace --time-limit 900s > build/xctrace.log 2>&1 &
+          XT=$!
+          sleep 10
+          set +e
+          xcodebuild test-without-building -configuration Release \
+            -project Novelette.xcodeproj -scheme Novelette \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd $ONLY > build/test.log 2>&1
+          status=$?
+          set -e
+          kill -INT $XT; wait $XT || true
+          tail -n 5 build/xctrace.log
+          grep -E "round |filter |sort:|scroll:|opened|Test Case" build/test.log || true
+          exit $status
+
+      - name: Summarise main thread
+        if: always()
+        run: |
+          xcrun xctrace export --input build/profile.trace \
+            --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > build/profile.xml
+          ls -la build/profile.xml
+          python3 scripts/profile-summary.py build/profile.xml Novelette | tee build/profile-summary.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-${{ github.run_number }}
+          path: |
+            build/profile-summary.txt
+            build/test.log
+          retention-days: 7

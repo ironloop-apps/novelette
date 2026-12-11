@@ -99,7 +99,8 @@ jobs:
         run: |
           mkdir -p build
           set +e
-          xcodebuild test \
+          # Release, so the timings the tours check are the ones the phone sees.
+          xcodebuild test -configuration Release \
             -project Novelette.xcodeproj -scheme Novelette \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:NoveletteUITests/${{ matrix.tours }} \
