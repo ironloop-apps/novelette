@@ -354,9 +354,8 @@ struct ReaderPreview: View {
         Text((try? AttributedString(text, including: \.uiKit)) ?? AttributedString(text.string))
             .padding(.horizontal, CGFloat(min(settings.margin, 28)))
             .padding(.vertical, 14)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 170, alignment: .top)
-            .clipped()
             .background(Color(palette.background))
             .accessibilityIdentifier("settings.preview")
     }
@@ -376,7 +375,8 @@ struct TapZoneGuide: View {
                     let r = zone.rect
                     let fill: Color = zone.action == .next ? .green.opacity(0.45) : zone.action == .previous ? .red.opacity(0.4) : .clear
                     Rectangle().fill(fill)
-                        .overlay(Text(zone.action == .next ? "Next" : zone.action == .previous ? "Back" : "Controls").font(.caption2.weight(.semibold)))
+                        .overlay(Text(zone.action == .next ? "Next" : zone.action == .previous ? "Back" : "Controls")
+                            .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5).padding(2))
                         .frame(width: r.width * size.width, height: r.height * size.height)
                         .offset(x: r.minX * size.width, y: r.minY * size.height)
                 }

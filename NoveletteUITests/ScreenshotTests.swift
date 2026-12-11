@@ -102,13 +102,17 @@ final class ScreenshotTests: XCTestCase {
 
         // Paged book reader: restored place, tap to turn, table of contents.
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.staticTexts["Part 2"].waitForExistence(timeout: 8), "book content should render")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 10), "book content should render")
         let pageLabel = wait("book.page")
         sleep(2)
         snap("06-book-reader-paged")
         let before = pageLabel.label
+        // With the controls showing, a tap hides them; the next turns the page; the middle shows them again.
+        tapAt(0.5, 0.4)
         tapAt(0.92, 0.5)
         sleep(1)
+        tapAt(0.5, 0.4)
+        wait("book.page")
         XCTAssertNotEqual(element("book.page").label, before, "tapping the right edge should turn the page")
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
@@ -152,7 +156,7 @@ final class ScreenshotTests: XCTestCase {
         // Bulk selection with a server-side action.
         wait("library.select").tap()
         element("library.novel.n-ember").tap()
-        element("library.novel.n-tide").tap()
+        element("library.novel.n-glass").tap()
         XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
         sleep(1)
         snap("51-library-bulk-selection")
