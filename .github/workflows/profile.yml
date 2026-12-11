@@ -54,9 +54,10 @@ jobs:
           XB=$!
           # Each test launches the app afresh: attach a recording to every new app process,
           # so the trace holds only the app (an all-process trace was too big to export).
-          seen=""
+          seen=""; n=0
           while kill -0 $XB 2>/dev/null; do
-            for pid in $(pgrep -f "Novelette.app/Novelette$"); do
+            n=$((n+1)); [ $((n % 40)) -eq 0 ] && ps -axww -o pid=,comm= | grep -i "novelette" | grep -viE "xcodebuild|xctrace|Runner" | head -5
+            for pid in $(ps -axww -o pid=,comm= | awk '$2 ~ /Novelette\.app\/Novelette$/ {print $1}'); do
               case " $seen " in *" $pid "*) continue;; esac
               seen="$seen $pid"
               xcrun xctrace record --template 'Time Profiler' --attach "$pid" \
