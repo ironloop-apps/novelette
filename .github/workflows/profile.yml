@@ -56,7 +56,7 @@ jobs:
           # so the trace holds only the app (an all-process trace was too big to export).
           seen=""
           while kill -0 $XB 2>/dev/null; do
-            for pid in $(pgrep -x Novelette); do
+            for pid in $(pgrep -f "Novelette.app/Novelette$"); do
               case " $seen " in *" $pid "*) continue;; esac
               seen="$seen $pid"
               xcrun xctrace record --template 'Time Profiler' --attach "$pid" \
@@ -67,6 +67,7 @@ jobs:
           wait $XB; status=$?
           sleep 5
           ls -d build/*.trace || true
+          tail -n 3 build/xctrace-*.log 2>/dev/null || true
           grep -E "round |filter |sort:|scroll:|opened|Test Case" build/test.log || true
           exit $status
 
