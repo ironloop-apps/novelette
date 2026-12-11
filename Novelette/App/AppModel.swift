@@ -57,6 +57,79 @@ final class AppModel {
         publicationsLoaded = true
     }
 
+    // MARK: Novel pages
+
+    /// A novel's page as last fetched. The page renders from this; the network only refreshes it.
+    struct NovelEntry: Equatable {
+        var detail: NovelDetail?
+        var chapters: [ChapterSummary] = []
+        var resume: ReadingProgress?
+        var fetchedAt: Date?
+        var error: String?
+    }
+
+    var novelPages: [String: NovelEntry] = [:]
+
+    /// Loads a novel's saved page into memory before navigating, so the first frame has it.
+    func prepareNovel(_ id: String) {
+        guard novelPages[id] == nil else { return }
+        let entry = novelEntry(id)
+        if entry.detail != nil { novelPages[id] = entry }
+    }
+
+    func novelEntry(_ id: String) -> NovelEntry {
+        if let entry = novelPages[id] { return entry }
+        var entry = NovelEntry()
+        entry.detail = store.read(NovelDetail.self, key: "novel:\(id)")
+        entry.chapters = store.read([ChapterSummary].self, key: "chapters:\(id)") ?? []
+        entry.resume = progress[id]
+        return entry
+    }
+
+    /// Refreshes a novel's page when it is stale (or when forced by pull-to-refresh).
+    func loadNovel(_ id: String, force: Bool = false) async {
+        var entry = novelEntry(id)
+        if !force, let fetched = entry.fetchedAt, Date().timeIntervalSince(fetched) < Self.freshFor { return }
+        do {
+            async let detail = api.novel(id)
+            async let list = api.chapters(id)
+            async let resume = api.readingProgress(novel: id)
+            let (d, l) = try await (detail, list)
+            entry.detail = d
+            entry.chapters = l.sorted { $0.number < $1.number }
+            entry.resume = (try? await resume) ?? entry.resume
+            entry.fetchedAt = Date()
+            entry.error = nil
+            store.write(d, key: "novel:\(id)")
+            store.write(entry.chapters, key: "chapters:\(id)")
+        } catch is CancellationError {
+            return
+        } catch {
+            entry.error = error.localizedDescription
+            if entry.resume == nil { entry.resume = progress[id] }
+        }
+        novelPages[id] = entry
+    }
+
+    /// Local edits to a cached chapter list (read marks, server-cache flags).
+    func updateChapters(_ novel: String, _ change: (inout [ChapterSummary]) -> Void) {
+        var entry = novelEntry(novel)
+        change(&entry.chapters)
+        novelPages[novel] = entry
+        store.write(entry.chapters, key: "chapters:\(novel)")
+    }
+
+    /// The reader moved on: record the resume point without refetching the page.
+    func noteResume(novel: String, chapter: ChapterSummary?) {
+        guard let chapter, var entry = novelPages[novel] else { return }
+        var resume = entry.resume ?? ReadingProgress(novelId: novel)
+        resume.resumeChapterId = chapter.id
+        resume.resumeChapter = chapter.title
+        resume.resumeChapterNumber = chapter.number
+        entry.resume = resume
+        novelPages[novel] = entry
+    }
+
     /// Called when the app returns to the foreground.
     func refreshIfStale() async {
         if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
@@ -198,6 +271,7 @@ final class AppModel {
             store.wipe()
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
+            novelPages = [:]
             CoverCache.shared.clear()
         }
     }
@@ -247,6 +321,12 @@ final class AppModel {
     /// Optimistic local read-mark plus a durable queued request.
     func markChapter(_ chapter: String, novel: String, read: Bool) {
         outbox.enqueue(chapterId: chapter, read: read)
+        let stamp = read ? ISO8601DateFormatter().string(from: Date()) : nil
+        if novelPages[novel] != nil {
+            updateChapters(novel) { list in
+                if let i = list.firstIndex(where: { $0.id == chapter }) { list[i].lastReadAt = stamp }
+            }
+        }
         if read { updateLibraryNovel(novel) { $0.lastReadAt = ISO8601DateFormatter().string(from: Date()) } }
         Task { await outbox.drain(using: api) }
     }

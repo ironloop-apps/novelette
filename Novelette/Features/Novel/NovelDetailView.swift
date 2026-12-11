@@ -5,12 +5,18 @@ struct NovelDetailView: View {
     let novelId: String
     let initialTitle: String
 
-    @State private var novel: NovelDetail?
-    @State private var chapters: [ChapterSummary] = []
-    @State private var resume: ReadingProgress?
-    @State private var error: String?
+    /// The page renders from the app's cache; loading only refreshes it.
+    private var entry: AppModel.NovelEntry { app.novelPages[novelId] ?? AppModel.NovelEntry() }
+    private var novel: NovelDetail? { entry.detail }
+    private var chapters: [ChapterSummary] {
+        get { entry.chapters }
+        nonmutating set { app.updateChapters(novelId) { $0 = newValue } }
+    }
+    private var resume: ReadingProgress? { entry.resume ?? app.progress[novelId] }
+    private var fromCache: Bool { entry.detail != nil && entry.fetchedAt == nil }
+    @State private var actionError: String?
+    private var error: String? { actionError ?? entry.error }
     @State private var loading = true
-    @State private var fromCache = false
     @AppStorage("novel.newestFirst") private var newestFirst = true
     @AppStorage("novel.filter.read") private var readFilter = ReadFilter.any
     @AppStorage("novel.filter.download") private var downloadFilter = DownloadFilter.any
@@ -152,10 +158,7 @@ struct NovelDetailView: View {
         .toolbar { toolbar }
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
         .task { await load() }
-        .onChange(of: app.readerRequest) { _, now in
-            // Coming back from the reader: pick up read marks and the new resume point.
-            if now == nil { Task { await load() } }
-        }
+
         .refreshable { await load(force: true) }
         .confirmationDialog("Remove \(title) from your library?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await toggleLibrary() } }
@@ -424,7 +427,7 @@ struct NovelDetailView: View {
             do {
                 try await app.api.deleteServerCache(chapters: list.map(\.id))
                 let ids = Set(list.map(\.id))
-                for i in chapters.indices where ids.contains(chapters[i].id) { chapters[i].cached = false }
+                app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].cached = false } }
             } catch { notice = error.localizedDescription }
         }
     }
@@ -520,33 +523,13 @@ struct NovelDetailView: View {
     // MARK: Data
 
     private func load(force: Bool = false) async {
-        if novel == nil, let cached = app.store.read(NovelDetail.self, key: "novel:\(novelId)") {
-            novel = cached
-            chapters = app.store.read([ChapterSummary].self, key: "chapters:\(novelId)") ?? []
-            fromCache = true
-        }
+        app.prepareNovel(novelId)
         loading = true
         defer { loading = false }
-        do {
-            PerfProbe.shared.begin("novel.load")
-            defer { PerfProbe.shared.end("novel.load") }
-            async let detail = app.api.novel(novelId)
-            async let list = app.api.chapters(novelId)
-            async let progress = app.api.readingProgress(novel: novelId)
-            let (d, l) = try await (detail, list)
-            novel = d
-            chapters = l.sorted { $0.number < $1.number }
-            resume = try? await progress
-            fromCache = false
-            error = nil
-            app.store.write(d, key: "novel:\(novelId)")
-            app.store.write(chapters, key: "chapters:\(novelId)")
-            Task { await loadShelves() }
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-            if resume == nil { resume = app.progress[novelId] }
-        }
+        PerfProbe.shared.begin("novel.load")
+        await app.loadNovel(novelId, force: force)
+        PerfProbe.shared.end("novel.load")
+        if entry.fetchedAt != nil { Task { await loadShelves() } }
     }
 
     private func loadShelves() async {
@@ -562,7 +545,7 @@ struct NovelDetailView: View {
     private func setRead(_ list: [ChapterSummary], read: Bool) {
         let ids = Set(list.map(\.id))
         let stamp = read ? ISO8601DateFormatter().string(from: Date()) : nil
-        for i in chapters.indices where ids.contains(chapters[i].id) { chapters[i].lastReadAt = stamp }
+        app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].lastReadAt = stamp } }
         let sortedIds = chapters.map(\.id)
         let isPrefix = read && Array(sortedIds.prefix(list.count)) == list.sorted { $0.number < $1.number }.map(\.id)
         if list.count > 1, list.count == chapters.count || isPrefix, let last = list.max(by: { $0.number < $1.number }) {
@@ -572,7 +555,6 @@ struct NovelDetailView: View {
         } else {
             for c in list { app.markChapter(c.id, novel: novelId, read: read) }
         }
-        app.store.write(chapters, key: "chapters:\(novelId)")
     }
 
     private func toggleLibrary() async {
@@ -587,7 +569,7 @@ struct NovelDetailView: View {
                 await app.loadLibrary()
             }
         } catch {
-            self.error = error.localizedDescription
+            actionError = error.localizedDescription
         }
     }
 }

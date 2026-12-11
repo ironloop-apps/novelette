@@ -23,7 +23,12 @@ final class ReaderModel {
     let novelId: String
     let novelTitle: String
 
-    private(set) var currentId: String
+    private(set) var currentId: String {
+        didSet {
+            let id = currentId
+            app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id } ?? app.novelPages[novelId]?.chapters.first { $0.id == id })
+        }
+    }
     private(set) var details: [String: ChapterDetail] = [:]
     private(set) var images: [String: UIImage] = [:]
     /// Bumped whenever content the renderer depends on changes (images arriving).
@@ -69,6 +74,7 @@ final class ReaderModel {
         jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
         isLoading = false
         preloadNeighbours()
+        if chapters.isEmpty, let cached = app.novelPages[novelId]?.chapters, !cached.isEmpty { chapters = cached }
         if chapters.isEmpty {
             chapters = (try? await app.api.chapters(novelId)) ?? []
         }

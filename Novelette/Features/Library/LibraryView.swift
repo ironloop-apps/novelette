@@ -306,7 +306,10 @@ struct LibraryView: View {
             CoverGrid(sections: [CoverGridSection(title: "", items: gridItems)], columns: app.gridColumnCount, api: app.api,
                       onTap: { id in
                           if selecting { toggle(id) }
-                          else if let novel = app.inLibrary(id) { path.append(Route.novel(id: id, title: novel.title)) }
+                          else if let novel = app.inLibrary(id) {
+                              app.prepareNovel(id)
+                              path.append(Route.novel(id: id, title: novel.title))
+                          }
                       },
                       menu: { id in app.inLibrary(id).map(menu(for:)) },
                       onRefresh: { await app.loadLibrary() },
