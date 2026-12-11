@@ -96,45 +96,30 @@ struct NovelDetailView: View {
     }
 
     var body: some View {
-        // A lazy stack, not a List: List paid about 0.3 ms per row on every change, so a
-        // 3,000-chapter novel froze for most of a second each time a filter was touched.
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                header
-                if let error, novel == nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(error).foregroundStyle(.secondary)
-                        Button("Try Again") { Task { await load() } }
-                    }
-                    .padding(.horizontal, 20).padding(.vertical, 8)
+        ChapterListView(
+            chapters: shownChapters,
+            showChapters: novel != nil || !chapters.isEmpty,
+            resumeId: resume?.resumeChapterId,
+            selecting: selecting,
+            selected: selected,
+            numberTitles: titleMode == .number,
+            download: { id in
+                app.downloads.isDownloaded(id) ? .done : app.downloads.isQueued(id) ? .queued : .none
+            },
+            header: { pageHeader.modifier(HostedAppStyle(app: app)) },
+            chapterHeader: { chapterHeader.modifier(HostedAppStyle(app: app)) },
+            footer: { pageFooter.modifier(HostedAppStyle(app: app)) },
+            onTap: { id in
+                if selecting {
+                    if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+                } else {
+                    app.read(novel: novelId, title: title, chapter: id)
                 }
-                if novel != nil || !chapters.isEmpty {
-                    Section {
-                        ForEach(shownChapters) { chapter in
-                            chapterRow(chapter)
-                                .padding(.horizontal, 20).padding(.vertical, 10)
-                            Divider().padding(.leading, 20)
-                        }
-                        if chapters.isEmpty && !loading {
-                            Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 20).padding(.vertical, 12)
-                        }
-                    } header: {
-                        chapterHeader
-                    }
-                }
-                if !linked.isEmpty || !related.isEmpty || !similar.isEmpty {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !linked.isEmpty {
-                            shelf("On Other Sources", linked.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
-                        }
-                        if !related.isEmpty { shelf("Related", related.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
-                        if !similar.isEmpty { shelf("You May Also Like", similar.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
-                    }
-                    .padding(.horizontal, 20).padding(.vertical, 16)
-                }
-            }
+            },
+            menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
+            onRefresh: { await load(force: true) })
+        .navigationDestination(item: $pushTarget) { target in
+            NovelDetailView(novelId: target.id, initialTitle: target.title)
         }
         .onChange(of: listKey, initial: true) { _, _ in
             PerfProbe.shared.begin("chapters.update")
@@ -158,14 +143,44 @@ struct NovelDetailView: View {
         .toolbar { toolbar }
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
         .task { await load() }
-
-        .refreshable { await load(force: true) }
         .confirmationDialog("Remove \(title) from your library?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await toggleLibrary() } }
         }
     }
 
     // MARK: Header
+
+    struct PushTarget: Hashable, Identifiable { let id: String; let title: String }
+    @State private var pushTarget: PushTarget?
+
+    private var pageHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if let error, novel == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(error).foregroundStyle(.secondary)
+                    Button("Try Again") { Task { await load() } }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 8)
+            }
+        }
+    }
+
+    private var pageFooter: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
+                Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
+                    .foregroundStyle(.secondary)
+            }
+            if !linked.isEmpty {
+                shelf("On Other Sources", linked.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
+            }
+            if !related.isEmpty { shelf("Related", related.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
+            if !similar.isEmpty { shelf("You May Also Like", similar.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
+        }
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -306,78 +321,43 @@ struct NovelDetailView: View {
         titleMode == .number ? "Chapter \(chapter.number.chapterLabel)" : chapter.title
     }
 
-    private func chapterRow(_ chapter: ChapterSummary) -> some View {
-        Button {
-            if selecting {
-                if selected.contains(chapter.id) { selected.remove(chapter.id) } else { selected.insert(chapter.id) }
-            } else {
-                app.read(novel: novelId, title: title, chapter: chapter.id)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                if selecting {
-                    Image(systemName: selected.contains(chapter.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected.contains(chapter.id) ? Color.accentColor : .secondary)
-                        .font(.title3)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(displayTitle(chapter))
-                        .foregroundStyle(chapter.isRead ? .secondary : .primary)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        if let date = WireDate.relative(chapter.publishedAt) { Text(date) }
-                        if chapter.hasImages == true { Image(systemName: "photo") }
-                        if chapter.cached == true { Image(systemName: "externaldrive").accessibilityLabel("Cached on server") }
-                    }
-                    .font(.caption).foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 8)
-                if chapter.id == resume?.resumeChapterId {
-                    Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
-                }
-                downloadIcon(chapter)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("chapter.\(chapter.id)")
-        .contextMenu {
-            Button { setRead([chapter], read: !chapter.isRead) } label: {
-                Label(chapter.isRead ? "Mark Unread" : "Mark Read", systemImage: chapter.isRead ? "circle" : "checkmark.circle")
-            }
-            Button { setRead(chapters.filter { $0.number < chapter.number }, read: true) } label: { Label("Mark Previous as Read", systemImage: "checkmark.circle.badge.questionmark") }
-            Button { setRead(chaptersUpTo(chapter), read: true) } label: { Label("Mark Read Up to Here", systemImage: "checkmark.circle") }
-            Button { setRead(chaptersFrom(chapter), read: false) } label: { Label("Mark Unread From Here", systemImage: "circle") }
-            Divider()
-            if app.downloads.isDownloaded(chapter.id) {
-                Button(role: .destructive) { app.downloads.delete([chapter]) } label: { Label("Delete Download", systemImage: "trash") }
-            } else {
-                Button { app.downloads.enqueue([chapter], novelTitle: title) } label: { Label("Download", systemImage: "arrow.down.circle") }
-            }
-            Button { app.downloads.enqueue(chaptersFrom(chapter), novelTitle: title) } label: { Label("Download From Here", systemImage: "arrow.down.circle") }
-            Button { serverCache([chapter]) } label: { Label("Cache on Server", systemImage: "externaldrive.badge.plus") }
-            Button {
-                Task {
-                    do {
-                        try await app.api.refreshChapter(chapter.id)
-                        if app.downloads.isDownloaded(chapter.id) { app.downloads.delete([chapter]); app.downloads.enqueue([chapter], novelTitle: title) }
-                        notice = "The chapter will be fetched again from the source."
-                    } catch { notice = error.localizedDescription }
-                }
-            } label: { Label("Refetch Content", systemImage: "arrow.clockwise") }
-            if chapter.cached == true {
-                Button(role: .destructive) { clearServerCache([chapter]) } label: { Label("Clear Server Cache", systemImage: "externaldrive.badge.minus") }
-            }
-        }
-    }
-
-    @ViewBuilder private func downloadIcon(_ chapter: ChapterSummary) -> some View {
+    /// A chapter's long-press menu, as a native context menu.
+    private func chapterMenu(for chapter: ChapterSummary) -> UIMenu {
+        let read = UIMenu(options: .displayInline, children: [
+            UIAction(title: chapter.isRead ? "Mark Unread" : "Mark Read", image: UIImage(systemName: chapter.isRead ? "circle" : "checkmark.circle")) { _ in
+                setRead([chapter], read: !chapter.isRead)
+            },
+            UIAction(title: "Mark Previous as Read", image: UIImage(systemName: "checkmark.circle.badge.questionmark")) { _ in
+                setRead(chapters.filter { $0.number < chapter.number }, read: true)
+            },
+            UIAction(title: "Mark Read Up to Here", image: UIImage(systemName: "checkmark.circle")) { _ in setRead(chaptersUpTo(chapter), read: true) },
+            UIAction(title: "Mark Unread From Here", image: UIImage(systemName: "circle")) { _ in setRead(chaptersFrom(chapter), read: false) },
+        ])
+        var offline: [UIMenuElement] = []
         if app.downloads.isDownloaded(chapter.id) {
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.secondary).font(.footnote)
-                .accessibilityLabel("Downloaded")
-        } else if app.downloads.isQueued(chapter.id) {
-            ProgressView().controlSize(.mini)
+            offline.append(UIAction(title: "Delete Download", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in app.downloads.delete([chapter]) })
+        } else {
+            offline.append(UIAction(title: "Download", image: UIImage(systemName: "arrow.down.circle")) { _ in app.downloads.enqueue([chapter], novelTitle: title) })
         }
+        offline.append(UIAction(title: "Download From Here", image: UIImage(systemName: "arrow.down.circle")) { _ in
+            app.downloads.enqueue(chaptersFrom(chapter), novelTitle: title)
+        })
+        offline.append(UIAction(title: "Cache on Server", image: UIImage(systemName: "externaldrive.badge.plus")) { _ in serverCache([chapter]) })
+        offline.append(UIAction(title: "Refetch Content", image: UIImage(systemName: "arrow.clockwise")) { _ in
+            Task {
+                do {
+                    try await app.api.refreshChapter(chapter.id)
+                    if app.downloads.isDownloaded(chapter.id) { app.downloads.delete([chapter]); app.downloads.enqueue([chapter], novelTitle: title) }
+                    notice = "The chapter will be fetched again from the source."
+                } catch { notice = error.localizedDescription }
+            }
+        })
+        if chapter.cached == true {
+            offline.append(UIAction(title: "Clear Server Cache", image: UIImage(systemName: "externaldrive.badge.minus"), attributes: .destructive) { _ in
+                clearServerCache([chapter])
+            })
+        }
+        return UIMenu(children: [read, UIMenu(options: .displayInline, children: offline)])
     }
 
     private var selectionBar: some View {
@@ -440,7 +420,7 @@ struct NovelDetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(items) { item in
-                        NavigationLink(value: Route.novel(id: item.id, title: item.title)) {
+                        Button { pushTarget = PushTarget(id: item.id, title: item.title) } label: {
                             NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle).frame(width: 96)
                         }
                         .buttonStyle(.plain)
