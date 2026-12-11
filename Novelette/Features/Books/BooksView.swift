@@ -642,6 +642,9 @@ final class BookReaderModel {
 
     /// Set by the web view once it exists; scripts before that wait for the page to load.
     @ObservationIgnored var runner: ((String) -> Void)?
+    /// The web view currently on screen. A replaced one can still fire a late scroll
+    /// report while it is torn down, and that must not overwrite the new page's state.
+    @ObservationIgnored var activeView: ObjectIdentifier?
 
     func run(_ script: String) {
         if let runner { runner(script) } else { command = Command(token: (command?.token ?? 0) + 1, script: script) }
@@ -1079,6 +1082,7 @@ struct BookWebView: UIViewRepresentable {
         tap.delegate = coordinator
         web.addGestureRecognizer(tap)
         coordinator.web = web
+        model.activeView = ObjectIdentifier(coordinator)
         coordinator.observeOverscroll(web.scrollView)
         model.runner = { [weak web, weak coordinator] script in
             guard let web, let coordinator else { return }
@@ -1127,7 +1131,7 @@ struct BookWebView: UIViewRepresentable {
                 let size = scroll.contentSize
                 let bounds = scroll.bounds.size
                 MainActor.assumeIsolated {
-                    guard let self, self.loaded, self.model.windowed, !self.model.switching, scroll.isTracking || scroll.isDecelerating else { return }
+                    guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking || scroll.isDecelerating else { return }
                     if self.model.app.reader.mode == .paged {
                         if offset.x > size.width - bounds.width + 60 { self.model.boundary(1) }
                         else if offset.x < -60 { self.model.boundary(-1) }
@@ -1140,7 +1144,8 @@ struct BookWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+            guard let body = message.body as? [String: Any], let type = body["type"] as? String,
+                  model.activeView == ObjectIdentifier(self) else { return }
             switch type {
             case "position":
                 guard let resource = body["resource"] as? String else { return }
