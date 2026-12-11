@@ -463,6 +463,8 @@ final class BookReaderModel {
     var pageCount: Int?
     var chrome = true
     var offline = false
+    /// Layout numbers from the page, exposed to UI tests.
+    var debug = ""
     var locator: PublicationLocator?
     var revision = ""
     var navigation: [PublicationNavigationItem] = []
@@ -753,13 +755,12 @@ enum BookHTML {
         }
         """ : ""
         let layout = paged ? """
-        html, body { overflow: hidden; }
-        html { height: 100%; }
+        html { height: 100%; overflow: hidden; }
         body { will-change: transform; \(settings.turn == .none ? "" : "transition: transform 0.22s ease-out;") }
         body { margin: 0; height: 100vh; box-sizing: border-box;
                padding: calc(env(safe-area-inset-top) + 36px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
-        .nv-section { break-before: column; }
+        .nv-section + .nv-section { break-before: column; }
         img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
         \(spread)
         """ : """
@@ -832,7 +833,8 @@ enum BookHTML {
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
-            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n });
+            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n,
+                   debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
@@ -1029,6 +1031,7 @@ struct BookReaderView: View {
             HStack {
                 if let page = model?.page, let count = model?.pageCount {
                     Text("Page \(page) of \(count)").accessibilityIdentifier("book.page")
+                        .accessibilityValue(model?.debug ?? "")
                 }
                 Spacer()
                 Button {
@@ -1173,6 +1176,7 @@ struct BookWebView: UIViewRepresentable {
             switch type {
             case "position":
                 guard let resource = body["resource"] as? String else { return }
+                model.debug = body["debug"] as? String ?? ""
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
