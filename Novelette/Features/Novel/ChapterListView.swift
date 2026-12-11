@@ -146,7 +146,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
             states = next
             let ids = list.map(\.id)
-            if ids != lastIds || p.showChapters != lastShowChapters || dataSource.snapshot().numberOfSections == 0 {
+            if p.showChapters != lastShowChapters || dataSource.snapshot().numberOfSections == 0 {
+                // The page's layout itself changed (first load, or chapters appearing).
                 lastIds = ids
                 lastShowChapters = p.showChapters
                 var snapshot = NSDiffableDataSourceSnapshot<String, String>()
@@ -160,13 +161,22 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 }
                 snapshot.appendSections(["footer"])
                 snapshot.appendItems([Self.footerId], toSection: "footer")
-                // A different set of rows (a filter, a sort, a refresh) is shown without
-                // diffing thousands of ids: nothing animates, so a reload is the same result.
                 dataSource.applySnapshotUsingReloadData(snapshot)
-            } else if !changed.isEmpty {
-                var snapshot = dataSource.snapshot()
-                snapshot.reconfigureItems(changed)
-                dataSource.apply(snapshot, animatingDifferences: false)
+            } else {
+                if ids != lastIds {
+                    // A filter, sort or refresh: only the chapters section changes, so the
+                    // header, bar and footer cells are left alone (re-hosting them was the cost).
+                    lastIds = ids
+                    var section = NSDiffableDataSourceSectionSnapshot<String>()
+                    section.append(ids)
+                    dataSource.apply(section, to: "chapters", animatingDifferences: false)
+                }
+                let visible = changed.filter { next[$0] != nil }
+                if !visible.isEmpty {
+                    var snapshot = dataSource.snapshot()
+                    snapshot.reconfigureItems(visible)
+                    dataSource.apply(snapshot, animatingDifferences: false)
+                }
             }
         }
 
