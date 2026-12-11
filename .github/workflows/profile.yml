@@ -62,11 +62,14 @@ jobs:
               seen="$seen $pid"
               xcrun xctrace record --template 'Time Profiler' --attach "$pid" \
                 --output "build/app-$pid.trace" > "build/xctrace-$pid.log" 2>&1 &
+              echo "recording $pid"
             done
             sleep 0.5
           done
           wait $XB; status=$?
-          sleep 5
+          # Let every recording finish writing its trace (stopping any still attached).
+          pkill -INT -f "xctrace record" || true
+          wait
           ls -d build/*.trace || true
           tail -n 3 build/xctrace-*.log 2>/dev/null || true
           grep -E "round |filter |sort:|scroll:|opened|Test Case" build/test.log || true
