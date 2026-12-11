@@ -43,31 +43,44 @@ jobs:
             -derivedDataPath build/dd > build/build.log 2>&1 || { tail -n 40 build/build.log; exit 1; }
 
       - name: Run tours under Time Profiler
+        timeout-minutes: 20
         run: |
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
-          xcrun xctrace record --template 'Time Profiler' --all-processes \
-            --output build/profile.trace --time-limit 900s > build/xctrace.log 2>&1 &
-          XT=$!
-          sleep 10
           set +e
           xcodebuild test-without-building -configuration Release \
             -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd $ONLY > build/test.log 2>&1
-          status=$?
-          set -e
-          kill -INT $XT; wait $XT || true
-          tail -n 5 build/xctrace.log
+            -derivedDataPath build/dd $ONLY > build/test.log 2>&1 &
+          XB=$!
+          # Each test launches the app afresh: attach a recording to every new app process,
+          # so the trace holds only the app (an all-process trace was too big to export).
+          seen=""
+          while kill -0 $XB 2>/dev/null; do
+            for pid in $(pgrep -x Novelette); do
+              case " $seen " in *" $pid "*) continue;; esac
+              seen="$seen $pid"
+              xcrun xctrace record --template 'Time Profiler' --attach "$pid" \
+                --output "build/app-$pid.trace" > "build/xctrace-$pid.log" 2>&1 &
+            done
+            sleep 0.5
+          done
+          wait $XB; status=$?
+          sleep 5
+          ls -d build/*.trace || true
           grep -E "round |filter |sort:|scroll:|opened|Test Case" build/test.log || true
           exit $status
 
       - name: Summarise main thread
         if: always()
+        timeout-minutes: 10
         run: |
-          xcrun xctrace export --input build/profile.trace \
-            --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > build/profile.xml
-          ls -la build/profile.xml
-          python3 scripts/profile-summary.py build/profile.xml Novelette | tee build/profile-summary.txt
+          for t in build/app-*.trace; do
+            echo "##### $t"
+            xcrun xctrace export --input "$t" \
+              --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > "$t.xml" || continue
+            ls -la "$t.xml"
+            python3 scripts/profile-summary.py "$t.xml" Novelette
+          done | tee build/profile-summary.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
