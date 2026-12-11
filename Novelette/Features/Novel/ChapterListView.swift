@@ -119,10 +119,13 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
         func apply() {
             guard let dataSource else { return }
-            // The hosted parts are cheap to refresh and may depend on anything, so they always are.
+            let started = CFAbsoluteTimeGetCurrent()
+            defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
+            // The hosted parts may depend on anything, so they are always refreshed.
             if let headerCell { hostHeader(headerCell) }
             if let footerCell { hostFooter(footerCell) }
             if let barCell { hostChapterHeader(barCell) }
+            PerfProbe.shared.record("list.host", CFAbsoluteTimeGetCurrent() - started)
 
             let p = parent
             let list = p.showChapters ? p.chapters : []
@@ -151,8 +154,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 }
                 snapshot.appendSections(["footer"])
                 snapshot.appendItems([Self.footerId], toSection: "footer")
-                if !changed.isEmpty { snapshot.reconfigureItems(changed.filter { next[$0] != nil }) }
-                dataSource.apply(snapshot, animatingDifferences: false)
+                // A different set of rows (a filter, a sort, a refresh) is shown without
+                // diffing thousands of ids: nothing animates, so a reload is the same result.
+                dataSource.applySnapshotUsingReloadData(snapshot)
             } else if !changed.isEmpty {
                 var snapshot = dataSource.snapshot()
                 snapshot.reconfigureItems(changed)

@@ -84,3 +84,14 @@ schemes:
         - NoveletteTests
         - NoveletteUITests
       gatherCoverageData: false
+  # The UI tours alone, so they can run against the Release build (unit tests need Debug's @testable).
+  NoveletteUITours:
+    build:
+      targets:
+        Novelette: all
+        NoveletteUITests: [test]
+    test:
+      config: Release
+      targets:
+        - NoveletteUITests
+      gatherCoverageData: false

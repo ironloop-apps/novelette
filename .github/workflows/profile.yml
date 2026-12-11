@@ -38,7 +38,7 @@ jobs:
         run: |
           mkdir -p build
           xcodebuild build-for-testing -configuration Release \
-            -project Novelette.xcodeproj -scheme Novelette \
+            -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd > build/build.log 2>&1 || { tail -n 40 build/build.log; exit 1; }
 
@@ -51,7 +51,7 @@ jobs:
           sleep 10
           set +e
           xcodebuild test-without-building -configuration Release \
-            -project Novelette.xcodeproj -scheme Novelette \
+            -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd $ONLY > build/test.log 2>&1
           status=$?

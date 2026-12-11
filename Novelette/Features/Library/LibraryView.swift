@@ -203,6 +203,9 @@ struct LibraryView: View {
                     // one is visible, so nothing is rebuilt, re-fetched or re-decoded.
                     ZStack {
                         novelGrid
+                            // The chips belong to this shelf, so switching shelves never
+                            // changes the shared header's height (and re-lays out both grids).
+                            .safeAreaInset(edge: .top, spacing: 0) { categoryChips }
                             .opacity(shelf == .novels ? 1 : 0)
                             .allowsHitTesting(shelf == .novels)
                             .accessibilityHidden(shelf != .novels)
@@ -231,7 +234,7 @@ struct LibraryView: View {
             .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: shelf == .novels ? "Filter library" : "Filter books")
+            .searchable(text: $query, prompt: "Search")
             .toolbar { toolbar }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if app.credentials.isComplete { header }
@@ -266,20 +269,6 @@ struct LibraryView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("library.shelf")
-            if shelf == .novels, !app.categories.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        chip("All", selected: category == nil) { category = nil }
-                        ForEach(app.categories) { c in
-                            chip(c.name, selected: category == c.id) { category = c.id }
-                        }
-                        let loose = app.library.filter { ($0.categoryIds ?? []).isEmpty }.count
-                        if loose > 0 {
-                            chip("Uncategorized · \(loose)", selected: category == Self.uncategorized, id: "Uncategorized") { category = Self.uncategorized }
-                        }
-                    }
-                }
-            }
             if app.showingCachedLibrary {
                 Label("Offline — showing your saved library", systemImage: "icloud.slash")
                     .font(.caption).foregroundStyle(.secondary)
@@ -288,6 +277,26 @@ struct LibraryView: View {
         .padding(.horizontal)
         .padding(.bottom, 8)
         .background(.bar)
+    }
+
+    @ViewBuilder private var categoryChips: some View {
+        if !app.categories.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip("All", selected: category == nil) { category = nil }
+                    ForEach(app.categories) { c in
+                        chip(c.name, selected: category == c.id) { category = c.id }
+                    }
+                    let loose = app.library.filter { ($0.categoryIds ?? []).isEmpty }.count
+                    if loose > 0 {
+                        chip("Uncategorized · \(loose)", selected: category == Self.uncategorized, id: "Uncategorized") { category = Self.uncategorized }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .padding(.bottom, 8)
+            .background(.bar)
+        }
     }
 
     private func chip(_ text: String, selected: Bool, id: String? = nil, action: @escaping () -> Void) -> some View {

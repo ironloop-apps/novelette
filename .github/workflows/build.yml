@@ -101,7 +101,7 @@ jobs:
           set +e
           # Release, so the timings the tours check are the ones the phone sees.
           xcodebuild test -configuration Release \
-            -project Novelette.xcodeproj -scheme Novelette \
+            -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:NoveletteUITests/${{ matrix.tours }} \
             -retry-tests-on-failure -test-iterations 2 \
