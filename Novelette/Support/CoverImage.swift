@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CryptoKit
+import ImageIO
 
 /// Two-level cover cache: decoded images in memory, raw bytes on disk under Caches
 /// (iOS may purge it; covers re-download). Keys are hashes of the cover URL, so no
@@ -23,22 +24,46 @@ final class CoverCache: @unchecked Sendable {
         SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    func cached(_ url: String) -> UIImage? { memory.object(forKey: key(url) as NSString) }
+    func cached(_ url: String) -> UIImage? { memory.object(forKey: key(url) + "@600" as NSString) }
 
-    func image(for url: String, api: APIClient) async -> UIImage? {
-        let k = key(url)
+    /// Covers are shown at most a few hundred points wide; decoding them at full size
+    /// (often 1000+ pixels tall) on the main thread is what made shelves stutter.
+    static func thumbnail(_ data: Data, maxPixels: Int = 600) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Full-size decode for images inside chapters, where detail matters.
+    func image(for url: String, api: APIClient) async -> UIImage? { await load(url, api: api, maxPixels: 2400) }
+
+    /// Downsampled, decoded off the main thread, for covers.
+    func cover(for url: String, api: APIClient) async -> UIImage? { await load(url, api: api, maxPixels: 600) }
+
+    private func load(_ url: String, api: APIClient, maxPixels: Int) async -> UIImage? {
+        let k = key(url) + "@\(maxPixels)"
         if let hit = memory.object(forKey: k as NSString) { return hit }
-        let file = dir.appendingPathComponent(k)
-        if let data = try? Data(contentsOf: file), let img = UIImage(data: data) {
-            memory.setObject(img, forKey: k as NSString)
-            return img
+        let file = dir.appendingPathComponent(key(url))
+        let fromDisk = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: file) else { return nil }
+            return CoverCache.thumbnail(data, maxPixels: maxPixels)
+        }.value
+        if let fromDisk {
+            memory.setObject(fromDisk, forKey: k as NSString)
+            return fromDisk
         }
         let task: Task<UIImage?, Never> = lock.withLock {
             if let existing = inflight[k] { return existing }
-            let t = Task<UIImage?, Never> {
+            let t = Task<UIImage?, Never>.detached(priority: .userInitiated) {
                 guard let request = api.coverRequest(for: url),
                       let data = try? await api.imageData(request),
-                      let img = UIImage(data: data) else { return nil }
+                      let img = CoverCache.thumbnail(data, maxPixels: maxPixels) else { return nil }
                 try? data.write(to: file, options: .atomic)
                 return img
             }
@@ -97,7 +122,7 @@ struct CoverImage: View {
         .task(id: url) {
             guard let url, !url.isEmpty else { failed = true; return }
             if let hit = CoverCache.shared.cached(url) { image = hit; return }
-            let loaded = await CoverCache.shared.image(for: url, api: app.api)
+            let loaded = await CoverCache.shared.cover(for: url, api: app.api)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
             failed = loaded == nil
         }

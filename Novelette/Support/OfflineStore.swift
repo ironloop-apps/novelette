@@ -90,6 +90,26 @@ final class OfflineStore: @unchecked Sendable {
     func hasChapter(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: url("chapters", id).path)
     }
+    /// Every downloaded chapter id, from one directory listing (file names are hex-encoded ids).
+    func downloadedChapterIDs() -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("chapters").path)) ?? []
+        var ids = Set<String>()
+        for name in names where name.hasSuffix(".json") {
+            let hex = Array(name.dropLast(5).utf8)
+            guard hex.count % 2 == 0 else { continue }
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(hex.count / 2)
+            var i = 0
+            while i < hex.count {
+                guard let b = UInt8(String(decoding: hex[i..<i + 2], as: UTF8.self), radix: 16) else { break }
+                bytes.append(b)
+                i += 2
+            }
+            if bytes.count * 2 == hex.count { ids.insert(String(decoding: bytes, as: UTF8.self)) }
+        }
+        return ids
+    }
+
     func deleteChapter(_ id: String) { remove(folder: "chapters", key: id); forgetDownloads([id]) }
 
     func deleteDownloads(novel id: String) {

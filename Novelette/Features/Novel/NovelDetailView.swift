@@ -36,8 +36,22 @@ struct NovelDetailView: View {
     private var libraryEntry: LibraryNovel? { app.inLibrary(novelId) }
     private var title: String { novel?.title ?? libraryEntry?.title ?? initialTitle }
 
-    private var shownChapters: [ChapterSummary] {
-        _ = app.downloads.revision
+    /// The filtered, sorted list, rebuilt only when an input changes rather than on every redraw.
+    @State private var shownChapters: [ChapterSummary] = []
+
+    private struct ListKey: Equatable {
+        var count: Int; var readCount: Int; var cachedCount: Int; var downloads: Int
+        var filter: Filter; var sort: SortMode; var newestFirst: Bool
+    }
+
+    private var listKey: ListKey {
+        ListKey(count: chapters.count, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
+                cachedCount: chapters.reduce(0) { $0 + ($1.cached == true ? 1 : 0) },
+                downloads: filter == .downloaded ? app.downloads.revision : 0,
+                filter: filter, sort: sortMode, newestFirst: newestFirst)
+    }
+
+    private func computeShown() -> [ChapterSummary] {
         var list = chapters
         switch filter {
         case .all: break
@@ -91,6 +105,7 @@ struct NovelDetailView: View {
             }
         }
         .listStyle(.plain)
+        .onChange(of: listKey, initial: true) { _, _ in shownChapters = computeShown() }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $migrating) {
             MigrateSheet(novelId: novelId, title: title) { target in

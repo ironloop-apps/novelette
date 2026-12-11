@@ -350,9 +350,21 @@ enum WireDate {
     }()
     private static let plain = ISO8601DateFormatter()
 
+    // ISO8601DateFormatter is slow, and the same timestamps are parsed on every sort and row.
+    private static var memo: [String: Date] = [:]
+    private static let memoLock = NSLock()
+
     static func parse(_ string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
-        return fractional.date(from: string) ?? plain.date(from: string)
+        memoLock.lock()
+        if let hit = memo[string] { memoLock.unlock(); return hit }
+        memoLock.unlock()
+        guard let date = fractional.date(from: string) ?? plain.date(from: string) else { return nil }
+        memoLock.lock()
+        if memo.count > 20_000 { memo.removeAll(keepingCapacity: true) }
+        memo[string] = date
+        memoLock.unlock()
+        return date
     }
 
     static func relative(_ string: String?) -> String? {

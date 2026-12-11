@@ -26,6 +26,9 @@ final class AppModel {
     // Library state, shared by Library, Updates and Detail so a change in one shows everywhere.
     var library: [LibraryNovel] = []
     var categories: [Category] = []
+    /// The Books shelf, kept here so switching shelves shows it at once and refreshes behind.
+    var publications: [Publication] = []
+    var publicationsLoaded = false
     var progress: [String: ReadingProgress] = [:]
     var libraryLoaded = false
     var libraryError: String?
@@ -126,6 +129,7 @@ final class AppModel {
             books.removeAll()
             store.wipe()
             library = []; categories = []; progress = [:]; libraryLoaded = false
+            publications = []; publicationsLoaded = false
             CoverCache.shared.clear()
         }
     }

@@ -112,7 +112,22 @@ struct LibraryView: View {
         [GridItem(.adaptive(minimum: app.gridColumns >= 4 ? 84 : (app.gridColumns == 3 ? 100 : 150), maximum: 190), spacing: 14, alignment: .top)]
     }
 
-    private var novels: [LibraryNovel] {
+    /// The visible novels, rebuilt only when an input changes. Recomputing (and re-parsing
+    /// dates) on every redraw made switching shelves and scrolling stutter on big libraries.
+    @State private var novels: [LibraryNovel] = []
+
+    private struct ListKey: Equatable {
+        var library: [LibraryNovel]; var category: Int?; var update: UpdateFilter; var status: StatusFilter
+        var source: String; var sourceExclude: Bool; var categoryFilters: String; var query: String
+        var sort: Sort; var oldestFirst: Bool
+    }
+
+    private var listKey: ListKey {
+        ListKey(library: app.library, category: category, update: updateFilter, status: statusFilter, source: sourceFilter,
+                sourceExclude: sourceExclude, categoryFilters: categoryFilterJSON, query: query, sort: sort, oldestFirst: oldestFirst)
+    }
+
+    private func computeNovels() -> [LibraryNovel] {
         var list = app.library
         if let category {
             list = list.filter { category == Self.uncategorized ? ($0.categoryIds ?? []).isEmpty : $0.categoryIds?.contains(category) == true }
@@ -122,7 +137,17 @@ struct LibraryView: View {
         case .updates: list = list.filter { ($0.unreadCount ?? 0) > 0 }
         case .caughtUp: list = list.filter { ($0.unreadCount ?? 0) == 0 }
         }
-        list = list.filter(matchesCategoryFilters)
+        let filters = categoryFilters
+        if !filters.isEmpty {
+            list = list.filter { novel in
+                let ids = Set(novel.categoryIds ?? [])
+                for (key, state) in filters {
+                    let matches = key == Self.uncategorized ? ids.isEmpty : ids.contains(key)
+                    if (state == 1 && !matches) || (state == -1 && matches) { return false }
+                }
+                return true
+            }
+        }
         switch statusFilter {
         case .any: break
         case .completed: list = list.filter { $0.status?.lowercased() == "completed" }
@@ -130,17 +155,25 @@ struct LibraryView: View {
         }
         if !sourceFilter.isEmpty { list = list.filter { ($0.source == sourceFilter) != sourceExclude } }
         if !query.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(query) } }
-        // Every sort reads "newest first" by default; the direction flips it.
-        func byTitle(_ a: LibraryNovel, _ b: LibraryNovel) -> Bool { a.title.localizedStandardCompare(b.title) == .orderedAscending }
-        func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }
+        // Each novel's sort key is computed once, not inside every comparison.
+        func stamp(_ s: String?) -> Double { WireDate.parse(s)?.timeIntervalSince1970 ?? -.infinity }
+        let keyed: [(novel: LibraryNovel, key: Double)]
         switch sort {
-        case .latest: list.sort { (stamp($0.latestChapterAt ?? $0.lastUpdated), $1.title) > (stamp($1.latestChapterAt ?? $1.lastUpdated), $0.title) }
-        case .lastRead: list.sort { (stamp($0.lastReadAt), $1.title) > (stamp($1.lastReadAt), $0.title) }
-        case .added: list.sort { stamp($0.addedAt) > stamp($1.addedAt) }
-        case .updated: list.sort { stamp($0.lastUpdated) > stamp($1.lastUpdated) }
-        case .unread: list.sort { (($0.unreadCount ?? 0), $1.title) > (($1.unreadCount ?? 0), $0.title) }
-        case .title: list.sort(by: byTitle)
-        case .source: list.sort { ($0.source, $0.title) < ($1.source, $1.title) }
+        case .latest: keyed = list.map { ($0, stamp($0.latestChapterAt ?? $0.lastUpdated)) }
+        case .lastRead: keyed = list.map { ($0, stamp($0.lastReadAt)) }
+        case .added: keyed = list.map { ($0, stamp($0.addedAt)) }
+        case .updated: keyed = list.map { ($0, stamp($0.lastUpdated)) }
+        case .unread: keyed = list.map { ($0, Double($0.unreadCount ?? 0)) }
+        case .title, .source: keyed = list.map { ($0, 0) }
+        }
+        switch sort {
+        case .title:
+            list = keyed.map(\.novel).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .source:
+            list = keyed.map(\.novel).sorted { ($0.source, $0.title) < ($1.source, $1.title) }
+        default:
+            // Every sort reads "newest first" by default; the direction flips it.
+            list = keyed.sorted { $0.key != $1.key ? $0.key > $1.key : $0.novel.title < $1.novel.title }.map(\.novel)
         }
         return oldestFirst ? list.reversed() : list
     }
@@ -164,6 +197,7 @@ struct LibraryView: View {
                     novelGrid
                 }
             }
+            .onChange(of: listKey, initial: true) { _, _ in novels = computeNovels() }
             .navigationTitle("Library")
             // Inline: the large title collapsed into a blank band under the shelf header.
             .navigationBarTitleDisplayMode(.inline)

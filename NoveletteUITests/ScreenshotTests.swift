@@ -204,6 +204,67 @@ final class ScreenshotTests: XCTestCase {
         snap("56-downloads")
     }
 
+    /// A library the size of a real one: 600 novels, 200 books, full-size covers.
+    /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
+    func testLargeLibrarySwitchesShelvesQuickly() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 15))
+        sleep(2) // let the first screen of covers arrive
+        for round in 1...3 {
+            var start = Date()
+            app.segmentedControls.buttons["Books"].tap()
+            XCTAssertTrue(element("book.b-1").waitForExistence(timeout: 5))
+            let toBooks = Date().timeIntervalSince(start)
+            start = Date()
+            app.segmentedControls.buttons["Novels"].tap()
+            XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
+            let toNovels = Date().timeIntervalSince(start)
+            print("round \(round): Books \(String(format: "%.2f", toBooks))s, Novels \(String(format: "%.2f", toNovels))s")
+            XCTAssertLessThan(toBooks, 1.5, "switching to Books took \(toBooks)s")
+            XCTAssertLessThan(toNovels, 1.5, "switching to Novels took \(toNovels)s")
+        }
+        snap("68-large-library")
+        // Sorting 600 novels by date.
+        wait("library.sort").tap()
+        let start = Date()
+        app.buttons["Last Read"].tap()
+        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
+        let sortTime = Date().timeIntervalSince(start)
+        XCTAssertLessThan(sortTime, 1.5, "sorting took \(sortTime)s")
+        // Scroll through a few screens; covers decode off the main thread.
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        snap("69-large-library-scrolled")
+    }
+
+    /// Filtering a 3,000-chapter list must feel immediate. It used to check the disk once per chapter.
+    func testLongChapterListFiltersQuickly() {
+        launch(["-largeLibrary"])
+        app.tabBars.buttons["Browse"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("quill\n")
+        wait("result.n-quill").tap()
+        XCTAssertTrue(app.staticTexts["3000 chapters"].waitForExistence(timeout: 10))
+        app.swipeUp()
+        for (option, expect) in [("Unread", "chapter.n-quill-c3"), ("Downloaded", nil), ("All", "chapter.n-quill-c1")] as [(String, String?)] {
+            wait("novel.filter").tap()
+            let button = app.buttons[option]
+            XCTAssertTrue(button.waitForExistence(timeout: 3))
+            let start = Date()
+            button.tap()
+            if let expect {
+                XCTAssertTrue(element(expect).waitForExistence(timeout: 5), "\(option) should list chapters")
+            } else {
+                XCTAssertTrue(app.staticTexts["Downloaded"].waitForExistence(timeout: 5))
+            }
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertLessThan(elapsed, 2.5, "switching to \(option) took \(elapsed)s")
+            print("filter \(option): \(String(format: "%.2f", elapsed))s")
+        }
+        snap("61b-long-chapter-list")
+    }
+
     func testHistoryAndDiscover() {
         launch()
         app.tabBars.buttons["History"].tap()

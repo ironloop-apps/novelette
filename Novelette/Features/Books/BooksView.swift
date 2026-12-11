@@ -23,8 +23,8 @@ struct BooksShelf: View {
              title = "Title", author = "Author", source = "Source"
     }
     enum ViewAs: String, CaseIterable { case books = "All Books", authors = "By Author", series = "By Series" }
-    @State private var books: [Publication] = []
-    @State private var loaded = false
+    private var books: [Publication] { app.publications }
+    private var loaded: Bool { app.publicationsLoaded }
     @State private var error: String?
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
@@ -106,7 +106,10 @@ struct BooksShelf: View {
                                        description: Text(error ?? "Books imported on the server appear here."))
             }
         }
-        .task { if !loaded { await load() } }
+        .task {
+            if app.publications.isEmpty { app.publications = app.store.read([Publication].self, key: "books") ?? [] }
+            await load()
+        }
         .refreshable { await load() }
         .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await load() } } }
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await load() } }
@@ -114,16 +117,17 @@ struct BooksShelf: View {
 
     private func load() async {
         do {
-            books = try await app.api.publications()
-            app.store.write(books, key: "books")
+            let fresh = try await app.api.publications()
+            if fresh != app.publications { app.publications = fresh }
+            app.store.write(fresh, key: "books")
             reportSources(Array(Set(books.compactMap(\.source))).sorted())
             error = nil
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
-            if books.isEmpty { books = app.store.read([Publication].self, key: "books") ?? [] }
+            if app.publications.isEmpty { app.publications = app.store.read([Publication].self, key: "books") ?? [] }
         }
-        loaded = true
+        app.publicationsLoaded = true
     }
 }
 

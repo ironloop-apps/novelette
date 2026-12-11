@@ -13,22 +13,29 @@ final class DownloadQueue {
 
     private let store: OfflineStore
     @ObservationIgnored var api: APIClient?
-    private(set) var queue: [Job] = []
+    private(set) var queue: [Job] = [] { didSet { queuedIDs = Set(queue.map(\.id)) } }
+    @ObservationIgnored private var queuedIDs = Set<String>()
+    /// Downloaded chapter ids held in memory: checking the disk per chapter made long
+    /// chapter lists slow to filter and scroll.
+    private(set) var downloaded = Set<String>()
     private(set) var active: Job?
     private(set) var failed: [Job] = []
     /// Bumped after every completed chapter so views showing download badges refresh.
     private(set) var revision = 0
     private var worker: Task<Void, Never>?
 
-    init(store: OfflineStore) { self.store = store }
+    init(store: OfflineStore) {
+        self.store = store
+        downloaded = store.downloadedChapterIDs()
+    }
 
     var pendingCount: Int { queue.count + (active == nil ? 0 : 1) }
 
-    func isDownloaded(_ id: String) -> Bool { _ = revision; return store.hasChapter(id) }
-    func isQueued(_ id: String) -> Bool { active?.id == id || queue.contains { $0.id == id } }
+    func isDownloaded(_ id: String) -> Bool { downloaded.contains(id) }
+    func isQueued(_ id: String) -> Bool { active?.id == id || queuedIDs.contains(id) }
 
     func enqueue(_ chapters: [ChapterSummary], novelTitle: String = "") {
-        for c in chapters where !store.hasChapter(c.id) && !isQueued(c.id) {
+        for c in chapters where !downloaded.contains(c.id) && !isQueued(c.id) {
             queue.append(Job(id: c.id, novelId: c.novelId, title: c.title, novelTitle: novelTitle, number: c.number))
         }
         persist()
@@ -37,14 +44,16 @@ final class DownloadQueue {
     }
 
     func delete(_ chapters: [ChapterSummary]) {
-        for c in chapters { store.deleteChapter(c.id) }
+        for c in chapters { store.deleteChapter(c.id); downloaded.remove(c.id) }
         store.flush()
         revision += 1
     }
 
     func deleteNovel(_ id: String) {
         queue.removeAll { $0.novelId == id }
+        let ids = store.downloadIndex().values.filter { $0.novelId == id }.map(\.chapterId)
         store.deleteDownloads(novel: id)
+        downloaded.subtract(ids)
         store.flush()
         persist()
         revision += 1
@@ -54,6 +63,7 @@ final class DownloadQueue {
         cancelAll()
         store.deleteAllDownloads()
         store.flush()
+        downloaded = []
         revision += 1
     }
 
@@ -101,6 +111,7 @@ final class DownloadQueue {
 
     private func save(_ chapter: ChapterDetail, _ job: Job) {
         store.saveChapter(chapter)
+        downloaded.insert(chapter.id)
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
         store.flush()

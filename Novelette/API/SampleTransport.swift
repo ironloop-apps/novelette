@@ -79,7 +79,7 @@ struct SampleTransport: Transport {
             let data = (try? JSONSerialization.data(withJSONObject: groups)) ?? Data()
             return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/admin/library":
-            return ok(["items": Sample.novels.prefix(7).enumerated().map { i, n -> J in Sample.libraryJSON(n, index: i) }])
+            return ok(["items": Sample.libraryNovels.enumerated().map { i, n -> J in Sample.libraryJSON(n, index: i) }])
         case path == "/api/v1/admin/categories":
             return ok(["items": Sample.categories])
         case path == "/api/v1/admin/reading-progress":
@@ -120,19 +120,19 @@ struct SampleTransport: Transport {
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/styles"):
             return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/publications":
-            return ok(["items": Sample.books])
+            return ok(["items": Sample.allBooks])
         case path.hasSuffix("/you-may-like"):
             return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) } as [J]])
         case path.hasSuffix("/chapters") && path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
-            return ok(["items": (1...Sample.chapterCount).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
+            return ok(["items": (1...Sample.chapters(in: id)).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
         case path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
-            guard let n = Sample.novels.first(where: { $0.id == id }) else { break }
+            guard let n = Sample.byId[id] else { break }
             var json = Sample.summaryJSON(n)
             json["description"] = n.blurb
             json["author"] = n.author
-            json["chapterCount"] = Sample.chapterCount
+            json["chapterCount"] = Sample.chapters(in: id)
             json["chaptersHydrated"] = true
             return ok(json)
         case path.hasPrefix("/api/v1/chapters/"):
@@ -149,6 +149,30 @@ enum Sample {
     struct Novel { let id, title, author, blurb: String; let hue: Double; let nsfw: Bool }
 
     static let chapterCount = 24
+
+    /// `-largeLibrary`: a library the size of a real one (600 novels, 200 books, full-size
+    /// covers), so tests see the performance a real library gets.
+    static let large = ProcessInfo.processInfo.arguments.contains("-largeLibrary")
+
+    static let generated: [Novel] = large ? (1...593).map { i in
+        Novel(id: "n-gen-\(i)", title: "Generated Novel \(i)", author: "Author \(i % 40)",
+              blurb: "A generated novel for performance tests.", hue: Double((i * 37) % 100) / 100, nsfw: i % 23 == 0)
+    } : []
+
+    static var libraryNovels: [Novel] { Array(novels.prefix(7)) + generated }
+    static let byId: [String: Novel] = Dictionary(uniqueKeysWithValues: (novels + generated).map { ($0.id, $0) })
+
+    static var allBooks: [J] {
+        guard large else { return books }
+        return books + (3...200).map { i -> J in
+            ["id": "b-\(i)", "title": "Generated Book \(i)", "author": "Writer \(i % 30)", "format": "epub",
+             "activeRevisionId": "r\(i)", "cover": "sample://b-\(i)", "source": i % 2 == 0 ? "shelf" : "kavita",
+             "totalProgression": Double(i % 10) / 10, "lastReadAt": iso(hoursAgo: Double(i)),
+             "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)]
+        }
+    }
+    /// One long novel, so list performance is exercised the way a real library would.
+    static func chapters(in novel: String) -> Int { novel == "n-quill" ? 3000 : chapterCount }
 
     static let novels: [Novel] = [
         Novel(id: "n-ember", title: "The Ember Cartographer", author: "Ilse Marrow", blurb: "A mapmaker who can only draw places that are burning sets out to chart the last cold city.\n\nSlow-burn adventure with *a lot* of tea.", hue: 0.05, nsfw: false),
@@ -220,11 +244,11 @@ enum Sample {
 
     static func libraryJSON(_ n: Novel, index: Int) -> [String: Any] {
         summaryJSON(n, extra: [
-            "addedAt": iso(hoursAgo: Double(500 - index * 30)),
+            "addedAt": iso(hoursAgo: Double(max(500 - index * 30, index))),
             "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) as Any : NSNull() as Any,
             "notifyNewChapters": index % 2 == 0, "autoDownloadNewChapters": index == 1,
             "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
-            "unreadCount": [3, 0, 12, 2, 0, 5, 0][index],
+            "unreadCount": index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9,
         ])
     }
 
@@ -285,9 +309,10 @@ enum Sample {
 
     static func coverPNG(for url: String) -> Data {
         let id = url.replacingOccurrences(of: "sample://", with: "")
-        let hue = novels.first { $0.id == id }?.hue ?? 0.45
-        let title = novels.first { $0.id == id }?.title ?? (id == "b-1" ? "Notes from a Lighthouse" : "The Patient Orchard")
-        let size = CGSize(width: 300, height: 450)
+        let hue = byId[id]?.hue ?? 0.45
+        let title = byId[id]?.title ?? (id == "b-1" ? "Notes from a Lighthouse" : id == "b-2" ? "The Patient Orchard" : id)
+        // Real covers are large; the big sample uses real-world sizes so decoding cost shows up.
+        let size = large ? CGSize(width: 900, height: 1350) : CGSize(width: 300, height: 450)
         let image = UIGraphicsImageRenderer(size: size).image { ctx in
             let top = UIColor(hue: hue, saturation: 0.55, brightness: 0.55, alpha: 1)
             let bottom = UIColor(hue: hue, saturation: 0.7, brightness: 0.25, alpha: 1)
