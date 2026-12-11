@@ -280,6 +280,7 @@ struct WordbankView: View {
         }
         .buttonStyle(.plain)
         .navigationTitle("Wordbank")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

@@ -83,7 +83,7 @@ final class ChapterLayout {
             lines.append((fragment.maxY, ends))
         }
         guard let last = lines.last, !last.ends else { return nil }
-        let floor = pageSize.height * (pageBreak == .preferSentences ? 0.75 : 0.34)
+        let floor = pageSize.height * (pageBreak == .preferSentences ? 0.8 : 0.34)
         guard let cut = lines.dropLast().last(where: { $0.ends }), cut.maxY >= floor else { return nil }
         return cut.maxY.rounded(.up) + 0.5
     }

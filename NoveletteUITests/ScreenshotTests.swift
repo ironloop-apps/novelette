@@ -136,7 +136,9 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["Migrate Source"].exists)
         snap("04-library-context-menu")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Categories'")).firstMatch.tap()
-        wait("categories.pick.Favourites").tap()
+        let favourites = wait("categories.pick.Favourites")
+        favourites.tap()
+        XCTAssertTrue(favourites.isSelected, "tapping a category row should check it")
         snap("09-category-picker")
         wait("categories.save").tap()
     }

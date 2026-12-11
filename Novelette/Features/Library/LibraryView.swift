@@ -543,9 +543,11 @@ struct CategoryPicker: View {
                                 if chosen.contains(c.id) { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                                 else if removing.contains(c.id) { Image(systemName: "minus").foregroundStyle(.red) }
                             }
+                            // The whole row is the target, not just the name.
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .contentShape(Rectangle())
+                        .accessibilityAddTraits(chosen.contains(c.id) ? .isSelected : [])
                         .accessibilityIdentifier("categories.pick.\(c.name)")
                     }
                 } footer: {
