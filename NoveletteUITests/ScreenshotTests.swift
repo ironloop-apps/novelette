@@ -346,7 +346,7 @@ final class NovelTours: ScreenshotTests {
         wait("reader.chapters").tap()
         XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 3))
         snap("17-reader-chapter-list")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Chapter 5")).firstMatch.tap()
+        wait("reader.chapter.n-ember-c5").tap()
         waitForState(containing: "n-ember-c5 page 1 of")
         snap("18-reader-jumped-chapter-5")
 

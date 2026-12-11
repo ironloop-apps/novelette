@@ -401,38 +401,144 @@ struct ChapterListSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                List(model.chapters) { chapter in
-                    Button {
-                        Task { await model.open(chapter.id) }
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(chapter.title)
-                                    .foregroundStyle(chapter.isRead && chapter.id != model.currentId ? .secondary : .primary)
-                                    .fontWeight(chapter.id == model.currentId ? .semibold : .regular)
-                                if let date = WireDate.relative(chapter.publishedAt) {
-                                    Text(date).font(.caption).foregroundStyle(.tertiary)
-                                }
-                            }
-                            Spacer()
-                            if app.downloads.isDownloaded(chapter.id) {
-                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.secondary).font(.caption)
-                            }
-                            if chapter.id == model.currentId {
-                                Image(systemName: "book.fill").foregroundStyle(Color.accentColor).font(.caption)
-                            }
-                        }
-                    }
-                    .id(chapter.id)
-                }
-                .listStyle(.plain)
+            ReaderChapterList(chapters: model.chapters, currentId: model.currentId,
+                              downloaded: { app.downloads.isDownloaded($0) },
+                              downloadsRevision: app.downloads.revision,
+                              onTap: { id in Task { await model.open(id) } })
+                .ignoresSafeArea(.container, edges: .bottom)
                 .overlay { if model.chapters.isEmpty { ProgressView() } }
-                .onAppear { proxy.scrollTo(model.currentId, anchor: .center) }
-            }
-            .navigationTitle("Chapters")
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("Chapters")
+                .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.large])
+    }
+}
+
+/// The reader's chapter sheet as a native list: reused rows, only changed rows
+/// reconfigured, opened centred on the chapter being read.
+struct ReaderChapterList: UIViewRepresentable {
+    var chapters: [ChapterSummary]
+    var currentId: String
+    var downloaded: (String) -> Bool
+    var downloadsRevision: Int
+    var onTap: (String) -> Void
+
+    struct Row: Hashable { var chapter: ChapterSummary; var current: Bool; var downloaded: Bool }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UICollectionView {
+        let layout = UICollectionViewCompositionalLayout.list(using: UICollectionLayoutListConfiguration(appearance: .plain))
+        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        view.delegate = context.coordinator
+        context.coordinator.attach(view)
+        context.coordinator.apply()
+        return view
+    }
+
+    func updateUIView(_ view: UICollectionView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.apply()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UICollectionViewDelegate {
+        var parent: ReaderChapterList
+        private var dataSource: UICollectionViewDiffableDataSource<Int, String>?
+        private var rows: [String: Row] = [:]
+        private var ids: [String] = []
+        private weak var view: UICollectionView?
+        private var centred = false
+
+        init(_ parent: ReaderChapterList) { self.parent = parent }
+
+        func attach(_ view: UICollectionView) {
+            self.view = view
+            let registration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+                guard let row = self?.rows[id] else { return }
+                Self.configure(cell, row)
+            }
+            dataSource = UICollectionViewDiffableDataSource(collectionView: view) { view, path, id in
+                view.dequeueConfiguredReusableCell(using: registration, for: path, item: id)
+            }
+        }
+
+        func apply() {
+            guard let dataSource else { return }
+            let p = parent
+            var next: [String: Row] = [:]
+            next.reserveCapacity(p.chapters.count)
+            var changed: [String] = []
+            for chapter in p.chapters {
+                let row = Row(chapter: chapter, current: chapter.id == p.currentId, downloaded: p.downloaded(chapter.id))
+                if let old = rows[chapter.id], old != row { changed.append(chapter.id) }
+                next[chapter.id] = row
+            }
+            rows = next
+            let nextIds = p.chapters.map(\.id)
+            if nextIds != ids {
+                ids = nextIds
+                var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+                snapshot.appendSections([0])
+                snapshot.appendItems(nextIds)
+                dataSource.applySnapshotUsingReloadData(snapshot)
+            } else if !changed.isEmpty {
+                var snapshot = dataSource.snapshot()
+                snapshot.reconfigureItems(changed)
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+            centreOnCurrent()
+        }
+
+        /// Once, when the list first has rows: open on the chapter being read.
+        private func centreOnCurrent() {
+            guard !centred, let view, let dataSource,
+                  let path = dataSource.indexPath(for: parent.currentId) else { return }
+            centred = true
+            DispatchQueue.main.async {
+                view.layoutIfNeeded()
+                view.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            }
+        }
+
+        static func configure(_ cell: UICollectionViewListCell, _ row: Row) {
+            let chapter = row.chapter
+            var content = UIListContentConfiguration.subtitleCell()
+            content.text = chapter.title
+            content.textProperties.numberOfLines = 2
+            let body = UIFont.preferredFont(forTextStyle: .body)
+            content.textProperties.font = row.current ? .systemFont(ofSize: body.pointSize, weight: .semibold) : body
+            content.textProperties.color = chapter.isRead && !row.current ? .secondaryLabel : .label
+            content.secondaryText = WireDate.relative(chapter.publishedAt)
+            content.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
+            content.secondaryTextProperties.color = .tertiaryLabel
+            content.textToSecondaryTextVerticalPadding = 2
+            cell.contentConfiguration = content
+
+            var accessories: [UICellAccessory] = []
+            if row.downloaded {
+                accessories.append(Self.symbol("arrow.down.circle.fill", .secondaryLabel, label: "Downloaded"))
+            }
+            if row.current {
+                accessories.append(Self.symbol("book.fill", .tintColor, label: "Reading"))
+            }
+            cell.accessories = accessories
+            cell.accessibilityIdentifier = "reader.chapter.\(chapter.id)"
+            cell.accessibilityTraits = row.current ? [.button, .selected] : .button
+        }
+
+        private static func symbol(_ name: String, _ tint: UIColor, label: String) -> UICellAccessory {
+            let image = UIImageView(image: UIImage(systemName: name))
+            image.tintColor = tint
+            image.preferredSymbolConfiguration = .init(textStyle: .caption1)
+            image.accessibilityLabel = label
+            return .customView(configuration: .init(customView: image, placement: .trailing(), reservedLayoutWidth: .actual))
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+            collectionView.deselectItem(at: indexPath, animated: true)
+            guard let id = dataSource?.itemIdentifier(for: indexPath) else { return }
+            parent.onTap(id)
+        }
     }
 }
