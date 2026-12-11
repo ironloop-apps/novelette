@@ -67,8 +67,12 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private weak var headerCell: UICollectionViewCell?
         private weak var footerCell: UICollectionViewCell?
         private weak var barCell: UICollectionViewCell?
-        /// Which key each hosting cell currently shows.
-        private var hosted: [ObjectIdentifier: AnyHashable] = [:]
+        /// Each hosted part is hosted once and fed new content through an observed box, so a
+        /// change is a SwiftUI update in place. Replacing a cell's hosting configuration cost
+        /// ~70 ms each time, even for one line of text.
+        private var boxes: [String: HostedBox] = [:]
+        private var keys: [String: AnyHashable] = [:]
+        private var cellKinds: [ObjectIdentifier: String] = [:]
 
         static var headerId: String { "page.header" }
         static var footerId: String { "page.footer" }
@@ -111,13 +115,17 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             dataSource = source
         }
 
-        /// Hosts content in a cell unless it already shows this exact content.
         private func host<V: View>(_ cell: UICollectionViewCell, _ kind: String, _ key: AnyHashable, _ make: () -> V) {
-            let tag = AnyHashable([AnyHashable(kind), key])
-            guard hosted[ObjectIdentifier(cell)] != tag else { return }
-            hosted[ObjectIdentifier(cell)] = tag
-            let view = make()
-            cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
+            let box: HostedBox
+            if let existing = boxes[kind] { box = existing } else { box = HostedBox(); boxes[kind] = box }
+            if keys[kind] != key || box.view == nil {
+                keys[kind] = key
+                box.view = AnyView(make())
+            }
+            if cellKinds[ObjectIdentifier(cell)] != kind {
+                cellKinds[ObjectIdentifier(cell)] = kind
+                cell.contentConfiguration = UIHostingConfiguration { HostedBoxView(box: box) }.margins(.all, 0)
+            }
         }
         private func hostHeader(_ cell: UICollectionViewCell) { host(cell, "header", parent.headerKey, parent.header) }
         private func hostFooter(_ cell: UICollectionViewCell) { host(cell, "footer", parent.footerKey, parent.footer) }
@@ -266,6 +274,17 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
 /// Hosted SwiftUI inside UIKit cells does not inherit the app's environment; this restores
 /// the model, the accent colour and the text colours the rest of the app uses.
+/// Content a hosted cell shows; replacing it updates the cell's SwiftUI in place.
+@Observable @MainActor
+final class HostedBox {
+    var view: AnyView?
+}
+
+struct HostedBoxView: View {
+    let box: HostedBox
+    var body: some View { box.view }
+}
+
 struct HostedAppStyle: ViewModifier {
     let app: AppModel
     @AppStorage("app.accent") private var accentHex = ""
