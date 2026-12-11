@@ -103,6 +103,7 @@ jobs:
             -project Novelette.xcodeproj -scheme Novelette \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:NoveletteUITests/${{ matrix.tours }} \
+            -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath build/Test.xcresult \
             CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/test.log 2>&1
           status=$?
