@@ -1,0 +1,447 @@
+import SwiftUI
+import AVFoundation
+
+// MARK: Categories
+
+struct CategoriesSettingsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var newName = ""
+    @State private var renaming: Category?
+    @State private var renameText = ""
+    @State private var deleting: Category?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(app.categories) { c in
+                    HStack {
+                        Text(c.name)
+                        Spacer()
+                        Text("\(app.library.filter { $0.categoryIds?.contains(c.id) == true }.count)").foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { renaming = c; renameText = c.name }
+                    .swipeActions {
+                        Button(role: .destructive) { deleting = c } label: { Label("Delete", systemImage: "trash") }
+                        Button { renaming = c; renameText = c.name } label: { Label("Rename", systemImage: "pencil") }.tint(.indigo)
+                    }
+                    .accessibilityIdentifier("categories.row.\(c.name)")
+                }
+                .onMove { from, to in
+                    app.categories.move(fromOffsets: from, toOffset: to)
+                    let ids = app.categories.map(\.id)
+                    Task { do { try await app.api.setCategoryOrder(ids) } catch { self.error = error.localizedDescription } }
+                }
+            } footer: {
+                Text("Tap to rename, swipe to delete, drag to reorder. Deleting a category never removes its novels.")
+            }
+            Section {
+                HStack {
+                    TextField("New category", text: $newName)
+                        .accessibilityIdentifier("categories.new")
+                        .onSubmit(add)
+                    Button("Add", action: add).disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .accessibilityIdentifier("categories.add")
+                }
+            }
+            if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+        }
+        .navigationTitle("Categories")
+        .toolbar { EditButton() }
+        .alert("Rename Category", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Save") {
+                guard let c = renaming else { return }
+                let name = String(renameText.trimmingCharacters(in: .whitespaces).prefix(60))
+                guard !name.isEmpty else { return }
+                if let i = app.categories.firstIndex(where: { $0.id == c.id }) { app.categories[i].name = name }
+                Task { do { try await app.api.renameCategory(c.id, name) } catch { self.error = error.localizedDescription } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete Category", role: .destructive) {
+                guard let c = deleting else { return }
+                app.categories.removeAll { $0.id == c.id }
+                Task {
+                    do { try await app.api.deleteCategory(c.id); await app.loadLibrary() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+        } message: { Text("Novels in it stay in your Library.") }
+    }
+
+    private func add() {
+        let name = String(newName.trimmingCharacters(in: .whitespaces).prefix(60))
+        guard !name.isEmpty else { return }
+        newName = ""
+        Task {
+            do { app.categories.append(try await app.api.createCategory(name)) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+// MARK: Dictionaries
+
+struct DictionariesSettingsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var catalog: [DictionaryCatalogEntry] = []
+    @State private var loading = true
+    @State private var error: String?
+    @State private var lookupText = ""
+    @State private var lookup: BookSelection?
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    TextField("Look up a word", text: $lookupText)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit(openLookup)
+                        .accessibilityIdentifier("dictionaries.lookup")
+                    Button("Define", action: openLookup).disabled(lookupText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } footer: {
+                Text("While reading a book, select a word and choose Define.")
+            }
+            Section("Installed") {
+                if app.dictionaries.installed.isEmpty {
+                    Text("None yet. Install one below for offline lookups.").foregroundStyle(.secondary)
+                }
+                ForEach(app.dictionaries.installed) { d in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(d.name)
+                        Text([d.publisher, ByteCountFormatter.string(fromByteCount: d.bytes, countStyle: .file)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let license = d.license { Text(license).font(.caption2).foregroundStyle(.tertiary) }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) { app.dictionaries.remove(d.id) } label: { Label("Remove", systemImage: "trash") }
+                    }
+                    .accessibilityIdentifier("dictionaries.installed.\(d.id)")
+                }
+            }
+            Section("Available") {
+                if loading { ProgressView() }
+                if let error { Text(error).foregroundStyle(.secondary) }
+                ForEach(catalog) { entry in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name)
+                            Text("\(entry.words.map { "\($0.formatted()) words · " } ?? "")\(ByteCountFormatter.string(fromByteCount: Int64(entry.bytes), countStyle: .file))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let p = app.dictionaries.progress[entry.id] {
+                            if p >= 0 { ProgressView(value: p).frame(width: 60) } else { ProgressView() }
+                        } else if !app.dictionaries.installed.contains(where: { $0.id == entry.id }) {
+                            Button("Install") { install(entry) }.buttonStyle(.bordered)
+                                .accessibilityIdentifier("dictionaries.install.\(entry.id)")
+                        } else if app.dictionaries.isOutdated(entry) {
+                            Button("Update") { install(entry) }.buttonStyle(.bordered)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Dictionaries")
+        .task { await load() }
+        .refreshable { await load() }
+        .sheet(item: $lookup) { WordLookupSheet(selection: $0) }
+    }
+
+    private func openLookup() {
+        let word = lookupText.trimmingCharacters(in: .whitespaces)
+        guard !word.isEmpty else { return }
+        lookup = BookSelection(text: word, sentence: word, before: "", after: "", resource: "", progression: 0)
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do { catalog = try await app.api.dictionaries(); error = nil }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func install(_ entry: DictionaryCatalogEntry) {
+        Task {
+            do { try await app.dictionaries.install(entry, api: app.api) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+// MARK: Pronunciation
+
+struct PronunciationSettingsView: View {
+    @State private var voice: String? = WordSpeaker.shared.voice
+    @State private var rate: Float = WordSpeaker.shared.rate
+    private let voices = WordSpeaker.voices
+
+    var body: some View {
+        List {
+            Section("Speed") {
+                ForEach(WordSpeaker.rates.indices, id: \.self) { i in
+                    let r = WordSpeaker.rates[i]
+                    row(r.label, selected: rate == r.value) {
+                        rate = r.value; WordSpeaker.shared.rate = r.value
+                        WordSpeaker.shared.speak("Pronunciation")
+                    }
+                }
+            }
+            Section {
+                row("System default", detail: "Whichever voice iOS uses for English", selected: voice == nil) {
+                    voice = nil; WordSpeaker.shared.voice = nil
+                    WordSpeaker.shared.speak("Pronunciation")
+                }
+                ForEach(voices, id: \.identifier) { v in
+                    row(v.name, detail: v.language + (v.quality != .default ? " · Enhanced" : ""), selected: voice == v.identifier) {
+                        voice = v.identifier; WordSpeaker.shared.voice = v.identifier
+                        WordSpeaker.shared.speak("Pronunciation", voice: v.identifier)
+                    }
+                }
+            } header: { Text("Voice") } footer: {
+                Text("Download better voices in iOS Settings → Accessibility → Spoken Content → Voices.")
+            }
+        }
+        .navigationTitle("Pronunciation")
+    }
+
+    private func row(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(title).foregroundStyle(.primary)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+        }
+    }
+}
+
+// MARK: Wordbank
+
+struct WordbankView: View {
+    @Environment(AppModel.self) private var app
+    @State private var kind = WordbankEntry.Kind.word
+    @State private var copied = false
+    @State private var confirmClear = false
+
+    private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
+
+    var body: some View {
+        List {
+            Picker("Kind", selection: $kind) {
+                Text("Words").tag(WordbankEntry.Kind.word)
+                Text("Highlights").tag(WordbankEntry.Kind.passage)
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("wordbank.kind")
+            if list.isEmpty {
+                Text(kind == .word ? "Words you save from the dictionary appear here." : "Passages you highlight in books appear here.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(list) { entry in
+                Button { open(entry) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(kind == .word ? entry.word : "“\(entry.word)”")
+                                .font(kind == .word ? .headline : .body).foregroundStyle(.primary)
+                                .lineLimit(kind == .word ? 1 : 4)
+                            if let lemma = entry.lemma, lemma.lowercased() != entry.word.lowercased() {
+                                Text(lemma).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if kind == .word, !entry.sentence.isEmpty {
+                            Text(entry.sentence).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        if let title = entry.publicationTitle {
+                            Text(title).font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) { app.wordbank.delete(entry.id) } label: { Label("Delete", systemImage: "trash") }
+                }
+                .accessibilityIdentifier("wordbank.entry.\(entry.word)")
+            }
+        }
+        .navigationTitle("Wordbank")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        UIPasteboard.general.string = kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)
+                        copied = true
+                    } label: { Label(kind == .word ? "Copy for Anki (TSV)" : "Copy Quotes", systemImage: "doc.on.doc") }
+                    ShareLink(item: kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)) { Label("Share", systemImage: "square.and.arrow.up") }
+                    Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .disabled(list.isEmpty)
+            }
+        }
+        .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
+            Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
+        }
+        .confirmationDialog("Clear all \(kind == .word ? "words" : "highlights")?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) { app.wordbank.clear(kind: kind) }
+        }
+    }
+
+    /// Jumps back into the book at the place the entry was saved.
+    private func open(_ entry: WordbankEntry) {
+        guard let id = entry.publicationId, let resource = entry.resourceId else { return }
+        Task {
+            guard let book = try? await app.api.publication(id) else { return }
+            app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
+                                                        progression: entry.progression, highlight: entry.quoteHighlight))
+        }
+    }
+}
+
+// MARK: Background refresh
+
+struct BackgroundSettingsView: View {
+    @State private var prefs = BackgroundRefresh.Preferences()
+    @State private var loaded = false
+    @State private var running = false
+    @State private var lastRun: Date?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Refresh Library in Background", isOn: $prefs.enabled)
+                    .accessibilityIdentifier("background.enabled")
+                Picker("At most every", selection: $prefs.intervalMinutes) {
+                    ForEach(BackgroundRefresh.intervals, id: \.self) { m in
+                        Text(m < 60 ? "\(m) minutes" : m == 60 ? "hour" : "\(m / 60) hours").tag(m)
+                    }
+                }
+                .disabled(!prefs.enabled)
+            } footer: {
+                Text("iOS decides when background work actually runs, based on how often you open the app. The interval is a minimum, not a schedule.")
+            }
+            Section {
+                Toggle("Download Queued Chapters on Wi-Fi", isOn: $prefs.backgroundDownloads)
+                    .disabled(!prefs.enabled)
+            } footer: {
+                Text("A few chapters per run, so a long queue finishes over several runs.")
+            }
+            Section {
+                LabeledContent("Last run", value: lastRun.map { $0.formatted(.relative(presentation: .named)) } ?? "Never")
+                Button(running ? "Refreshing…" : "Run Now") {
+                    running = true
+                    Task {
+                        await BackgroundRefresh.run()
+                        lastRun = BackgroundRefresh.lastRun
+                        running = false
+                    }
+                }
+                .disabled(running)
+            }
+        }
+        .navigationTitle("Background Refresh")
+        .onAppear {
+            prefs = BackgroundRefresh.preferences
+            lastRun = BackgroundRefresh.lastRun
+            loaded = true
+        }
+        .onChange(of: prefs) { _, new in if loaded { BackgroundRefresh.preferences = new } }
+    }
+}
+
+// MARK: Display & theme
+
+struct DisplaySettingsView: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage("app.appearance") private var appearance = "system"
+    @AppStorage("app.accent") private var accentHex = ""
+
+    var body: some View {
+        @Bindable var app = app
+        Form {
+            Section("Covers") {
+                Toggle("Blur sensitive covers", isOn: $app.blurNsfwCovers)
+                Picker("Library grid", selection: $app.gridColumns) {
+                    Text("Large covers").tag(2)
+                    Text("Medium covers").tag(3)
+                    Text("Small covers").tag(4)
+                }
+            }
+            Section {
+                Picker("Appearance", selection: $appearance) {
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                ColorPicker("Accent colour", selection: Binding(
+                    get: { accentHex.isEmpty ? Color.accentColor : Color(hex: accentHex) },
+                    set: { accentHex = $0.hexString }
+                ), supportsOpacity: false)
+                if !accentHex.isEmpty {
+                    Button("Reset Accent Colour") { accentHex = "" }
+                }
+            } header: { Text("Theme") } footer: {
+                Text("Reader colours are set separately in Reader settings.")
+            }
+        }
+        .navigationTitle("Display")
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let v = UInt64(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
+        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    }
+
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "%02x%02x%02x", Int(max(0, min(1, r)) * 255), Int(max(0, min(1, g)) * 255), Int(max(0, min(1, b)) * 255))
+    }
+}
+
+// MARK: Logs
+
+struct LogsView: View {
+    @State private var events = DiagnosticLog.shared.all
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            if events.isEmpty { Text("No events recorded.").foregroundStyle(.secondary) }
+            ForEach(events) { e in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(e.level.uppercased()).font(.caption2.weight(.bold))
+                            .foregroundStyle(e.level == "error" ? .red : e.level == "warn" ? .orange : .secondary)
+                        Text(e.date.formatted(date: .abbreviated, time: .standard)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Text(e.message).font(.footnote.monospaced())
+                }
+            }
+        }
+        .navigationTitle("Logs")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { UIPasteboard.general.string = DiagnosticLog.shared.formatted() } label: { Label("Copy All", systemImage: "doc.on.doc") }
+                    ShareLink(item: DiagnosticLog.shared.formatted()) { Label("Share", systemImage: "square.and.arrow.up") }
+                    Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .refreshable { events = DiagnosticLog.shared.all }
+        .confirmationDialog("Clear logs?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) { DiagnosticLog.shared.clear(); events = [] }
+        }
+    }
+}

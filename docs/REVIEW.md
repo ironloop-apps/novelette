@@ -27,21 +27,17 @@ The first version of this reader was an Expo/React Native app (about 43k lines o
 
 ## Parity status
 
-Done in the native app:
-- library (categories, sort, filter, context actions) and the Books shelf
-- novel detail with chapter list, read/unread marks, and downloads
-- paged and scroll reader with themes, fonts and positions
-- Updates, History, Browse/search/listings
-- connection settings, app lock, storage management
-- offline cache and read outbox
-- push registration through an Expo token exchange, so the server needs no change
+Ported from the React Native app:
+- Library: categories (with Uncategorized), sort, unread/status/source filters, long-press actions (mark all, categories, notifications, server auto-download, refresh, migrate, device download, delete downloads, remove), and bulk selection with every server bulk action (mark, categories add/remove, notifications, auto-download, cache on server next 10/25/unread/all, refresh, remove)
+- Books shelf with a detail page (description, series, Go To contents, mark finished/undo, start from beginning), offline book packages (content, styles, contents and every asset, read through the web view's scheme handler), and a reader with paged (CSS columns, tap and swipe) and scroll modes, a table of contents, internal links, and Define/Highlight on selected text
+- Novel detail: chapter multi-select, sort by number/source order/date added, source or numbered titles, unread/downloaded/cached-on-server filters, mark previous, refetch content, cache on server and clear server cache, share and open in browser, source migration, linked/related/you-may-like shelves, cover preview
+- Paged and scroll chapter reader with themes, fonts and positions
+- Updates; History with per-day chapter lists, single-entry delete and clear (keep Library or all); Browse with sources, For You recommendations, genres (filterable by source), search and per-source listings
+- Dictionaries (server catalog, download with progress, update when rebuilt, Morphy lemmatisation, IPA, speech with a chosen voice and rate), Wordbank (words and highlights, jump back to the place in the book, Anki TSV and quote export)
+- Downloads screen, persistent download queue, background refresh (Library snapshot, read-mark outbox, queued chapters on Wi-Fi), storage management for chapters, books and covers
+- Settings: connection, categories (add, rename, reorder, delete), display and theme (cover blur, grid, light/dark, accent), app lock with a grace period, notifications, background refresh, logs
+- Offline cache and read outbox; push registration through an Expo token exchange, so the server needs no change
 
-Not yet ported:
-- the dictionary lookup and word bank
-- source migration
-- bulk selection in the library
-- the paged Books reader (Books open in a scrolling web view)
-- background download refresh
-- per-book offline packages
+Carried over automatically at cutover: when the native app takes the old bundle id it inherits the old container, so installed dictionaries (Documents/dictionaries-v1) are found where they are, and the wordbank in Documents/SQLite/webnovel.db is imported once on first launch.
 
-Moving data from the old app (the word bank lives in its on-device SQLite database) is a one-time import to do when the native app takes over the old one's identity.
+Differences by design: reader colours are the reader's themes, and the app theme is light/dark plus an accent colour rather than five free colour fields.

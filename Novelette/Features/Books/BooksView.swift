@@ -1,13 +1,22 @@
 import SwiftUI
 import WebKit
 
+struct BookRequest: Identifiable, Equatable {
+    let book: Publication
+    var jump: PublicationLocator?
+    var id: String { book.id + "|" + (jump?.resourceId ?? "") + "|" + String(jump?.progression ?? -1) }
+}
+
+// MARK: Shelf
+
 struct BooksShelf: View {
     @Environment(AppModel.self) private var app
     let query: String
     @State private var books: [Publication] = []
     @State private var loaded = false
     @State private var error: String?
-    @State private var reading: Publication?
+    @State private var confirmReset: Publication?
+    @State private var confirmUndo: Publication?
 
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
 
@@ -22,16 +31,12 @@ struct BooksShelf: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 18) {
                 ForEach(shown) { book in
-                    Button { reading = book } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            NovelCard(title: book.title, cover: book.cover, subtitle: book.author)
-                            ProgressView(value: book.finished == true ? 1 : (book.totalProgression ?? 0))
-                                .tint(book.finished == true ? .green : .accentColor)
-                                .opacity(book.totalProgression == nil && book.finished != true ? 0 : 1)
-                        }
+                    NavigationLink(value: Route.book(book)) {
+                        BookCard(book: book)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("book.\(book.id)")
+                    .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
                 }
             }
             .padding()
@@ -45,9 +50,8 @@ struct BooksShelf: View {
         }
         .task { if !loaded { await load() } }
         .refreshable { await load() }
-        .fullScreenCover(item: $reading, onDismiss: { Task { await load() } }) { book in
-            BookReaderView(book: book).environment(app)
-        }
+        .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await load() } } }
+        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await load() } }
     }
 
     private func load() async {
@@ -64,38 +68,312 @@ struct BooksShelf: View {
     }
 }
 
-/// Serves `novelette-book://` requests from the API with the key in a header, so book
-/// images load inside the web view without the key ever appearing in a URL.
+struct BookCard: View {
+    @Environment(AppModel.self) private var app
+    let book: Publication
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            NovelCard(title: book.title, cover: book.cover, subtitle: book.author)
+                .overlay(alignment: .topLeading) {
+                    if app.books.installed[book.id] != nil {
+                        Image(systemName: "arrow.down.circle.fill").font(.caption)
+                            .foregroundStyle(.white, Color.accentColor).padding(5)
+                            .accessibilityLabel("Available offline")
+                    }
+                }
+            ProgressView(value: book.finished == true ? 1 : (book.totalProgression ?? 0))
+                .tint(book.finished == true ? .green : .accentColor)
+                .opacity(book.totalProgression == nil && book.finished != true ? 0 : 1)
+        }
+    }
+}
+
+/// Long-press and detail-page actions for a book.
+struct BookMenu: View {
+    @Environment(AppModel.self) private var app
+    let book: Publication
+    let reset: () -> Void
+    let undo: () -> Void
+    let changed: () -> Void
+
+    var body: some View {
+        Button { app.open(book: book) } label: { Label(book.totalProgression == nil ? "Read" : "Continue Reading", systemImage: "book") }
+        Section {
+            if book.finished == true {
+                Button(role: .destructive, action: undo) { Label("Undo Finished", systemImage: "arrow.uturn.backward") }
+            } else {
+                Button {
+                    Task { try? await app.api.setPublicationFinished(book.id, true); changed() }
+                } label: { Label("Mark as Finished", systemImage: "checkmark.circle") }
+            }
+            Button(role: .destructive, action: reset) { Label("Start From Beginning", systemImage: "arrow.counterclockwise") }
+        }
+        Section {
+            if let job = app.books.jobs[book.id] {
+                if job.failed != nil {
+                    Button { app.books.download(book) } label: { Label("Retry Offline Download", systemImage: "arrow.clockwise") }
+                } else {
+                    Button { app.books.cancel(book.id) } label: { Label("Cancel Offline Download", systemImage: "xmark") }
+                }
+            } else {
+                let installed = app.books.installed[book.id]
+                if installed == nil || installed?.revisionId != book.activeRevisionId {
+                    Button { app.books.download(book) } label: {
+                        Label(installed == nil ? "Download for Offline" : "Update Offline Copy",
+                              systemImage: installed == nil ? "arrow.down.circle" : "arrow.clockwise")
+                    }
+                }
+                if installed != nil {
+                    Button(role: .destructive) { app.books.remove(book.id) } label: { Label("Remove Offline Copy", systemImage: "trash") }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func bookConfirmations(reset: Binding<Publication?>, undo: Binding<Publication?>, changed: @escaping () -> Void) -> some View {
+        modifier(BookConfirmations(reset: reset, undo: undo, changed: changed))
+    }
+}
+
+private struct BookConfirmations: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Binding var reset: Publication?
+    @Binding var undo: Publication?
+    let changed: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Start from the beginning?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }), titleVisibility: .visible) {
+                Button("Start Over", role: .destructive) {
+                    if let book = reset { Task { try? await app.api.deletePublicationProgress(book.id); changed() } }
+                }
+            } message: { Text("This clears your saved place in the book.") }
+            .confirmationDialog("Undo finished?", isPresented: Binding(get: { undo != nil }, set: { if !$0 { undo = nil } }), titleVisibility: .visible) {
+                Button("Undo Finished", role: .destructive) {
+                    if let book = undo { Task { try? await app.api.setPublicationFinished(book.id, false); changed() } }
+                }
+            } message: { Text("This removes the finish date. Your place in the book is kept.") }
+    }
+}
+
+// MARK: Detail
+
+struct BookDetailView: View {
+    @Environment(AppModel.self) private var app
+    @State var book: Publication
+    @State private var navigation: [PublicationNavigationItem] = []
+    @State private var showContents = false
+    @State private var expanded = false
+    @State private var showCover = false
+    @State private var confirmReset: Publication?
+    @State private var confirmUndo: Publication?
+
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 16) {
+                    Color.clear.frame(width: 112, height: 168)
+                        .overlay { CoverImage(url: book.cover, title: book.title) }
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+                        .onTapGesture { showCover = true }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(book.title).font(.title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
+                        if let author = book.author { Text(author).font(.subheadline).foregroundStyle(.secondary) }
+                        if let series = book.seriesTitle {
+                            Text(book.seriesIndex.map { "\(series) · Book \($0.chapterLabel)" } ?? series)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if book.finished == true {
+                            Label("Finished", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                        } else if let p = book.totalProgression {
+                            ProgressView(value: p) { Text("\(Int(p * 100))% read").font(.caption) }
+                        }
+                        offlineStatus
+                    }
+                }
+                .listRowSeparator(.hidden)
+                HStack(spacing: 10) {
+                    Button { app.open(book: book) } label: {
+                        Label(book.totalProgression == nil ? "Read" : "Continue", systemImage: "book.fill")
+                            .frame(maxWidth: .infinity).padding(.vertical, 4)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("bookdetail.read")
+                    Button { showContents = true } label: {
+                        Label("Go To", systemImage: "list.bullet").padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(navigation.isEmpty)
+                    .accessibilityIdentifier("bookdetail.goto")
+                }
+                .listRowSeparator(.hidden)
+            }
+            if let description = book.description, !description.isEmpty {
+                Section("Description") {
+                    Text(DescriptionText.attributed(description)).font(.subheadline)
+                        .lineLimit(expanded ? nil : 6)
+                        .onTapGesture { withAnimation { expanded.toggle() } }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(book.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await reload() } })
+                } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityIdentifier("bookdetail.more")
+            }
+        }
+        .sheet(isPresented: $showContents) {
+            ContentsSheet(items: navigation) { item in
+                showContents = false
+                guard let resource = item.resourceId else { return }
+                app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
+            }
+        }
+        .fullScreenCover(isPresented: $showCover) { CoverPreview(url: book.cover, title: book.title) }
+        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
+        .task { await loadNavigation() }
+        .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await reload() } } }
+        .refreshable { await reload() }
+    }
+
+    @ViewBuilder private var offlineStatus: some View {
+        if let job = app.books.jobs[book.id] {
+            if let failed = job.failed {
+                Label(failed, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            } else {
+                ProgressView(value: Double(job.done), total: Double(max(job.total, 1))) { Text("Downloading…").font(.caption) }
+            }
+        } else if let installed = app.books.installed[book.id] {
+            Label("On this device · " + ByteCountFormatter.string(fromByteCount: installed.bytes, countStyle: .file),
+                  systemImage: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("bookdetail.offline")
+        }
+    }
+
+    private func reload() async {
+        if let fresh = try? await app.api.publication(book.id) { book = fresh }
+    }
+
+    private func loadNavigation() async {
+        if let nav = app.books.package(book.id)?.navigation, !nav.isEmpty { navigation = nav }
+        if let manifest = try? await app.api.publicationManifest(book.id) { navigation = manifest.navigation ?? navigation }
+    }
+}
+
+struct ContentsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let items: [PublicationNavigationItem]
+    var current: String? = nil
+    let pick: (PublicationNavigationItem) -> Void
+
+    private struct Row: Identifiable { let item: PublicationNavigationItem; let depth: Int; var id: String { item.id } }
+
+    private func flatten(_ list: [PublicationNavigationItem], depth: Int = 0) -> [Row] {
+        list.flatMap { [Row(item: $0, depth: depth)] + flatten($0.children ?? [], depth: depth + 1) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(flatten(items)) { row in
+                Button { pick(row.item) } label: {
+                    HStack {
+                        Text(row.item.title).foregroundStyle(.primary).padding(.leading, CGFloat(row.depth) * 16)
+                        Spacer()
+                        if row.item.resourceId != nil, row.item.resourceId == current {
+                            Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                .disabled(row.item.resourceId == nil)
+                .accessibilityIdentifier("contents.\(row.item.id)")
+            }
+            .navigationTitle("Contents")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct BookDownloadsSection: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        Section {
+            if app.books.installed.isEmpty && app.books.jobs.isEmpty {
+                Text("No books downloaded. Use Download for Offline on a book.").foregroundStyle(.secondary)
+            }
+            ForEach(app.books.jobs.keys.sorted(), id: \.self) { id in
+                if let job = app.books.jobs[id] {
+                    HStack {
+                        if job.failed == nil { ProgressView().controlSize(.small) } else { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+                        Text(app.books.installed[id]?.title ?? "Book").lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { app.books.cancel(id) }.buttonStyle(.borderless)
+                    }
+                }
+            }
+            ForEach(app.books.installed.sorted { $0.value.title < $1.value.title }, id: \.key) { id, summary in
+                LabeledContent(summary.title, value: ByteCountFormatter.string(fromByteCount: summary.bytes, countStyle: .file))
+                    .swipeActions {
+                        Button(role: .destructive) { app.books.remove(id) } label: { Label("Remove", systemImage: "trash") }
+                    }
+                    .accessibilityIdentifier("downloads.book.\(id)")
+            }
+        } header: {
+            Text("Offline Books")
+        }
+    }
+}
+
+// MARK: Asset scheme
+
+/// Serves `novelette-book://` requests: bundled fonts, then a downloaded package's
+/// assets, then the API with the key in a header so it never appears in a URL.
 final class BookAssetHandler: NSObject, WKURLSchemeHandler {
     let api: APIClient
+    let packageRoot: URL
     private var stopped = Set<ObjectIdentifier>()
 
-    init(api: APIClient) { self.api = api }
+    init(api: APIClient, packageRoot: URL) { self.api = api; self.packageRoot = packageRoot }
+
+    private func respond(_ task: WKURLSchemeTask, url: URL, data: Data, mime: String? = nil) {
+        task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
+        task.didReceive(data)
+        task.didFinish()
+    }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { task.didFailWithError(URLError(.badURL)); return }
         // Bundled reader fonts: WebKit cannot see fonts registered by the app process.
-        if let url = task.request.url, url.path.hasPrefix("/fonts/") {
+        if url.path.hasPrefix("/fonts/") {
             let name = (url.lastPathComponent as NSString).deletingPathExtension
             guard let file = Bundle.main.url(forResource: name, withExtension: "ttf"), let data = try? Data(contentsOf: file) else {
                 task.didFailWithError(URLError(.fileDoesNotExist)); return
             }
-            task.didReceive(URLResponse(url: url, mimeType: "font/ttf", expectedContentLength: data.count, textEncodingName: nil))
-            task.didReceive(data)
-            task.didFinish()
+            respond(task, url: url, data: data, mime: "font/ttf")
             return
         }
-        guard let url = task.request.url, let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path,
-              path.hasPrefix("/api/v1/publications/"), let real = try? api.makeURL(path) else {
-            task.didFailWithError(URLError(.badURL)); return
+        let path = url.path
+        guard path.hasPrefix("/api/v1/publications/") else { task.didFailWithError(URLError(.badURL)); return }
+        if let data = BookPackages.asset(root: packageRoot, path: path) {
+            respond(task, url: url, data: data)
+            return
         }
+        guard let real = try? api.makeURL(path) else { task.didFailWithError(URLError(.badURL)); return }
         let id = ObjectIdentifier(task)
         Task { @MainActor in
             do {
                 let data = try await api.imageData(api.authorizedRequest(real))
                 guard !stopped.contains(id) else { return }
-                task.didReceive(URLResponse(url: url, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil))
-                task.didReceive(data)
-                task.didFinish()
+                respond(task, url: url, data: data)
             } catch {
                 if !stopped.contains(id) { task.didFailWithError(error) }
             }
@@ -103,6 +381,19 @@ final class BookAssetHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { stopped.insert(ObjectIdentifier(task)) }
+}
+
+// MARK: Reader model
+
+/// What the page reports about the current selection.
+struct BookSelection: Equatable, Identifiable {
+    var text: String
+    var sentence: String
+    var before: String
+    var after: String
+    var resource: String
+    var progression: Double
+    var id: String { resource + "|" + text + "|" + before }
 }
 
 @MainActor
@@ -113,52 +404,132 @@ final class BookReaderModel {
     var html: String?
     var error: String?
     var progress: Double = 0
+    var page: Int?
+    var pageCount: Int?
     var chrome = true
+    var offline = false
     var locator: PublicationLocator?
+    var revision = ""
+    var navigation: [PublicationNavigationItem] = []
+    var selection: BookSelection?
+    var tappedHighlight: WordbankEntry?
+    /// JavaScript the web view should run next (navigation, highlights), keyed by a token.
+    var command: Command?
+    struct Command: Equatable { var token: Int; var script: String }
+    private var items: [PublicationReadingOrderItem] = []
+    private var styles = ""
     private var lastSaved = Date.distantPast
+    private var lastSent: PublicationLocator?
 
     init(book: Publication, app: AppModel) { self.book = book; self.app = app }
 
-    func load(palette: ReaderPalette) async {
+    var currentResource: String? { locator?.resourceId }
+
+    func load(palette: ReaderPalette, jump: PublicationLocator?) async {
+        let package = app.books.package(book.id)
         do {
-            var items: [PublicationReadingOrderItem] = []
-            var start = 0
-            var revision = book.activeRevisionId
-            while true {
-                let page = try await app.api.publicationContent(book.id, start: start, limit: 32)
-                revision = page.revisionId
-                items += page.items ?? []
-                guard let next = page.next, next > start else { break }
-                start = next
+            if let package, package.revisionId == book.activeRevisionId {
+                use(package)
+            } else {
+                let content = try await app.api.allPublicationContent(book.id)
+                items = content.items ?? []
+                revision = content.revisionId
+                styles = (try? await app.api.publicationStyles(book.id)) ?? ""
+                navigation = (try? await app.api.publicationManifest(book.id))?.navigation ?? []
             }
-            locator = try? await app.api.publicationProgress(book.id)
-            if locator?.revisionId != revision { locator = nil }
-            let styles = (try? await app.api.publicationStyles(book.id)) ?? ""
-            html = BookHTML.document(items: items, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles)
         } catch {
-            self.error = error.localizedDescription
+            guard let package else { self.error = error.localizedDescription; return }
+            use(package)
+            offline = true
         }
+        if let jump {
+            locator = PublicationLocator(revisionId: revision, resourceId: jump.resourceId, fragment: jump.fragment,
+                                         progression: jump.progression, highlight: jump.highlight)
+        } else {
+            locator = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
+            if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
+            if locator?.revisionId != revision { locator = nil }
+        }
+        render(palette: palette)
     }
 
-    func report(resource: String, revision: String, progression: Double, total: Double, force: Bool = false) {
+    private func use(_ package: BookPackage) {
+        items = package.content.items ?? []
+        revision = package.revisionId
+        styles = package.styles
+        navigation = package.navigation
+    }
+
+    func render(palette: ReaderPalette) {
+        html = BookHTML.document(items: items, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles)
+    }
+
+    func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?) {
         progress = total
+        self.page = page
+        pageCount = count
         locator = PublicationLocator(revisionId: revision, resourceId: resource, progression: progression, totalProgression: total)
-        guard force || Date().timeIntervalSince(lastSaved) > 4 else { return }
-        lastSaved = Date()
+        guard Date().timeIntervalSince(lastSaved) > 4 else { return }
         save()
     }
 
     func save() {
-        guard let locator else { return }
+        guard let locator, locator != lastSent else { return }
+        lastSaved = Date()
+        lastSent = locator
+        app.store.write(locator, key: "book-position:\(book.id)")
         let api = app.api
         let id = book.id
         Task { try? await api.savePublicationProgress(id, locator) }
     }
+
+    func run(_ script: String) { command = Command(token: (command?.token ?? 0) + 1, script: script) }
+
+    func go(to resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
+        run("goTo(\(BookHTML.js(resource)), \(BookHTML.js(fragment ?? "")), \(progression), \(BookHTML.js(quote ?? "")))")
+    }
+
+    func paintHighlights() {
+        let list = app.wordbank.highlights(in: book.id).compactMap { e -> [String: String]? in
+            guard let resource = e.resourceId else { return nil }
+            return ["id": e.id.uuidString, "resource": resource, "text": e.quoteHighlight ?? e.word, "before": e.quoteBefore ?? ""]
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        run("paintHighlights(\(json))")
+    }
+
+    func saveHighlight(_ s: BookSelection) {
+        app.wordbank.add(WordbankEntry(kind: .passage, word: s.text, sentence: s.sentence, publicationId: book.id,
+                                       publicationTitle: book.title, resourceId: s.resource, progression: s.progression,
+                                       quoteBefore: s.before, quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
+        paintHighlights()
+    }
+
+    func saveWord(_ result: LookupResult, from s: BookSelection) {
+        app.wordbank.add(WordbankEntry(kind: .word, word: s.text.trimmingCharacters(in: .whitespacesAndNewlines), lemma: result.matched,
+                                       sentence: s.sentence, publicationId: book.id, publicationTitle: book.title,
+                                       resourceId: s.resource, progression: s.progression, quoteBefore: s.before,
+                                       quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
+    }
+
+    func removeHighlight(_ entry: WordbankEntry) {
+        app.wordbank.delete(entry.id)
+        run("unpaint(\(BookHTML.js(entry.id.uuidString)))")
+    }
 }
+
+// MARK: HTML
 
 enum BookHTML {
     static func escapeAttr(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
+    }
+
+    /// A JSON string literal, safe to splice into a script.
+    static func js(_ s: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+        return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+            .replacingOccurrences(of: "</", with: "<\\/")
     }
 
     static func hex(_ c: UIColor) -> String {
@@ -189,92 +560,275 @@ enum BookHTML {
             case .system: return "-apple-system, system-ui, sans-serif"
             }
         }()
+        let paged = settings.mode == .paged
+        let m = Int(settings.margin)
         let sections = items.map { item in
             "<section class=\"nv-section\" data-resource=\"\(escapeAttr(item.resource.id))\">\(item.resource.contentHtml ?? "")</section>"
         }.joined(separator: "\n")
-        // Publisher CSS is kept but scoped below ours for colour and size, so themes still apply.
+        // Publisher CSS is kept but placed under ours for colour and size, so themes still apply.
         let safePublisher = publisherCSS.replacingOccurrences(of: "</style", with: "")
+        let layout = paged ? """
+        html { height: 100%; overflow-y: hidden; }
+        body { margin: 0; height: 100vh; box-sizing: border-box; padding: 64px \(m)px 52px;
+               column-width: calc(100vw - \(2 * m)px); column-gap: \(2 * m)px; column-fill: auto; }
+        .nv-section { break-before: column; }
+        img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
+        """ : """
+        body { margin: 0 auto; max-width: 40em; padding: 72px \(m)px 120px; }
+        .nv-section + .nv-section { border-top: 1px solid \(hex(palette.element)); margin-top: 2em; padding-top: 2em; }
+        """
         return """
-        <!DOCTYPE html><html><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+        <!DOCTYPE html><html class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
         <style>\(safePublisher)</style>
         <style>
         \(fontFaces)
         html { -webkit-text-size-adjust: 100%; }
-        body { margin: 0 auto; max-width: 40em; padding: 72px \(Int(settings.margin))px 120px; background: \(hex(palette.background)) !important;
-               color: \(hex(palette.text)) !important; font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
-               line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start"); hyphens: auto; -webkit-hyphens: auto; }
+        body { background: \(hex(palette.background)) !important; color: \(hex(palette.text)) !important;
+               font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
+               line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
+               hyphens: auto; -webkit-hyphens: auto; }
         body * { color: inherit !important; background-color: transparent !important; }
+        \(layout)
         p { margin: 0 0 0.85em; }
         img, svg { max-width: 100% !important; height: auto !important; }
         a { color: inherit !important; text-decoration: none; }
-        .nv-section + .nv-section { border-top: 1px solid \(hex(palette.element)); margin-top: 2em; padding-top: 2em; }
+        mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
         </style></head><body>
         \(sections)
         <script>
-        const revision = "\(escapeAttr(revision))";
-        function locate() {
-          const secs = document.querySelectorAll('.nv-section');
-          const y = window.scrollY + 80;
-          let current = secs[0];
-          for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
-          if (!current) return;
-          const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
-          const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
-          window.webkit.messageHandlers.position.postMessage({ resource: current.dataset.resource, revision, progression: within, total });
-        }
-        let pending = null;
-        window.addEventListener('scroll', () => { if (pending) return; pending = setTimeout(() => { pending = null; locate(); }, 250); });
-        function restore(resource, progression) {
-          const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(resource) + '"]');
-          if (s) window.scrollTo(0, s.offsetTop + s.offsetHeight * progression - 80);
-          locate();
-        }
+        \(script(paged: paged))
         </script>
         </body></html>
         """
     }
+
+    // Everything the native side calls lives here. A position is a resource id plus a
+    // fraction through it, which survives font and layout changes.
+    private static func script(paged: Bool) -> String {
+        """
+        const paged = \(paged);
+        const W = () => window.innerWidth;
+        function sections() { return Array.from(document.querySelectorAll('.nv-section')); }
+        function pageCount() { return Math.max(1, Math.round(document.documentElement.scrollWidth / W())); }
+        function sectionStartPage(s) { return Math.floor((s.getBoundingClientRect().left + window.scrollX + 1) / W()); }
+        function sectionEndPage(secs, i) { return i + 1 < secs.length ? sectionStartPage(secs[i + 1]) : pageCount(); }
+        function post(m) { window.webkit.messageHandlers.reader.postMessage(m); }
+        function locate() {
+          const secs = sections(); if (!secs.length) return;
+          if (paged) {
+            const p = Math.round(window.scrollX / W()), n = pageCount();
+            let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
+            const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
+            const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
+            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n });
+          } else {
+            const y = window.scrollY + 80; let current = secs[0];
+            for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
+            const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
+            const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
+            post({ type: 'position', resource: current.dataset.resource, progression: within, total });
+          }
+        }
+        let pending = null;
+        window.addEventListener('scroll', () => { if (pending) return; pending = setTimeout(() => { pending = null; locate(); }, 200); });
+        function scrollToPage(p) { window.scrollTo(Math.max(0, Math.min(p, pageCount() - 1)) * W(), 0); locate(); }
+        function turn(dir) {
+          if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
+          scrollToPage(Math.round(window.scrollX / W()) + dir);
+        }
+        function findQuote(section, quote) {
+          if (!quote) return null;
+          const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+          let node; while ((node = walker.nextNode())) {
+            const i = node.data.indexOf(quote);
+            if (i >= 0) { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length); return r; }
+          }
+          return null;
+        }
+        function goTo(resource, fragment, progression, quote) {
+          const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(resource) + '"]');
+          if (!s) { locate(); return; }
+          let target = null;
+          if (fragment) { try { target = s.querySelector('#' + CSS.escape(fragment)); } catch (e) {} }
+          const range = target ? null : findQuote(s, quote);
+          const anchor = target || range;
+          if (paged) {
+            let p;
+            if (anchor) p = Math.floor((anchor.getBoundingClientRect().left + window.scrollX + 1) / W());
+            else {
+              const secs = sections(), i = secs.indexOf(s), start = sectionStartPage(s), end = sectionEndPage(secs, i);
+              p = start + Math.round(progression * Math.max(end - start - 1, 0));
+            }
+            scrollToPage(p);
+          } else {
+            const y = anchor ? anchor.getBoundingClientRect().top + window.scrollY - 90 : s.offsetTop + s.offsetHeight * progression - 80;
+            window.scrollTo(0, Math.max(0, y)); locate();
+          }
+        }
+        function selectionInfo() {
+          const sel = window.getSelection(); if (!sel || sel.rangeCount === 0) return null;
+          const text = sel.toString(); if (!text.trim()) return null;
+          const range = sel.getRangeAt(0);
+          const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+          const section = el.closest('.nv-section'); if (!section) return null;
+          const block = el.closest('p,li,blockquote,h1,h2,h3,h4,h5,h6,dd,td') || section;
+          const pre = document.createRange(); pre.setStart(block, 0); pre.setEnd(range.startContainer, range.startOffset);
+          const full = block.textContent, idx = pre.toString().length;
+          const before = full.slice(Math.max(0, idx - 40), idx), after = full.slice(idx + text.length, idx + text.length + 40);
+          let a = idx; while (a > 0 && !/[.!?\\u2026]/.test(full[a - 1])) a--;
+          let b = idx + text.length; while (b < full.length && !/[.!?\\u2026]/.test(full[b])) b++;
+          const sentence = full.slice(a, Math.min(full.length, b + 1)).trim();
+          let progression = 0;
+          if (paged) {
+            const secs = sections(), i = secs.indexOf(section), start = sectionStartPage(section), end = sectionEndPage(secs, i);
+            progression = Math.min(Math.max((Math.round(window.scrollX / W()) - start) / Math.max(end - start, 1), 0), 1);
+          } else {
+            progression = Math.min(Math.max((range.getBoundingClientRect().top + window.scrollY - section.offsetTop) / Math.max(section.offsetHeight, 1), 0), 1);
+          }
+          return { text, sentence, before, after, resource: section.dataset.resource, progression };
+        }
+        function paintHighlights(list) {
+          for (const h of list) {
+            if (document.querySelector('mark[data-id="' + h.id + '"]')) continue;
+            const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(h.resource) + '"]');
+            if (!s) continue;
+            const r = findQuote(s, h.text); if (!r) continue;
+            const mark = document.createElement('mark'); mark.className = 'nv-hl'; mark.dataset.id = h.id;
+            try { mark.appendChild(r.extractContents()); r.insertNode(mark); } catch (e) {}
+          }
+        }
+        function unpaint(id) {
+          const m = document.querySelector('mark[data-id="' + id + '"]'); if (!m) return;
+          const parent = m.parentNode; while (m.firstChild) parent.insertBefore(m.firstChild, m); parent.removeChild(m); parent.normalize();
+        }
+        document.addEventListener('click', (e) => {
+          const m = e.target.closest && e.target.closest('mark.nv-hl');
+          if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
+        }, true);
+        window.addEventListener('resize', () => { if (paged) scrollToPage(Math.round(window.scrollX / W())); });
+        """
+    }
 }
+
+// MARK: Reader view
 
 struct BookReaderView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
-    let book: Publication
+    let request: BookRequest
     @State private var model: BookReaderModel?
+    @State private var showContents = false
+    @State private var showSettings = false
 
     private var palette: ReaderPalette { ReaderPalette.resolve(app.reader.theme, systemDark: scheme == .dark) }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             Color(palette.background).ignoresSafeArea()
             if let model, let html = model.html {
-                BookWebView(html: html, model: model, api: app.api).ignoresSafeArea()
+                BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot)
+                    .ignoresSafeArea()
+                    .id(html.hashValue)
             } else if let error = model?.error {
-                ContentUnavailableView("Couldn't open the book", systemImage: "book.closed", description: Text(error))
+                ContentUnavailableView {
+                    Label("Couldn't open the book", systemImage: "book.closed")
+                } description: { Text(error) } actions: {
+                    Button("Try Again") { Task { await load() } }
+                    Button("Close") { dismiss() }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            HStack {
+            if model?.chrome ?? true { chrome }
+        }
+        .statusBarHidden(!(model?.chrome ?? true))
+        .task { await load() }
+        .onDisappear { model?.save() }
+        .onChange(of: app.reader) { _, _ in rerender() }
+        .onChange(of: scheme) { _, _ in rerender() }
+        .sheet(isPresented: $showContents) {
+            ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
+                showContents = false
+                if let resource = item.resourceId { model?.go(to: resource, fragment: item.fragment) }
+            }
+        }
+        .sheet(isPresented: $showSettings) { ReaderSettingsSheet(copyText: "").presentationDetents([.medium, .large]) }
+        .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
+            WordLookupSheet(selection: selection, model: model)
+        }
+        .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
+            HighlightSheet(entry: entry) { model?.removeHighlight(entry) }
+        }
+    }
+
+    private func load() async {
+        let m = BookReaderModel(book: request.book, app: app)
+        model = m
+        await m.load(palette: palette, jump: request.jump)
+    }
+
+    /// Settings changes rebuild the page and return to the same place.
+    private func rerender() {
+        guard let model, model.html != nil else { return }
+        model.save()
+        model.render(palette: palette)
+    }
+
+    private var chrome: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Button { model?.save(); dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36)
+                    Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
                 }
                 .accessibilityLabel("Close book")
                 .accessibilityIdentifier("book.close")
-                Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(request.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    if model?.offline == true { Text("Offline copy").font(.caption2).foregroundStyle(Color(palette.secondary)) }
+                }
                 Spacer()
-                if let p = model?.progress { Text("\(Int(p * 100))%").font(.footnote.monospacedDigit()).foregroundStyle(.secondary) }
+                Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 40, height: 40) }
+                    .disabled(model?.navigation.isEmpty ?? true)
+                    .accessibilityLabel("Table of contents")
+                    .accessibilityIdentifier("book.contents")
+                Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 40, height: 40) }
+                    .accessibilityLabel("Reading appearance")
+                    .accessibilityIdentifier("book.settings")
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 8)
             .background(.regularMaterial)
-            .foregroundStyle(Color(palette.text))
+            Spacer()
+            HStack {
+                if let page = model?.page, let count = model?.pageCount {
+                    Text("Page \(page) of \(count)").accessibilityIdentifier("book.page")
+                }
+                Spacer()
+                Text("\(Int((model?.progress ?? 0) * 100))%").monospacedDigit().accessibilityIdentifier("book.progress")
+            }
+            .font(.footnote)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.regularMaterial)
         }
-        .task {
-            let m = BookReaderModel(book: book, app: app)
-            model = m
-            await m.load(palette: palette)
+        .foregroundStyle(Color(palette.text))
+    }
+}
+
+/// A WKWebView whose text selection menu offers Define and Highlight.
+final class BookWKWebView: WKWebView {
+    var onMenu: ((String) -> Void)?
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.onMenu?("define") }
+        let highlight = UIAction(title: "Highlight", image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.onMenu?("highlight") }
+        let menu = UIMenu(title: "", options: .displayInline, children: [define, highlight])
+        if builder.menu(for: .standardEdit) != nil {
+            builder.insertSibling(menu, beforeMenu: .standardEdit)
+        } else {
+            builder.insertChild(menu, atStartOfMenu: .root)
         }
-        .onDisappear { model?.save() }
+        super.buildMenu(with: builder)
     }
 }
 
@@ -282,49 +836,266 @@ struct BookWebView: UIViewRepresentable {
     let html: String
     let model: BookReaderModel
     let api: APIClient
+    let packageRoot: URL
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(BookAssetHandler(api: api), forURLScheme: "novelette-book")
-        config.userContentController.add(context.coordinator, name: "position")
-        // Books are documents, not web apps: no network access except through the asset scheme.
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-        let web = WKWebView(frame: .zero, configuration: config)
+        config.setURLSchemeHandler(BookAssetHandler(api: api, packageRoot: packageRoot), forURLScheme: "novelette-book")
+        config.userContentController.add(WeakHandler(context.coordinator), name: "reader")
+        let web = BookWKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = .clear
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        let paged = model.app.reader.mode == .paged
+        web.scrollView.isPagingEnabled = paged
+        web.scrollView.showsHorizontalScrollIndicator = false
+        web.scrollView.alwaysBounceVertical = !paged
+        web.scrollView.bounces = !paged
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
+        let coordinator = context.coordinator
+        web.onMenu = { [weak web] action in
+            guard let web else { return }
+            coordinator.selectionAction(action, web: web)
+        }
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
+        tap.delegate = coordinator
+        web.addGestureRecognizer(tap)
+        coordinator.web = web
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         return web
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {}
+    func updateUIView(_ web: WKWebView, context: Context) {
+        if let command = model.command, command.token != context.coordinator.lastCommand {
+            context.coordinator.lastCommand = command.token
+            if context.coordinator.loaded { web.evaluateJavaScript(command.script) } else { context.coordinator.queued.append(command.script) }
+        }
+    }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
+    }
+
+    /// WKUserContentController retains its handlers; this breaks the cycle.
+    final class WeakHandler: NSObject, WKScriptMessageHandler {
+        weak var target: WKScriptMessageHandler?
+        init(_ target: WKScriptMessageHandler) { self.target = target }
+        func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+            target?.userContentController(c, didReceive: message)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, UIGestureRecognizerDelegate {
         let model: BookReaderModel
+        weak var web: WKWebView?
+        var lastCommand = 0
+        var loaded = false
+        var queued: [String] = []
+        private var lastHighlightTap = Date.distantPast
+
         init(model: BookReaderModel) { self.model = model }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let resource = body["resource"] as? String,
-                  let revision = body["revision"] as? String else { return }
-            let progression = body["progression"] as? Double ?? 0
-            let total = body["total"] as? Double ?? 0
-            Task { @MainActor in model.report(resource: resource, revision: revision, progression: progression, total: total) }
-        }
-
-        func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
-            Task { @MainActor in
-                guard let l = model.locator else { return }
-                let resource = l.resourceId.replacingOccurrences(of: "\"", with: "")
-                _ = try? await web.evaluateJavaScript("restore(\"\(resource)\", \(l.progression ?? 0))")
+            guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+            switch type {
+            case "position":
+                guard let resource = body["resource"] as? String else { return }
+                model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
+                             total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
+                             page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
+            case "highlight":
+                lastHighlightTap = Date()
+                if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
+                    model.tappedHighlight = entry
+                }
+            default: break
             }
         }
 
-        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            // Only the initial document load; links inside books never navigate away.
-            action.navigationType == .other ? .allow : .cancel
+        func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+            Task {
+                loaded = true
+                if let l = model.locator {
+                    _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")))")
+                } else {
+                    _ = try? await web.evaluateJavaScript("locate()")
+                }
+                model.paintHighlights()
+                for script in queued { _ = try? await web.evaluateJavaScript(script) }
+                queued = []
+            }
         }
+
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // Only the initial document load. Internal links jump within the book instead.
+            if action.navigationType == .linkActivated, let url = action.request.url {
+                followLink(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(action.navigationType == .other ? .allow : .cancel)
+        }
+
+        private func followLink(_ url: URL) {
+            // Resolved links point at /api/v1/publications/{id}/resources/{rid}#fragment.
+            let parts = url.path.split(separator: "/")
+            if let i = parts.firstIndex(of: "resources"), i + 1 < parts.count {
+                model.go(to: String(parts[i + 1]), fragment: url.fragment)
+            } else if let fragment = url.fragment, let resource = model.currentResource {
+                model.go(to: resource, fragment: fragment)
+            }
+        }
+
+        func selectionAction(_ action: String, web: WKWebView) {
+            Task {
+                guard let info = (try? await web.evaluateJavaScript("selectionInfo()")) as? [String: Any],
+                      let text = info["text"] as? String, let resource = info["resource"] as? String else { return }
+                let selection = BookSelection(text: text, sentence: info["sentence"] as? String ?? text,
+                                              before: info["before"] as? String ?? "", after: info["after"] as? String ?? "",
+                                              resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0)
+                if action == "highlight" { model.saveHighlight(selection) } else { model.selection = selection }
+                _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")
+            }
+        }
+
+        @objc func tapped(_ tap: UITapGestureRecognizer) {
+            guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
+            let x = tap.location(in: web).x / max(web.bounds.width, 1)
+            let settings = model.app.reader
+            let paged = settings.mode == .paged
+            if paged && settings.tapToTurn && x < 0.3 { web.evaluateJavaScript("turn(-1)") }
+            else if paged && settings.tapToTurn && x > 0.7 { web.evaluateJavaScript("turn(1)") }
+            else { withAnimation(.easeInOut(duration: 0.2)) { model.chrome.toggle() } }
+        }
+
+        nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
+// MARK: Sheets
+
+struct WordLookupSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let selection: BookSelection
+    var model: BookReaderModel? = nil
+    @State private var result: LookupResult?
+    @State private var resolved = false
+    @State private var copied = false
+    @State private var saved = false
+
+    private static let posLabel = ["noun": "noun", "verb": "verb", "adjective": "adj.", "adverb": "adv."]
+
+    var body: some View {
+        let text = selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let passage = resolved && result == nil
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if passage {
+                        Text(text).font(.title3)
+                        if !text.contains(" ") {
+                            Text(app.dictionaries.hasDictionary ? "No entry for this word." : "No dictionary installed. Add one in Settings → Dictionaries.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("lookup.empty")
+                        }
+                    } else if let result {
+                        Text(result.matched).font(.largeTitle.weight(.semibold)).accessibilityIdentifier("lookup.word")
+                        HStack(spacing: 8) {
+                            if let ipa = result.ipa { Text("/\(ipa)/").foregroundStyle(.secondary) }
+                            if result.matched.lowercased() != result.query.lowercased() {
+                                Text("from “\(text)”").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(Array(result.senses.enumerated()), id: \.offset) { _, sense in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(Self.posLabel[sense.pos] ?? sense.pos).font(.footnote.italic()).foregroundStyle(Color.accentColor)
+                                    .frame(minWidth: 38, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(sense.gloss)
+                                    if !sense.synonyms.isEmpty {
+                                        Text(sense.synonyms.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        action("Speak", "speaker.wave.2") { WordSpeaker.shared.speak(text.isEmpty ? (result?.matched ?? "") : text) }
+                        action(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
+                            UIPasteboard.general.string = passage ? text : (result?.matched ?? text)
+                            copied = true
+                        }
+                        action(saved ? "Saved" : "Save", saved ? "bookmark.fill" : "bookmark") {
+                            guard !saved else { return }
+                            if let result, let model { model.saveWord(result, from: selection) }
+                            else if let model { model.saveHighlight(selection) }
+                            else {
+                                app.wordbank.add(WordbankEntry(kind: result == nil ? .passage : .word, word: text, lemma: result?.matched,
+                                                               sentence: selection.sentence, createdAt: Date()))
+                            }
+                            saved = true
+                        }
+                        .disabled(saved)
+                    }
+                    .padding(.top, 6)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle(passage ? "Highlight" : "Definition")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear {
+            result = app.dictionaries.lookup(text)
+            resolved = true
+            saved = app.wordbank.contains(word: text, publication: model?.book.id)
+        }
+        .onDisappear { WordSpeaker.shared.stop() }
+    }
+
+    private func action(_ label: String, _ icon: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.title3)
+                Text(label).font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 10)
+            .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("lookup.\(label.lowercased())")
+    }
+}
+
+struct HighlightSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: WordbankEntry
+    let remove: () -> Void
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("“\(entry.word)”").font(.title3)
+                HStack {
+                    Button { UIPasteboard.general.string = entry.word } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        .buttonStyle(.bordered)
+                    Button(role: .destructive) { remove(); dismiss() } label: { Label("Remove Highlight", systemImage: "trash") }
+                        .buttonStyle(.bordered)
+                }
+                Spacer()
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .navigationTitle("Highlight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.fraction(0.3), .medium])
     }
 }

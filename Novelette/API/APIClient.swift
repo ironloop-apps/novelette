@@ -61,7 +61,7 @@ struct Credentials: Equatable, Sendable {
 
 /// The single place the API key is attached. Screens never build requests themselves.
 final class APIClient: @unchecked Sendable {
-    private let transport: Transport
+    let transport: Transport
     private let lock = NSLock()
     private var _credentials: Credentials
 
@@ -117,10 +117,14 @@ final class APIClient: @unchecked Sendable {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
+            DiagnosticLog.shared.record("\(method) \(path) failed: \(error.localizedDescription)", level: "error")
             throw APIError.network(error.localizedDescription)
         }
-        if response.statusCode == 401 || response.statusCode == 403 { throw APIError.unauthorized }
-        guard (200..<300).contains(response.statusCode) else { throw APIError.status(response.statusCode) }
+        guard (200..<300).contains(response.statusCode) else {
+            DiagnosticLog.shared.record("\(method) \(path) → \(response.statusCode)", level: "warn")
+            if response.statusCode == 401 || response.statusCode == 403 { throw APIError.unauthorized }
+            throw APIError.status(response.statusCode)
+        }
         return data
     }
 
@@ -191,12 +195,78 @@ final class APIClient: @unchecked Sendable {
         try await raw("DELETE", "/api/v1/admin/history/day", query: ["novel": novel, "day": day])
     }
 
+    func historyDay(novel: String, day: String) async throws -> [HistoryEntry] {
+        try await get("/api/v1/admin/history", query: ["novel": novel, "day": day], as: Items<HistoryEntry>.self).items ?? []
+    }
+    func deleteHistoryEntry(chapter id: String) async throws { try await raw("DELETE", "/api/v1/admin/history/\(esc(id))") }
+    /// `keep`: "library" keeps history for Library novels, "none" clears everything.
+    @discardableResult
+    func clearHistory(keep: String) async throws -> Int {
+        try decode(try await raw("DELETE", "/api/v1/admin/history", query: ["keep": keep]), as: ClearHistoryResponse.self).removed ?? 0
+    }
+
+    // Discover
+    func genres() async throws -> [GenreGroup] { (try? decode(try await raw("GET", "/api/v1/genres"), as: [GenreGroup].self)) ?? [] }
+    func genre(_ genre: String, source: String?, page: Int) async throws -> SearchResponse {
+        try await get("/api/v1/genres/\(esc(genre))", query: ["source": source, "page": String(page)])
+    }
+    func recommendations(page: Int, tags: [String] = []) async throws -> SearchResponse {
+        try await get("/api/v1/listings/recommended", query: ["page": String(page), "tags": tags.isEmpty ? nil : tags.joined(separator: ",")])
+    }
+    func related(_ id: String) async throws -> [NovelSummary] { try await get("/api/v1/novels/\(esc(id))/related", as: Items<NovelSummary>.self).items ?? [] }
+    func linked(_ id: String) async throws -> ScannedItems<LinkedNovel> { try await get("/api/v1/novels/\(esc(id))/linked") }
+    func scanYouMayLike(_ id: String) async throws { try await raw("POST", "/api/v1/admin/scan-you-may-like/novel/\(esc(id))") }
+    func scanLinked(_ id: String) async throws { try await raw("POST", "/api/v1/admin/scan-links/novel/\(esc(id))") }
+
+    // Categories
+    @discardableResult
+    func createCategory(_ name: String) async throws -> Category { try await send("POST", "/api/v1/admin/categories", body: ["name": name]) }
+    func renameCategory(_ id: Int, _ name: String) async throws { try await raw("PUT", "/api/v1/admin/categories/\(id)", body: ["name": name]) }
+    func deleteCategory(_ id: Int) async throws { try await raw("DELETE", "/api/v1/admin/categories/\(id)") }
+    func setCategoryOrder(_ ids: [Int]) async throws { try await raw("PUT", "/api/v1/admin/categories/order", body: ["ids": ids]) }
+
+    // Server-side chapter cache and migration
+    func refreshChapter(_ id: String) async throws { try await raw("POST", "/api/v1/admin/refresh/chapter/\(esc(id))") }
+    func cacheChaptersOnServer(novel: String, chapters: [String]) async throws {
+        try await raw("POST", "/api/v1/admin/download/novel/\(esc(novel))", body: ServerDownload(mode: "chapters", chapterIds: chapters))
+    }
+    func deleteServerCache(chapters: [String]) async throws { try await raw("DELETE", "/api/v1/admin/cache/chapters", body: ["ids": chapters]) }
+    func migrateSearch(from id: String, query: String) async throws -> [MigrateGroup] {
+        try await get("/api/v1/admin/migrate/search", query: ["from": id, "q": query], as: MigrateSearchResponse.self).groups ?? []
+    }
+    func migrate(from: String, to: String) async throws { try await raw("POST", "/api/v1/admin/migrate/execute", body: ["from": from, "to": to]) }
+
+    // Dictionaries
+    func dictionaries() async throws -> [DictionaryCatalogEntry] { try await get("/api/v1/dictionaries", as: DictionaryCatalog.self).dictionaries ?? [] }
+    func dictionaryRequest(_ id: String) throws -> URLRequest { authorizedRequest(try makeURL("/api/v1/dictionaries/\(esc(id))")) }
+
     func registerDevice(token: String) async throws { try await raw("POST", "/api/v1/devices", body: ["token": token, "platform": "ios"]) }
     func unregisterDevice(token: String) async throws { try await raw("DELETE", "/api/v1/devices/\(esc(token))") }
 
     func publications() async throws -> [Publication] { try await get("/api/v1/publications", as: Items<Publication>.self).items ?? [] }
     func publicationContent(_ id: String, start: Int, limit: Int = 50) async throws -> PublicationContentPage {
         try await get("/api/v1/publications/\(esc(id))/content", query: ["start": String(start), "limit": String(limit), "resolve": "1"])
+    }
+    /// Every reading-order item. The server caps a page at 32, so this walks `next`.
+    func allPublicationContent(_ id: String) async throws -> PublicationContentPage {
+        var page = try await publicationContent(id, start: 0, limit: 32)
+        var items = page.items ?? []
+        while items.count < page.total {
+            let next = try await publicationContent(id, start: items.count, limit: 32)
+            guard next.revisionId == page.revisionId, let more = next.items, !more.isEmpty else {
+                throw APIError.network("The book changed while it was loading.")
+            }
+            items += more
+        }
+        page.items = items
+        return page
+    }
+    func publication(_ id: String) async throws -> Publication { try await get("/api/v1/publications/\(esc(id))") }
+    func publicationManifest(_ id: String) async throws -> PublicationManifest { try await get("/api/v1/publications/\(esc(id))/manifest") }
+    func deletePublicationProgress(_ id: String) async throws { try await raw("DELETE", "/api/v1/publications/\(esc(id))/progress") }
+    func setPublicationFinished(_ id: String, _ finished: Bool) async throws {
+        do { try await raw(finished ? "PUT" : "DELETE", "/api/v1/publications/\(esc(id))/finish") }
+        catch APIError.status(409) where !finished { /* already not finished */ }
     }
     func publicationProgress(_ id: String) async throws -> PublicationLocator? {
         try await get("/api/v1/publications/\(esc(id))/progress", as: LocatorEnvelope.self).locator
@@ -221,6 +291,8 @@ final class APIClient: @unchecked Sendable {
         return data
     }
 }
+
+struct ServerDownload: Encodable { var mode: String; var chapterIds: [String] }
 
 struct AnyEncodable: Encodable {
     let value: Encodable

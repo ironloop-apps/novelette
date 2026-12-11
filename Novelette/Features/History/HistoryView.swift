@@ -7,6 +7,9 @@ struct HistoryView: View {
     @State private var hasMore = false
     @State private var error: String?
     @State private var loaded = false
+    @State private var expanded: Set<String> = []
+    @State private var entries: [String: [HistoryEntry]] = [:]
+    @State private var confirmClear: String?
 
     private var days: [(String, [HistoryGroup])] {
         var order: [String] = []
@@ -23,7 +26,16 @@ struct HistoryView: View {
             List {
                 ForEach(days, id: \.0) { day, items in
                     Section(dayLabel(day)) {
-                        ForEach(items) { g in row(g) }
+                        ForEach(items) { g in
+                            row(g)
+                            if expanded.contains(g.id) {
+                                if let list = entries[g.id] {
+                                    ForEach(list) { entry in entryRow(entry, group: g) }
+                                } else {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
                     }
                 }
                 if hasMore {
@@ -40,6 +52,27 @@ struct HistoryView: View {
                 }
             }
             .navigationTitle("History")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Clear History (Keep Library)", role: .destructive) { confirmClear = "library" }
+                        Button("Clear All History", role: .destructive) { confirmClear = "none" }
+                    } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Clear history options")
+                    .accessibilityIdentifier("history.clear")
+                }
+            }
+            .confirmationDialog(confirmClear == "library" ? "Clear history for novels not in your Library?" : "Clear all reading history?",
+                                isPresented: Binding(get: { confirmClear != nil }, set: { if !$0 { confirmClear = nil } }),
+                                titleVisibility: .visible) {
+                Button("Clear", role: .destructive) {
+                    let keep = confirmClear ?? "library"
+                    Task {
+                        do { try await app.api.clearHistory(keep: keep); await load(page: 1) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
+            } message: { Text("Read marks are not affected; only the history list is cleared.") }
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task { if !loaded { await load(page: 1) } }
             .refreshable { await load(page: 1) }
@@ -63,6 +96,18 @@ struct HistoryView: View {
                     }
                 }
             }
+            if g.chapterCount > 1 {
+                Button {
+                    withAnimation {
+                        if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id); Task { await loadDay(g) } }
+                    }
+                } label: {
+                    Image(systemName: expanded.contains(g.id) ? "chevron.up.circle" : "chevron.down.circle").font(.title3)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(expanded.contains(g.id) ? "Hide chapters" : "Show chapters")
+                .accessibilityIdentifier("history.expand.\(g.novelId)")
+            }
             if let chapter = g.lastChapterId {
                 Button {
                     app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter)
@@ -80,6 +125,33 @@ struct HistoryView: View {
                 Task { try? await app.api.deleteHistoryDay(novel: g.novelId, day: g.day) }
             } label: { Label("Delete", systemImage: "trash") }
         }
+    }
+
+    private func entryRow(_ entry: HistoryEntry, group: HistoryGroup) -> some View {
+        Button {
+            app.read(novel: entry.novelId, title: entry.novelTitle, chapter: entry.chapterId)
+        } label: {
+            HStack {
+                Text(entry.chapterTitle).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                Spacer()
+                if let date = WireDate.parse(entry.readAt) { Text(date, style: .time).font(.caption2).foregroundStyle(.tertiary) }
+            }
+            .padding(.leading, 52)
+        }
+        .swipeActions {
+            Button(role: .destructive) {
+                entries[group.id]?.removeAll { $0.id == entry.id }
+                Task {
+                    try? await app.api.deleteHistoryEntry(chapter: entry.chapterId)
+                    if entries[group.id]?.isEmpty == true { groups.removeAll { $0.id == group.id } }
+                }
+            } label: { Label("Remove", systemImage: "trash") }
+        }
+    }
+
+    private func loadDay(_ g: HistoryGroup) async {
+        do { entries[g.id] = try await app.api.historyDay(novel: g.novelId, day: g.day) }
+        catch { entries[g.id] = []; expanded.remove(g.id); self.error = error.localizedDescription }
     }
 
     private func summary(_ g: HistoryGroup) -> String {
@@ -101,6 +173,7 @@ struct HistoryView: View {
             let r = try await app.api.history(page: page)
             let items = r.items ?? []
             groups = page == 1 ? items : groups + items.filter { n in !groups.contains { $0.id == n.id } }
+            if page == 1 { entries = [:]; for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } } }
             self.page = page
             hasMore = r.hasMore ?? false
             error = nil

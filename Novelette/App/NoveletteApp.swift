@@ -21,6 +21,9 @@ struct RootView: View {
     @State private var tab = "library"
     @State private var locked = true
     @State private var obscured = false
+    @State private var backgroundedAt: Date?
+    @AppStorage("app.appearance") private var appearance = "system"
+    @AppStorage("app.accent") private var accentHex = ""
 
     var body: some View {
         @Bindable var app = app
@@ -45,6 +48,14 @@ struct RootView: View {
             ReaderScreen(app: app, request: request)
                 .environment(app)
         }
+        .background {
+            // A second full-screen presenter, on its own view so it never competes with the chapter reader's.
+            Color.clear.fullScreenCover(item: $app.bookRequest) { request in
+                BookReaderView(request: request).environment(app)
+            }
+        }
+        .tint(accentHex.isEmpty ? nil : Color(hex: accentHex))
+        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .overlay {
             if app.lockEnabled && (locked || obscured) {
                 LockScreen(locked: locked) { unlock() }
@@ -52,16 +63,20 @@ struct RootView: View {
         }
         .task {
             if app.lockEnabled { unlock() } else { locked = false }
+            app.downloads.resume()
             await app.loadLibrary()
         }
         .onChange(of: app.openNovelFromPush) { _, id in if id != nil { tab = "library" } }
         .onChange(of: phase) { _, new in
             switch new {
             case .background:
-                if app.lockEnabled { locked = true }
+                backgroundedAt = Date()
+                if app.lockEnabled && app.lockGrace == 0 { locked = true }
             case .inactive:
                 obscured = true // hide content in the app switcher
             case .active:
+                if app.lockEnabled, let since = backgroundedAt, Date().timeIntervalSince(since) > Double(app.lockGrace) { locked = true }
+                backgroundedAt = nil
                 obscured = false
                 if app.lockEnabled && locked { unlock() }
                 Task { await app.outbox.drain(using: app.api) }

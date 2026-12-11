@@ -1,0 +1,96 @@
+import SwiftUI
+
+/// Moves a novel to the same work on another source. The server carries over read
+/// history and Library membership, disables the old copy, and links the two.
+struct MigrateSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let novelId: String
+    let title: String
+    let onDone: (String) -> Void
+
+    @State private var query = ""
+    @State private var groups: [MigrateGroup] = []
+    @State private var searching = false
+    @State private var error: String?
+    @State private var target: MigrateCandidate?
+    @State private var moving = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if searching {
+                    HStack { Spacer(); ProgressView("Searching other sources…"); Spacer() }
+                        .listRowBackground(Color.clear)
+                } else if let error {
+                    Text(error).foregroundStyle(.secondary)
+                } else if groups.isEmpty {
+                    Text("No other source has a match. Try a different title.").foregroundStyle(.secondary)
+                }
+                ForEach(groups) { group in
+                    Section(group.source) {
+                        if let failure = group.error {
+                            Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                        } else if (group.items ?? []).isEmpty {
+                            Text("No results").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        ForEach(group.items ?? []) { candidate in
+                            Button { target = candidate } label: {
+                                HStack(spacing: 12) {
+                                    Color.clear.frame(width: 44, height: 66)
+                                        .overlay { CoverImage(url: candidate.cover, title: candidate.title, nsfw: candidate.nsfwCover ?? false, mode: candidate.nsfwCoverMode) }
+                                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(candidate.title).foregroundStyle(.primary).lineLimit(2)
+                                        if let latest = candidate.latestChapter { Text(latest).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("migrate.\(candidate.targetId)")
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title on the other source")
+            .onSubmit(of: .search) { Task { await search() } }
+            .navigationTitle("Migrate Source")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task {
+                if query.isEmpty { query = title }
+                await search()
+            }
+            .confirmationDialog("Move to \(target?.source ?? "")?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
+                Button("Migrate") { if let target { Task { await migrate(to: target) } } }
+            } message: {
+                Text("Read history and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")
+            }
+            .overlay { if moving { ProgressView().controlSize(.large).padding(30).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
+        }
+    }
+
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            groups = try await app.api.migrateSearch(from: novelId, query: q)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func migrate(to candidate: MigrateCandidate) async {
+        moving = true
+        defer { moving = false }
+        do {
+            try await app.api.migrate(from: novelId, to: candidate.targetId)
+            onDone(candidate.targetId)
+        } catch {
+            self.error = error.localizedDescription
+            groups = []
+        }
+    }
+}

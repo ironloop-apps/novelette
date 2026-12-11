@@ -9,6 +9,10 @@ struct BrowseView: View {
     @State private var failedSources: [String] = []
     @State private var sources: [SourceInfo] = []
     @State private var error: String?
+    @State private var segment = Segment.sources
+    @State private var genres: [GenreGroup] = []
+
+    enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
 
@@ -18,7 +22,19 @@ struct BrowseView: View {
                 if searched || searching {
                     resultsView
                 } else {
-                    sourcesList
+                    VStack(spacing: 0) {
+                        Picker("Browse", selection: $segment) {
+                            ForEach(Segment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal).padding(.bottom, 6)
+                        .accessibilityIdentifier("browse.segment")
+                        switch segment {
+                        case .sources: sourcesList
+                        case .forYou: NovelFeed(id: "for-you") { page in try await app.api.recommendations(page: page) }
+                        case .genres: genreList
+                        }
+                    }
                 }
             }
             .navigationTitle("Browse")
@@ -49,6 +65,16 @@ struct BrowseView: View {
         .refreshable { await loadSources() }
     }
 
+    private var genreList: some View {
+        let all = Array(Set(genres.flatMap { $0.genres ?? [] })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return List(all, id: \.self) { genre in
+            NavigationLink(value: Route.genre(genre)) { Text(genre.capitalized) }
+                .accessibilityIdentifier("browse.genre.\(genre)")
+        }
+        .overlay { if genres.isEmpty { ProgressView() } }
+        .task { if genres.isEmpty { genres = (try? await app.api.genres()) ?? [] } }
+    }
+
     private var resultsView: some View {
         ScrollView {
             if !failedSources.isEmpty {
@@ -63,6 +89,7 @@ struct BrowseView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("result.\(novel.id)")
+                    .contextMenu { AddToLibraryButton(novel: novel) }
                 }
             }
             .padding()
@@ -157,5 +184,110 @@ struct SourceListingView: View {
             self.error = error.localizedDescription
             hasMore = false
         }
+    }
+}
+
+/// Long-press action shared by every novel grid outside the Library.
+struct AddToLibraryButton: View {
+    @Environment(AppModel.self) private var app
+    let novel: NovelSummary
+    var body: some View {
+        if app.inLibrary(novel.id) == nil {
+            Button {
+                Task { try? await app.api.addToLibrary(novel.id); await app.loadLibrary() }
+            } label: { Label("Add to Library", systemImage: "bookmark") }
+        } else {
+            Button(role: .destructive) {
+                app.library.removeAll { $0.id == novel.id }
+                Task { try? await app.api.removeFromLibrary(novel.id) }
+            } label: { Label("Remove from Library", systemImage: "bookmark.slash") }
+        }
+    }
+}
+
+/// A paged grid of novels from any search-shaped endpoint.
+struct NovelFeed: View {
+    @Environment(AppModel.self) private var app
+    let id: String
+    let fetch: (Int) async throws -> SearchResponse
+    @State private var items: [NovelSummary] = []
+    @State private var page = 0
+    @State private var hasMore = true
+    @State private var loading = false
+    @State private var error: String?
+
+    private let columns = [GridItem(.adaptive(minimum: 100, maximum: 180), spacing: 14, alignment: .top)]
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(items) { novel in
+                    NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) {
+                        NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode,
+                                  subtitle: app.inLibrary(novel.id) != nil ? "In library" : novel.source)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("feed.\(novel.id)")
+                    .contextMenu { AddToLibraryButton(novel: novel) }
+                }
+            }
+            .padding()
+            if hasMore && !items.isEmpty {
+                ProgressView().padding().task { await load(page + 1) }
+            }
+        }
+        .overlay {
+            if items.isEmpty {
+                if loading { ProgressView() }
+                else if let error { ContentUnavailableView("Couldn't load", systemImage: "exclamationmark.triangle", description: Text(error)) }
+                else if page > 0 { ContentUnavailableView("Nothing here yet", systemImage: "sparkles", description: Text("Read a few chapters and recommendations appear here.")) }
+            }
+        }
+        .refreshable { await load(1) }
+        .task(id: id) { if items.isEmpty { await load(1) } }
+    }
+
+    private func load(_ next: Int) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let r = try await fetch(next)
+            let new = r.items ?? []
+            items = next == 1 ? new : items + new.filter { n in !items.contains { $0.id == n.id } }
+            page = next
+            hasMore = (r.hasNextPage ?? false) && !new.isEmpty
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+            hasMore = false
+        }
+    }
+}
+
+struct GenreView: View {
+    @Environment(AppModel.self) private var app
+    let genre: String
+    @State private var source: String = ""
+    @State private var groups: [GenreGroup] = []
+
+    var body: some View {
+        NovelFeed(id: "genre:\(genre):\(source)") { page in
+            try await app.api.genre(genre, source: source.isEmpty ? nil : source, page: page)
+        }
+        .id(source)
+        .navigationTitle(genre.capitalized)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Source", selection: $source) {
+                        Text("All Sources").tag("")
+                        ForEach(groups.filter { $0.genres?.contains(genre) == true }.map(\.source), id: \.self) { Text($0).tag($0) }
+                    }
+                } label: { Image(systemName: source.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
+            }
+        }
+        .task { groups = (try? await app.api.genres()) ?? [] }
     }
 }

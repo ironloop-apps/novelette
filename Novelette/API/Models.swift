@@ -102,6 +102,8 @@ struct ChapterSummary: Codable, Hashable, Identifiable {
     var lastReadAt: String?
     var chapterIndex: Int?
     var hasImages: Bool?
+    var discoveredAt: String?
+    var url: String?
 
     var isRead: Bool { lastReadAt != nil }
 }
@@ -173,6 +175,7 @@ struct SourceInfo: Codable, Hashable, Identifiable {
     var name: String
     var enabled: Bool
     var supportedListings: [ListingDescriptor]?
+    var siteUrl: String?
     var id: String { key }
 }
 
@@ -182,12 +185,82 @@ struct LibraryBulkRequest: Codable {
     var action: String
     var novelIds: [String]
     var enabled: Bool?
+    /// For `download`: next | next_N | unread | all_unread | all.
+    var mode: String?
+    var count: Int?
+    var addCategoryIds: [Int]?
+    var removeCategoryIds: [Int]?
 }
+
+struct LibraryBulkFailure: Codable, Hashable { var novelId: String; var error: String }
 
 struct LibraryBulkResponse: Codable {
     var requested: Int?
     var applied: Int?
+    var failed: [LibraryBulkFailure]?
 }
+
+struct GenreGroup: Codable, Hashable { var source: String; var genres: [String]? }
+
+/// The same novel mirrored on another source.
+struct LinkedNovel: Codable, Hashable, Identifiable {
+    var id: String
+    var source: String
+    var title: String
+    var cover: String?
+    var chapterCount: Int?
+    var confirmed: Bool?
+    var disabled: Bool?
+    var sourceEnabled: Bool?
+}
+
+struct ScannedItems<T: Codable>: Codable { var items: [T]?; var lastScannedAt: String? }
+
+struct MigrateCandidate: Codable, Hashable, Identifiable {
+    var id: String
+    var targetId: String
+    var source: String
+    var title: String
+    var cover: String?
+    var latestChapter: String?
+    var nsfwCover: Bool?
+    var nsfwCoverMode: NsfwCoverMode?
+}
+
+struct MigrateGroup: Codable, Hashable, Identifiable {
+    var source: String
+    var items: [MigrateCandidate]?
+    var error: String?
+    var id: String { source }
+}
+
+struct MigrateSearchResponse: Codable { var from: String?; var groups: [MigrateGroup]? }
+
+struct HistoryEntry: Codable, Hashable, Identifiable {
+    var chapterId: String
+    var novelId: String
+    var novelTitle: String
+    var chapterTitle: String
+    var chapterNumber: Double
+    var readAt: String
+    var id: String { chapterId }
+}
+
+struct ClearHistoryResponse: Codable { var removed: Int? }
+
+struct DictionaryCatalogEntry: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var publisher: String?
+    var license: String?
+    var schemaVersion: Int
+    var words: Int?
+    var bytes: Int
+    var sha256: String?
+    var updatedAt: String?
+}
+
+struct DictionaryCatalog: Codable { var dictionaries: [DictionaryCatalogEntry]? }
 
 // MARK: Publications (Books)
 
@@ -237,9 +310,30 @@ struct PublicationLocator: Codable, Hashable {
     var revisionId: String
     var resourceId: String
     var href: String?
+    var fragment: String?
     var progression: Double?
     var totalProgression: Double?
+    var before: String?
+    var highlight: String?
+    var after: String?
     var updatedAt: String?
+}
+
+struct PublicationNavigationItem: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var resourceId: String?
+    var href: String?
+    var fragment: String?
+    var children: [PublicationNavigationItem]?
+}
+
+struct PublicationManifest: Codable {
+    var publication: Publication
+    var resources: [PublicationResource]?
+    var readingOrder: [PublicationReadingOrderItem]?
+    var navigation: [PublicationNavigationItem]?
+    var totalTextLength: Int?
 }
 
 struct LocatorEnvelope: Codable { var locator: PublicationLocator? }

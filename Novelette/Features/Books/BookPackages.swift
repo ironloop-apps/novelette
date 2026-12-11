@@ -1,0 +1,148 @@
+import Foundation
+import CryptoKit
+import Observation
+
+/// A book stored on the device: its whole reading order (with asset references already
+/// rewritten by the server), its stylesheet, its table of contents and every asset the
+/// content refers to. The reader prefers a package whose revision matches the server's,
+/// and falls back to it when the server cannot be reached.
+struct BookPackage: Codable {
+    var publicationId: String
+    var title: String
+    var revisionId: String
+    var savedAt: Date
+    var bytes: Int64
+    var content: PublicationContentPage
+    var styles: String
+    var navigation: [PublicationNavigationItem]
+}
+
+@MainActor
+@Observable
+final class BookPackages {
+    struct Job: Equatable { var done: Int; var total: Int; var failed: String? }
+    struct Summary: Codable, Hashable { var title: String; var revisionId: String; var bytes: Int64 }
+
+    private let root: URL
+    @ObservationIgnored var api: APIClient?
+    /// Installed packages by publication id. Small: the package bodies stay on disk.
+    private(set) var installed: [String: Summary] = [:]
+    private(set) var jobs: [String: Job] = [:]
+    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+
+    init(store: OfflineStore) {
+        root = store.root.appendingPathComponent("books", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: root.appendingPathComponent("index.json")),
+           let index = try? JSONDecoder().decode([String: Summary].self, from: data) {
+            installed = index
+        }
+    }
+
+    private func folder(_ id: String) -> URL {
+        root.appendingPathComponent(id.utf8.map { String(format: "%02x", $0) }.joined(), isDirectory: true)
+    }
+
+    private func saveIndex() {
+        if let data = try? JSONEncoder().encode(installed) { try? data.write(to: root.appendingPathComponent("index.json"), options: .atomic) }
+    }
+
+    nonisolated static func assetKey(_ path: String) -> String {
+        SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func package(_ id: String) -> BookPackage? {
+        guard installed[id] != nil, let data = try? Data(contentsOf: folder(id).appendingPathComponent("package.json")) else { return nil }
+        return try? JSONDecoder().decode(BookPackage.self, from: data)
+    }
+
+    /// The stored bytes for an asset path such as `/api/v1/publications/{id}/assets/{rid}`.
+    nonisolated static func asset(root: URL, path: String) -> Data? {
+        guard let id = path.split(separator: "/").dropFirst(3).first else { return nil }
+        let dir = root.appendingPathComponent(String(id).utf8.map { String(format: "%02x", $0) }.joined(), isDirectory: true)
+        return try? Data(contentsOf: dir.appendingPathComponent("assets").appendingPathComponent(assetKey(path)))
+    }
+
+    var assetRoot: URL { root }
+
+    var totalBytes: Int64 { installed.values.reduce(0) { $0 + $1.bytes } }
+
+    func download(_ book: Publication) {
+        guard tasks[book.id] == nil, let api else { return }
+        jobs[book.id] = Job(done: 0, total: 1)
+        tasks[book.id] = Task { [weak self] in
+            await self?.run(book, api: api)
+            self?.tasks[book.id] = nil
+        }
+    }
+
+    func cancel(_ id: String) {
+        tasks[id]?.cancel()
+        tasks[id] = nil
+        jobs[id] = nil
+    }
+
+    func remove(_ id: String) {
+        cancel(id)
+        try? FileManager.default.removeItem(at: folder(id))
+        installed[id] = nil
+        saveIndex()
+    }
+
+    func removeAll() {
+        for id in Array(installed.keys) + Array(jobs.keys) { remove(id) }
+    }
+
+    private func run(_ book: Publication, api: APIClient) async {
+        let dir = folder(book.id)
+        let assets = dir.appendingPathComponent("assets", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+            let content = try await api.allPublicationContent(book.id)
+            let styles = (try? await api.publicationStyles(book.id)) ?? ""
+            let navigation = (try? await api.publicationManifest(book.id))?.navigation ?? []
+            let html = (content.items ?? []).map { $0.resource.contentHtml ?? "" }.joined() + styles
+            let paths = Self.assetPaths(in: html, publication: book.id)
+            jobs[book.id] = Job(done: 0, total: paths.count + 1)
+            var bytes: Int64 = 0
+            for (i, path) in paths.enumerated() {
+                try Task.checkCancellation()
+                let target = assets.appendingPathComponent(Self.assetKey(path))
+                if !FileManager.default.fileExists(atPath: target.path) {
+                    let data = try await api.imageData(api.authorizedRequest(try api.makeURL(path)))
+                    try data.write(to: target, options: .atomic)
+                    bytes += Int64(data.count)
+                } else {
+                    bytes += Int64((try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int) ?? 0)
+                }
+                jobs[book.id]?.done = i + 1
+            }
+            let package = BookPackage(publicationId: book.id, title: book.title, revisionId: content.revisionId, savedAt: Date(),
+                                      bytes: 0, content: content, styles: styles, navigation: navigation)
+            let data = try JSONEncoder().encode(package)
+            try data.write(to: dir.appendingPathComponent("package.json"), options: .atomic)
+            bytes += Int64(data.count)
+            installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
+            saveIndex()
+            jobs[book.id] = nil
+        } catch is CancellationError {
+            jobs[book.id] = nil
+        } catch {
+            jobs[book.id] = Job(done: 0, total: 1, failed: error.localizedDescription)
+        }
+    }
+
+    /// Every server asset path the content or stylesheet refers to.
+    nonisolated static func assetPaths(in html: String, publication: String) -> [String] {
+        let pattern = "/api/v1/publications/[^\"'()\\s<>?#]+"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(html.startIndex..., in: html)
+        var seen: [String] = []
+        for match in regex.matches(in: html, range: range) {
+            guard let r = Range(match.range, in: html) else { continue }
+            let path = String(html[r]).replacingOccurrences(of: "&amp;", with: "&")
+            if !seen.contains(path) { seen.append(path) }
+        }
+        return seen
+    }
+}

@@ -1,0 +1,99 @@
+import SwiftUI
+
+/// Everything stored on this device for offline reading, grouped by novel and book.
+struct DownloadsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var confirmDeleteAll = false
+
+    private struct NovelGroup: Identifiable {
+        let id: String
+        let title: String
+        let count: Int
+        let queued: Int
+    }
+
+    private var groups: [NovelGroup] {
+        _ = app.downloads.revision
+        let index = app.store.downloadIndex().values
+        var byNovel: [String: (String, Int)] = [:]
+        for entry in index {
+            let current = byNovel[entry.novelId] ?? (entry.novelTitle, 0)
+            byNovel[entry.novelId] = (current.0.isEmpty ? entry.novelTitle : current.0, current.1 + 1)
+        }
+        let pending = Dictionary(grouping: app.downloads.queue + (app.downloads.active.map { [$0] } ?? []), by: \.novelId)
+        for (novel, jobs) in pending where byNovel[novel] == nil { byNovel[novel] = (jobs.first?.novelTitle ?? "", 0) }
+        return byNovel.map { id, value in
+            NovelGroup(id: id, title: value.0.isEmpty ? (app.inLibrary(id)?.title ?? "Novel") : value.0,
+                       count: value.1, queued: pending[id]?.count ?? 0)
+        }
+        .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    var body: some View {
+        List {
+            if app.downloads.pendingCount > 0 || !app.downloads.failed.isEmpty {
+                Section("Queue") {
+                    if let active = app.downloads.active {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            VStack(alignment: .leading) {
+                                Text(active.title).lineLimit(1)
+                                Text(active.novelTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    if app.downloads.queue.count > 0 {
+                        LabeledContent("Waiting", value: "\(app.downloads.queue.count) chapters")
+                        Button("Cancel All", role: .destructive) { app.downloads.cancelAll() }
+                    }
+                    ForEach(app.downloads.failed) { job in
+                        HStack {
+                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                            Text(job.title).lineLimit(1)
+                            Spacer()
+                            Button { app.downloads.dismissFailed(job) } label: { Image(systemName: "xmark") }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Dismiss failed download")
+                        }
+                    }
+                    if !app.downloads.failed.isEmpty {
+                        Button("Retry Failed") { app.downloads.retryFailed() }
+                    }
+                }
+            }
+            Section {
+                if groups.isEmpty {
+                    Text("No chapters downloaded. Download from a novel's menu or by swiping a chapter.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(groups) { group in
+                    NavigationLink(value: Route.novel(id: group.id, title: group.title)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title).lineLimit(1)
+                            Text(group.queued > 0 ? "\(group.count) downloaded · \(group.queued) queued" : "\(group.count) chapters")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) { app.downloads.deleteNovel(group.id) } label: { Label("Delete", systemImage: "trash") }
+                    }
+                    .accessibilityIdentifier("downloads.novel.\(group.id)")
+                }
+            } header: {
+                Text("Offline Chapters")
+            } footer: {
+                Text(ByteCountFormatter.string(fromByteCount: app.store.downloadsSize(), countStyle: .file) + " on this device")
+            }
+            BookDownloadsSection()
+            if !groups.isEmpty {
+                Section {
+                    Button("Delete All Downloads", role: .destructive) { confirmDeleteAll = true }
+                }
+            }
+        }
+        .navigationTitle("Downloads")
+        .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Delete All", role: .destructive) { app.downloads.deleteAll() }
+        }
+    }
+}

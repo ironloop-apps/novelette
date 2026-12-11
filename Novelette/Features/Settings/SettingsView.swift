@@ -23,19 +23,48 @@ struct SettingsView: View {
                         ReaderSettingsForm(copyText: "")
                     } label: { Label("Reader", systemImage: "textformat.size") }
                     .accessibilityIdentifier("settings.reader")
-                    Toggle(isOn: $app.blurNsfwCovers) { Label("Blur sensitive covers", systemImage: "eye.slash") }
+                    NavigationLink { DisplaySettingsView() } label: { Label("Display & Theme", systemImage: "paintpalette") }
+                        .accessibilityIdentifier("settings.display")
+                    NavigationLink { CategoriesSettingsView() } label: { Label("Categories", systemImage: "folder") }
+                        .accessibilityIdentifier("settings.categories")
+                }
+                Section("Words") {
+                    NavigationLink { DictionariesSettingsView() } label: { Label("Dictionaries", systemImage: "character.book.closed") }
+                        .accessibilityIdentifier("settings.dictionaries")
+                    NavigationLink { PronunciationSettingsView() } label: { Label("Pronunciation", systemImage: "speaker.wave.2") }
+                    NavigationLink { WordbankView() } label: {
+                        LabeledContent {
+                            Text("\(app.wordbank.entries.count)").foregroundStyle(.secondary)
+                        } label: { Label("Wordbank", systemImage: "bookmark") }
+                    }
+                    .accessibilityIdentifier("settings.wordbank")
                 }
                 Section {
                     Toggle(isOn: Binding(get: { app.lockEnabled }, set: { setLock($0) })) {
                         Label("Require Face ID", systemImage: "faceid")
                     }
+                    if app.lockEnabled {
+                        Picker("Lock after", selection: $app.lockGrace) {
+                            Text("Immediately").tag(0)
+                            Text("30 seconds").tag(30)
+                            Text("1 minute").tag(60)
+                            Text("5 minutes").tag(300)
+                            Text("15 minutes").tag(900)
+                        }
+                    }
                 } footer: {
-                    Text("Locks Novelette when it goes to the background and hides it in the app switcher. This is a privacy screen, not encryption.")
+                    Text("Locks Novelette when it has been in the background longer than this, and hides it in the app switcher. This is a privacy screen, not encryption.")
                 }
                 Section {
                     NavigationLink { NotificationSettingsView() } label: { Label("Notifications", systemImage: "bell.badge") }
-                    NavigationLink { StorageSettingsView() } label: { Label("Downloads & Storage", systemImage: "internaldrive") }
+                    NavigationLink { BackgroundSettingsView() } label: { Label("Background Refresh", systemImage: "arrow.clockwise.icloud") }
+                        .accessibilityIdentifier("settings.background")
+                    NavigationLink(value: Route.downloads) { Label("Downloads", systemImage: "arrow.down.circle") }
+                        .accessibilityIdentifier("settings.downloads")
+                    NavigationLink { StorageSettingsView() } label: { Label("Storage", systemImage: "internaldrive") }
                         .accessibilityIdentifier("settings.storage")
+                    NavigationLink { LogsView() } label: { Label("Logs", systemImage: "doc.text.magnifyingglass") }
+                        .accessibilityIdentifier("settings.logs")
                 }
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
@@ -171,6 +200,12 @@ struct StorageSettingsView: View {
                 Button("Delete All Downloads", role: .destructive) { confirm = true }
                     .disabled(count == 0)
             }
+            Section("Books") {
+                LabeledContent("Offline books", value: "\(app.books.installed.count)")
+                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: app.books.totalBytes, countStyle: .file))
+                Button("Remove All Offline Books", role: .destructive) { app.books.removeAll() }
+                    .disabled(app.books.installed.isEmpty)
+            }
             Section {
                 LabeledContent("Cover cache", value: ByteCountFormatter.string(fromByteCount: covers, countStyle: .file))
                 Button("Clear Cover Cache") { CoverCache.shared.clear(); measure() }
@@ -183,7 +218,7 @@ struct StorageSettingsView: View {
         .onChange(of: app.downloads.revision) { _, _ in measure() }
         .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Delete All", role: .destructive) {
-                app.store.deleteAllDownloads()
+                app.downloads.deleteAll()
                 measure()
             }
         }

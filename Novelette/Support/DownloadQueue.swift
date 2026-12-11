@@ -6,7 +6,10 @@ import Observation
 @MainActor
 @Observable
 final class DownloadQueue {
-    struct Job: Identifiable, Equatable { let id: String; let novelId: String; let title: String }
+    struct Job: Identifiable, Equatable, Codable {
+        let id: String; let novelId: String; let title: String
+        var novelTitle: String = ""; var number: Double = 0
+    }
 
     private let store: OfflineStore
     @ObservationIgnored var api: APIClient?
@@ -24,10 +27,11 @@ final class DownloadQueue {
     func isDownloaded(_ id: String) -> Bool { _ = revision; return store.hasChapter(id) }
     func isQueued(_ id: String) -> Bool { active?.id == id || queue.contains { $0.id == id } }
 
-    func enqueue(_ chapters: [ChapterSummary]) {
+    func enqueue(_ chapters: [ChapterSummary], novelTitle: String = "") {
         for c in chapters where !store.hasChapter(c.id) && !isQueued(c.id) {
-            queue.append(Job(id: c.id, novelId: c.novelId, title: c.title))
+            queue.append(Job(id: c.id, novelId: c.novelId, title: c.title, novelTitle: novelTitle, number: c.number))
         }
+        persist()
         failed.removeAll { job in chapters.contains { $0.id == job.id } }
         start()
     }
@@ -38,9 +42,69 @@ final class DownloadQueue {
         revision += 1
     }
 
+    func deleteNovel(_ id: String) {
+        queue.removeAll { $0.novelId == id }
+        store.deleteDownloads(novel: id)
+        store.flush()
+        persist()
+        revision += 1
+    }
+
+    func deleteAll() {
+        cancelAll()
+        store.deleteAllDownloads()
+        store.flush()
+        revision += 1
+    }
+
     func cancelAll() {
         queue.removeAll()
         worker?.cancel()
+        persist()
+    }
+
+    func cancel(novel id: String) {
+        queue.removeAll { $0.novelId == id }
+        persist()
+    }
+
+    func dismissFailed(_ job: Job) { failed.removeAll { $0.id == job.id } }
+
+    /// The queue survives relaunch so a background refresh can keep going.
+    private func persist() { store.write(queue, key: "download-queue") }
+
+    func restore() {
+        guard queue.isEmpty, let saved = store.read([Job].self, key: "download-queue"), !saved.isEmpty else { return }
+        queue = saved.filter { !store.hasChapter($0.id) }
+    }
+
+    func resume() { restore(); start() }
+
+    /// A bounded slice for a background task: at most `limit` chapters, then stop.
+    func drain(limit: Int) async -> Int {
+        restore()
+        guard worker == nil, let api else { return 0 }
+        var done = 0
+        while done < limit, !queue.isEmpty, !Task.isCancelled {
+            let job = queue.removeFirst()
+            if let chapter = try? await api.chapter(job.id, record: false) {
+                save(chapter, job)
+                done += 1
+            } else {
+                queue.append(job)
+                break
+            }
+        }
+        persist()
+        return done
+    }
+
+    private func save(_ chapter: ChapterDetail, _ job: Job) {
+        store.saveChapter(chapter)
+        store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
+                                   chapterTitle: chapter.title, number: chapter.number))
+        store.flush()
+        revision += 1
     }
 
     func retryFailed() {
@@ -66,9 +130,8 @@ final class DownloadQueue {
             do {
                 guard let api else { return }
                 let chapter = try await api.chapter(job.id, record: false)
-                store.saveChapter(chapter)
-                store.flush()
-                revision += 1
+                save(chapter, job)
+                persist()
             } catch is CancellationError {
                 return
             } catch {

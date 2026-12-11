@@ -9,6 +9,9 @@ final class AppModel {
     let store: OfflineStore
     let outbox: ReadOutbox
     let downloads: DownloadQueue
+    let books: BookPackages
+    let dictionaries: DictionaryStore
+    let wordbank: Wordbank
     let isUITesting: Bool
     let push: PushManager
     /// Set by a notification tap; the root switches to Library and opens the novel.
@@ -35,7 +38,16 @@ final class AppModel {
         readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter)
     }
 
+    /// Books open full screen from the root too, so the wordbank can jump into one.
+    var bookRequest: BookRequest?
+
+    func open(book: Publication, at locator: PublicationLocator? = nil) {
+        bookRequest = BookRequest(book: book, jump: locator)
+    }
+
     var lockEnabled: Bool { didSet { defaults.set(lockEnabled, forKey: "lock.enabled") } }
+    /// Seconds in the background before the lock engages.
+    var lockGrace: Int { didSet { defaults.set(lockGrace, forKey: "lock.grace") } }
     var blurNsfwCovers: Bool { didSet { defaults.set(blurNsfwCovers, forKey: "covers.blurNsfw") } }
     var gridColumns: Int { didSet { defaults.set(gridColumns, forKey: "library.columns") } }
 
@@ -72,6 +84,9 @@ final class AppModel {
         let api = APIClient(transport: transport, credentials: creds)
         let downloads = DownloadQueue(store: store)
         downloads.api = api
+        let books = BookPackages(store: store)
+        books.api = api
+        let dictionaries = DictionaryStore(root: testing ? store.root.appendingPathComponent("dictionaries") : nil)
 
         self.isUITesting = testing
         self.defaults = defaults
@@ -80,12 +95,17 @@ final class AppModel {
         self.credentials = creds
         self.reader = settings
         self.lockEnabled = testing ? false : defaults.bool(forKey: "lock.enabled")
+        self.lockGrace = defaults.integer(forKey: "lock.grace")
         self.blurNsfwCovers = defaults.object(forKey: "covers.blurNsfw") as? Bool ?? true
         self.gridColumns = defaults.object(forKey: "library.columns") as? Int ?? 3
         self.push = PushManager(defaults: defaults)
         self.outbox = ReadOutbox(store: store)
         self.downloads = downloads
+        self.books = books
+        self.dictionaries = dictionaries
+        self.wordbank = Wordbank(store: store)
         push.app = self
+        if !testing { wordbank.importLegacyIfPresent() }
     }
 
     func saveCredentials(_ new: Credentials) {
@@ -98,6 +118,8 @@ final class AppModel {
         credentials = normalised
         if changedServer {
             // Another server's library, positions and downloads must never leak into this one.
+            downloads.cancelAll()
+            books.removeAll()
             store.wipe()
             library = []; categories = []; progress = [:]; libraryLoaded = false
             CoverCache.shared.clear()

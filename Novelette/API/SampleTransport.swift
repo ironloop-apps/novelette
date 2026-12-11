@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SQLite3
 
 /// In-process fake server used only with `-uiTesting`. Every title, author and line
 /// of prose here is invented for screenshots; nothing comes from a real catalogue.
@@ -20,12 +21,63 @@ struct SampleTransport: Transport {
         let empty = (Data(), HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)!)
         try? await Task.sleep(nanoseconds: 60_000_000)
 
-        if method != "GET" { return empty }
+        if method != "GET" {
+            let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
+            switch true {
+            case path == "/api/v1/admin/library/bulk":
+                let ids = body["novelIds"] as? [String] ?? []
+                return ok(["action": body["action"] ?? "", "requested": ids.count, "applied": ids.count, "failed": [J]()])
+            case path == "/api/v1/admin/categories" && method == "POST":
+                return ok(["id": 9, "name": body["name"] ?? "New", "position": 3, "novelCount": 0, "createdAt": Sample.iso(hoursAgo: 0)])
+            case path == "/api/v1/admin/history" && method == "DELETE":
+                return ok(["removed": 3])
+            default:
+                return empty
+            }
+        }
         switch true {
+        case path == "/api/v1/dictionaries":
+            return ok(["dictionaries": [["id": "sample-en", "name": "Sample English", "publisher": "Novelette tests", "license": "Invented for tests",
+                                         "schemaVersion": 1, "words": 4, "bytes": 0, "sha256": "sample", "updatedAt": Sample.iso(hoursAgo: 5)] as J]])
+        case path.hasPrefix("/api/v1/dictionaries/"):
+            return (Sample.dictionaryFile(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        case path.hasPrefix("/api/v1/genres/"):
+            return ok(["items": Sample.novels.prefix(5).map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
+        case path == "/api/v1/listings/recommended":
+            return ok(["items": Sample.novels.suffix(5).map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
+        case path.hasSuffix("/related"):
+            return ok(["items": Sample.novels.suffix(3).map { Sample.summaryJSON($0) } as [J]])
+        case path.hasSuffix("/linked"):
+            return ok(["items": [["id": "n-ember-qp", "source": "quietpress", "title": "The Ember Cartographer", "cover": "sample://n-ember",
+                                  "chapterCount": 31, "confirmed": true, "sourceEnabled": true] as J]])
+        case path == "/api/v1/admin/migrate/search":
+            return ok(["from": q["from"] ?? "", "groups": [
+                ["source": "quietpress", "items": [["id": "qp-1", "targetId": "n-ember-qp", "source": "quietpress", "title": "The Ember Cartographer",
+                                                    "cover": "sample://n-ember", "latestChapter": "Chapter 31"] as J]] as J,
+                ["source": "lanternhall", "items": [J](), "error": "Timed out"] as J,
+            ]])
+        case path == "/api/v1/admin/history" && q["novel"] != nil:
+            let novel = q["novel"] ?? ""
+            let title = Sample.novels.first { $0.id == novel }?.title ?? ""
+            return ok(["items": (1...3).map { i -> J in
+                ["chapterId": "\(novel)-c\(i + 1)", "novelId": novel, "novelTitle": title, "source": "sample",
+                 "chapterTitle": "Chapter \(i + 1)", "chapterNumber": i + 1, "readAt": Sample.iso(hoursAgo: Double(5 - i))]
+            }])
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/manifest"):
+            let id = String(path.split(separator: "/")[3])
+            let book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
+            return ok(["publication": book, "resources": [J](), "readingOrder": [J](),
+                       "navigation": (0..<3).map { i -> J in ["id": "nav-\(i)", "title": "Part \(i + 1)", "resourceId": "res-\(i)"] }])
+        case path.hasPrefix("/api/v1/publications/") && path.split(separator: "/").count == 4:
+            let id = String(path.split(separator: "/")[3])
+            return ok(Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0])
         case path == "/api/v1/covers":
             return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/genres":
-            return ok(["items": [J]()])
+            let groups: [J] = [["source": "lanternhall", "genres": ["fantasy", "mystery", "slice of life"]],
+                               ["source": "quietpress", "genres": ["fantasy", "romance"]]]
+            let data = (try? JSONSerialization.data(withJSONObject: groups)) ?? Data()
+            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/admin/library":
             return ok(["items": Sample.novels.prefix(7).enumerated().map { i, n -> J in Sample.libraryJSON(n, index: i) }])
         case path == "/api/v1/admin/categories":
@@ -137,6 +189,32 @@ enum Sample {
         ]
         for (k, v) in extra { json[k] = v }
         return json
+    }
+
+    /// A tiny dictionary in the server's SQLite format, built on demand.
+    static func dictionaryFile() -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("sample-dict-\(UUID().uuidString).sqlite")
+        var db: OpaquePointer?
+        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return Data() }
+        let sql = """
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE senses (word TEXT, display TEXT, pos TEXT, sense INTEGER, gloss TEXT, synonyms TEXT);
+        CREATE TABLE exceptions (inflected TEXT, base TEXT);
+        CREATE TABLE pronunciations (word TEXT, ipa TEXT);
+        INSERT INTO meta VALUES ('name', 'Sample English'), ('publisher', 'Novelette tests'), ('license', 'Invented for tests'), ('schemaVersion', '1');
+        INSERT INTO senses VALUES
+          ('burn', 'burn', 'verb', 1, 'to be on fire; to give off flames and heat', 'blaze, flame'),
+          ('burn', 'burn', 'noun', 2, 'an injury caused by heat or fire', ''),
+          ('map', 'map', 'noun', 1, 'a drawing of an area showing its features and how they relate', 'chart, plan'),
+          ('lamplighter', 'lamplighter', 'noun', 1, 'a person who lights and tends street lamps', ''),
+          ('city', 'city', 'noun', 1, 'a large and densely populated town', 'metropolis');
+        INSERT INTO exceptions VALUES ('cities', 'city');
+        INSERT INTO pronunciations VALUES ('burning', 'ˈbɝnɪŋ'), ('burn', 'bɝn'), ('map', 'mæp');
+        """
+        sqlite3_exec(db, sql, nil, nil, nil)
+        sqlite3_close(db)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return (try? Data(contentsOf: file)) ?? Data()
     }
 
     static func libraryJSON(_ n: Novel, index: Int) -> [String: Any] {

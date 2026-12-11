@@ -1,5 +1,6 @@
 import XCTest
 @testable import Novelette
+import SQLite3
 
 final class InlineHTMLTests: XCTestCase {
     func testEmphasisAndBreaks() {
@@ -155,5 +156,82 @@ final class OutboxTests: XCTestCase {
         let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         store.setPosition(.init(offset: 420, fraction: 0.3), chapter: "id/with:odd chars")
         XCTAssertEqual(store.position(chapter: "id/with:odd chars"), .init(offset: 420, fraction: 0.3))
+    }
+}
+
+final class DictionaryTests: XCTestCase {
+    func testMorphyCandidates() {
+        XCTAssertEqual(Morphy.normalise("  “Burning,” "), "burning")
+        XCTAssertEqual(Morphy.normalise("lamplighter’s"), "lamplighter")
+        let forms = Morphy.allCandidates("burning")
+        XCTAssertEqual(forms.first, "burning")
+        XCTAssertTrue(forms.contains("burn"))
+        XCTAssertEqual(Morphy.candidates("cities", pos: "noun").first, "city", "longest suffix first")
+        XCTAssertFalse(Morphy.candidates("is", pos: "verb").contains("i"), "one-letter stems are never words")
+    }
+
+    @MainActor
+    func testLookupUsesLemmaExceptionsAndPronunciation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dict-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Sample.dictionaryFile().write(to: root.appendingPathComponent("sample-en.sqlite"))
+        let store = DictionaryStore(root: root)
+        XCTAssertEqual(store.installed.map(\.name), ["Sample English"])
+
+        let burning = try XCTUnwrap(store.lookup("Burning"))
+        XCTAssertEqual(burning.matched, "burn")
+        XCTAssertEqual(burning.ipa, "ˈbɝnɪŋ", "IPA is for the word as read")
+        XCTAssertEqual(burning.senses.first?.pos, "verb")
+        XCTAssertEqual(burning.senses.first?.synonyms, ["blaze", "flame"])
+
+        XCTAssertEqual(store.lookup("cities")?.matched, "city", "irregular forms come from the exceptions table")
+        XCTAssertNil(store.lookup("zzzz"))
+        XCTAssertNil(store.lookup("two words"))
+
+        store.remove("sample-en")
+        XCTAssertTrue(store.installed.isEmpty)
+    }
+}
+
+final class WordbankTests: XCTestCase {
+    func testExportFormats() {
+        let word = WordbankEntry(kind: .word, word: "burning", lemma: "burn", sentence: "The ink\twas\nburning.",
+                                 publicationTitle: "Notes", createdAt: Date())
+        XCTAssertEqual(Wordbank.tsv([word]), "burning\t(burn) The ink was burning. — Notes")
+        let quote = WordbankEntry(kind: .passage, word: " A quiet line ", sentence: "", publicationTitle: "Notes", createdAt: Date())
+        XCTAssertEqual(Wordbank.quotes([quote]), "“A quiet line”\n— Notes")
+    }
+
+    func testLegacyImportReadsReactNativeTable() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-\(UUID().uuidString).db").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        sqlite3_exec(db, """
+        CREATE TABLE wordbank_entries (id INTEGER PRIMARY KEY, kind TEXT, word TEXT, lemma TEXT, sentence TEXT, publication_id TEXT,
+          publication_title TEXT, resource_id TEXT, progression REAL, quote_before TEXT, quote_highlight TEXT, quote_after TEXT, created_at INTEGER);
+        INSERT INTO wordbank_entries (kind, word, lemma, sentence, publication_id, publication_title, resource_id, progression, created_at)
+          VALUES ('word', 'alighted', 'alight', 'She alighted.', 'b-1', 'Notes', 'res-1', 0.25, 1700000000000),
+                 ('passage', 'A whole line.', NULL, 'A whole line.', 'b-1', 'Notes', 'res-2', 0.5, 1700000100000);
+        """, nil, nil, nil)
+        sqlite3_close(db)
+        let entries = try XCTUnwrap(Wordbank.legacyEntries(at: path))
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[0].kind, .passage, "newest first")
+        XCTAssertEqual(entries[1].lemma, "alight")
+        XCTAssertEqual(entries[1].progression, 0.25)
+        XCTAssertEqual(entries[1].createdAt.timeIntervalSince1970, 1_700_000_000, accuracy: 0.001, "created_at is milliseconds")
+    }
+}
+
+final class BookPackageTests: XCTestCase {
+    func testAssetPathsAreFoundOnceWithoutQueries() {
+        let html = #"<img src="/api/v1/publications/b-1/assets/r9"><p style="background:url('/api/v1/publications/b-1/assets/r10?x=1')">"#
+            + #"<img src="/api/v1/publications/b-1/assets/r9">"#
+        XCTAssertEqual(BookPackages.assetPaths(in: html, publication: "b-1"),
+                       ["/api/v1/publications/b-1/assets/r9", "/api/v1/publications/b-1/assets/r10"])
+    }
+
+    func testJavaScriptStringsAreEscaped() {
+        XCTAssertEqual(BookHTML.js("a\"b</script>"), #""a\"b<\/script>""#)
     }
 }

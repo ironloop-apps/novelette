@@ -16,7 +16,7 @@ final class OfflineStore: @unchecked Sendable {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Novelette", isDirectory: true)
         self.root = base
-        for dir in ["cache", "chapters", "positions"] {
+        for dir in ["cache", "chapters", "positions", "books"] {
             try? FileManager.default.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
     }
@@ -53,11 +53,50 @@ final class OfflineStore: @unchecked Sendable {
     // MARK: Downloads
 
     func saveChapter(_ chapter: ChapterDetail) { write(chapter, folder: "chapters", key: chapter.id) }
+
+    /// What is downloaded, per novel, without decoding every chapter file.
+    struct DownloadEntry: Codable, Hashable {
+        var chapterId: String
+        var novelId: String
+        var novelTitle: String
+        var chapterTitle: String
+        var number: Double
+    }
+
+    private var indexCache: [String: DownloadEntry]?
+    private let indexLock = NSLock()
+
+    func downloadIndex() -> [String: DownloadEntry] {
+        indexLock.lock(); defer { indexLock.unlock() }
+        if let indexCache { return indexCache }
+        let loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        indexCache = loaded
+        return loaded
+    }
+
+    private func editIndex(_ change: (inout [String: DownloadEntry]) -> Void) {
+        var index = downloadIndex()
+        indexLock.lock()
+        change(&index)
+        indexCache = index
+        indexLock.unlock()
+        write(index, key: "downloads-index")
+    }
+
+    func recordDownload(_ entry: DownloadEntry) { editIndex { $0[entry.chapterId] = entry } }
+
+    private func forgetDownloads(_ ids: [String]) { editIndex { index in for id in ids { index[id] = nil } } }
     func chapter(_ id: String) -> ChapterDetail? { read(ChapterDetail.self, folder: "chapters", key: id) }
     func hasChapter(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: url("chapters", id).path)
     }
-    func deleteChapter(_ id: String) { remove(folder: "chapters", key: id) }
+    func deleteChapter(_ id: String) { remove(folder: "chapters", key: id); forgetDownloads([id]) }
+
+    func deleteDownloads(novel id: String) {
+        let ids = downloadIndex().values.filter { $0.novelId == id }.map(\.chapterId)
+        for chapter in ids { remove(folder: "chapters", key: chapter) }
+        forgetDownloads(ids)
+    }
 
     func downloadedChapterCount() -> Int {
         (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("chapters").path).count) ?? 0
@@ -75,11 +114,13 @@ final class OfflineStore: @unchecked Sendable {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+        editIndex { $0 = [:] }
     }
 
     func wipe() {
+        indexLock.lock(); indexCache = [:]; indexLock.unlock()
         queue.sync {
-            for dir in ["cache", "chapters", "positions"] {
+            for dir in ["cache", "chapters", "positions", "books"] {
                 let d = root.appendingPathComponent(dir)
                 try? FileManager.default.removeItem(at: d)
                 try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

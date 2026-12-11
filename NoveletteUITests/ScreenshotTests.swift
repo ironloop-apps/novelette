@@ -41,6 +41,16 @@ final class ScreenshotTests: XCTestCase {
         XCTFail("reader state '\(readerState)' never contained '\(text)'", file: file, line: line)
     }
 
+    /// Swipes until a lazily built row exists and can be tapped.
+    @discardableResult
+    private func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let e = element(id)
+        var tries = 0
+        while !(e.exists && e.isHittable) && tries < 8 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
+        return e
+    }
+
     private func tapAt(_ x: CGFloat, _ y: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
@@ -71,17 +81,176 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         snap("03-books")
         element("book.b-1").tap()
+        wait("bookdetail.title")
+        sleep(1)
+        snap("05-book-detail")
+
+        // Offline package from the detail menu.
+        wait("bookdetail.more").tap()
+        app.buttons["Download for Offline"].tap()
+        XCTAssertTrue(element("bookdetail.offline").waitForExistence(timeout: 10), "the book should be stored for offline reading")
+
+        // Paged book reader: restored place, tap to turn, table of contents.
+        wait("bookdetail.read").tap()
         XCTAssertTrue(app.webViews.staticTexts["Part 2"].waitForExistence(timeout: 8), "book content should render")
+        let pageLabel = wait("book.page")
         sleep(2)
-        snap("05-book-reader")
+        snap("06-book-reader-paged")
+        let before = pageLabel.label
+        tapAt(0.92, 0.5)
+        sleep(1)
+        XCTAssertNotEqual(element("book.page").label, before, "tapping the right edge should turn the page")
+        wait("book.contents").tap()
+        wait("contents.nav-0").tap()
+        sleep(1)
+        XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"), "contents should jump to the first part, got \(element("book.page").label)")
+        snap("07-book-reader-contents-jump")
         wait("book.close").tap()
+        wait("bookdetail.title")
+        app.navigationBars.buttons.firstMatch.tap()
         wait("book.b-1")
+        element("book.b-1").press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Remove Offline Copy"].waitForExistence(timeout: 3), "book menu should offer removing the offline copy")
+        snap("08-book-context-menu")
+        app.buttons["Mark as Finished"].tap()
         app.segmentedControls.buttons["Novels"].tap()
 
         element("library.novel.n-tide").press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["Remove from Library"].waitForExistence(timeout: 3), "context menu should open")
+        XCTAssertTrue(app.buttons["Migrate Source"].exists)
         snap("04-library-context-menu")
-        app.buttons["Check for Updates"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Categories'")).firstMatch.tap()
+        wait("categories.pick.Favourites").tap()
+        snap("09-category-picker")
+        wait("categories.save").tap()
+    }
+
+    func testLibraryBulkAndFilters() {
+        launch()
+        wait("library.novel.n-ember")
+        // Unread filter hides novels with nothing new.
+        wait("library.filter").tap()
+        app.buttons["Unread Only"].tap()
+        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 3))
+        XCTAssertFalse(element("library.novel.n-tide").exists, "a novel with no unread chapters should be hidden")
+        sleep(1)
+        snap("50-library-unread-filter")
+        wait("library.filter").tap()
+        app.buttons["Clear Filters"].tap()
+        XCTAssertTrue(element("library.novel.n-tide").waitForExistence(timeout: 3))
+
+        // Bulk selection with a server-side action.
+        wait("library.select").tap()
+        element("library.novel.n-ember").tap()
+        element("library.novel.n-tide").tap()
+        XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
+        sleep(1)
+        snap("51-library-bulk-selection")
+        wait("library.bulk.actions").tap()
+        snap("52-library-bulk-menu")
+        app.buttons["Mark Read"].tap()
+        XCTAssertTrue(element("library.select").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("library.bulk.count").waitForExistence(timeout: 2), "a successful bulk action ends selection")
+    }
+
+    func testNovelSelectionMigrateAndShelves() {
+        launch()
+        openFirstNovel()
+        app.swipeUp()
+        wait("novel.select").tap()
+        wait("chapter.n-ember-c4").tap()
+        wait("chapter.n-ember-c5").tap()
+        XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
+        snap("53-chapter-selection")
+        wait("novel.selection.download").tap()
+        app.buttons["Download"].tap()
+        XCTAssertFalse(app.staticTexts["2 selected"].waitForExistence(timeout: 2), "the action ends selection")
+
+        wait("novel.more").tap()
+        wait("novel.migrate").tap()
+        XCTAssertTrue(wait("migrate.n-ember-qp").exists)
+        XCTAssertTrue(app.staticTexts["Timed out"].exists, "a failing source shows its error")
+        sleep(1)
+        snap("54-migrate-sheet")
+        app.navigationBars.buttons["Cancel"].tap()
+
+        for _ in 0..<8 { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["On Other Sources"].waitForExistence(timeout: 5), "linked novels should show")
+        sleep(1)
+        snap("55-detail-shelves")
+
+        // Downloads screen lists what was just downloaded.
+        app.tabBars.buttons["Settings"].tap()
+        scrollTo("settings.downloads").tap()
+        XCTAssertTrue(wait("downloads.novel.n-ember").exists)
+        snap("56-downloads")
+    }
+
+    func testHistoryAndDiscover() {
+        launch()
+        app.tabBars.buttons["History"].tap()
+        wait("history.expand.n-tide").tap()
+        XCTAssertTrue(app.staticTexts["Chapter 2"].waitForExistence(timeout: 5), "expanding a day shows its chapters")
+        sleep(1)
+        snap("57-history-expanded")
+        wait("history.clear").tap()
+        XCTAssertTrue(app.buttons["Clear History (Keep Library)"].waitForExistence(timeout: 3))
+        snap("58-history-clear-menu")
+        app.buttons["Clear History (Keep Library)"].tap()
+
+        app.tabBars.buttons["Browse"].tap()
+        let segment = wait("browse.segment")
+        segment.buttons["For You"].tap()
+        XCTAssertTrue(wait("feed.n-quill").exists, "recommendations load")
+        sleep(1)
+        snap("59-for-you")
+        segment.buttons["Genres"].tap()
+        wait("browse.genre.mystery").tap()
+        XCTAssertTrue(wait("feed.n-ember").exists, "a genre lists novels")
+        sleep(1)
+        snap("60-genre")
+    }
+
+    func testWordsAndSettings() {
+        launch()
+        app.tabBars.buttons["Settings"].tap()
+        scrollTo("settings.dictionaries").tap()
+        wait("dictionaries.install.sample-en").tap()
+        XCTAssertTrue(wait("dictionaries.installed.sample-en", 10).exists, "the dictionary installs")
+        snap("61-dictionaries")
+        let field = wait("dictionaries.lookup")
+        field.tap()
+        field.typeText("burning\n")
+        XCTAssertEqual(wait("lookup.word").label, "burn", "Morphy should find the base form")
+        XCTAssertTrue(app.staticTexts["/ˈbɝnɪŋ/"].exists, "the pronunciation of the word as read")
+        sleep(1)
+        snap("62-definition")
+        wait("lookup.save").tap()
+        app.navigationBars.buttons["Done"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        scrollTo("settings.wordbank").tap()
+        XCTAssertTrue(wait("wordbank.entry.burning").exists, "saved words appear in the wordbank")
+        snap("63-wordbank")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        scrollTo("settings.categories").tap()
+        let name = wait("categories.new")
+        name.tap()
+        name.typeText("Rereads\n")
+        XCTAssertTrue(wait("categories.row.Rereads").exists, "a new category is added")
+        snap("64-categories")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        scrollTo("settings.background").tap()
+        wait("background.enabled")
+        snap("65-background")
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("settings.display").tap()
+        snap("66-display")
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("settings.logs").tap()
+        snap("67-logs")
     }
 
     func testDetailAndPagedReader() {
