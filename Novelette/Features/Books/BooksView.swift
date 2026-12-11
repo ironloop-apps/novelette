@@ -753,7 +753,9 @@ enum BookHTML {
         }
         """ : ""
         let layout = paged ? """
-        html { height: 100%; overflow-y: hidden; }
+        html, body { overflow: hidden; }
+        html { height: 100%; }
+        body { will-change: transform; \(settings.turn == .none ? "" : "transition: transform 0.22s ease-out;") }
         body { margin: 0; height: 100vh; box-sizing: border-box;
                padding: calc(env(safe-area-inset-top) + 36px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
@@ -806,14 +808,27 @@ enum BookHTML {
         const paged = \(paged);
         const W = () => window.innerWidth;
         function sections() { return Array.from(document.querySelectorAll('.nv-section')); }
-        function pageCount() { return Math.max(1, Math.round(document.documentElement.scrollWidth / W())); }
-        function sectionStartPage(s) { return Math.floor((s.getBoundingClientRect().left + window.scrollX + 1) / W()); }
+        // Paged mode never scrolls: the body is shifted by whole screens, so the page on
+        // screen is exactly `page`, and positions are document x = rect.left + page * W.
+        let page = 0;
+        function translate() {
+          const t = getComputedStyle(document.body).transform;
+          return t && t !== 'none' ? new DOMMatrixReadOnly(t).m41 : 0;
+        }
+        // Exact even mid-animation: the live translate is read back, not assumed.
+        function docX(rect) { return rect.left - (paged ? translate() : -window.scrollX); }
+        function pageCount() {
+          const secs = sections(); if (!secs.length) return 1;
+          const right = docX(secs[secs.length - 1].getBoundingClientRect()) + secs[secs.length - 1].getBoundingClientRect().width;
+          return Math.max(1, Math.ceil((right - 2) / W()));
+        }
+        function sectionStartPage(s) { return Math.floor((docX(s.getBoundingClientRect()) + 1) / W()); }
         function sectionEndPage(secs, i) { return i + 1 < secs.length ? sectionStartPage(secs[i + 1]) : pageCount(); }
         function post(m) { window.webkit.messageHandlers.reader.postMessage(m); }
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
-            const p = Math.round(window.scrollX / W()), n = pageCount();
+            const p = page, n = pageCount();
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
@@ -828,13 +843,20 @@ enum BookHTML {
         }
         let pending = null;
         window.addEventListener('scroll', () => { if (pending) return; pending = setTimeout(() => { pending = null; locate(); }, 200); });
-        function scrollToPage(p) { window.scrollTo(Math.max(0, Math.min(p, pageCount() - 1)) * W(), 0); locate(); }
+        function scrollToPage(p, animate) {
+          page = Math.max(0, Math.min(p, pageCount() - 1));
+          const body = document.body;
+          if (!animate) { body.style.transition = 'none'; }
+          body.style.transform = 'translateX(' + (-page * W()) + 'px)';
+          if (!animate) { void body.offsetWidth; body.style.transition = ''; }
+          locate();
+        }
         function turn(dir) {
           if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
-          const p = Math.round(window.scrollX / W()) + dir;
+          const p = page + dir;
           // Past either end of the section: the app loads the neighbouring one.
           if (p < 0 || p >= pageCount()) { post({ type: 'boundary', dir }); return; }
-          scrollToPage(p);
+          scrollToPage(p, true);
         }
         function findQuote(section, quote) {
           if (!quote) return null;
@@ -854,7 +876,7 @@ enum BookHTML {
           const anchor = target || range;
           if (paged) {
             let p;
-            if (anchor) p = Math.floor((anchor.getBoundingClientRect().left + window.scrollX + 1) / W());
+            if (anchor) p = Math.floor((docX(anchor.getBoundingClientRect()) + 1) / W());
             else {
               const secs = sections(), i = secs.indexOf(s), start = sectionStartPage(s), end = sectionEndPage(secs, i);
               p = start + Math.round(progression * Math.max(end - start - 1, 0));
@@ -881,7 +903,7 @@ enum BookHTML {
           let progression = 0;
           if (paged) {
             const secs = sections(), i = secs.indexOf(section), start = sectionStartPage(section), end = sectionEndPage(secs, i);
-            progression = Math.min(Math.max((Math.round(window.scrollX / W()) - start) / Math.max(end - start, 1), 0), 1);
+            progression = Math.min(Math.max((page - start) / Math.max(end - start, 1), 0), 1);
           } else {
             progression = Math.min(Math.max((range.getBoundingClientRect().top + window.scrollY - section.offsetTop) / Math.max(section.offsetHeight, 1), 0), 1);
           }
@@ -905,7 +927,7 @@ enum BookHTML {
           const m = e.target.closest && e.target.closest('mark.nv-hl');
           if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
         }, true);
-        window.addEventListener('resize', () => { if (paged) scrollToPage(Math.round(window.scrollX / W())); });
+        window.addEventListener('resize', () => { if (paged) scrollToPage(page); });
         """
     }
 }
@@ -1064,13 +1086,18 @@ struct BookWebView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         let settings = model.app.reader
         let paged = settings.mode == .paged
-        web.scrollView.isPagingEnabled = paged
+        // Paged books never scroll: the page shifts whole screens, and swipes turn pages.
+        web.scrollView.isScrollEnabled = !paged
         web.scrollView.showsHorizontalScrollIndicator = false
-        web.scrollView.alwaysBounceVertical = !paged
-        // Section-at-a-time reading needs the bounce to pull into the next section.
-        web.scrollView.bounces = !paged || model.windowed
-        web.scrollView.alwaysBounceHorizontal = paged && model.windowed
-        web.scrollView.isScrollEnabled = !paged || settings.swipe
+        web.scrollView.bounces = !paged
+        if paged && settings.swipe {
+            for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+                let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
+                swipe.direction = direction
+                swipe.delegate = context.coordinator
+                web.addGestureRecognizer(swipe)
+            }
+        }
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
         let coordinator = context.coordinator
@@ -1132,10 +1159,7 @@ struct BookWebView: UIViewRepresentable {
                 let bounds = scroll.bounds.size
                 MainActor.assumeIsolated {
                     guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking || scroll.isDecelerating else { return }
-                    if self.model.app.reader.mode == .paged {
-                        if offset.x > size.width - bounds.width + 60 { self.model.boundary(1) }
-                        else if offset.x < -60 { self.model.boundary(-1) }
-                    } else {
+                    if self.model.app.reader.mode != .paged {
                         if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
                         else if offset.y < -90 { self.model.boundary(-1) }
                     }
@@ -1208,6 +1232,13 @@ struct BookWebView: UIViewRepresentable {
                 if action == "highlight" { model.saveHighlight(selection) } else { model.selection = selection }
                 _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")
             }
+        }
+
+        /// A leftward swipe reads forward, or backward when reading right to left.
+        @objc func swiped(_ swipe: UISwipeGestureRecognizer) {
+            guard let web else { return }
+            let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
+            web.evaluateJavaScript("turn(\(forward ? 1 : -1))")
         }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
