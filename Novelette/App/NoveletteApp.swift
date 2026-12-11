@@ -84,6 +84,7 @@ struct RootView: View {
                 obscured = false
                 if app.lockEnabled && locked { unlock() }
                 Task { await app.outbox.drain(using: app.api) }
+                Task { await app.refreshIfStale() }
                 // The server upserts device tokens, so re-registering on each return keeps it current.
                 if app.push.isRegistered { UIApplication.shared.registerForRemoteNotifications() }
             @unknown default: break

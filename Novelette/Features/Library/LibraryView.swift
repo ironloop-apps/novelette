@@ -110,9 +110,6 @@ struct LibraryView: View {
         var id: String { rawValue }
     }
 
-    private var columns: [GridItem] {
-        app.gridItems
-    }
 
     /// The visible novels, rebuilt only when an input changes. Recomputing (and re-parsing
     /// dates) on every redraw made switching shelves and scrolling stutter on big libraries.
@@ -193,10 +190,20 @@ struct LibraryView: View {
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("library.connect")
                     }
-                } else if shelf == .books {
-                    BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource) { bookSources = $0 }
                 } else {
-                    novelGrid
+                    // Both shelves stay alive, as in Apple's apps: switching only changes which
+                    // one is visible, so nothing is rebuilt, re-fetched or re-decoded.
+                    ZStack {
+                        novelGrid
+                            .opacity(shelf == .novels ? 1 : 0)
+                            .allowsHitTesting(shelf == .novels)
+                            .accessibilityHidden(shelf != .novels)
+                        BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource,
+                                   reportSources: { bookSources = $0 }, open: { path.append(Route.book($0)) })
+                            .opacity(shelf == .books ? 1 : 0)
+                            .allowsHitTesting(shelf == .books)
+                            .accessibilityHidden(shelf != .books)
+                    }
                 }
             }
             .onChange(of: listKey, initial: true) { _, _ in
@@ -204,7 +211,11 @@ struct LibraryView: View {
                 novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
                 DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
             }
-            .onChange(of: shelf) { _, new in PerfProbe.shared.begin("shelf.\(new == .novels ? "novels" : "books")") }
+            .onChange(of: shelf) { _, new in
+                let key = "shelf.\(new == .novels ? "novels" : "books")"
+                PerfProbe.shared.begin(key)
+                DispatchQueue.main.async { PerfProbe.shared.end(key) }
+            }
             .navigationTitle("Library")
             .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
@@ -292,99 +303,95 @@ struct LibraryView: View {
                 if app.libraryError != nil { Button("Try Again") { Task { await app.loadLibrary() } } }
             }
         } else {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(novels) { novel in
-                        Group {
-                            if selecting {
-                                Button { toggle(novel.id) } label: { card(novel) }
-                                    .overlay(alignment: .topLeading) {
-                                        Image(systemName: selected.contains(novel.id) ? "checkmark.circle.fill" : "circle")
-                                            .font(.title2).symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, selected.contains(novel.id) ? Color.accentColor : .black.opacity(0.35))
-                                            .padding(6)
-                                    }
-                            } else {
-                                NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) { card(novel) }
-                                    .contextMenu { contextMenu(for: novel) }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("library.novel.\(novel.id)")
-                        .onAppear {
-                            guard novel.id == novels.first?.id else { return }
-                            // Settled: the first cell is up and the main thread has finished the pass.
-                            DispatchQueue.main.async { PerfProbe.shared.end("shelf.novels") }
-                        }
-                    }
-                }
-                .padding(.horizontal)
-                .padding(.top, 10)
-                .padding(.bottom, 24)
-            }
+            CoverGrid(sections: [CoverGridSection(title: "", items: gridItems)], columns: app.gridColumnCount, api: app.api,
+                      onTap: { id in
+                          if selecting { toggle(id) }
+                          else if let novel = app.inLibrary(id) { path.append(Route.novel(id: id, title: novel.title)) }
+                      },
+                      menu: { id in app.inLibrary(id).map(menu(for:)) },
+                      onRefresh: { await app.loadLibrary() },
+                      titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)))
         }
     }
 
-    private func card(_ novel: LibraryNovel) -> some View {
-        NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false,
-                  mode: novel.nsfwCoverMode, badge: novel.unreadCount)
-            .opacity(selecting && !selected.contains(novel.id) ? 0.75 : 1)
+    @AppStorage("app.color.novelTitle") private var titleHex = ""
+
+    private var gridItems: [CoverGridItem] {
+        let downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
+        return novels.map { novel in
+            let blurred: Bool = {
+                switch novel.nsfwCoverMode {
+                case .blur: return true
+                case .show: return false
+                default: return (novel.nsfwCover ?? false) && app.blurNsfwCovers
+                }
+            }()
+            return CoverGridItem(id: novel.id, title: novel.title, status: nil, cover: novel.cover, blurred: blurred,
+                                 badge: novel.unreadCount, offline: downloaded.contains(novel.id),
+                                 selecting: selecting, selected: selected.contains(novel.id),
+                                 accessibilityId: "library.novel.\(novel.id)")
+        }
     }
+
+    /// The novel's long-press menu, as a native context menu.
+    private func menu(for novel: LibraryNovel) -> UIMenu {
+        var top: [UIMenuElement] = []
+        if let resume = app.progress[novel.id]?.resumeChapterId {
+            top.append(UIAction(title: "Continue Reading", image: UIImage(systemName: "book")) { _ in
+                app.read(novel: novel.id, title: novel.title, chapter: resume)
+            })
+        }
+        top.append(UIMenu(title: "Mark All", image: UIImage(systemName: "checkmark.circle"), children: [
+            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { _ in bulk(.init(action: "mark-read", novelIds: [novel.id])) },
+            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { _ in bulk(.init(action: "mark-unread", novelIds: [novel.id])) },
+        ]))
+        let count = (novel.categoryIds ?? []).count
+        let settings: [UIMenuElement] = [
+            UIAction(title: count == 0 ? "Categories" : "Categories · \(count)", image: UIImage(systemName: "folder")) { _ in categoryTarget = .novel(novel) },
+            UIAction(title: novel.notifyNewChapters ? "Stop Notifying on New Chapters" : "Notify on New Chapters",
+                     image: UIImage(systemName: novel.notifyNewChapters ? "bell.slash" : "bell")) { _ in
+                let on = !novel.notifyNewChapters
+                app.updateLibraryNovel(novel.id) { $0.notifyNewChapters = on }
+                Task { try? await app.api.setNotify(novel.id, on) }
+            },
+            UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
+                     image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { _ in
+                let on = !novel.autoDownloadNewChapters
+                app.updateLibraryNovel(novel.id) { $0.autoDownloadNewChapters = on }
+                Task { try? await app.api.setAutoDownload(novel.id, on) }
+            },
+        ]
+        let actions: [UIMenuElement] = [
+            UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { _ in
+                Task { try? await app.api.refreshNovel(novel.id); notice = "Refresh queued for \(novel.title)." }
+            },
+            UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { _ in migrateTarget = novel },
+        ]
+        var downloads: [UIMenuElement] = [UIMenu(title: "Download", image: UIImage(systemName: "arrow.down.circle"), children: [
+            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle")) { _ in download(novel, unreadOnly: false) },
+            UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { _ in download(novel, unreadOnly: true) },
+        ])]
+        if app.store.downloadIndex().values.contains(where: { $0.novelId == novel.id }) {
+            downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in app.downloads.deleteNovel(novel.id) })
+        }
+        let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+            app.library.removeAll { $0.id == novel.id }
+            Task { try? await app.api.removeFromLibrary(novel.id) }
+        }
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: top),
+            UIMenu(options: .displayInline, children: settings),
+            UIMenu(options: .displayInline, children: actions),
+            UIMenu(options: .displayInline, children: downloads),
+            UIMenu(options: .displayInline, children: [remove]),
+        ])
+    }
+
 
     private func toggle(_ id: String) {
         if selected.contains(id) { selected.remove(id) }
         else if selected.count < 500 { selected.insert(id) }
         else { notice = "The server accepts up to 500 novels in one bulk action." }
-    }
-
-    @ViewBuilder private func contextMenu(for novel: LibraryNovel) -> some View {
-        if let resume = app.progress[novel.id]?.resumeChapterId {
-            Button {
-                app.read(novel: novel.id, title: novel.title, chapter: resume)
-            } label: { Label("Continue Reading", systemImage: "book") }
-        }
-        Menu {
-            Button { bulk(.init(action: "mark-read", novelIds: [novel.id])) } label: { Label("Read", systemImage: "checkmark.circle") }
-            Button { bulk(.init(action: "mark-unread", novelIds: [novel.id])) } label: { Label("Unread", systemImage: "circle") }
-        } label: { Label("Mark All", systemImage: "checkmark.circle") }
-        Section {
-            Button { categoryTarget = .novel(novel) } label: {
-                Label((novel.categoryIds ?? []).isEmpty ? "Categories" : "Categories · \(novel.categoryIds!.count)", systemImage: "folder")
-            }
-            Button {
-                let on = !novel.notifyNewChapters
-                app.updateLibraryNovel(novel.id) { $0.notifyNewChapters = on }
-                Task { try? await app.api.setNotify(novel.id, on) }
-            } label: {
-                Label(novel.notifyNewChapters ? "Stop Notifying on New Chapters" : "Notify on New Chapters",
-                      systemImage: novel.notifyNewChapters ? "bell.slash" : "bell")
-            }
-            Button {
-                let on = !novel.autoDownloadNewChapters
-                app.updateLibraryNovel(novel.id) { $0.autoDownloadNewChapters = on }
-                Task { try? await app.api.setAutoDownload(novel.id, on) }
-            } label: {
-                Label(novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
-                      systemImage: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")
-            }
-        }
-        Section {
-            Button { Task { try? await app.api.refreshNovel(novel.id); notice = "Refresh queued for \(novel.title)." } } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            Button { migrateTarget = novel } label: { Label("Migrate Source", systemImage: "arrow.left.arrow.right") }
-        }
-        Menu {
-            Button { download(novel, unreadOnly: false) } label: { Label("All Chapters", systemImage: "arrow.down.circle") }
-            Button { download(novel, unreadOnly: true) } label: { Label("Unread Chapters", systemImage: "circle") }
-        } label: { Label("Download", systemImage: "arrow.down.circle") }
-        if app.store.downloadIndex().values.contains(where: { $0.novelId == novel.id }) {
-            Button(role: .destructive) { app.downloads.deleteNovel(novel.id) } label: { Label("Delete All Downloads", systemImage: "trash") }
-        }
-        Button(role: .destructive) {
-            app.library.removeAll { $0.id == novel.id }
-            Task { try? await app.api.removeFromLibrary(novel.id) }
-        } label: { Label("Remove from Library", systemImage: "trash") }
     }
 
     /// Device downloads need the chapter list, which the Library feed does not carry.

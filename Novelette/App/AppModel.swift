@@ -29,6 +29,46 @@ final class AppModel {
     /// The Books shelf, kept here so switching shelves shows it at once and refreshes behind.
     var publications: [Publication] = []
     var publicationsLoaded = false
+    var publicationsError: String?
+    private var publicationsFetchedAt: Date?
+    private var libraryFetchedAt: Date?
+    /// How old cached lists may be before a visit or a return to the app refreshes them.
+    static let freshFor: TimeInterval = 300
+
+    /// Books: the cached list shows at once; the server is asked only when the list is
+    /// stale or the user pulls to refresh, never just because the shelf appeared.
+    func loadPublications(force: Bool = false) async {
+        guard credentials.isComplete else { publicationsLoaded = true; return }
+        if publications.isEmpty, let cached = store.read([Publication].self, key: "books") { publications = cached }
+        if !force, let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) < Self.freshFor {
+            publicationsLoaded = true
+            return
+        }
+        do {
+            let fresh = try await api.publications()
+            if fresh != publications { publications = fresh }
+            store.write(fresh, key: "books")
+            publicationsFetchedAt = Date()
+            publicationsError = nil
+        } catch is CancellationError {
+        } catch {
+            publicationsError = error.localizedDescription
+        }
+        publicationsLoaded = true
+    }
+
+    /// Called when the app returns to the foreground.
+    func refreshIfStale() async {
+        if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
+        if let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadPublications(force: true) }
+    }
+
+    /// A book's place changed in the reader: update the shelf without a refetch.
+    func notePublicationProgress(_ id: String, total: Double) {
+        guard let i = publications.firstIndex(where: { $0.id == id }) else { return }
+        publications[i].totalProgression = total
+        publications[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
+    }
     var progress: [String: ReadingProgress] = [:]
     var libraryLoaded = false
     var libraryError: String?
@@ -157,7 +197,7 @@ final class AppModel {
             books.removeAll()
             store.wipe()
             library = []; categories = []; progress = [:]; libraryLoaded = false
-            publications = []; publicationsLoaded = false
+            publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             CoverCache.shared.clear()
         }
     }
@@ -180,6 +220,7 @@ final class AppModel {
                                            progress: (try? await prog) ?? Array(progress.values))
             apply(snapshot)
             store.write(snapshot, key: "library")
+            libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
             Task { await outbox.drain(using: api) }

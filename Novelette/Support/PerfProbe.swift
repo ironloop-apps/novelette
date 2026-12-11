@@ -35,6 +35,12 @@ final class PerfProbe {
         return value
     }
 
+    func record(_ name: String, _ seconds: Double) {
+        guard enabled else { return }
+        results[name] = seconds
+        onChange?()
+    }
+
     func resetStall() { maxStall = 0 }
 
     /// "name=0.123s; …; stall=0.456s" for the probe element.

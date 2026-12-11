@@ -25,11 +25,8 @@ struct BooksShelf: View {
     enum ViewAs: String, CaseIterable { case books = "All Books", authors = "By Author", series = "By Series" }
     private var books: [Publication] { app.publications }
     private var loaded: Bool { app.publicationsLoaded }
-    @State private var error: String?
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
-
-    private var columns: [GridItem] { app.gridItems }
 
     private var shown: [Publication] {
         var list = query.isEmpty ? books : books.filter {
@@ -71,199 +68,77 @@ struct BooksShelf: View {
         }
     }
 
+    var open: (Publication) -> Void = { _ in }
+
+    private var sections: [CoverGridSection] {
+        let offline = app.books.installed
+        return groups.map { group in
+            CoverGridSection(title: group.title, items: group.books.map { book in
+                let status: String = book.finished == true ? "Finished"
+                    : book.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? "New"
+                return CoverGridItem(id: book.id, title: book.title, status: status, cover: book.cover,
+                                     offline: offline[book.id] != nil, accessibilityId: "book.\(book.id)")
+            })
+        }
+    }
+
     var body: some View {
-        ScrollView {
+        CoverGrid(sections: sections, columns: app.gridColumnCount, api: app.api,
+                  onTap: { id in if let book = books.first(where: { $0.id == id }) { open(book) } },
+                  menu: { id in books.first(where: { $0.id == id }).map(menu(for:)) },
+                  onRefresh: { await app.loadPublications(force: true) },
+                  titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)))
+        .overlay(alignment: .top) {
             if view == .series, shown.contains(where: { $0.seriesTitle?.isEmpty != false }) {
                 let loose = shown.filter { $0.seriesTitle?.isEmpty != false }.count
                 Text("\(loose) standalone \(loose == 1 ? "book is" : "books are") not in a series. Choose All Books under View As to see \(loose == 1 ? "it" : "them").")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .allowsHitTesting(false)
             }
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.books) { book in
-                            NavigationLink(value: Route.book(book)) {
-                                BookCard(book: book)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("book.\(book.id)")
-                            .onAppear {
-                                guard book.id == shown.first?.id else { return }
-                                DispatchQueue.main.async { PerfProbe.shared.end("shelf.books") }
-                            }
-                            .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
-                        }
-                    } header: {
-                        if !group.title.isEmpty {
-                            Text(group.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                                .accessibilityIdentifier("books.group.\(group.title)")
-                        }
-                    }
-                }
-            }
-            .padding()
         }
         .overlay {
-            if !loaded { ProgressView() }
+            if !loaded && books.isEmpty { ProgressView() }
             else if books.isEmpty {
-                ContentUnavailableView(error == nil ? "No books" : "Couldn't load books", systemImage: "book.closed",
-                                       description: Text(error ?? "Books imported on the server appear here."))
+                ContentUnavailableView(app.publicationsError == nil ? "No books" : "Couldn't load books", systemImage: "book.closed",
+                                       description: Text(app.publicationsError ?? "Books imported on the server appear here."))
             }
         }
-        .task {
-            if app.publications.isEmpty { app.publications = app.store.read([Publication].self, key: "books") ?? [] }
-            await load()
-        }
-        .refreshable { await load() }
-        .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await load() } } }
-        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await load() } }
+        .task { await app.loadPublications() }
+        .onChange(of: app.publications) { _, list in reportSources(Array(Set(list.compactMap(\.source))).sorted()) }
+        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await app.loadPublications(force: true) } }
     }
 
-    private func load() async {
-        do {
-            PerfProbe.shared.begin("books.fetch")
-            let fresh = try await app.api.publications()
-            PerfProbe.shared.end("books.fetch")
-            if fresh != app.publications { app.publications = fresh }
-            app.store.write(fresh, key: "books")
-            reportSources(Array(Set(books.compactMap(\.source))).sorted())
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-            if app.publications.isEmpty { app.publications = app.store.read([Publication].self, key: "books") ?? [] }
-        }
-        app.publicationsLoaded = true
-    }
-}
-
-struct BookCard: View {
-    @Environment(AppModel.self) private var app
     @AppStorage("app.color.novelTitle") private var titleHex = ""
-    let book: Publication
 
-    private static let tints: [Color] = [0x3E63DD, 0x8B5CF6, 0xC2410C, 0x0F766E, 0xB91C1C, 0x7C3AED, 0x0369A1, 0x4D7C0F]
-        .map { Color(red: Double(($0 >> 16) & 0xff) / 255, green: Double(($0 >> 8) & 0xff) / 255, blue: Double($0 & 0xff) / 255) }
-
-    /// A stable tint per book, for books whose package has no cover.
-    private var tint: Color {
-        let hash = book.id.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value }
-        return Self.tints[Int(hash % UInt32(Self.tints.count))]
-    }
-
-    /// Absent progress means unread and stays unbadged, so a fresh catalogue looks clean.
-    private var progress: Double? { book.totalProgression.map { min(1, max(0, $0)) } }
-    private var finished: Bool { book.finished == true }
-
-    private enum Offline { case downloaded, saving, failed, update }
-    private var offline: Offline? {
-        if let job = app.books.jobs[book.id] { return job.failed == nil ? .saving : .failed }
-        guard let installed = app.books.installed[book.id] else { return nil }
-        return installed.revisionId == book.activeRevisionId ? .downloaded : .update
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Color.clear
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .overlay { cover }
-                .overlay(alignment: .topTrailing) { progressBadge }
-                .overlay(alignment: .topLeading) { offlineBadge }
-                .overlay(alignment: .bottom) { progressBar }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
-            Text(book.title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(titleHex.isEmpty ? Color.primary : Color(hex: titleHex))
-                .lineLimit(2, reservesSpace: true)
-            if let author = book.author, !author.isEmpty {
-                Text(author).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
-    }
-
-    @ViewBuilder private var cover: some View {
-        if let url = book.cover, !url.isEmpty {
-            CoverImage(url: url, title: book.title)
+    /// The book's long-press menu, as a native context menu.
+    private func menu(for book: Publication) -> UIMenu {
+        let read = UIAction(title: book.totalProgression == nil ? "Read" : "Continue Reading", image: UIImage(systemName: "book")) { _ in app.open(book: book) }
+        var state: [UIMenuElement] = []
+        if book.finished == true {
+            state.append(UIAction(title: "Undo Finished", image: UIImage(systemName: "arrow.uturn.backward"), attributes: .destructive) { _ in confirmUndo = book })
         } else {
-            // A typographic card: spine, title, author and format.
-            ZStack(alignment: .topLeading) {
-                tint
-                Rectangle().fill(.black.opacity(0.18)).frame(width: 6).frame(maxHeight: .infinity)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(book.title).font(.system(.subheadline, design: .serif).weight(.bold)).lineLimit(4)
-                    if let author = book.author { Text(author).font(.caption2).opacity(0.85).lineLimit(2) }
-                    Spacer(minLength: 0)
-                    if let format = book.format { Text(format.uppercased()).font(.caption2.weight(.semibold)).opacity(0.7) }
-                }
-                .foregroundStyle(.white)
-                // Clear of the progress badge in the top corner.
-                .padding(.leading, 16).padding(.top, 34).padding([.trailing, .bottom], 10)
+            state.append(UIAction(title: "Mark as Finished", image: UIImage(systemName: "checkmark.circle")) { _ in
+                Task { try? await app.api.setPublicationFinished(book.id, true); await app.loadPublications(force: true) }
+            })
+        }
+        state.append(UIAction(title: "Start From Beginning", image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { _ in confirmReset = book })
+        var offline: [UIMenuElement] = []
+        if let job = app.books.jobs[book.id] {
+            offline.append(job.failed != nil
+                ? UIAction(title: "Retry Offline Download", image: UIImage(systemName: "arrow.clockwise")) { _ in app.books.download(book) }
+                : UIAction(title: "Cancel Offline Download", image: UIImage(systemName: "xmark")) { _ in app.books.cancel(book.id) })
+        } else {
+            let installed = app.books.installed[book.id]
+            if installed == nil || installed?.revisionId != book.activeRevisionId {
+                offline.append(UIAction(title: installed == nil ? "Download for Offline" : "Update Offline Copy",
+                                        image: UIImage(systemName: installed == nil ? "arrow.down.circle" : "arrow.clockwise")) { _ in app.books.download(book) })
+            }
+            if installed != nil {
+                offline.append(UIAction(title: "Remove Offline Copy", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in app.books.remove(book.id) })
             }
         }
-    }
-
-    /// Progress is stated twice, as in the old app: a percentage in the badge corner
-    /// and a bar heavy enough to read over cover art. Finished books get a mark instead.
-    @ViewBuilder private var progressBadge: some View {
-        if finished {
-            Image(systemName: "checkmark").font(.caption2.weight(.heavy)).foregroundStyle(.white)
-                .padding(6).background(Color.green, in: Circle()).padding(5)
-                .accessibilityIdentifier("book.\(book.id).finished")
-        } else if let progress {
-            Text("\(Int((progress * 100).rounded()))%")
-                .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(Color.accentColor, in: Capsule()).padding(5)
-                .accessibilityIdentifier("book.\(book.id).progress")
-        }
-    }
-
-    @ViewBuilder private var progressBar: some View {
-        if let progress, !finished {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.black.opacity(0.35))
-                    Rectangle().fill(Color.accentColor).frame(width: geo.size.width * max(0.03, progress))
-                }
-            }
-            .frame(height: 5)
-        }
-    }
-
-    @ViewBuilder private var offlineBadge: some View {
-        if let offline {
-            let (icon, label, color): (String, String, Color) = {
-                switch offline {
-                case .downloaded: return ("checkmark", "Offline", Color.black.opacity(0.6))
-                case .saving: return ("arrow.down", "Saving", Color.black.opacity(0.6))
-                case .failed: return ("exclamationmark", "Failed", Color.red)
-                case .update: return ("arrow.clockwise", "Update", Color.accentColor)
-                }
-            }()
-            Label(label, systemImage: icon)
-                .font(.caption2.weight(.bold)).labelStyle(.titleAndIcon).foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(color, in: Capsule()).padding(5)
-                .accessibilityIdentifier("book.\(book.id).offline")
-        }
-    }
-
-    private var accessibilityText: String {
-        var parts = [book.title]
-        if let author = book.author { parts.append("by \(author)") }
-        if finished { parts.append("finished") } else if let progress { parts.append("\(Int(progress * 100)) percent read") }
-        switch offline {
-        case .downloaded: parts.append("downloaded")
-        case .saving: parts.append("downloading")
-        case .failed: parts.append("download failed")
-        case .update: parts.append("download update available")
-        case nil: break
-        }
-        return parts.joined(separator: ", ")
+        return UIMenu(children: [read, UIMenu(options: .displayInline, children: state), UIMenu(options: .displayInline, children: offline)])
     }
 }
 
@@ -762,6 +637,7 @@ final class BookReaderModel {
         guard let locator, locator != lastSent else { return }
         lastSaved = Date()
         lastSent = locator
+        if let total = locator.totalProgression { app.notePublicationProgress(book.id, total: total) }
         app.store.write(locator, key: "book-position:\(book.id)")
         let api = app.api
         let id = book.id
