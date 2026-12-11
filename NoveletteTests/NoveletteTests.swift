@@ -235,3 +235,56 @@ final class BookPackageTests: XCTestCase {
         XCTAssertEqual(BookHTML.js("a\"b</script>"), #""a\"b<\/script>""#)
     }
 }
+
+final class ReaderPreferenceTests: XCTestCase {
+    func testOldSettingsKeepTheirValuesAndGainDefaults() throws {
+        let old = #"{"font":"atkinson","fontSize":23,"lineSpacing":1.4,"margin":30,"justify":false,"theme":"sepia","mode":"scroll","turn":"curl","tapToTurn":false,"markReadAtEnd":true,"keepAwake":false,"showProgress":true}"#
+        let s = try JSONDecoder().decode(ReaderSettings.self, from: Data(old.utf8))
+        XCTAssertEqual(s.font, .atkinson)
+        XCTAssertEqual(s.fontSize, 23)
+        XCTAssertEqual(s.turn, .curl)
+        XCTAssertEqual(s.paragraphSpacing, 0.82, "new fields take their defaults")
+        XCTAssertEqual(s.tapZones, .disabled, "edge taps turned off become no tap zones")
+        let round = try JSONDecoder().decode(ReaderSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(round, s)
+    }
+
+    func testTapZonesMirrorForRightToLeft() {
+        var s = ReaderSettings()
+        s.tapZones = .leftRight
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.1, y: 0.5), s), .previous)
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.9, y: 0.5), s), .next)
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.5, y: 0.5), s), .chrome)
+        s.rightToLeft = true
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.1, y: 0.5), s), .next)
+        s.tapInversion = .horizontal
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.1, y: 0.5), s), .previous, "inversion and RTL cancel out")
+        s.tapZones = .edge
+        s.rightToLeft = false
+        s.tapInversion = .none
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.05, y: 0.5), s), .next, "both edges advance")
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.5, y: 0.9), s), .previous)
+        s.tapZones = .disabled
+        XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.95, y: 0.5), s), .chrome)
+    }
+
+    func testSentencePageBreaksStayContiguousAndEndOnSentences() {
+        let sentence = "The lamplighters came out at dusk, one street at a time, and the city slowly remembered its shape again. "
+        let text = NSAttributedString(string: (0..<30).map { _ in String(repeating: sentence, count: 3) }.joined(separator: "\n"),
+                                      attributes: [.font: UIFont.systemFont(ofSize: 17)])
+        let fill = ChapterLayout(chapterId: "c", text: text, pageSize: CGSize(width: 300, height: 400), pageBreak: .fill)
+        let keep = ChapterLayout(chapterId: "c", text: text, pageSize: CGSize(width: 300, height: 400), pageBreak: .keepSentences)
+        XCTAssertGreaterThanOrEqual(keep.pageCount, fill.pageCount)
+        var next = 0
+        let string = text.string as NSString
+        for (i, range) in keep.characterRanges.enumerated() {
+            XCTAssertEqual(range.location, next, "page \(i) starts where the last ended")
+            next = NSMaxRange(range)
+            if i < keep.pageCount - 1 {
+                let tail = string.substring(with: range).trimmingCharacters(in: .whitespaces)
+                XCTAssertTrue(tail.hasSuffix(".") || tail.hasSuffix("\n"), "page \(i) should end on a sentence: …\(tail.suffix(20))")
+            }
+        }
+        XCTAssertEqual(next, text.length)
+    }
+}

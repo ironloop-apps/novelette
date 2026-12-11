@@ -46,7 +46,9 @@ final class ScreenshotTests: XCTestCase {
     private func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
         var tries = 0
-        while !(e.exists && e.isHittable) && tries < 8 { app.swipeUp(); tries += 1 }
+        while !(e.exists && e.isHittable) && tries < 6 { app.swipeUp(); tries += 1 }
+        tries = 0
+        while !(e.exists && e.isHittable) && tries < 8 { app.swipeDown(); tries += 1 }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
     }
@@ -80,6 +82,14 @@ final class ScreenshotTests: XCTestCase {
         wait("book.b-1")
         sleep(1)
         snap("03-books")
+        wait("library.sort").tap()
+        app.buttons["By Series"].tap()
+        XCTAssertTrue(wait("books.group.The Lighthouse Years").exists, "books group by series")
+        XCTAssertFalse(element("book.b-2").exists, "standalone books are not in a series shelf")
+        snap("03b-books-by-series")
+        wait("library.sort").tap()
+        app.buttons["All Books"].tap()
+        wait("book.b-2")
         element("book.b-1").tap()
         wait("bookdetail.title")
         sleep(1)
@@ -130,7 +140,7 @@ final class ScreenshotTests: XCTestCase {
         wait("library.novel.n-ember")
         // Unread filter hides novels with nothing new.
         wait("library.filter").tap()
-        app.buttons["Unread Only"].tap()
+        app.buttons["Has Unread"].tap()
         XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 3))
         XCTAssertFalse(element("library.novel.n-tide").exists, "a novel with no unread chapters should be hidden")
         sleep(1)
@@ -158,8 +168,8 @@ final class ScreenshotTests: XCTestCase {
         openFirstNovel()
         app.swipeUp()
         wait("novel.select").tap()
-        wait("chapter.n-ember-c4").tap()
-        wait("chapter.n-ember-c5").tap()
+        wait("chapter.n-ember-c8").tap()
+        wait("chapter.n-ember-c9").tap()
         XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
         snap("53-chapter-selection")
         wait("novel.selection.download").tap()
@@ -197,6 +207,9 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear History (Keep Library)"].waitForExistence(timeout: 3))
         snap("58-history-clear-menu")
         app.buttons["Clear History (Keep Library)"].tap()
+        let confirm = app.buttons["Clear"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "clearing asks first")
+        confirm.tap()
 
         app.tabBars.buttons["Browse"].tap()
         let segment = wait("browse.segment")
@@ -274,7 +287,8 @@ final class ScreenshotTests: XCTestCase {
         snap("13-reader-paged-tap-next")
         app.swipeLeft()
         waitForState(containing: "page 3 of")
-        tapAt(0.1, 0.5)
+        // The default "Edges" layout: both edges go forward, the bottom middle goes back.
+        tapAt(0.5, 0.88)
         waitForState(containing: "page 2 of")
         XCTAssertNotEqual(start, readerState)
 
@@ -300,7 +314,7 @@ final class ScreenshotTests: XCTestCase {
         snap("18-reader-jumped-chapter-5")
 
         // Paging back from the first page crosses into the previous chapter's last page.
-        tapAt(0.1, 0.5)
+        tapAt(0.5, 0.88)
         waitForState(containing: "n-ember-c4 page")
         let label = readerState
         if let r = label.range(of: "page "), let ofR = label.range(of: " of ") {
@@ -311,6 +325,30 @@ final class ScreenshotTests: XCTestCase {
         tapAt(0.5, 0.5)
         wait("reader.close").tap()
         XCTAssertTrue(wait("novel.title").exists, "closing the reader returns to the novel")
+    }
+
+    func testPagedRightToLeftWithSideZones() {
+        launch(["-readerRTL", "-readerTapZones", "leftRight"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page 1 of")
+        // Right-to-left mirrors the layout: the left edge moves forward.
+        tapAt(0.08, 0.5)
+        waitForState(containing: "page 2 of")
+        app.swipeRight()
+        waitForState(containing: "page 3 of")
+        tapAt(0.92, 0.5)
+        waitForState(containing: "page 2 of")
+        snap("20-reader-rtl")
+
+        tapAt(0.5, 0.5)
+        wait("reader.settings").tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        XCTAssertTrue(wait("settings.preview").exists, "settings show a live preview")
+        snap("21-reader-settings-preview")
+        scrollTo("settings.tapGuide")
+        sleep(1)
+        snap("22-reader-settings-tap-guide")
     }
 
     func testScrollReaderDark() {

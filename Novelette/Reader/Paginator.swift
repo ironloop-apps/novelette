@@ -15,9 +15,12 @@ final class ChapterLayout {
     var pageCount: Int { containers.count }
     var length: Int { storage.length }
 
-    init(chapterId: String, text: NSAttributedString, pageSize: CGSize) {
+    let pageBreak: ReaderSettings.PageBreak
+
+    init(chapterId: String, text: NSAttributedString, pageSize: CGSize, pageBreak: ReaderSettings.PageBreak = .fill) {
         self.chapterId = chapterId
         self.pageSize = pageSize
+        self.pageBreak = pageBreak
         storage = NSTextStorage(attributedString: text)
         layoutManager = NSLayoutManager()
         layoutManager.usesFontLeading = true
@@ -36,7 +39,12 @@ final class ChapterLayout {
             container.widthTracksTextView = false
             container.heightTracksTextView = false
             layoutManager.addTextContainer(container)
-            let glyphs = layoutManager.glyphRange(for: container)
+            var glyphs = layoutManager.glyphRange(for: container)
+            if NSMaxRange(glyphs) < totalGlyphs, pageBreak != .fill, let cut = sentenceCut(container: container, glyphs: glyphs) {
+                // End the page after a whole sentence; the rest flows to the next container.
+                container.size = CGSize(width: pageSize.width, height: cut)
+                glyphs = layoutManager.glyphRange(for: container)
+            }
             if glyphs.length == 0 {
                 // Nothing fit (e.g. an image taller than the page that TextKit refuses);
                 // drop the empty container and stop rather than loop forever.
@@ -55,6 +63,27 @@ final class ChapterLayout {
             containers.append(container)
             characterRanges.append(NSRange(location: 0, length: 0))
         }
+    }
+
+    /// The height at which this page should end so it closes on a sentence, or nil to fill it.
+    /// "Prefer" only gives up the bottom quarter of a page; "keep" gives up to two thirds.
+    private func sentenceCut(container: NSTextContainer, glyphs: NSRange) -> CGFloat? {
+        let text = storage.string as NSString
+        let closers = "\"'”’)]»".unicodeScalars
+        let enders = ".!?…\n\u{2028}".unicodeScalars
+        // Lines that end a sentence, top to bottom, as (bottom edge, ends a sentence).
+        var lines: [(maxY: CGFloat, ends: Bool)] = []
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, lineGlyphs, _ in
+            let chars = self.layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+            var j = NSMaxRange(chars) - 1
+            while j > chars.location, let c = UnicodeScalar(text.character(at: j)), c == " " || closers.contains(c) { j -= 1 }
+            let ends = j >= chars.location && UnicodeScalar(text.character(at: j)).map { enders.contains($0) } == true
+            lines.append((used.maxY, ends))
+        }
+        guard let last = lines.last, !last.ends else { return nil }
+        let floor = pageSize.height * (pageBreak == .preferSentences ? 0.75 : 0.34)
+        guard let cut = lines.dropLast().last(where: { $0.ends }), cut.maxY >= floor else { return nil }
+        return cut.maxY.rounded(.up) + 0.5
     }
 
     /// Page containing a character offset (clamped).

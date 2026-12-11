@@ -51,10 +51,16 @@ struct LibraryView: View {
     @State private var path = NavigationPath()
     @State private var shelf = Shelf.novels
     @State private var category: Int? = nil
-    @AppStorage("library.sort") private var sort = Sort.recent
-    @AppStorage("library.filter.unread") private var unreadOnly = false
+    @AppStorage("library.sort.v2") private var sort = Sort.latest
+    @AppStorage("library.sort.oldestFirst") private var oldestFirst = false
+    @AppStorage("library.filter.updates") private var updateFilter = UpdateFilter.all
     @AppStorage("library.filter.status") private var statusFilter = StatusFilter.any
     @AppStorage("library.filter.source") private var sourceFilter = ""
+    @AppStorage("library.filter.sourceExclude") private var sourceExclude = false
+    /// Category id (or `uncategorized`) to include (+1) or exclude (-1), as JSON.
+    @AppStorage("library.filter.categories") private var categoryFilterJSON = "{}"
+    @AppStorage("books.sort") private var bookSort = BooksShelf.Sort.lastRead
+    @AppStorage("books.view") private var bookView = BooksShelf.ViewAs.books
     @State private var query = ""
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -66,7 +72,28 @@ struct LibraryView: View {
     /// `nil` category id means "Uncategorized".
     static let uncategorized = -1
 
-    enum StatusFilter: String, CaseIterable { case any = "Any", completed = "Completed", ongoing = "Ongoing" }
+    enum StatusFilter: String, CaseIterable { case any = "Any", completed = "Completed", ongoing = "Not Completed" }
+    enum UpdateFilter: String, CaseIterable { case all = "All", updates = "Has Unread", caughtUp = "Caught Up" }
+
+    private var categoryFilters: [Int: Int] {
+        get { (try? JSONDecoder().decode([Int: Int].self, from: Data(categoryFilterJSON.utf8))) ?? [:] }
+        nonmutating set { categoryFilterJSON = String(decoding: (try? JSONEncoder().encode(newValue)) ?? Data("{}".utf8), as: UTF8.self) }
+    }
+
+    private func cycleCategoryFilter(_ id: Int) {
+        var f = categoryFilters
+        switch f[id] { case nil: f[id] = 1; case 1: f[id] = -1; default: f[id] = nil }
+        categoryFilters = f
+    }
+
+    private func matchesCategoryFilters(_ novel: LibraryNovel) -> Bool {
+        let ids = Set(novel.categoryIds ?? [])
+        for (key, state) in categoryFilters {
+            let matches = key == Self.uncategorized ? ids.isEmpty : ids.contains(key)
+            if (state == 1 && !matches) || (state == -1 && matches) { return false }
+        }
+        return true
+    }
     enum CategoryTarget: Identifiable {
         case novel(LibraryNovel), bulk([String])
         var id: String { switch self { case .novel(let n): return n.id; case .bulk(let ids): return ids.joined(separator: ",") } }
@@ -74,7 +101,8 @@ struct LibraryView: View {
 
     enum Shelf: String, CaseIterable { case novels = "Novels", books = "Books" }
     enum Sort: String, CaseIterable, Identifiable {
-        case recent = "Recently read", updated = "Latest chapter", unread = "Unread", title = "Title", added = "Date added"
+        case latest = "Latest Chapter", lastRead = "Last Read", added = "Date Added", updated = "Updated",
+             unread = "Unread Count", title = "Title", source = "Source"
         var id: String { rawValue }
     }
 
@@ -87,22 +115,32 @@ struct LibraryView: View {
         if let category {
             list = list.filter { category == Self.uncategorized ? ($0.categoryIds ?? []).isEmpty : $0.categoryIds?.contains(category) == true }
         }
-        if unreadOnly { list = list.filter { ($0.unreadCount ?? 0) > 0 } }
+        switch updateFilter {
+        case .all: break
+        case .updates: list = list.filter { ($0.unreadCount ?? 0) > 0 }
+        case .caughtUp: list = list.filter { ($0.unreadCount ?? 0) == 0 }
+        }
+        list = list.filter(matchesCategoryFilters)
         switch statusFilter {
         case .any: break
         case .completed: list = list.filter { $0.status?.lowercased() == "completed" }
         case .ongoing: list = list.filter { $0.status?.lowercased() != "completed" }
         }
-        if !sourceFilter.isEmpty { list = list.filter { $0.source == sourceFilter } }
+        if !sourceFilter.isEmpty { list = list.filter { ($0.source == sourceFilter) != sourceExclude } }
         if !query.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(query) } }
+        // Every sort reads "newest first" by default; the direction flips it.
+        func byTitle(_ a: LibraryNovel, _ b: LibraryNovel) -> Bool { a.title.localizedStandardCompare(b.title) == .orderedAscending }
+        func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }
         switch sort {
-        case .recent: list.sort { ($0.lastReadAt ?? "") > ($1.lastReadAt ?? "") }
-        case .updated: list.sort { ($0.latestChapterAt ?? $0.lastUpdated ?? "") > ($1.latestChapterAt ?? $1.lastUpdated ?? "") }
-        case .unread: list.sort { ($0.unreadCount ?? 0) > ($1.unreadCount ?? 0) }
-        case .title: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .added: list.sort { ($0.addedAt ?? "") > ($1.addedAt ?? "") }
+        case .latest: list.sort { (stamp($0.latestChapterAt ?? $0.lastUpdated), $1.title) > (stamp($1.latestChapterAt ?? $1.lastUpdated), $0.title) }
+        case .lastRead: list.sort { (stamp($0.lastReadAt), $1.title) > (stamp($1.lastReadAt), $0.title) }
+        case .added: list.sort { stamp($0.addedAt) > stamp($1.addedAt) }
+        case .updated: list.sort { stamp($0.lastUpdated) > stamp($1.lastUpdated) }
+        case .unread: list.sort { (($0.unreadCount ?? 0), $1.title) > (($1.unreadCount ?? 0), $0.title) }
+        case .title: list.sort(by: byTitle)
+        case .source: list.sort { ($0.source, $0.title) < ($1.source, $1.title) }
         }
-        return list
+        return oldestFirst ? list.reversed() : list
     }
 
     var body: some View {
@@ -119,7 +157,7 @@ struct LibraryView: View {
                             .accessibilityIdentifier("library.connect")
                     }
                 } else if shelf == .books {
-                    BooksShelf(query: query)
+                    BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst)
                 } else {
                     novelGrid
                 }
@@ -380,7 +418,11 @@ struct LibraryView: View {
     }
 
     private var activeFilters: Int {
-        (unreadOnly ? 1 : 0) + (statusFilter == .any ? 0 : 1) + (sourceFilter.isEmpty ? 0 : 1)
+        (updateFilter == .all ? 0 : 1) + (statusFilter == .any ? 0 : 1) + (sourceFilter.isEmpty ? 0 : 1) + categoryFilters.count
+    }
+
+    private func filterLabel(_ name: String, _ state: Int?) -> some View {
+        Label(name, systemImage: state == 1 ? "checkmark" : state == -1 ? "xmark" : "circle.dotted")
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -393,16 +435,29 @@ struct LibraryView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Toggle("Unread Only", isOn: $unreadOnly)
+                    Picker("Chapters", selection: $updateFilter) {
+                        ForEach(UpdateFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
                     Picker("Status", selection: $statusFilter) {
                         ForEach(StatusFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                    Picker("Source", selection: $sourceFilter) {
-                        Text("Any Source").tag("")
-                        ForEach(Array(Set(app.library.map(\.source))).sorted(), id: \.self) { Text($0).tag($0) }
-                    }
+                    Menu {
+                        Picker("Source", selection: $sourceFilter) {
+                            Text("Any Source").tag("")
+                            ForEach(Array(Set(app.library.map(\.source))).sorted(), id: \.self) { Text($0).tag($0) }
+                        }
+                        Toggle("Exclude This Source", isOn: $sourceExclude).disabled(sourceFilter.isEmpty)
+                    } label: { Label(sourceFilter.isEmpty ? "Source" : (sourceExclude ? "Not \(sourceFilter)" : sourceFilter), systemImage: "globe") }
+                    Menu {
+                        Button { cycleCategoryFilter(Self.uncategorized) } label: { filterLabel("Uncategorized", categoryFilters[Self.uncategorized]) }
+                        ForEach(app.categories) { c in
+                            Button { cycleCategoryFilter(c.id) } label: { filterLabel(c.name, categoryFilters[c.id]) }
+                        }
+                    } label: { Label("Categories", systemImage: "folder") }
                     if activeFilters > 0 {
-                        Button("Clear Filters", role: .destructive) { unreadOnly = false; statusFilter = .any; sourceFilter = "" }
+                        Button("Clear Filters", role: .destructive) {
+                            updateFilter = .all; statusFilter = .any; sourceFilter = ""; sourceExclude = false; categoryFilterJSON = "{}"
+                        }
                     }
                 } label: {
                     Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -412,8 +467,21 @@ struct LibraryView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                Picker("Sort", selection: $sort) {
-                    ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
+                if shelf == .novels {
+                    Picker("Sort", selection: $sort) {
+                        ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                } else {
+                    Picker("Sort", selection: $bookSort) {
+                        ForEach(BooksShelf.Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("View As", selection: $bookView) {
+                        ForEach(BooksShelf.ViewAs.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
+                Picker("Direction", selection: $oldestFirst) {
+                    Text("Newest First").tag(false)
+                    Text("Oldest First").tag(true)
                 }
                 Picker("Grid", selection: Binding(get: { app.gridColumns }, set: { app.gridColumns = $0 })) {
                     Text("Large covers").tag(2)

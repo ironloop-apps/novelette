@@ -70,10 +70,14 @@ final class AppModel {
             if arguments.contains("-unconfigured") { creds = Credentials(baseURL: "", apiKey: "") }
             transport = SampleTransport()
             settings = ReaderSettings()
+            settings.autoHide = 0 // UI tests take their time between steps
             if let i = arguments.firstIndex(of: "-readerMode"), i + 1 < arguments.count,
                let mode = ReaderSettings.Mode(rawValue: arguments[i + 1]) { settings.mode = mode }
             if let i = arguments.firstIndex(of: "-readerTheme"), i + 1 < arguments.count,
                let theme = ReaderSettings.Theme(rawValue: arguments[i + 1]) { settings.theme = theme }
+            if arguments.contains("-readerRTL") { settings.rightToLeft = true }
+            if let i = arguments.firstIndex(of: "-readerTapZones"), i + 1 < arguments.count,
+               let zones = ReaderSettings.TapZonePreset(rawValue: arguments[i + 1]) { settings.tapZones = zones }
         } else {
             defaults = .standard
             store = OfflineStore()

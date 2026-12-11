@@ -10,6 +10,9 @@ struct BrowseView: View {
     @State private var sources: [SourceInfo] = []
     @State private var error: String?
     @State private var segment = Segment.sources
+    @State private var searchPage = 1
+    @State private var searchHasMore = false
+    @State private var loadingMore = false
     @State private var genres: [GenreGroup] = []
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
@@ -93,6 +96,9 @@ struct BrowseView: View {
                 }
             }
             .padding()
+            if searchHasMore && !results.isEmpty {
+                ProgressView().padding().task { await loadMoreResults() }
+            }
         }
         .overlay {
             if searching { ProgressView() }
@@ -108,11 +114,25 @@ struct BrowseView: View {
         do {
             let r = try await app.api.search(term)
             results = r.items ?? []
+            searchPage = 1
+            searchHasMore = r.hasNextPage ?? false
             failedSources = (r.failedSources ?? []) + (r.timedOutSources ?? [])
         } catch {
             results = []
             failedSources = [error.localizedDescription]
         }
+    }
+
+    private func loadMoreResults() async {
+        guard !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let term = query.trimmingCharacters(in: .whitespaces)
+        guard let r = try? await app.api.search(term, page: searchPage + 1) else { searchHasMore = false; return }
+        let new = (r.items ?? []).filter { n in !results.contains { $0.id == n.id } }
+        results += new
+        searchPage += 1
+        searchHasMore = (r.hasNextPage ?? false) && !new.isEmpty
     }
 
     private func loadSources() async {

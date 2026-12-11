@@ -246,6 +246,9 @@ struct ChapterRenderer {
         }
         // No trailing newline: it would create an empty last page.
         if out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        if settings.letterSpacing != 0 {
+            out.addAttribute(.kern, value: CGFloat(settings.letterSpacing), range: NSRange(location: 0, length: out.length))
+        }
         return out
     }
 
@@ -256,7 +259,7 @@ struct ChapterRenderer {
         // font's own (tall, for Literata) line height and roughly double the spacing.
         func fixed(_ height: CGFloat) { style.minimumLineHeight = height; style.maximumLineHeight = height }
         fixed(size * CGFloat(settings.lineSpacing))
-        style.paragraphSpacing = size * 0.85
+        style.paragraphSpacing = size * CGFloat(settings.paragraphSpacing)
         style.alignment = settings.justify ? .justified : .natural
         style.hyphenationFactor = settings.justify ? 0.25 : 0
         switch kind {

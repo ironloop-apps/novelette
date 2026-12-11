@@ -277,6 +277,10 @@ struct Publication: Codable, Hashable, Identifiable {
     var totalProgression: Double?
     var lastReadAt: String?
     var finished: Bool?
+    var source: String?
+    var seriesKey: String?
+    var createdAt: String?
+    var updatedAt: String?
 }
 
 struct PublicationResource: Codable, Hashable {

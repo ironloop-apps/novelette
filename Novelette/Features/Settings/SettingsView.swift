@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import LocalAuthentication
 
 struct SettingsView: View {
@@ -155,6 +156,7 @@ struct ConnectionSettingsView: View {
 
 struct NotificationSettingsView: View {
     @Environment(AppModel.self) private var app
+    @State private var permission: UNAuthorizationStatus?
 
     var body: some View {
         @Bindable var push = app.push
@@ -173,8 +175,24 @@ struct NotificationSettingsView: View {
                 }
                 if !app.push.status.isEmpty { Text(app.push.status).font(.footnote).foregroundStyle(.secondary) }
             }
+            Section {
+                LabeledContent("iOS permission", value: {
+                    switch permission {
+                    case .authorized, .provisional, .ephemeral: return "Allowed"
+                    case .denied: return "Blocked"
+                    case .notDetermined: return "Not asked yet"
+                    default: return "–"
+                    }
+                }())
+                if permission == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("Open iOS Settings", destination: url)
+                }
+            } footer: {
+                if permission == .denied { Text("Notifications are blocked for Novelette in iOS Settings, so alerts cannot be shown.") }
+            }
         }
         .navigationTitle("Notifications")
+        .task { permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
     }
 }
 

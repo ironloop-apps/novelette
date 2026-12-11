@@ -120,7 +120,7 @@ final class ReaderModel {
     }
 
     func preloadNeighbours() {
-        guard let detail = current else { return }
+        guard settings.preloadNext, let detail = current else { return }
         for nav in [detail.nextChapter, detail.previousChapter].compactMap({ $0 }) {
             Task { await load(nav.id, record: false) }
         }
@@ -148,7 +148,7 @@ final class ReaderModel {
     func crossed(into id: String) {
         guard id != currentId else { return }
         let previous = currentId
-        if settings.markReadAtEnd, details[previous]?.nextChapter?.id == id { markRead(previous) }
+        if settings.markReadOnNext, details[previous]?.nextChapter?.id == id { markRead(previous) }
         currentId = id
         offlineCopy = app.store.hasChapter(id)
         recordOpen(id)
@@ -193,7 +193,7 @@ final class ReaderModel {
             notice = app.store.hasChapter(id) ? nil : "That chapter isn't available offline."
             return
         }
-        if settings.markReadAtEnd, current?.nextChapter?.id == id { markRead(currentId) }
+        if settings.markReadOnNext, current?.nextChapter?.id == id { markRead(currentId) }
         currentId = id
         offlineCopy = app.store.hasChapter(id)
         isLoading = false

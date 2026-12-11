@@ -12,6 +12,15 @@ struct BookRequest: Identifiable, Equatable {
 struct BooksShelf: View {
     @Environment(AppModel.self) private var app
     let query: String
+    var sort: Sort = .lastRead
+    var view: ViewAs = .books
+    var reversed = false
+
+    enum Sort: String, CaseIterable {
+        case lastRead = "Last Read", progress = "Progress", series = "Series", updated = "Updated", added = "Date Added",
+             title = "Title", author = "Author", source = "Source"
+    }
+    enum ViewAs: String, CaseIterable { case books = "All Books", authors = "By Author", series = "By Series" }
     @State private var books: [Publication] = []
     @State private var loaded = false
     @State private var error: String?
@@ -24,19 +33,65 @@ struct BooksShelf: View {
         let list = query.isEmpty ? books : books.filter {
             $0.title.localizedCaseInsensitiveContains(query) || ($0.author ?? "").localizedCaseInsensitiveContains(query)
         }
-        return list.sorted { ($0.lastReadAt ?? "") > ($1.lastReadAt ?? "") }
+        func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }
+        func progress(_ b: Publication) -> Double { b.finished == true ? 1 : (b.totalProgression ?? 0) }
+        let sorted: [Publication]
+        switch sort {
+        case .lastRead: sorted = list.sorted { (stamp($0.lastReadAt), $1.title) > (stamp($1.lastReadAt), $0.title) }
+        case .progress: sorted = list.sorted { (progress($0), $1.title) > (progress($1), $0.title) }
+        case .series: sorted = list.sorted { ($0.seriesTitle ?? "~", $0.seriesIndex ?? .infinity, $0.title) < ($1.seriesTitle ?? "~", $1.seriesIndex ?? .infinity, $1.title) }
+        case .updated: sorted = list.sorted { stamp($0.updatedAt) > stamp($1.updatedAt) }
+        case .added: sorted = list.sorted { stamp($0.createdAt) > stamp($1.createdAt) }
+        case .title: sorted = list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .author: sorted = list.sorted { ($0.author ?? "~", $0.title) < ($1.author ?? "~", $1.title) }
+        case .source: sorted = list.sorted { ($0.source ?? "", $0.title) < ($1.source ?? "", $1.title) }
+        }
+        return reversed ? sorted.reversed() : sorted
+    }
+
+    /// Shelves for the Authors and Series views; a single unnamed shelf for Books.
+    private struct Group: Identifiable { let title: String; let books: [Publication]; var id: String { title } }
+
+    private var groups: [Group] {
+        switch view {
+        case .books:
+            return [Group(title: "", books: shown)]
+        case .authors:
+            let grouped = Dictionary(grouping: shown) { ($0.author?.isEmpty == false ? $0.author! : "Unknown Author") }
+            return grouped.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { Group(title: $0, books: grouped[$0]!) }
+        case .series:
+            let inSeries = shown.filter { $0.seriesTitle?.isEmpty == false }
+            let grouped = Dictionary(grouping: inSeries) { $0.seriesTitle! }
+            return grouped.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { key in
+                Group(title: key, books: grouped[key]!.sorted { ($0.seriesIndex ?? .infinity) < ($1.seriesIndex ?? .infinity) })
+            }
+        }
     }
 
     var body: some View {
         ScrollView {
+            if view == .series, shown.contains(where: { $0.seriesTitle?.isEmpty != false }) {
+                let loose = shown.filter { $0.seriesTitle?.isEmpty != false }.count
+                Text("\(loose) standalone \(loose == 1 ? "book is" : "books are") not in a series. Choose All Books under View As to see \(loose == 1 ? "it" : "them").")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
             LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(shown) { book in
-                    NavigationLink(value: Route.book(book)) {
-                        BookCard(book: book)
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.books) { book in
+                            NavigationLink(value: Route.book(book)) {
+                                BookCard(book: book)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("book.\(book.id)")
+                            .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
+                        }
+                    } header: {
+                        if !group.title.isEmpty {
+                            Text(group.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                                .accessibilityIdentifier("books.group.\(group.title)")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("book.\(book.id)")
-                    .contextMenu { BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, changed: { Task { await load() } }) }
                 }
             }
             .padding()
@@ -417,6 +472,12 @@ final class BookReaderModel {
     var command: Command?
     struct Command: Equatable { var token: Int; var script: String }
     private var items: [PublicationReadingOrderItem] = []
+    private var totalTextLength: Int?
+    /// The section on screen when the book is read one section at a time.
+    private(set) var sectionIndex = 0
+    private var lastPalette: ReaderPalette?
+    /// Set while a section switch is pending, so one overscroll does not skip several.
+    var switching = false
     private var styles = ""
     private var lastSaved = Date.distantPast
     private var lastSent: PublicationLocator?
@@ -434,6 +495,7 @@ final class BookReaderModel {
                 let content = try await app.api.allPublicationContent(book.id)
                 items = content.items ?? []
                 revision = content.revisionId
+                totalTextLength = content.totalTextLength
                 styles = (try? await app.api.publicationStyles(book.id)) ?? ""
                 navigation = (try? await app.api.publicationManifest(book.id))?.navigation ?? []
             }
@@ -448,27 +510,122 @@ final class BookReaderModel {
         } else {
             locator = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
             if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
-            if locator?.revisionId != revision { locator = nil }
+            if let old = locator, old.revisionId != revision { locator = rebase(old) }
         }
+        if let resource = locator?.resourceId, let i = items.firstIndex(where: { $0.resource.id == resource }) { sectionIndex = i }
         render(palette: palette)
+    }
+
+    /// A place saved against an older revision of the book, moved onto this one by the
+    /// section's file name; the fraction through it is kept. Unknown sections start over.
+    private func rebase(_ old: PublicationLocator) -> PublicationLocator? {
+        guard let href = old.href, let item = items.first(where: { $0.resource.href == href }) else { return nil }
+        return PublicationLocator(revisionId: revision, resourceId: item.resource.id, href: href,
+                                  progression: old.progression, highlight: old.highlight)
+    }
+
+    var windowed: Bool { !app.reader.wholeBook && items.count > 1 }
+
+    private var windowItems: [PublicationReadingOrderItem] {
+        guard windowed, items.indices.contains(sectionIndex) else { return items }
+        return [items[sectionIndex]]
+    }
+
+    /// Moves to the next or previous section when reading one section at a time.
+    func boundary(_ direction: Int) {
+        guard windowed, !switching else { return }
+        let target = sectionIndex + direction
+        guard items.indices.contains(target) else { return }
+        switching = true
+        save()
+        sectionIndex = target
+        locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 ? 0 : 1)
+        if let lastPalette { render(palette: lastPalette) }
+    }
+
+    // MARK: Readouts
+
+    private var textLengths: [Int]? {
+        let lengths = items.map { $0.resource.textLength ?? 0 }
+        return lengths.reduce(0, +) > 0 ? lengths : nil
+    }
+
+    /// Fraction through the whole book. In section mode the page only knows its own section.
+    func bookFraction(resource: String, progression: Double, pageTotal: Double) -> Double {
+        guard windowed, let i = items.firstIndex(where: { $0.resource.id == resource }) else { return pageTotal }
+        if let lengths = textLengths {
+            let before = lengths[..<i].reduce(0, +)
+            return min(1, (Double(before) + progression * Double(lengths[i])) / Double(max(lengths.reduce(0, +), 1)))
+        }
+        return (Double(i) + progression) / Double(max(items.count, 1))
+    }
+
+    /// Chapters come from the table of contents: spine sections are often much smaller.
+    private var chapterStarts: [Int] {
+        func ids(_ list: [PublicationNavigationItem]) -> [String] { list.flatMap { [$0.resourceId].compactMap { $0 } + ids($0.children ?? []) } }
+        let starts = Set(ids(navigation).compactMap { id in items.firstIndex { $0.resource.id == id } })
+        return ([0] + starts.sorted()).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    static let charsPerMinute = 1400.0
+
+    static func minutes(_ m: Double) -> String {
+        guard m.isFinite, m >= 1 else { return "less than a minute" }
+        let whole = Int(m.rounded())
+        if whole < 60 { return "\(whole) min" }
+        return whole % 60 == 0 ? "\(whole / 60) hr" : "\(whole / 60) hr \(whole % 60) min"
+    }
+
+    var availableReadouts: [ReaderSettings.Readout] {
+        var list: [ReaderSettings.Readout] = []
+        if page != nil { list.append(.page) }
+        list.append(.percent)
+        if textLengths != nil { list += [.chapterTime, .bookTime] }
+        return list
+    }
+
+    func readoutText(_ readout: ReaderSettings.Readout) -> String {
+        let shown = availableReadouts.contains(readout) ? readout : (availableReadouts.first ?? .percent)
+        switch shown {
+        case .page:
+            return "Page \(page ?? 1) of \(pageCount ?? 1)"
+        case .percent:
+            return "\(Int((progress * 100).rounded()))%"
+        case .chapterTime, .bookTime:
+            guard let lengths = textLengths, let resource = currentResource,
+                  let i = items.firstIndex(where: { $0.resource.id == resource }) else { return "\(Int(progress * 100))%" }
+            let within = locator?.progression ?? 0
+            if shown == .bookTime {
+                let left = (1 - progress) * Double(totalTextLength ?? lengths.reduce(0, +))
+                return Self.minutes(left / Self.charsPerMinute) + " left in book"
+            }
+            let end = chapterStarts.first { $0 > i } ?? items.count
+            let left = (1 - within) * Double(lengths[i]) + Double(lengths[min(i + 1, end)..<end].reduce(0, +))
+            return Self.minutes(left / Self.charsPerMinute) + " left in chapter"
+        }
     }
 
     private func use(_ package: BookPackage) {
         items = package.content.items ?? []
+        totalTextLength = package.content.totalTextLength
         revision = package.revisionId
         styles = package.styles
         navigation = package.navigation
     }
 
     func render(palette: ReaderPalette) {
-        html = BookHTML.document(items: items, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles)
+        lastPalette = palette
+        html = BookHTML.document(items: windowItems, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
+                                 hasPrevious: windowed && sectionIndex > 0, hasNext: windowed && sectionIndex < items.count - 1)
     }
 
     func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?) {
+        let total = bookFraction(resource: resource, progression: progression, pageTotal: total)
         progress = total
         self.page = page
         pageCount = count
-        locator = PublicationLocator(revisionId: revision, resourceId: resource, progression: progression, totalProgression: total)
+        let href = items.first { $0.resource.id == resource }?.resource.href
+        locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total)
         guard Date().timeIntervalSince(lastSaved) > 4 else { return }
         save()
     }
@@ -483,9 +640,22 @@ final class BookReaderModel {
         Task { try? await api.savePublicationProgress(id, locator) }
     }
 
-    func run(_ script: String) { command = Command(token: (command?.token ?? 0) + 1, script: script) }
+    /// Set by the web view once it exists; scripts before that wait for the page to load.
+    @ObservationIgnored var runner: ((String) -> Void)?
+
+    func run(_ script: String) {
+        if let runner { runner(script) } else { command = Command(token: (command?.token ?? 0) + 1, script: script) }
+    }
 
     func go(to resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
+        if windowed, let i = items.firstIndex(where: { $0.resource.id == resource }), i != sectionIndex {
+            // Another section: load it, and the page goes to the locator once it has loaded.
+            save()
+            sectionIndex = i
+            locator = PublicationLocator(revisionId: revision, resourceId: resource, fragment: fragment, progression: progression, highlight: quote)
+            if let lastPalette { render(palette: lastPalette) }
+            return
+        }
         run("goTo(\(BookHTML.js(resource)), \(BookHTML.js(fragment ?? "")), \(progression), \(BookHTML.js(quote ?? "")))")
     }
 
@@ -551,7 +721,8 @@ enum BookHTML {
             .joined(separator: "\n")
     }()
 
-    static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette, publisherCSS: String) -> String {
+    static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
+                         publisherCSS: String, hasPrevious: Bool = false, hasNext: Bool = false) -> String {
         let family: String = {
             switch settings.font {
             case .literata: return "Literata, Georgia, serif"
@@ -567,16 +738,34 @@ enum BookHTML {
         }.joined(separator: "\n")
         // Publisher CSS is kept but placed under ours for colour and size, so themes still apply.
         let safePublisher = publisherCSS.replacingOccurrences(of: "</style", with: "")
+        // --w is the text column: a fraction of the screen per orientation, minus margins.
+        let widths = """
+        :root { --w: calc(\(Int(settings.widthPortrait * 100))vw - \(2 * m)px); }
+        @media (orientation: landscape) { :root { --w: calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px); } }
+        """
+        // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
+        let spread = settings.spread ? """
+        @media (orientation: landscape) and (min-width: 900px) {
+          body { padding: calc(env(safe-area-inset-top) + 28px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
+        }
+        """ : ""
         let layout = paged ? """
         html { height: 100%; overflow-y: hidden; }
-        body { margin: 0; height: 100vh; box-sizing: border-box; padding: 64px \(m)px 52px;
-               column-width: calc(100vw - \(2 * m)px); column-gap: \(2 * m)px; column-fill: auto; }
+        body { margin: 0; height: 100vh; box-sizing: border-box;
+               padding: calc(env(safe-area-inset-top) + 36px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
+               column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
         .nv-section { break-before: column; }
         img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
+        \(spread)
         """ : """
-        body { margin: 0 auto; max-width: 40em; padding: 72px \(m)px 120px; }
+        body { margin: 0 auto; width: var(--w); padding: calc(env(safe-area-inset-top) + 48px) 0 calc(env(safe-area-inset-bottom) + 96px); }
         .nv-section + .nv-section { border-top: 1px solid \(hex(palette.element)); margin-top: 2em; padding-top: 2em; }
+        .nv-nav { display: block; width: 100%; margin: 2.5em 0; padding: 0.9em; border-radius: 12px; border: 1px solid \(hex(palette.element));
+                  font: inherit; font-size: 0.85em; color: inherit; background: transparent; }
         """
+        let nav = paged ? ("", "") : (
+            hasPrevious ? "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:-1})\">Previous section</button>" : "",
+            hasNext ? "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:1})\">Next section</button>" : "")
         return """
         <!DOCTYPE html><html class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -589,13 +778,17 @@ enum BookHTML {
                line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
                hyphens: auto; -webkit-hyphens: auto; }
         body * { color: inherit !important; background-color: transparent !important; }
+        \(widths)
         \(layout)
-        p { margin: 0 0 0.85em; }
+        body { letter-spacing: \(settings.letterSpacing)px; }
+        p { margin: 0 0 \(settings.paragraphSpacing)em; }
         img, svg { max-width: 100% !important; height: auto !important; }
         a { color: inherit !important; text-decoration: none; }
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
         </style></head><body>
+        \(nav.0)
         \(sections)
+        \(nav.1)
         <script>
         \(script(paged: paged))
         </script>
@@ -635,7 +828,10 @@ enum BookHTML {
         function scrollToPage(p) { window.scrollTo(Math.max(0, Math.min(p, pageCount() - 1)) * W(), 0); locate(); }
         function turn(dir) {
           if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
-          scrollToPage(Math.round(window.scrollX / W()) + dir);
+          const p = Math.round(window.scrollX / W()) + dir;
+          // Past either end of the section: the app loads the neighbouring one.
+          if (p < 0 || p >= pageCount()) { post({ type: 'boundary', dir }); return; }
+          scrollToPage(p);
         }
         function findQuote(section, quote) {
           if (!quote) return null;
@@ -722,7 +918,7 @@ struct BookReaderView: View {
     @State private var showContents = false
     @State private var showSettings = false
 
-    private var palette: ReaderPalette { ReaderPalette.resolve(app.reader.theme, systemDark: scheme == .dark) }
+    private var palette: ReaderPalette { app.reader.palette(systemDark: scheme == .dark) }
 
     var body: some View {
         ZStack {
@@ -746,7 +942,12 @@ struct BookReaderView: View {
         .statusBarHidden(!(model?.chrome ?? true))
         .task { await load() }
         .onDisappear { model?.save() }
-        .onChange(of: app.reader) { _, _ in rerender() }
+        .onChange(of: app.reader) { old, new in
+            // The footer readout is not layout; everything else re-renders the page.
+            var before = old
+            before.readout = new.readout
+            if before != new { rerender() }
+        }
         .onChange(of: scheme) { _, _ in rerender() }
         .sheet(isPresented: $showContents) {
             ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
@@ -805,7 +1006,17 @@ struct BookReaderView: View {
                     Text("Page \(page) of \(count)").accessibilityIdentifier("book.page")
                 }
                 Spacer()
-                Text("\(Int((model?.progress ?? 0) * 100))%").monospacedDigit().accessibilityIdentifier("book.progress")
+                Button {
+                    // Tapping the readout cycles page, percentage and time left.
+                    guard let options = model?.availableReadouts, !options.isEmpty else { return }
+                    let at = options.firstIndex(of: app.reader.readout) ?? -1
+                    app.reader.readout = options[(at + 1) % options.count]
+                } label: {
+                    Text(model?.readoutText(app.reader.readout == .page ? .percent : app.reader.readout) ?? "")
+                        .monospacedDigit()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("book.progress")
             }
             .font(.footnote)
             .padding(.horizontal, 16).padding(.vertical, 10)
@@ -848,11 +1059,15 @@ struct BookWebView: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        let paged = model.app.reader.mode == .paged
+        let settings = model.app.reader
+        let paged = settings.mode == .paged
         web.scrollView.isPagingEnabled = paged
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.alwaysBounceVertical = !paged
-        web.scrollView.bounces = !paged
+        // Section-at-a-time reading needs the bounce to pull into the next section.
+        web.scrollView.bounces = !paged || model.windowed
+        web.scrollView.alwaysBounceHorizontal = paged && model.windowed
+        web.scrollView.isScrollEnabled = !paged || settings.swipe
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
         let coordinator = context.coordinator
@@ -864,6 +1079,11 @@ struct BookWebView: UIViewRepresentable {
         tap.delegate = coordinator
         web.addGestureRecognizer(tap)
         coordinator.web = web
+        coordinator.observeOverscroll(web.scrollView)
+        model.runner = { [weak web, weak coordinator] script in
+            guard let web, let coordinator else { return }
+            if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
+        }
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         return web
     }
@@ -896,8 +1116,28 @@ struct BookWebView: UIViewRepresentable {
         var loaded = false
         var queued: [String] = []
         private var lastHighlightTap = Date.distantPast
+        private var offsetObservation: NSKeyValueObservation?
 
         init(model: BookReaderModel) { self.model = model }
+
+        /// Pulling past either end of a section loads the neighbouring one.
+        func observeOverscroll(_ scroll: UIScrollView) {
+            offsetObservation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+                let offset = scroll.contentOffset
+                let size = scroll.contentSize
+                let bounds = scroll.bounds.size
+                MainActor.assumeIsolated {
+                    guard let self, self.loaded, self.model.windowed, !self.model.switching, scroll.isTracking || scroll.isDecelerating else { return }
+                    if self.model.app.reader.mode == .paged {
+                        if offset.x > size.width - bounds.width + 60 { self.model.boundary(1) }
+                        else if offset.x < -60 { self.model.boundary(-1) }
+                    } else {
+                        if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
+                        else if offset.y < -90 { self.model.boundary(-1) }
+                    }
+                }
+            }
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
@@ -907,6 +1147,8 @@ struct BookWebView: UIViewRepresentable {
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
+            case "boundary":
+                model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "highlight":
                 lastHighlightTap = Date()
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
@@ -919,6 +1161,7 @@ struct BookWebView: UIViewRepresentable {
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             Task {
                 loaded = true
+                model.switching = false
                 if let l = model.locator {
                     _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")))")
                 } else {
@@ -964,12 +1207,16 @@ struct BookWebView: UIViewRepresentable {
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
             guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
-            let x = tap.location(in: web).x / max(web.bounds.width, 1)
+            let p = tap.location(in: web)
+            let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let settings = model.app.reader
-            let paged = settings.mode == .paged
-            if paged && settings.tapToTurn && x < 0.3 { web.evaluateJavaScript("turn(-1)") }
-            else if paged && settings.tapToTurn && x > 0.7 { web.evaluateJavaScript("turn(1)") }
-            else { withAnimation(.easeInOut(duration: 0.2)) { model.chrome.toggle() } }
+            if model.chrome { withAnimation(.easeInOut(duration: 0.2)) { model.chrome = false }; return }
+            let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
+            switch action {
+            case .previous: web.evaluateJavaScript("turn(-1)")
+            case .next: web.evaluateJavaScript("turn(1)")
+            case .chrome: withAnimation(.easeInOut(duration: 0.2)) { model.chrome = true }
+            }
         }
 
         nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

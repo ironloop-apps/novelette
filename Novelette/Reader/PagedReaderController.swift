@@ -8,22 +8,30 @@ struct ReaderLayoutKey: Equatable {
     var renderVersion: Int
 }
 
+/// One screen of the paged reader: a single page, or two facing pages on a wide iPad.
 final class ReaderPageController: UIViewController {
     let chapterId: String
-    let page: Int
+    /// Page indices left to right; nil is a blank slot (the cover side of a first spread).
+    let slots: [Int?]
     let layout: ChapterLayout
     private let palette: ReaderPalette
     private let header: String
     private let insets: UIEdgeInsets
+    private let gutter: CGFloat
     private let showProgress: Bool
 
-    init(layout: ChapterLayout, page: Int, palette: ReaderPalette, header: String, insets: UIEdgeInsets, showProgress: Bool) {
+    /// The first and last pages on screen, in reading order.
+    var page: Int { slots.compactMap { $0 }.min() ?? 0 }
+    var lastPage: Int { slots.compactMap { $0 }.max() ?? 0 }
+
+    init(layout: ChapterLayout, slots: [Int?], palette: ReaderPalette, header: String, insets: UIEdgeInsets, gutter: CGFloat, showProgress: Bool) {
         self.chapterId = layout.chapterId
-        self.page = page
+        self.slots = slots
         self.layout = layout
         self.palette = palette
         self.header = header
         self.insets = insets
+        self.gutter = gutter
         self.showProgress = showProgress
         super.init(nibName: nil, bundle: nil)
     }
@@ -34,14 +42,19 @@ final class ReaderPageController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = palette.background
         view.accessibilityIdentifier = "reader.page"
-
-        let text = PageTextView(frame: CGRect(origin: CGPoint(x: insets.left, y: insets.top), size: layout.pageSize))
-        text.layout = layout
-        text.page = page
-        text.isAccessibilityElement = true
-        text.accessibilityIdentifier = "reader.pageText"
-        text.accessibilityLabel = (layout.storage.string as NSString).substring(with: layout.characterRanges[safe: page] ?? NSRange(location: 0, length: 0))
-        view.addSubview(text)
+        let size = layout.pageSize
+        for (i, slot) in slots.enumerated() {
+            guard let page = slot else { continue }
+            let x = insets.left + CGFloat(i) * (size.width + gutter)
+            let text = PageTextView(frame: CGRect(origin: CGPoint(x: x, y: insets.top), size: size))
+            text.layout = layout
+            text.page = page
+            text.isAccessibilityElement = true
+            text.accessibilityIdentifier = "reader.pageText"
+            text.accessibilityLabel = (layout.storage.string as NSString).substring(with: layout.characterRanges[safe: page] ?? NSRange(location: 0, length: 0))
+            view.addSubview(text)
+        }
+        let fullWidth = CGFloat(slots.count) * size.width + CGFloat(slots.count - 1) * gutter
 
         let top = UILabel()
         top.text = header
@@ -49,17 +62,18 @@ final class ReaderPageController: UIViewController {
         top.textColor = palette.secondary
         top.lineBreakMode = .byTruncatingTail
         top.textAlignment = .center
-        top.frame = CGRect(x: insets.left, y: insets.top - 30, width: layout.pageSize.width, height: 18)
+        top.frame = CGRect(x: insets.left, y: insets.top - 30, width: fullWidth, height: 18)
         view.addSubview(top)
 
         if showProgress {
             let bottom = UILabel()
-            bottom.text = "\(page + 1) / \(layout.pageCount)"
+            let shown = slots.compactMap { $0 }.map { "\($0 + 1)" }.joined(separator: "–")
+            bottom.text = "\(shown) / \(layout.pageCount)"
             bottom.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             bottom.textColor = palette.secondary
             bottom.textAlignment = .center
             bottom.accessibilityIdentifier = "reader.pageNumber"
-            bottom.frame = CGRect(x: insets.left, y: insets.top + layout.pageSize.height + 12, width: layout.pageSize.width, height: 18)
+            bottom.frame = CGRect(x: insets.left, y: insets.top + size.height + 12, width: fullWidth, height: 18)
             view.addSubview(bottom)
         }
     }
@@ -72,7 +86,8 @@ extension Array {
 final class PagedReaderController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
     let model: ReaderModel
     private var pager: UIPageViewController?
-    private var pagerTurn: ReaderSettings.Turn?
+    /// The settings the current pager was built for; any change rebuilds it.
+    private var pagerStyle: String?
     private var layouts: [String: ChapterLayout] = [:]
     private var key: ReaderLayoutKey?
     private var laidOutSize: CGSize = .zero
@@ -139,16 +154,36 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let safe = view.safeAreaInsets
         stableTop = max(stableTop, safe.top, 20)
         let margin = CGFloat(key?.settings.margin ?? 22)
-        // On wide screens keep a readable measure instead of stretching lines edge to edge.
-        let maxMeasure: CGFloat = 640
+        // The text column is a fraction of the screen (narrower in landscape by default).
         let width = view.bounds.width - safe.left - safe.right
-        let side = max(margin, (width - maxMeasure) / 2)
+        let fraction = key?.settings.widthFraction(for: view.bounds.size) ?? 1
+        let side = max(margin, (width - width * (spread ? 1 : fraction)) / 2 + (spread ? margin : 0))
         return UIEdgeInsets(top: stableTop + 34, left: safe.left + side, bottom: max(safe.bottom, 12) + 40, right: safe.right + side)
     }
 
+    /// Two facing pages: opted in, and the screen is wide enough to hold two readable columns.
+    private var spread: Bool {
+        guard key?.settings.spread == true else { return false }
+        return view.bounds.width > view.bounds.height && view.bounds.width >= 900
+    }
+
+    private var gutter: CGFloat { spread ? CGFloat(key?.settings.margin ?? 22) * 2 : 0 }
+
     private var pageSize: CGSize {
         let i = contentInsets
-        return CGSize(width: max(view.bounds.width - i.left - i.right, 0), height: max(view.bounds.height - i.top - i.bottom, 0))
+        let column = max(view.bounds.width - i.left - i.right, 0)
+        let width = spread ? (column - gutter) / 2 : column
+        return CGSize(width: max(width, 0), height: max(view.bounds.height - i.top - i.bottom, 0))
+    }
+
+    /// The pages on the screen that shows `page`, left to right.
+    private func slots(for page: Int, in layout: ChapterLayout) -> [Int?] {
+        let valid: (Int) -> Int? = { $0 >= 0 && $0 < layout.pageCount ? $0 : nil }
+        guard spread else { return [page] }
+        let coverAlone = key?.settings.spreadCoverAlone ?? true
+        let first = coverAlone ? ((page + 1) / 2) * 2 - 1 : (page / 2) * 2
+        let pair = [valid(first), valid(first + 1)]
+        return (key?.settings.rightToLeft ?? false) ? pair.reversed() : pair
     }
 
     private func layout(for id: String) -> ChapterLayout? {
@@ -156,7 +191,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard let key, let detail = model.details[id], pageSize.width > 0 else { return nil }
         let renderer = ChapterRenderer(settings: key.settings, palette: key.palette, contentWidth: pageSize.width, images: model.images)
         let text = renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail))
-        let built = ChapterLayout(chapterId: id, text: text, pageSize: pageSize)
+        let built = ChapterLayout(chapterId: id, text: text, pageSize: pageSize, pageBreak: key.settings.pageBreak)
         layouts[id] = built
         // Keep at most the current chapter and its neighbours in memory.
         if layouts.count > 4 {
@@ -169,21 +204,23 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func pageController(_ id: String, page: Int) -> ReaderPageController? {
         guard let key, let layout = layout(for: id), layout.pageCount > 0 else { return nil }
         let clamped = max(0, min(page, layout.pageCount - 1))
-        let title = model.novelTitle
-        return ReaderPageController(layout: layout, page: clamped, palette: key.palette, header: title,
-                                    insets: contentInsets, showProgress: key.settings.showProgress)
+        return ReaderPageController(layout: layout, slots: slots(for: clamped, in: layout), palette: key.palette, header: model.novelTitle,
+                                    insets: contentInsets, gutter: gutter, showProgress: key.settings.showProgress)
     }
 
     private func ensurePager() -> UIPageViewController {
-        let turn = key?.settings.turn ?? .slide
-        if let pager, pagerTurn == turn { return pager }
+        let settings = key?.settings ?? ReaderSettings()
+        let turn = settings.turn
+        let style = "\(turn)|\(settings.swipe)|\(settings.rightToLeft)"
+        if let pager, pagerStyle == style { return pager }
         if let old = pager {
             old.willMove(toParent: nil); old.view.removeFromSuperview(); old.removeFromParent()
         }
         let created = UIPageViewController(transitionStyle: turn == .curl ? .pageCurl : .scroll,
                                            navigationOrientation: .horizontal,
                                            options: turn == .curl ? nil : [.interPageSpacing: 0])
-        created.dataSource = self
+        // Without a data source the pager cannot be swiped; taps still turn pages.
+        created.dataSource = settings.swipe ? self : nil
         created.delegate = self
         created.isDoubleSided = false
         addChild(created)
@@ -194,7 +231,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         // Curl adds its own tap recognisers that turn pages on edge taps; ours own taps.
         for g in created.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
         pager = created
-        pagerTurn = turn
+        pagerStyle = style
         return created
     }
 
@@ -217,23 +254,34 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         report(vc)
     }
 
-    // MARK: Data source
+    private var rtl: Bool { key?.settings.rightToLeft ?? false }
 
-    func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-        guard let current = vc as? ReaderPageController else { return nil }
-        if current.page + 1 < current.layout.pageCount { return pageController(current.chapterId, page: current.page + 1) }
-        guard let next = model.details[current.chapterId]?.nextChapter?.id else { return nil }
-        if model.details[next] == nil { Task { await model.load(next, record: false) }; return nil }
-        return pageController(next, page: 0)
-    }
-
-    func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
-        guard let current = vc as? ReaderPageController else { return nil }
+    /// The screen after or before this one in reading order, crossing chapters.
+    private func neighbour(of current: ReaderPageController, forward: Bool) -> ReaderPageController? {
+        if forward {
+            if current.lastPage + 1 < current.layout.pageCount { return pageController(current.chapterId, page: current.lastPage + 1) }
+            guard let next = model.details[current.chapterId]?.nextChapter?.id else { return nil }
+            if model.details[next] == nil { Task { await model.load(next, record: false) }; return nil }
+            return pageController(next, page: 0)
+        }
         if current.page > 0 { return pageController(current.chapterId, page: current.page - 1) }
         guard let prev = model.details[current.chapterId]?.previousChapter?.id else { return nil }
         if model.details[prev] == nil { Task { await model.load(prev, record: false) }; return nil }
         guard let layout = layout(for: prev) else { return nil }
         return pageController(prev, page: layout.pageCount - 1)
+    }
+
+    // MARK: Data source
+
+    // Right-to-left reading swaps which swipe direction moves forward.
+    func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
+        guard let current = vc as? ReaderPageController else { return nil }
+        return neighbour(of: current, forward: !rtl)
+    }
+
+    func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
+        guard let current = vc as? ReaderPageController else { return nil }
+        return neighbour(of: current, forward: rtl)
     }
 
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
@@ -247,12 +295,12 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         model.pageIndex = vc.page
         model.pageCount = vc.layout.pageCount
         // Exposed for UI tests, which assert real page turns rather than just taking pictures.
-        probe.accessibilityLabel = "\(vc.chapterId) page \(vc.page + 1) of \(vc.layout.pageCount)"
+        probe.accessibilityLabel = "\(vc.chapterId) page \(vc.lastPage + 1) of \(vc.layout.pageCount)"
         view.bringSubviewToFront(probe)
         let start = vc.layout.startOffset(ofPage: vc.page)
         let fraction = vc.layout.pageCount > 1 ? Double(vc.page) / Double(vc.layout.pageCount - 1) : 1
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
-        if vc.page == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }
+        if vc.lastPage == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }
         if model.chromeVisible { model.chromeVisible = false }
     }
 
@@ -261,24 +309,29 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
-        let x = g.location(in: view).x / max(view.bounds.width, 1)
-        let tapToTurn = key?.settings.tapToTurn ?? true
+        let p = g.location(in: view)
+        let point = CGPoint(x: p.x / max(view.bounds.width, 1), y: p.y / max(view.bounds.height, 1))
         if model.chromeVisible { model.chromeVisible = false; return }
-        if tapToTurn && x < 0.3 { turn(forward: false) }
-        else if tapToTurn && x > 0.7 { turn(forward: true) }
-        else { model.chromeVisible = true }
+        switch TapZones.action(at: point, key?.settings ?? ReaderSettings()) {
+        case .previous: turn(forward: false)
+        case .next: turn(forward: true)
+        case .chrome: model.chromeVisible = true
+        }
     }
 
     func turn(forward: Bool) {
         guard let pager, let current = visible else { return }
-        let target = forward ? pageViewController(pager, viewControllerAfter: current) : pageViewController(pager, viewControllerBefore: current)
-        guard let target = target as? ReaderPageController else {
+        guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
             return
         }
-        pager.setViewControllers([target], direction: forward ? .forward : .reverse, animated: true) { [weak self] _ in
-            self?.report(target)
+        let animated = key?.settings.turn != ReaderSettings.Turn.none
+        // In right-to-left reading the next page comes in from the left.
+        let direction: UIPageViewController.NavigationDirection = forward != rtl ? .forward : .reverse
+        pager.setViewControllers([target], direction: direction, animated: animated) { [weak self] _ in
+            if animated { self?.report(target) }
         }
+        if !animated { report(target) }
     }
 }
 
