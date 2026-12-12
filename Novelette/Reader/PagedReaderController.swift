@@ -126,6 +126,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g === dismissPan else { return true }
+        // With a sheet up, a downward drag is meant for the sheet, never the book.
+        if model.showSettings || model.showChapters { return false }
         let v = dismissPan.velocity(in: view)
         return v.y > 0 && v.y > abs(v.x) * 1.5
     }

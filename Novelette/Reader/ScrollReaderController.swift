@@ -153,7 +153,9 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let overscroll = scrollView.contentOffset.y - (scrollView.contentSize.height - scrollView.bounds.height)
         if overscroll > 60 { model.chromeVisible = true }
         // Pulling well down past the top closes the reader, like the pull-down in paged mode.
-        if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < -110 { model.closeRequested = true }
+        if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < -110, !model.showSettings, !model.showChapters {
+            model.closeRequested = true
+        }
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

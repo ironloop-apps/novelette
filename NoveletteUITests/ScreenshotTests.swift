@@ -371,7 +371,9 @@ final class NovelTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
         snap("15-reader-settings")
         app.buttons["Sepia"].tap()
-        app.swipeDown(velocity: .fast)
+        // Close the sheet from the sheet itself; with it up, the page ignores a pull down.
+        app.navigationBars["Reading"].swipeDown(velocity: .fast)
+        XCTAssertTrue(wait("reader.state").exists, "closing the settings sheet keeps the reader open")
         sleep(1)
         snap("16-reader-sepia")
 
