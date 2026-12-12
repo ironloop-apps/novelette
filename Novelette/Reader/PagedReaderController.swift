@@ -116,6 +116,33 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        // Pulling the page down closes the reader, as in Books; sideways stays page turning.
+        dismissPan.addTarget(self, action: #selector(handleDismissPan(_:)))
+        dismissPan.delegate = self
+        view.addGestureRecognizer(dismissPan)
+    }
+
+    private let dismissPan = UIPanGestureRecognizer()
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === dismissPan else { return true }
+        let v = dismissPan.velocity(in: view)
+        return v.y > 0 && v.y > abs(v.x) * 1.5
+    }
+
+    @objc private func handleDismissPan(_ g: UIPanGestureRecognizer) {
+        let dy = max(0, g.translation(in: view).y)
+        switch g.state {
+        case .changed:
+            view.transform = CGAffineTransform(translationX: 0, y: dy)
+        case .ended where dy > 120 || g.velocity(in: view).y > 900:
+            UIView.animate(withDuration: 0.2, animations: { self.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height) }) { _ in
+                self.model.closeRequested = true
+            }
+        case .ended, .cancelled, .failed:
+            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) { self.view.transform = .identity }
+        default: break
+        }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -306,7 +333,9 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     // MARK: Taps
 
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        g !== dismissPan && other !== dismissPan
+    }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
         let p = g.location(in: view)

@@ -48,6 +48,7 @@ struct ReaderScreen: View {
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }
         .onChange(of: app.reader.mode) { _, _ in model.reanchor() }
+        .onChange(of: model.closeRequested) { _, close in if close { model.close(); dismiss() } }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false

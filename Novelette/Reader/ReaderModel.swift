@@ -41,6 +41,8 @@ final class ReaderModel {
     var chromeVisible = false
     var showSettings = false
     var showChapters = false
+    /// Set by the pull-down gesture; the screen dismisses itself.
+    var closeRequested = false
     var pageIndex = 0
     var pageCount = 1
     var progress: Double = 0

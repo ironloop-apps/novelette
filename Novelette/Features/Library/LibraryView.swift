@@ -205,7 +205,7 @@ struct LibraryView: View {
                         novelGrid
                             // The chips belong to this shelf, so switching shelves never
                             // changes the shared header's height (and re-lays out both grids).
-                            .safeAreaInset(edge: .top, spacing: 0) { categoryChips }
+                            .topBar { categoryChips }
                             .opacity(shelf == .novels ? 1 : 0)
                             .allowsHitTesting(shelf == .novels)
                             .accessibilityHidden(shelf != .novels)
@@ -236,7 +236,7 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search")
             .toolbar { toolbar }
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .topBar {
                 if app.credentials.isComplete { header }
             }
             .navigationDestination(for: Route.self) { route in destination(route) }
@@ -274,9 +274,8 @@ struct LibraryView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, ShelfMetrics.margin)
         .padding(.bottom, 8)
-        .background(.bar)
     }
 
     @ViewBuilder private var categoryChips: some View {
@@ -292,10 +291,9 @@ struct LibraryView: View {
                         chip("Uncategorized · \(loose)", selected: category == Self.uncategorized, id: "Uncategorized") { category = Self.uncategorized }
                     }
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, ShelfMetrics.margin)
             }
             .padding(.bottom, 8)
-            .background(.bar)
         }
     }
 
@@ -693,5 +691,21 @@ struct CategoryPicker: View {
             Task { _ = try? await app.api.bulk(request); await app.loadLibrary() }
         }
         dismiss()
+    }
+}
+
+/// One margin for everything on the shelf, matching the navigation bar's search field and buttons.
+enum ShelfMetrics { static let margin: CGFloat = 20 }
+
+private extension View {
+    /// A bar pinned under the navigation bar. On iOS 26 it gets the system scroll-edge
+    /// effect, like the navigation bar itself, instead of a separate material band.
+    @ViewBuilder func topBar<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        let bar = content()
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, spacing: 0) { bar }
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) { bar.background(.bar) }
+        }
     }
 }

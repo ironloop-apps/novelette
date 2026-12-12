@@ -100,6 +100,13 @@ final class LibraryTours: ScreenshotTests {
         wait("library.novel.n-ember")
         sleep(1) // covers fade in
         snap("01-library")
+        // Everything under the navigation bar shares its left edge.
+        let edge = app.searchFields.firstMatch.frame.minX
+        for (name, x) in [("shelf picker", element("library.shelf").frame.minX),
+                          ("category chips", element("library.category.All").frame.minX),
+                          ("first cover", element("library.novel.n-ember").frame.minX)] {
+            XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the search field")
+        }
 
         wait("library.category.Plan to read").tap()
         XCTAssertTrue(element("library.novel.n-lamp").waitForExistence(timeout: 3), "category filter should show its novels")
@@ -422,6 +429,10 @@ final class ReaderTours: ScreenshotTests {
         // And back from the bottom middle.
         tapAt(0.5, 0.88)
         waitForState(containing: "page 2 of")
+        // Pulling the page down closes the reader, as in Books.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(wait("novel.title").exists, "pulling the page down closes the reader")
     }
 
     func testScrollReaderDark() {
@@ -443,6 +454,11 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(app.staticTexts["Chapter 4"].waitForExistence(timeout: 5), "next chapter should load")
         sleep(1)
         snap("23-reader-scroll-next-chapter")
+        // Pulling down past the top of the chapter closes the reader.
+        text.swipeDown(velocity: .fast)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        XCTAssertTrue(wait("novel.title").exists, "pulling down past the top closes the reader")
     }
 }
 

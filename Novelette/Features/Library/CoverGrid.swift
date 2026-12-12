@@ -77,7 +77,7 @@ struct CoverGrid: UIViewRepresentable {
         static func layout(columns: Int) -> UICollectionViewLayout {
             UICollectionViewCompositionalLayout { _, environment in
                 let spacing: CGFloat = 14
-                let inset: CGFloat = 16
+                let inset = ShelfMetrics.margin
                 let width = (environment.container.effectiveContentSize.width - inset * 2 - spacing * CGFloat(columns - 1)) / CGFloat(columns)
                 // Cover at 2:3 plus two lines of title and a status line.
                 let height = width * 1.5 + 64
