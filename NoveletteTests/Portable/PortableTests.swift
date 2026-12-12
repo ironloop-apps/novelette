@@ -59,6 +59,41 @@ final class ChapterContentTests: XCTestCase {
     }
 }
 
+final class ChapterImageTests: XCTestCase {
+    private func chapter(_ blocks: [(String, String)]) -> ChapterDetail {
+        ChapterDetail(id: "c", novelId: "n", title: "T", number: 1,
+                      contentParagraphs: blocks.map(\.0),
+                      contentBlocks: blocks.map { ChapterBlock(tag: "p", text: $0.0, html: $0.1) })
+    }
+
+    private func kinds(_ blocks: [ReaderBlock]) -> [String] {
+        blocks.map {
+            if case .image(let src, _) = $0.kind { return "img " + src }
+            return $0.runs.map(\.text).joined()
+        }
+    }
+
+    func testEveryImageInABlockIsShownInOrder() {
+        let c = chapter([("", #"<img src="https://img.kfcok.net/a/1.webp"><br><img src="https://img.kfcok.net/a/2.webp" alt="Page 2">"#)])
+        XCTAssertEqual(kinds(ChapterContent.blocks(for: c)), ["img https://img.kfcok.net/a/1.webp", "img https://img.kfcok.net/a/2.webp"])
+    }
+
+    func testTextAroundAnImageIsKept() {
+        let c = chapter([("Before after", #"Before <img src="https://x.example/i.png"> after"#)])
+        XCTAssertEqual(kinds(ChapterContent.blocks(for: c)), ["Before", "img https://x.example/i.png", "after"])
+    }
+
+    func testProtocolRelativeAndLazySources() {
+        let c = chapter([("", #"<img data-src="//cdn.example/l.jpg" src="">"#), ("", #"<img src='//cdn.example/p.jpg'>"#)])
+        XCTAssertEqual(kinds(ChapterContent.blocks(for: c)), ["img https://cdn.example/l.jpg", "img https://cdn.example/p.jpg"])
+    }
+
+    func testUnsafeSourcesAreDropped() {
+        let c = chapter([("", #"<img src="data:image/png;base64,AAAA">"#), ("Text.", "Text.")])
+        XCTAssertEqual(kinds(ChapterContent.blocks(for: c)), ["Text."])
+    }
+}
+
 final class ModelTests: XCTestCase {
     func testNullArraysAndMissingFields() throws {
         let json = #"{"id":"c1","novelId":"n","title":"Ch","number":3,"contentParagraphs":null,"contentBlocks":null}"#

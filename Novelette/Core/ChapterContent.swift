@@ -32,8 +32,18 @@ enum ChapterContent {
             let raw = paragraphs[index]
             index += 1
 
-            if let html = block?.html, let image = standaloneImage(html), raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                out.append(ReaderBlock(kind: .image(src: image.src, alt: image.alt), runs: []))
+            // Any images in the block become their own blocks, in place, with the text
+            // around them kept: image chapters often put many pictures in one container.
+            if let html = block?.html, html.range(of: "<img", options: .caseInsensitive) != nil {
+                for piece in splitImages(html) {
+                    switch piece {
+                    case .image(let src, let alt):
+                        out.append(ReaderBlock(kind: .image(src: src, alt: alt), runs: []))
+                    case .html(let fragment):
+                        let runs = InlineHTML.trim(InlineHTML.parse(fragment))
+                        if !runs.isEmpty { out.append(ReaderBlock(kind: .paragraph, runs: runs)) }
+                    }
+                }
                 continue
             }
             if tag == "hr" { out.append(ReaderBlock(kind: .rule, runs: [])); continue }
@@ -86,20 +96,37 @@ enum ChapterContent {
         return out
     }
 
-    static func standaloneImage(_ html: String) -> (src: String, alt: String?)? {
-        let pattern = #"^\s*<img\s+([^>]*?)/?>(?:\s|<br\s*/?>)*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let m = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-              let attrsRange = Range(m.range(at: 1), in: html) else { return nil }
-        let attrs = String(html[attrsRange])
-        func attr(_ name: String) -> String? {
-            guard let r = try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*([\"'])(.*?)\\1", options: [.caseInsensitive]),
-                  let m = r.firstMatch(in: attrs, range: NSRange(attrs.startIndex..., in: attrs)),
-                  let v = Range(m.range(at: 2), in: attrs) else { return nil }
-            return String(attrs[v])
+    enum Piece: Equatable { case html(String), image(src: String, alt: String?) }
+
+    private static let imgTag = try! NSRegularExpression(pattern: #"<img\b([^>]*?)/?>"#, options: [.caseInsensitive])
+
+    /// Splits block markup at each `<img>`: the markup between images, and each image
+    /// with an absolute http(s) source (protocol-relative ones become https).
+    static func splitImages(_ html: String) -> [Piece] {
+        var pieces: [Piece] = []
+        var cursor = html.startIndex
+        for m in imgTag.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let whole = Range(m.range, in: html), let attrsRange = Range(m.range(at: 1), in: html) else { continue }
+            if cursor < whole.lowerBound { pieces.append(.html(String(html[cursor..<whole.lowerBound]))) }
+            cursor = whole.upperBound
+            let attrs = String(html[attrsRange])
+            // Lazy-loading pages keep the real source in data-src and a placeholder (or nothing) in src.
+            let lazy = attribute("data-src", in: attrs).flatMap { $0.isEmpty ? nil : $0 }
+            guard var src = lazy ?? attribute("src", in: attrs) else { continue }
+            src = InlineHTML.decodeEntities(src).trimmingCharacters(in: .whitespaces)
+            if src.hasPrefix("//") { src = "https:" + src }
+            guard src.lowercased().hasPrefix("http") else { continue }
+            pieces.append(.image(src: src, alt: attribute("alt", in: attrs).map(InlineHTML.decodeEntities)))
         }
-        guard let src = attr("src"), src.lowercased().hasPrefix("http") else { return nil }
-        return (InlineHTML.decodeEntities(src), attr("alt").map(InlineHTML.decodeEntities))
+        if cursor < html.endIndex { pieces.append(.html(String(html[cursor...]))) }
+        return pieces
+    }
+
+    private static func attribute(_ name: String, in attrs: String) -> String? {
+        guard let r = try? NSRegularExpression(pattern: "(?:^|\\s)\(name)\\s*=\\s*([\"'])(.*?)\\1", options: [.caseInsensitive]),
+              let m = r.firstMatch(in: attrs, range: NSRange(attrs.startIndex..., in: attrs)),
+              let v = Range(m.range(at: 2), in: attrs) else { return nil }
+        return String(attrs[v])
     }
 
     static func plainText(_ blocks: [ReaderBlock]) -> String {

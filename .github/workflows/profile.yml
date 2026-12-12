@@ -8,6 +8,9 @@ on:
       tests:
         description: "Tests to run (space separated, -only-testing form)"
         default: "NoveletteUITests/NovelTours/testLongChapterListFiltersQuickly"
+      repeat:
+        description: "Run the tests this many times, stopping at the first failure (video mode)"
+        default: "1"
       video:
         description: "Record the simulator screen instead of Time Profiler"
         type: boolean
@@ -16,7 +19,7 @@ on:
 jobs:
   profile:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +51,7 @@ jobs:
 
       - name: Run tours on video
         if: inputs.video
-        timeout-minutes: 15
+        timeout-minutes: 35
         run: |
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
           xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec h264 --force build/screen.mp4 > build/video.log 2>&1 &
@@ -58,11 +61,13 @@ jobs:
           xcodebuild test-without-building -configuration Release \
             -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd $ONLY > build/test.log 2>&1
+            -derivedDataPath build/dd $ONLY \
+            $([ "${{ inputs.repeat }}" -gt 1 ] && echo "-test-iterations ${{ inputs.repeat }} -run-tests-until-failure") \
+            > build/test.log 2>&1
           status=$?
           kill -INT $REC; wait $REC
           ls -la build/screen.mp4
-          grep -E "Test Case|error" build/test.log || true
+          grep -E "Test Case|error:" build/test.log | sed 's#^/Users/runner/work/[^ ]*/##' || true
           exit $status
 
       - name: Run tours under Time Profiler

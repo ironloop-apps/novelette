@@ -617,10 +617,15 @@ final class AppTours: ScreenshotTests {
         wait("settings.connection")
         snap("35-settings")
         wait("settings.reader").tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        sleep(1) // let the push finish so the back button is drawn
         snap("36-settings-reader")
         app.navigationBars.buttons.firstMatch.tap()
         wait("settings.connection").tap()
         wait("connection.url")
+        // iOS leaves secure fields out of screenshots; the field itself must still hold the key.
+        let hiddenKey = (element("connection.key").value as? String) ?? ""
+        XCTAssertFalse(hiddenKey.isEmpty || hiddenKey == "API key", "the hidden key field should hold the saved key, got \"\(hiddenKey)\"")
         snap("37-connection")
         wait("connection.save").tap()
         XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5), "connection test should succeed against the sample server")
