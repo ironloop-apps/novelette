@@ -132,8 +132,12 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         reportPosition()
     }
 
+    /// How far the screen has been pulled down past the top of the chapter.
+    private var pull: CGFloat = 0
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !restoring else { return }
+        if trackPull(scrollView) { return }
         if model.chromeVisible && scrollView.isDragging { model.chromeVisible = false }
         reportPosition()
     }
@@ -152,10 +156,23 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         // Pulling well past the end reveals the chrome with the Next button.
         let overscroll = scrollView.contentOffset.y - (scrollView.contentSize.height - scrollView.bounds.height)
         if overscroll > 60 { model.chromeVisible = true }
-        // Pulling well down past the top closes the reader, like the pull-down in paged mode.
-        if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < -110, !model.showSettings, !model.showChapters {
-            model.closeRequested = true
+        // Pulling down past the top moves the whole reader, which closes past a point, as in paged mode.
+        if pull > 0 {
+            let velocity = scrollView.panGestureRecognizer.velocity(in: view).y
+            pull = 0
+            PullToClose.release(view, velocity: velocity) { [weak self] in self?.model.closeRequested = true }
         }
+    }
+
+    /// While dragging, motion past the top moves the screen instead of the text. True when it did.
+    private func trackPull(_ scrollView: UIScrollView) -> Bool {
+        let top = -scrollView.adjustedContentInset.top
+        let past = top - scrollView.contentOffset.y
+        guard scrollView.isTracking, past > 0 || pull > 0, !model.showSettings, !model.showChapters else { return false }
+        pull = max(0, pull + past)
+        if scrollView.contentOffset.y != top { scrollView.contentOffset.y = top }
+        PullToClose.track(view, by: pull)
+        return true
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

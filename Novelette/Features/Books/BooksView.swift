@@ -308,7 +308,7 @@ struct BookDetailView: View {
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
             }
         }
-        .fullScreenCover(isPresented: $showCover) { CoverPreview(url: book.cover, title: book.title) }
+        .fullScreenCover(isPresented: $showCover) { CoverPreview(isPresented: $showCover, url: book.cover, title: book.title) }
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
         .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await reload() } } }
@@ -1018,7 +1018,11 @@ struct BookReaderView: View {
         .statusBarHidden(!(model?.chrome ?? true))
         .task { await load() }
         .onDisappear { model?.save() }
-        .onChange(of: model?.closeRequested ?? false) { _, close in if close { model?.save(); dismiss() } }
+        .onChange(of: model?.closeRequested ?? false) { _, close in
+            guard close else { return }
+            model?.save()
+            removeCoverWithoutAnimation { app.bookRequest = nil }
+        }
         .onChange(of: app.reader) { old, new in
             // The footer readout is not layout; everything else re-renders the page.
             var before = old
@@ -1154,10 +1158,10 @@ struct BookWebView: UIViewRepresentable {
             }
         }
         if paged {
-            // A downward swipe closes the book, as in Books.
-            let down = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipedDown))
-            down.direction = .down
+            // Pulling down closes the book, as in Books.
+            let down = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pulledDown(_:)))
             down.delegate = context.coordinator
+            context.coordinator.pullDown = down
             web.addGestureRecognizer(down)
         }
         web.navigationDelegate = context.coordinator
@@ -1307,7 +1311,27 @@ struct BookWebView: UIViewRepresentable {
             web.evaluateJavaScript("turn(\(forward ? 1 : -1))")
         }
 
-        @objc func swipedDown() { model.closeRequested = true }
+        weak var pullDown: UIPanGestureRecognizer?
+
+        @objc func pulledDown(_ g: UIPanGestureRecognizer) {
+            guard let web else { return }
+            switch g.state {
+            case .changed:
+                PullToClose.track(web, by: g.translation(in: web).y)
+            case .ended, .cancelled, .failed:
+                PullToClose.release(web, velocity: g.state == .ended ? g.velocity(in: web).y : 0) { [weak self] in
+                    self?.model.closeRequested = true
+                }
+            default: break
+            }
+        }
+
+        /// The pull only starts on a mostly downward drag, so sideways page swipes stay page turns.
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === pullDown, let pan = g as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: pan.view)
+            return v.y > 0 && v.y > abs(v.x) * 1.5
+        }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
             guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }

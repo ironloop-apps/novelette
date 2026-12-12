@@ -133,16 +133,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     @objc private func handleDismissPan(_ g: UIPanGestureRecognizer) {
-        let dy = max(0, g.translation(in: view).y)
         switch g.state {
         case .changed:
-            view.transform = CGAffineTransform(translationX: 0, y: dy)
-        case .ended where dy > 120 || g.velocity(in: view).y > 900:
-            UIView.animate(withDuration: 0.2, animations: { self.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height) }) { _ in
-                self.model.closeRequested = true
-            }
+            PullToClose.track(view, by: g.translation(in: view).y)
         case .ended, .cancelled, .failed:
-            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) { self.view.transform = .identity }
+            PullToClose.release(view, velocity: g.state == .ended ? g.velocity(in: view).y : 0) { [weak self] in
+                self?.model.closeRequested = true
+            }
         default: break
         }
     }

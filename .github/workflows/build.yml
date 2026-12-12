@@ -15,12 +15,29 @@ permissions:
   contents: write
 
 jobs:
+  # Next release number, and whether anything in the app changed since the last release.
+  number:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.n.outputs.build }}
+      publish: ${{ steps.n.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: n
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/next-build.sh | tee -a "$GITHUB_OUTPUT"
+
   # The IPA builds while the UI tours run; it is published only when both pass.
   build:
+    needs: number
     runs-on: macos-15
     timeout-minutes: 30
     env:
-      BUILD_NUMBER: ${{ github.run_number }}
+      BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
       - uses: actions/checkout@v4
 
@@ -64,6 +81,7 @@ jobs:
           retention-days: 7
 
   ui:
+    needs: number
     runs-on: macos-15
     timeout-minutes: 40
     strategy:
@@ -71,7 +89,7 @@ jobs:
       matrix:
         tours: [LibraryTours, NovelTours, ReaderTours, AppTours]
     env:
-      BUILD_NUMBER: ${{ github.run_number }}
+      BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
       - uses: actions/checkout@v4
 
@@ -145,8 +163,9 @@ jobs:
           if-no-files-found: warn
 
   publish:
-    needs: [build, ui]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [number, build, ui]
+    # Test-only and tooling pushes still run the tours but publish nothing.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.number.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -156,7 +175,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_NUMBER: ${{ needs.number.outputs.build }}
         run: |
           gh release create "build-$BUILD_NUMBER" Novelette.ipa \
             --title "Build $BUILD_NUMBER" \

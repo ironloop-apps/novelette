@@ -48,7 +48,12 @@ struct ReaderScreen: View {
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }
         .onChange(of: app.reader.mode) { _, _ in model.reanchor() }
-        .onChange(of: model.closeRequested) { _, close in if close { model.close(); dismiss() } }
+        .onChange(of: model.closeRequested) { _, close in
+            // The pull has already slid the reader away; remove it without a second slide.
+            guard close else { return }
+            model.close()
+            removeCoverWithoutAnimation { app.readerRequest = nil }
+        }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false

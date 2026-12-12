@@ -143,7 +143,7 @@ struct NovelDetailView: View {
                 app.openNovelFromPush = target
             }
         }
-        .fullScreenCover(isPresented: $showCover) { CoverPreview(url: novel?.cover ?? libraryEntry?.cover, title: title) }
+        .fullScreenCover(isPresented: $showCover) { CoverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title) }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -606,42 +606,59 @@ enum DescriptionText {
 
 /// Full-screen cover, pinch to zoom.
 struct CoverPreview: View {
-    @Environment(\.dismiss) private var dismiss
+    @Binding var isPresented: Bool
     let url: String?
     let title: String
     @State private var scale: CGFloat = 1
     @State private var drag: CGFloat = 0
+    @State private var closing = false
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(1 - min(drag / 400, 0.6)).ignoresSafeArea()
-            CoverImage(url: url, title: title)
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .scaleEffect(scale * (1 - min(drag / 2000, 0.15)))
-                .offset(y: drag)
-                .padding()
-                .accessibilityIdentifier("cover.image")
-        }
-        .contentShape(Rectangle())
-        // As in Photos: pull down or tap to close, pinch to look closer.
-        .gesture(DragGesture(minimumDistance: 10)
-            .onChanged { drag = max(0, $0.translation.height) }
-            .onEnded { value in
-                if value.translation.height > 120 || value.predictedEndTranslation.height > 300 { dismiss() }
-                else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
-            })
-        .simultaneousGesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }.onEnded { _ in withAnimation { scale = 1 } })
-        .onTapGesture { dismiss() }
-        .overlay(alignment: .topTrailing) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+        GeometryReader { geo in
+            ZStack {
+                // The page behind shows through as the backdrop fades, as in Photos.
+                Color.black.opacity(closing ? 0 : 1 - min(drag / 400, 0.6)).ignoresSafeArea()
+                CoverImage(url: url, title: title)
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .scaleEffect(scale * (1 - min(drag / 2000, 0.15)))
+                    .offset(y: drag)
+                    .padding()
+                    .accessibilityIdentifier("cover.image")
             }
-            .buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
-            .padding(.horizontal, 16).padding(.top, 8)
-            .accessibilityLabel("Close")
-            .accessibilityIdentifier("cover.close")
+            .contentShape(Rectangle())
+            // As in Photos: pull down or tap to close, pinch to look closer.
+            .gesture(DragGesture(minimumDistance: 10)
+                .onChanged { if !closing { drag = max(0, $0.translation.height) } }
+                .onEnded { value in
+                    if value.translation.height > 120 || value.predictedEndTranslation.height > 300 { close(height: geo.size.height) }
+                    else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
+                })
+            .simultaneousGesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }.onEnded { _ in withAnimation { scale = 1 } })
+            .onTapGesture { close(height: geo.size.height) }
+            .overlay(alignment: .topTrailing) {
+                Button { close(height: geo.size.height) } label: {
+                    Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
+                .padding(.horizontal, 16).padding(.top, 8)
+                .opacity(closing ? 0 : 1)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("cover.close")
+            }
         }
         .statusBarHidden()
+        .pullToCloseBackground()
+    }
+
+    /// The cover carries on down and the backdrop fades out, then the viewer goes with no slide of its own.
+    private func close(height: CGFloat) {
+        guard !closing else { return }
+        withAnimation(.easeIn(duration: 0.22)) {
+            closing = true
+            drag = height
+        } completion: {
+            removeCoverWithoutAnimation { isPresented = false }
+        }
     }
 }

@@ -49,11 +49,12 @@ struct RootView: View {
         .fullScreenCover(item: $app.readerRequest) { request in
             ReaderScreen(app: app, request: request)
                 .environment(app)
+                .pullToCloseBackground()
         }
         .background {
             // A second full-screen presenter, on its own view so it never competes with the chapter reader's.
             Color.clear.fullScreenCover(item: $app.bookRequest) { request in
-                BookReaderView(request: request).environment(app)
+                BookReaderView(request: request).environment(app).pullToCloseBackground()
             }
         }
         .overlay(alignment: .topLeading) { if app.isUITesting { PerfProbeView() } }
