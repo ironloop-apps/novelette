@@ -259,6 +259,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         created.didMove(toParent: self)
         // Curl adds its own tap recognisers that turn pages on edge taps; ours own taps.
         for g in created.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
+        // A downward pull is for closing: the pager's own drags wait until it's clear the pull isn't one.
+        // Without this, Curl's drag takes every touch and the pull never starts.
+        for g in created.gestureRecognizers where g is UIPanGestureRecognizer { g.require(toFail: dismissPan) }
+        for case let scroll as UIScrollView in created.view.subviews { scroll.panGestureRecognizer.require(toFail: dismissPan) }
         pager = created
         pagerStyle = style
         return created

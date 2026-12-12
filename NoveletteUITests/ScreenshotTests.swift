@@ -441,6 +441,21 @@ final class ReaderTours: ScreenshotTests {
         snap("22-reader-settings-tap-guide")
     }
 
+    /// The default slide pager: a pull down closes the reader, a swipe sideways still turns.
+    func testPagedPullToClose() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page 1 of")
+        app.swipeLeft()
+        waitForState(containing: "page 2 of")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "pulling the page down closes the reader | app: \(perf)")
+        XCTAssertTrue(wait("novel.title").exists, "the novel shows again after the reader closes")
+        print("slide pull | app: \(perf)")
+    }
+
     /// Curl was never exercised: every other tour uses the default slide.
     func testCurlPageTurn() {
         launch()
