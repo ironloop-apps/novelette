@@ -259,6 +259,8 @@ enum Sample {
             "publishedAt": iso(hoursAgo: Double((chapterCount - number) * 30)),
         ]
         if number < 3 { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
+        if number == 4 { json["hasImages"] = true }
+        if number == 4 || number == 5 { json["cached"] = true }
         return json
     }
 

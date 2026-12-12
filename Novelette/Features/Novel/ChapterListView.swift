@@ -220,20 +220,23 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             content.text = state.numberTitle ? "Chapter \(chapter.number.chapterLabel)" : chapter.title
             content.textProperties.color = chapter.isRead ? .secondaryLabel : .label
             content.textProperties.numberOfLines = 2
-            let detail = NSMutableAttributedString(string: WireDate.relative(chapter.publishedAt) ?? "")
-            for symbol in [chapter.hasImages == true ? "photo" : nil, chapter.cached == true ? "externaldrive" : nil].compactMap({ $0 }) {
-                detail.append(NSAttributedString(string: detail.length == 0 ? "" : "  "))
-                if let image = UIImage(systemName: symbol)?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal) {
-                    detail.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
-                }
-            }
-            content.secondaryAttributedText = detail
+            content.secondaryText = WireDate.relative(chapter.publishedAt)
             content.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
             content.secondaryTextProperties.color = .tertiaryLabel
             content.textToSecondaryTextVerticalPadding = 3
             cell.contentConfiguration = content
 
             var accessories: [UICellAccessory] = []
+            // What the chapter has sits at the trailing edge, like Mail's attachment mark.
+            func mark(_ symbol: String, _ label: String) {
+                let icon = UIImageView(image: UIImage(systemName: symbol))
+                icon.tintColor = .tertiaryLabel
+                icon.preferredSymbolConfiguration = .init(textStyle: .footnote)
+                icon.accessibilityLabel = label
+                accessories.append(.customView(configuration: .init(customView: icon, placement: .trailing(), reservedLayoutWidth: .actual)))
+            }
+            if chapter.hasImages == true { mark("photo", "Has images") }
+            if chapter.cached == true { mark("externaldrive", "Cached on server") }
             if state.selecting {
                 let check = UIImageView(image: UIImage(systemName: state.selected ? "checkmark.circle.fill" : "circle"))
                 check.tintColor = state.selected ? .tintColor : .tertiaryLabel

@@ -210,6 +210,7 @@ struct NovelDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                     .onTapGesture { showCover = true }
+                    .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")
                     .accessibilityAddTraits(.isButton)
                 VStack(alignment: .leading, spacing: 6) {
@@ -609,24 +610,38 @@ struct CoverPreview: View {
     let url: String?
     let title: String
     @State private var scale: CGFloat = 1
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black.opacity(1 - min(drag / 400, 0.6)).ignoresSafeArea()
             CoverImage(url: url, title: title)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .scaleEffect(scale)
-                .gesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }.onEnded { _ in withAnimation { scale = 1 } })
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .scaleEffect(scale * (1 - min(drag / 2000, 0.15)))
+                .offset(y: drag)
                 .padding()
+                .accessibilityIdentifier("cover.image")
         }
+        .contentShape(Rectangle())
+        // As in Photos: pull down or tap to close, pinch to look closer.
+        .gesture(DragGesture(minimumDistance: 10)
+            .onChanged { drag = max(0, $0.translation.height) }
+            .onEnded { value in
+                if value.translation.height > 120 || value.predictedEndTranslation.height > 300 { dismiss() }
+                else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
+            })
+        .simultaneousGesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }.onEnded { _ in withAnimation { scale = 1 } })
+        .onTapGesture { dismiss() }
         .overlay(alignment: .topTrailing) {
             Button { dismiss() } label: {
-                Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
             }
-            .padding()
+            .buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
+            .padding(.horizontal, 16).padding(.top, 8)
             .accessibilityLabel("Close")
             .accessibilityIdentifier("cover.close")
         }
-        .onTapGesture { dismiss() }
+        .statusBarHidden()
     }
 }
