@@ -234,13 +234,14 @@ struct LibraryView: View {
             .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search")
+            // Pinned: a collapsible search drawer above the shelf bar made pull-to-refresh
+            // collapse and re-expand the whole header while the spinner ran.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .topBar {
                 if app.credentials.isComplete { header }
             }
             .navigationDestination(for: Route.self) { route in destination(route) }
-            .refreshable { await app.loadLibrary() }
             .safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
             .sheet(item: $categoryTarget) { target in CategoryPicker(target: target) }
             .sheet(item: $migrateTarget) { novel in
