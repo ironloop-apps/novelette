@@ -8,6 +8,10 @@ on:
       tests:
         description: "Tests to run (space separated, -only-testing form)"
         default: "NoveletteUITests/NovelTours/testLongChapterListFiltersQuickly"
+      video:
+        description: "Record the simulator screen instead of Time Profiler"
+        type: boolean
+        default: false
 
 jobs:
   profile:
@@ -42,7 +46,27 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd > build/build.log 2>&1 || { tail -n 40 build/build.log; exit 1; }
 
+      - name: Run tours on video
+        if: inputs.video
+        timeout-minutes: 15
+        run: |
+          ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
+          xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec h264 --force build/screen.mp4 > build/video.log 2>&1 &
+          REC=$!
+          sleep 3
+          set +e
+          xcodebuild test-without-building -configuration Release \
+            -project Novelette.xcodeproj -scheme NoveletteUITours \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/dd $ONLY > build/test.log 2>&1
+          status=$?
+          kill -INT $REC; wait $REC
+          ls -la build/screen.mp4
+          grep -E "Test Case|error" build/test.log || true
+          exit $status
+
       - name: Run tours under Time Profiler
+        if: ${{ !inputs.video }}
         timeout-minutes: 20
         run: |
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
@@ -65,7 +89,7 @@ jobs:
           exit $status
 
       - name: Summarise main thread
-        if: always()
+        if: ${{ always() && !inputs.video }}
         timeout-minutes: 15
         run: |
           for t in build/app-*.trace; do
@@ -83,4 +107,5 @@ jobs:
           path: |
             build/profile-summary.txt
             build/test.log
+            build/screen.mp4
           retention-days: 7

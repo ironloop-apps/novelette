@@ -214,6 +214,17 @@ final class LibraryTours: ScreenshotTests {
 
     /// A library the size of a real one: 600 novels, 200 books, full-size covers.
     /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
+    func testLibraryPullToRefresh() {
+        launch()
+        wait("library.novel.n-ember")
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+        sleep(3)
+        XCTAssertTrue(wait("library.novel.n-ember").isHittable, "the grid is still there after a refresh")
+        snap("01r-library-refreshed")
+    }
+
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
