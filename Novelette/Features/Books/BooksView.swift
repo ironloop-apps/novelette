@@ -311,7 +311,6 @@ struct BookDetailView: View {
         .fullScreenCover(isPresented: $showCover) { CoverPreview(url: book.cover, title: book.title) }
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
-        .onAppear { WebKitWarmer.warm() }
         .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await reload() } } }
         .refreshable { await reload() }
     }
@@ -404,25 +403,6 @@ struct BookDownloadsSection: View {
             Text("Offline Books")
         }
     }
-}
-
-// MARK: WebKit warm-up
-
-/// WebKit runs pages in a separate process that takes seconds to start the first time.
-/// Loading an empty page while the book's details are on screen starts it, so tapping
-/// Read finds it running. Released once the reader has its own page up.
-@MainActor
-enum WebKitWarmer {
-    private static var view: WKWebView?
-
-    static func warm() {
-        guard view == nil else { return }
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        web.loadHTMLString("<html><body></body></html>", baseURL: nil)
-        view = web
-    }
-
-    static func release() { view = nil }
 }
 
 // MARK: Asset scheme
@@ -1274,7 +1254,6 @@ struct BookWebView: UIViewRepresentable {
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             Task {
                 await MainActor.run { PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport") }
-                WebKitWarmer.release()
                 loaded = true
                 model.switching = false
                 if let l = model.locator {
