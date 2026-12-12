@@ -474,6 +474,7 @@ final class ReaderTours: ScreenshotTests {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
         XCTAssertTrue(wait("novel.title").exists, "pulling the page down closes the reader")
+        print("paged pull | app: \(perf)")
     }
 
     func testScrollReaderDark() {
@@ -500,6 +501,7 @@ final class ReaderTours: ScreenshotTests {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         XCTAssertTrue(wait("novel.title").exists, "pulling down past the top closes the reader")
+        print("scroll pull | app: \(perf)")
     }
 }
 

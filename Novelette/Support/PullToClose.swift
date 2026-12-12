@@ -17,7 +17,16 @@ enum PullToClose {
     }
 
     static func track(_ view: UIView, by dy: CGFloat) {
-        screen(of: view)?.transform = CGAffineTransform(translationX: 0, y: max(0, dy))
+        guard let screen = screen(of: view) else { return }
+        screen.transform = CGAffineTransform(translationX: 0, y: max(0, dy))
+        // For the tours: proof that the visible screen followed the finger.
+        let probe = PerfProbe.shared
+        if probe.enabled {
+            if (probe.results["pull.moves"] ?? 0) == 0 { probe.begin("pull") }
+            probe.record("pull.moves", (probe.results["pull.moves"] ?? 0) + 1)
+            probe.record("pull.max", max(probe.results["pull.max"] ?? 0, Double(dy)))
+            probe.record("pull.onscreen", screen.window == nil ? 0 : 1)
+        }
     }
 
     static func offset(of view: UIView) -> CGFloat { screen(of: view)?.transform.ty ?? 0 }
@@ -37,7 +46,10 @@ enum PullToClose {
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             screen.transform = CGAffineTransform(translationX: 0, y: target)
         } completion: { _ in
-            if close { closed() }
+            if close {
+                closed()
+                PerfProbe.shared.end("pull")
+            }
         }
     }
 }
