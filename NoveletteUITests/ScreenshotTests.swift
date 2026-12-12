@@ -372,7 +372,11 @@ final class NovelTours: ScreenshotTests {
         snap("15-reader-settings")
         app.buttons["Sepia"].tap()
         // Close the sheet from the sheet itself; with it up, the page ignores a pull down.
-        app.navigationBars["Reading"].swipeDown(velocity: .fast)
+        let sheetBar = app.navigationBars["Reading"]
+        sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+        let gone = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: sheetBar)], timeout: 3), .completed, "dragging the sheet down closes it")
         XCTAssertTrue(wait("reader.state").exists, "closing the settings sheet keeps the reader open")
         sleep(1)
         snap("16-reader-sepia")
