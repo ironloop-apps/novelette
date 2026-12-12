@@ -162,8 +162,10 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"),
                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
         snap("07-book-reader-contents-jump")
-        wait("book.close").tap()
-        wait("bookdetail.title")
+        XCTAssertTrue(wait("book.close").exists, "the controls show a close button")
+        // A swipe down closes the book, as in Books.
+        wait("book.web").swipeDown()
+        XCTAssertTrue(wait("bookdetail.title").exists, "swiping down closes the book")
         app.navigationBars.buttons.firstMatch.tap()
         wait("book.b-1")
         element("book.b-1").press(forDuration: 1.0)

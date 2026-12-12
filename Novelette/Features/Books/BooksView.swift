@@ -479,6 +479,8 @@ final class BookReaderModel {
     var page: Int?
     var pageCount: Int?
     var chrome = true
+    /// Set by the pull-down gesture; the reader dismisses itself.
+    var closeRequested = false
     var offline = false
     /// Layout numbers from the page, exposed to UI tests.
     var debug = ""
@@ -990,6 +992,7 @@ struct BookReaderView: View {
         .statusBarHidden(!(model?.chrome ?? true))
         .task { await load() }
         .onDisappear { model?.save() }
+        .onChange(of: model?.closeRequested ?? false) { _, close in if close { model?.save(); dismiss() } }
         .onChange(of: app.reader) { old, new in
             // The footer readout is not layout; everything else re-renders the page.
             var before = old
@@ -1121,6 +1124,13 @@ struct BookWebView: UIViewRepresentable {
                 swipe.delegate = context.coordinator
                 web.addGestureRecognizer(swipe)
             }
+        }
+        if paged {
+            // A downward swipe closes the book, as in Books.
+            let down = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipedDown))
+            down.direction = .down
+            down.delegate = context.coordinator
+            web.addGestureRecognizer(down)
         }
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
@@ -1265,6 +1275,8 @@ struct BookWebView: UIViewRepresentable {
             let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
             web.evaluateJavaScript("turn(\(forward ? 1 : -1))")
         }
+
+        @objc func swipedDown() { model.closeRequested = true }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
             guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
