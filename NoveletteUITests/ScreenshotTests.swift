@@ -104,7 +104,7 @@ final class LibraryTours: ScreenshotTests {
         let edge = app.searchFields.firstMatch.frame.minX
         for (name, x) in [("shelf picker", element("library.shelf").frame.minX),
                           ("category chips", element("library.category.All").frame.minX),
-                          ("first cover", element("library.novel.n-ember").frame.minX)] {
+                          ("first column of covers", leftmostCover())] {
             XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the search field")
         }
 
@@ -216,6 +216,12 @@ final class LibraryTours: ScreenshotTests {
 
     /// A library the size of a real one: 600 novels, 200 books, full-size covers.
     /// Switching shelves and sorting must stay quick; both used to redo all their work on every redraw.
+    /// The grid's left edge, whatever order an earlier test left the shelf in.
+    private func leftmostCover() -> CGFloat {
+        let covers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'library.novel.'"))
+        return covers.allElementsBoundByIndex.map(\.frame.minX).filter { $0 >= 0 }.min() ?? -1
+    }
+
     func testLibraryPullToRefresh() {
         launch()
         wait("library.novel.n-ember")
