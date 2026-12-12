@@ -13,6 +13,8 @@ The server address and API key are entered on the device and stored in the Keych
 
 The project file is generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen): `xcodegen generate`.
 
+Logic that needs only Foundation (chapter parsing, models, the read outbox, reader settings, tap zones, word forms) lives in `Novelette/Core` and a few API/Support files. `swift test` builds just those, with `Package.swift`, and runs `NoveletteTests/Portable` on Linux or macOS in seconds. The app itself never uses the package.
+
 CI (`.github/workflows/build.yml`) runs the unit tests and a UI test tour against an in-app sample server (`-uiTesting`). The tour asserts each interaction (page turns, chapter crossings, search, connection) and attaches a screenshot of every screen. Every push to `main` publishes an **unsigned** IPA as a release; signing happens outside this repo.
 
 See [docs/REVIEW.md](docs/REVIEW.md) for why this replaced an earlier React Native version.

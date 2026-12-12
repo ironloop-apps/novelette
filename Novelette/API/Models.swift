@@ -369,8 +369,12 @@ enum WireDate {
 
     static func relative(_ string: String?) -> String? {
         guard let date = parse(string) else { return nil }
+        #if canImport(Darwin)
         let f = RelativeDateTimeFormatter(); f.unitsStyle = .short
         return f.localizedString(for: date, relativeTo: Date())
+        #else
+        return ISO8601DateFormatter().string(from: date) // Linux test builds only
+        #endif
     }
 }
 

@@ -1,0 +1,162 @@
+import Foundation
+
+struct ReaderSettings: Codable, Equatable {
+    enum Font: String, Codable, CaseIterable, Identifiable {
+        case literata, newYork, atkinson, system
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .literata: return "Literata"
+            case .newYork: return "New York"
+            case .atkinson: return "Atkinson"
+            case .system: return "San Francisco"
+            }
+        }
+    }
+
+    enum Theme: String, Codable, CaseIterable, Identifiable {
+        case system, light, sepia, dark, black
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
+    enum Mode: String, Codable, CaseIterable, Identifiable {
+        case paged, scroll
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
+    enum Turn: String, Codable, CaseIterable, Identifiable {
+        case slide, curl, none
+        var id: String { rawValue }
+        var label: String { self == .none ? "Instant" : rawValue.capitalized }
+    }
+
+    enum TapZonePreset: String, Codable, CaseIterable, Identifiable {
+        case edge, kindle, lShape, leftRight, disabled
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .edge: return "Edges"
+            case .kindle: return "Kindle"
+            case .lShape: return "L-shape"
+            case .leftRight: return "Left / Right"
+            case .disabled: return "Off"
+            }
+        }
+    }
+
+    enum TapZoneInversion: String, Codable, CaseIterable, Identifiable {
+        case none, horizontal, vertical, both
+        var id: String { rawValue }
+        var label: String { rawValue.capitalized }
+    }
+
+    enum PageBreak: String, Codable, CaseIterable, Identifiable {
+        case fill, preferSentences, keepSentences
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .fill: return "Fill pages"
+            case .preferSentences: return "Prefer sentence ends"
+            case .keepSentences: return "Keep sentences whole"
+            }
+        }
+    }
+
+    enum Readout: String, Codable, CaseIterable, Identifiable {
+        case page, percent, chapterTime, bookTime
+        var id: String { rawValue }
+    }
+
+    struct ThemeColors: Codable, Equatable { var background: String?; var text: String? }
+
+    var font: Font = .literata
+    var fontSize: Double = 19
+    var lineSpacing: Double = 1.55
+    var margin: Double = 22
+    var justify = true
+    var theme: Theme = .system
+    var mode: Mode = .paged
+    var turn: Turn = .slide
+    /// Tapping the left third goes back, the right third forward, the middle toggles chrome.
+    var tapToTurn = true
+    var markReadAtEnd = true
+    var keepAwake = true
+    var showProgress = true
+    /// Space after a paragraph, in ems.
+    var paragraphSpacing: Double = 0.82
+    /// Extra tracking, in points.
+    var letterSpacing: Double = 0
+    /// Text column width as a fraction of the screen, per orientation.
+    var widthPortrait: Double = 1
+    var widthLandscape: Double = 0.7
+    /// Per-theme background and text overrides (hex).
+    var themeColors: [String: ThemeColors] = [:]
+    /// Seconds before the controls hide themselves; 0 keeps them until tapped.
+    var autoHide: Double = 3.5
+    var markReadOnNext = true
+    /// Scroll mode: mark read after scrolling to the end. Paged mode: on reaching the last page.
+    var markReadAtBottom = true
+    var markReadOnLastPage = true
+    /// Scroll mode: swipe left or right to change chapter.
+    var swipeChapters = true
+    /// Paged mode: a thin progress bar along the bottom, separate from the page number.
+    var pagedProgressBar = true
+    var swipe = true
+    var rightToLeft = false
+    var tapZones: TapZonePreset = .edge
+    var tapInversion: TapZoneInversion = .none
+    var pageBreak: PageBreak = .preferSentences
+    /// iPad landscape: two facing pages.
+    var spread = false
+    var spreadCoverAlone = true
+    var preloadNext = true
+    var showCopyButton = false
+    var scrollProgress = true
+    /// Books: the whole book as one document, or one section at a time.
+    var wholeBook = false
+    var readout: Readout = .page
+
+    init() {}
+
+    // Settings saved by an older build lack newer keys; every field falls back to its default.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ReaderSettings()
+        func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback }
+        font = v(.font, d.font); fontSize = v(.fontSize, d.fontSize); lineSpacing = v(.lineSpacing, d.lineSpacing)
+        margin = v(.margin, d.margin); justify = v(.justify, d.justify); theme = v(.theme, d.theme); mode = v(.mode, d.mode)
+        turn = v(.turn, d.turn); tapToTurn = v(.tapToTurn, d.tapToTurn); markReadAtEnd = v(.markReadAtEnd, d.markReadAtEnd)
+        keepAwake = v(.keepAwake, d.keepAwake); showProgress = v(.showProgress, d.showProgress)
+        paragraphSpacing = v(.paragraphSpacing, d.paragraphSpacing); letterSpacing = v(.letterSpacing, d.letterSpacing)
+        widthPortrait = v(.widthPortrait, d.widthPortrait); widthLandscape = v(.widthLandscape, d.widthLandscape)
+        themeColors = v(.themeColors, d.themeColors); autoHide = v(.autoHide, d.autoHide)
+        markReadOnNext = v(.markReadOnNext, d.markReadOnNext)
+        // The single "mark read at end" switch from earlier builds seeds both of its successors.
+        markReadAtBottom = v(.markReadAtBottom, markReadAtEnd); markReadOnLastPage = v(.markReadOnLastPage, markReadAtEnd)
+        swipeChapters = v(.swipeChapters, d.swipeChapters); pagedProgressBar = v(.pagedProgressBar, d.pagedProgressBar); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
+        tapZones = v(.tapZones, d.tapZones); tapInversion = v(.tapInversion, d.tapInversion); pageBreak = v(.pageBreak, d.pageBreak)
+        spread = v(.spread, d.spread); spreadCoverAlone = v(.spreadCoverAlone, d.spreadCoverAlone); preloadNext = v(.preloadNext, d.preloadNext)
+        showCopyButton = v(.showCopyButton, d.showCopyButton); scrollProgress = v(.scrollProgress, d.scrollProgress)
+        wholeBook = v(.wholeBook, d.wholeBook); readout = v(.readout, d.readout)
+        // Before tap layouts existed, turning edge taps off meant no tap zones.
+        if !tapToTurn, (try? c.decodeIfPresent(TapZonePreset.self, forKey: .tapZones)) == nil { tapZones = .disabled }
+    }
+
+    /// The column width fraction for a view of this size.
+    func widthFraction(for size: CGSize) -> CGFloat { CGFloat(size.width > size.height ? widthLandscape : widthPortrait) }
+
+    static let storageKey = "reader.settings.v1"
+
+    static func load(_ defaults: UserDefaults = .standard) -> ReaderSettings {
+        guard let data = defaults.data(forKey: storageKey),
+              let value = try? JSONDecoder().decode(ReaderSettings.self, from: data) else { return ReaderSettings() }
+        return value
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.storageKey) }
+    }
+
+}
