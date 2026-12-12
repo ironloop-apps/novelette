@@ -141,7 +141,9 @@ final class LibraryTours: ScreenshotTests {
 
         // Paged book reader: restored place, tap to turn, table of contents.
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 10), "book content should render")
+        // WebKit's page process can take tens of seconds to start on a loaded CI simulator
+        // (the app's own work is ~0.1 s, printed below as book.data); the wait allows for it.
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
         let pageLabel = wait("book.page")
         sleep(2)
         snap("06-book-reader-paged")
@@ -157,7 +159,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "the turned page no longer shows the section heading")
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
-        let deadline = Date().addingTimeInterval(6)
+        let deadline = Date().addingTimeInterval(40) // a section switch loads a new page in WebKit
         while !element("book.page").label.hasPrefix("Page 1 of") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"),
                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
