@@ -166,6 +166,7 @@ final class LibraryTours: ScreenshotTests {
         // A swipe down closes the book, as in Books.
         wait("book.web").swipeDown()
         XCTAssertTrue(wait("bookdetail.title").exists, "swiping down closes the book")
+        print("book opened | app: \(perf)")
         app.navigationBars.buttons.firstMatch.tap()
         wait("book.b-1")
         element("book.b-1").press(forDuration: 1.0)

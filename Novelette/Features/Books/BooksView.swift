@@ -530,10 +530,13 @@ final class BookReaderModel {
                                          progression: jump.progression, highlight: jump.highlight)
         } else {
             locator = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
+            let progressStart = CFAbsoluteTimeGetCurrent()
             if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
+            await MainActor.run { PerfProbe.shared.record("book.progress", CFAbsoluteTimeGetCurrent() - progressStart) }
             if let old = locator, old.revisionId != revision { locator = rebase(old) }
         }
         if let resource = locator?.resourceId, let i = items.firstIndex(where: { $0.resource.id == resource }) { sectionIndex = i }
+        await MainActor.run { PerfProbe.shared.end("book.data"); PerfProbe.shared.begin("book.webkit") }
         render(palette: palette)
     }
 
@@ -1016,6 +1019,8 @@ struct BookReaderView: View {
     }
 
     private func load() async {
+        // Timings for the UI tours: where the wait before the first page goes.
+        PerfProbe.shared.begin("book.open"); PerfProbe.shared.begin("book.data")
         let m = BookReaderModel(book: request.book, app: app)
         model = m
         await m.load(palette: palette, jump: request.jump)
@@ -1208,6 +1213,7 @@ struct BookWebView: UIViewRepresentable {
             case "position":
                 guard let resource = body["resource"] as? String else { return }
                 model.debug = body["debug"] as? String ?? ""
+                MainActor.assumeIsolated { PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open") }
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
@@ -1224,6 +1230,7 @@ struct BookWebView: UIViewRepresentable {
 
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             Task {
+                await MainActor.run { PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport") }
                 loaded = true
                 model.switching = false
                 if let l = model.locator {
