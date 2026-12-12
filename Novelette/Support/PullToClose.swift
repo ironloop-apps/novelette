@@ -22,7 +22,7 @@ enum PullToClose {
         // For the tours: proof that the visible screen followed the finger.
         let probe = PerfProbe.shared
         if probe.enabled {
-            if (probe.results["pull.moves"] ?? 0) == 0 { probe.begin("pull") }
+            if (probe.results["pull.moves"] ?? 0) == 0 { probe.begin("pull"); FrameWatch.shared.start() }
             probe.record("pull.moves", (probe.results["pull.moves"] ?? 0) + 1)
             probe.record("pull.max", max(probe.results["pull.max"] ?? 0, Double(dy)))
             probe.record("pull.onscreen", screen.window == nil ? 0 : 1)
@@ -47,6 +47,7 @@ enum PullToClose {
             screen.transform = CGAffineTransform(translationX: 0, y: target)
         } completion: { _ in
             if close {
+                FrameWatch.shared.stop()
                 closed()
                 PerfProbe.shared.end("pull")
             }
@@ -65,4 +66,36 @@ func removeCoverWithoutAnimation(_ body: () -> Void) {
     var t = Transaction()
     t.disablesAnimations = true
     withTransaction(t, body)
+}
+
+/// For the tours: the longest gap between drawn frames while a pull runs, in seconds.
+/// Anything much over 1/60 s is a visible hitch.
+@MainActor
+final class FrameWatch: NSObject {
+    static let shared = FrameWatch()
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var worst: CFTimeInterval = 0
+    private var frames = 0
+
+    func start() {
+        guard link == nil else { return }
+        last = 0; worst = 0; frames = 0
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        if last > 0 { worst = max(worst, link.timestamp - last) }
+        last = link.timestamp
+        frames += 1
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        PerfProbe.shared.record("pull.hitch", worst)
+        PerfProbe.shared.record("pull.frames", Double(frames))
+    }
 }

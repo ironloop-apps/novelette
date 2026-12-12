@@ -129,7 +129,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         // With a sheet up, a downward drag is meant for the sheet, never the book.
         if model.showSettings || model.showChapters { return false }
         let v = dismissPan.velocity(in: view)
-        return v.y > 0 && v.y > abs(v.x) * 1.5
+        let begins = v.y > 0 && v.y > abs(v.x) * 1.5
+        let probe = PerfProbe.shared
+        if probe.enabled { probe.record(begins ? "pull.allowed" : "pull.refused", (probe.results[begins ? "pull.allowed" : "pull.refused"] ?? 0) + 1) }
+        return begins
     }
 
     @objc private func handleDismissPan(_ g: UIPanGestureRecognizer) {

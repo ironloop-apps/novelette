@@ -166,7 +166,9 @@ final class LibraryTours: ScreenshotTests {
         snap("07-book-reader-contents-jump")
         XCTAssertTrue(wait("book.close").exists, "the controls show a close button")
         // A swipe down closes the book, as in Books.
-        wait("book.web").swipeDown()
+        let web = wait("book.web")
+        web.swipeDown()
+        XCTAssertTrue(web.waitForNonExistence(timeout: 5), "swiping down closes the book | app: \(perf)")
         XCTAssertTrue(wait("bookdetail.title").exists, "swiping down closes the book")
         print("book opened | app: \(perf)")
         app.navigationBars.buttons.firstMatch.tap()
@@ -473,6 +475,7 @@ final class ReaderTours: ScreenshotTests {
         // Pulling the page down closes the reader, as in Books.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "pulling the page down closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "pulling the page down closes the reader")
         print("paged pull | app: \(perf)")
     }
@@ -500,6 +503,7 @@ final class ReaderTours: ScreenshotTests {
         text.swipeDown(velocity: .fast)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5), "pulling down past the top closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "pulling down past the top closes the reader")
         print("scroll pull | app: \(perf)")
     }
