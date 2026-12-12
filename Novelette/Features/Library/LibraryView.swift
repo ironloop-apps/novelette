@@ -466,30 +466,30 @@ struct LibraryView: View {
                 }
                 Section {
                     Button { categoryTarget = .bulk(ids) } label: { Label("Edit Categories", systemImage: "folder") }
-                    // Each switch is offered only where it would change something; the
-                    // subtitle says how many novels it affects.
+                    // Each switch is offered only where it would change something. Labels
+                    // stay short: this menu is narrow and longer ones wrap mid-word.
                     let notifyOff = picked.filter { !$0.notifyNewChapters }.count
                     let notifyOn = picked.count - notifyOff
                     let autoOff = picked.filter { !$0.autoDownloadNewChapters }.count
                     let autoOn = picked.count - autoOff
                     if notifyOff > 0 {
                         Button { bulk(.init(action: "notify", novelIds: ids, enabled: true)) } label: {
-                            Label { Text("Turn On Notifications"); Text(novelCount(notifyOff)) } icon: { Image(systemName: "bell") }
+                            Label("Notifications On", systemImage: "bell")
                         }
                     }
                     if notifyOn > 0 {
                         Button { bulk(.init(action: "notify", novelIds: ids, enabled: false)) } label: {
-                            Label { Text("Turn Off Notifications"); Text(novelCount(notifyOn)) } icon: { Image(systemName: "bell.slash") }
+                            Label("Notifications Off", systemImage: "bell.slash")
                         }
                     }
                     if autoOff > 0 {
                         Button { bulk(.init(action: "autodownload", novelIds: ids, enabled: true)) } label: {
-                            Label { Text("Turn On Auto-Download"); Text(novelCount(autoOff)) } icon: { Image(systemName: "arrow.down.circle") }
+                            Label("Auto-Download On", systemImage: "arrow.down.circle")
                         }
                     }
                     if autoOn > 0 {
                         Button { bulk(.init(action: "autodownload", novelIds: ids, enabled: false)) } label: {
-                            Label { Text("Turn Off Auto-Download"); Text(novelCount(autoOn)) } icon: { Image(systemName: "arrow.down.circle.dotted") }
+                            Label("Auto-Download Off", systemImage: "arrow.down.circle.dotted")
                         }
                     }
                 }
@@ -510,8 +510,6 @@ struct LibraryView: View {
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
     }
-
-    private func novelCount(_ n: Int) -> String { n == 1 ? "1 novel" : "\(n) novels" }
 
     private var activeFilters: Int {
         (updateFilter == .all ? 0 : 1) + (statusFilter == .any ? 0 : 1) + (sourceFilter.isEmpty ? 0 : 1) + categoryFilters.count
