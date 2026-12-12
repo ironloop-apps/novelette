@@ -529,15 +529,38 @@ final class BookReaderModel {
             locator = PublicationLocator(revisionId: revision, resourceId: jump.resourceId, fragment: jump.fragment,
                                          progression: jump.progression, highlight: jump.highlight)
         } else {
-            locator = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
-            let progressStart = CFAbsoluteTimeGetCurrent()
-            if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
-            await MainActor.run { PerfProbe.shared.record("book.progress", CFAbsoluteTimeGetCurrent() - progressStart) }
-            if let old = locator, old.revisionId != revision { locator = rebase(old) }
+            let local = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
+            if let local {
+                // Open at this device's place straight away, as Books does; the server's
+                // place (another device) is checked once the page is up.
+                locator = local.revisionId == revision ? local : rebase(local)
+                if !offline { Task { await adoptRemoteProgress(over: local) } }
+            } else {
+                // Never read here: the server's place is the only one, so wait for it.
+                let progressStart = CFAbsoluteTimeGetCurrent()
+                if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
+                await MainActor.run { PerfProbe.shared.record("book.progress", CFAbsoluteTimeGetCurrent() - progressStart) }
+                if let old = locator, old.revisionId != revision { locator = rebase(old) }
+            }
         }
         if let resource = locator?.resourceId, let i = items.firstIndex(where: { $0.resource.id == resource }) { sectionIndex = i }
         await MainActor.run { PerfProbe.shared.end("book.data"); PerfProbe.shared.begin("book.webkit") }
         render(palette: palette)
+    }
+
+    /// Set when the reader turns a page or jumps; a late server position never overrides that.
+    var userNavigated = false
+    private let openedAt = Date()
+
+    /// Moves to the server's saved place if it differs from this device's, but only right
+    /// after opening and before the reader has done anything, so the page never jumps
+    /// out from under someone who has started reading.
+    private func adoptRemoteProgress(over local: PublicationLocator) async {
+        guard var remote = try? await app.api.publicationProgress(book.id) else { return }
+        if remote.revisionId != revision { guard let r = rebase(remote) else { return }; remote = r }
+        let same = remote.resourceId == local.resourceId && abs((remote.progression ?? 0) - (local.progression ?? 0)) < 0.02
+        guard !same, !userNavigated, Date().timeIntervalSince(openedAt) < 3 else { return }
+        go(to: remote.resourceId, fragment: remote.fragment, progression: remote.progression ?? 0, quote: remote.highlight)
     }
 
     /// A place saved against an older revision of the book, moved onto this one by the
@@ -1006,7 +1029,7 @@ struct BookReaderView: View {
         .sheet(isPresented: $showContents) {
             ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
                 showContents = false
-                if let resource = item.resourceId { model?.go(to: resource, fragment: item.fragment) }
+                if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
             }
         }
         .sheet(isPresented: $showSettings) { ReaderSettingsSheet(copyText: "").presentationDetents([.medium, .large]) }
@@ -1280,6 +1303,7 @@ struct BookWebView: UIViewRepresentable {
         @objc func swiped(_ swipe: UISwipeGestureRecognizer) {
             guard let web else { return }
             let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
+            model.userNavigated = true
             web.evaluateJavaScript("turn(\(forward ? 1 : -1))")
         }
 
@@ -1293,8 +1317,8 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { withAnimation(.easeInOut(duration: 0.2)) { model.chrome = false }; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
-            case .previous: web.evaluateJavaScript("turn(-1)")
-            case .next: web.evaluateJavaScript("turn(1)")
+            case .previous: model.userNavigated = true; web.evaluateJavaScript("turn(-1)")
+            case .next: model.userNavigated = true; web.evaluateJavaScript("turn(1)")
             case .chrome: withAnimation(.easeInOut(duration: 0.2)) { model.chrome = true }
             }
         }
