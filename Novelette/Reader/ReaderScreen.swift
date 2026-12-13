@@ -86,8 +86,7 @@ struct ReaderScreen: View {
             contents: { model.showChapters = true },
             settings: { model.showSettings = true },
             previous: { Task { await model.previous() } },
-            next: { Task { await model.next() } },
-            hide: { model.chromeVisible = false })
+            next: { Task { await model.next() } })
     }
 
     private func copyChapter() {

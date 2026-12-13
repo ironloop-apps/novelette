@@ -1225,8 +1225,7 @@ struct BookReaderView: View {
             contents: { showContents = true },
             settings: { showSettings = true },
             previous: { model?.moveSection(-1) },
-            next: { model?.moveSection(1) },
-            hide: { model?.chrome = false })
+            next: { model?.moveSection(1) })
     }
 
     /// Tapping the readout cycles page, percentage and time left.

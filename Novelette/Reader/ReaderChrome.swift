@@ -33,8 +33,6 @@ struct ReaderChrome: View {
     let settings: () -> Void
     let previous: () -> Void
     let next: () -> Void
-    /// A tap on the page between the bars hides them.
-    let hide: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,9 +70,9 @@ struct ReaderChrome: View {
             .padding(.vertical, 8)
             .readerBar(palette, edge: .top)
 
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture(perform: hide)
+            // The page shows through: drags scroll or turn it, and a tap on it hides these
+            // controls (each reader's page does that), so nothing is caught here.
+            Color.clear.allowsHitTesting(false)
 
             VStack(spacing: 8) {
                 if let offlineNote {
