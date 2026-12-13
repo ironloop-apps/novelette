@@ -1,0 +1,162 @@
+import UIKit
+
+/// The Slide page turn, as in Apple Books: pages lie in a stack. Turning forward, the
+/// page on top slides off and uncovers the next one, which stays still and brightens as
+/// it is uncovered. Turning back, the previous page slides in over this one. A drag
+/// follows the finger and settles either way; a tap plays the same motion.
+///
+/// Shared by the chapter reader and the book reader. Each supplies `begin`, which sets
+/// up the two layers for a turn (usually a snapshot of the page on screen plus the live
+/// view moved to the neighbouring page) and says how to finish or undo it.
+@MainActor
+final class PageStack: NSObject, UIGestureRecognizerDelegate {
+    struct Turn {
+        /// The layer that moves: the page sliding off (forward) or sliding in (back).
+        var moving: UIView
+        /// True when `moving` leaves (forward); false when it arrives over the page (back).
+        var outgoing: Bool
+        /// Called once the motion has settled: true if the turn happened, false if undone.
+        var done: (Bool) -> Void
+    }
+
+    weak var host: UIView?
+    var rightToLeft = false
+    /// Lets the drag run alongside the host's own recognisers (a web view's touch handling).
+    var simultaneous = false
+    /// Sets up a turn; nil at an end, where nothing moves.
+    var begin: ((_ forward: Bool) async -> Turn?)?
+    let pan = UIPanGestureRecognizer()
+
+    private var turn: Turn?
+    private var preparing = false
+    private var dx: CGFloat = 0
+    private var endedVelocity: CGFloat?
+    private let dim = UIView()
+    private static let dimAlpha: CGFloat = 0.18
+
+    init(host: UIView) {
+        self.host = host
+        super.init()
+        pan.addTarget(self, action: #selector(handle(_:)))
+        pan.delegate = self
+        host.addGestureRecognizer(pan)
+        dim.backgroundColor = .black
+        dim.isUserInteractionEnabled = false
+    }
+
+    var isBusy: Bool { preparing || turn != nil }
+
+    // MARK: Gesture
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === pan, !isBusy else { return g !== pan }
+        let v = pan.velocity(in: host)
+        return abs(v.x) > abs(v.y)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        simultaneous
+    }
+
+    @objc private func handle(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began:
+            let forward = (g.velocity(in: host).x < 0) != rightToLeft
+            dx = g.translation(in: host).x
+            endedVelocity = nil
+            start(forward: forward) { [weak self] in
+                guard let self else { return }
+                self.apply()
+                if let v = self.endedVelocity { self.settle(velocity: v) }
+            }
+        case .changed:
+            dx = g.translation(in: host).x
+            if turn != nil { apply() }
+        case .ended, .cancelled, .failed:
+            let v = g.state == .ended ? g.velocity(in: host).x : 0
+            if turn != nil { settle(velocity: v) } else if preparing { endedVelocity = v }
+        default: break
+        }
+    }
+
+    /// A tap turn: the same motion, played through.
+    func animateTurn(forward: Bool, edge: @escaping () -> Void = {}) {
+        guard !isBusy else { return }
+        start(forward: forward, edge: edge) { [weak self] in
+            guard let self, let turn = self.turn, let host = self.host else { return }
+            let w = host.bounds.width
+            // A full drag's worth in the turning direction, then let it settle as a flick.
+            let sign: CGFloat = (turn.outgoing != self.rightToLeft) ? -1 : 1
+            self.dx = 0
+            self.apply()
+            self.settle(velocity: sign * w * 3, forceCommit: true)
+        }
+    }
+
+    private func start(forward: Bool, edge: @escaping () -> Void = {}, ready: @escaping () -> Void) {
+        guard let begin else { return }
+        preparing = true
+        Task { @MainActor in
+            let prepared = await begin(forward)
+            preparing = false
+            guard let prepared, let host else { edge(); return }
+            turn = prepared
+            let moving = prepared.moving
+            moving.layer.shadowColor = UIColor.black.cgColor
+            moving.layer.shadowOpacity = 0.22
+            moving.layer.shadowRadius = 10
+            moving.layer.shadowOffset = .zero
+            moving.layer.shadowPath = UIBezierPath(rect: moving.bounds).cgPath
+            dim.frame = host.bounds
+            moving.superview?.insertSubview(dim, belowSubview: moving)
+            ready()
+        }
+    }
+
+    // MARK: Motion
+
+    /// Where the moving layer sits for the current drag, and how far through the turn that is.
+    private func offset(for dx: CGFloat) -> (x: CGFloat, progress: CGFloat) {
+        guard let turn, let host else { return (0, 0) }
+        let w = max(host.bounds.width, 1)
+        // In left-to-right reading the leaving page goes left and the arriving one comes from the left.
+        let s: CGFloat = rightToLeft ? -1 : 1
+        if turn.outgoing {
+            let x = s * min(0, s * dx)
+            return (x, abs(x) / w)
+        }
+        let x = s * (-w + max(0, s * dx))
+        return (x, 1 - abs(x) / w)
+    }
+
+    private func apply() {
+        guard let turn else { return }
+        let (x, progress) = offset(for: dx)
+        turn.moving.transform = CGAffineTransform(translationX: x, y: 0)
+        // The page underneath is shaded where the moving page still covers it.
+        dim.alpha = turn.outgoing ? Self.dimAlpha * (1 - progress) : Self.dimAlpha * progress
+    }
+
+    private func settle(velocity: CGFloat, forceCommit: Bool = false) {
+        guard let turn, let host else { return }
+        let w = max(host.bounds.width, 1)
+        let (_, progress) = offset(for: dx)
+        let s: CGFloat = rightToLeft ? -1 : 1
+        // Velocity along the turn: positive means toward completing it.
+        let along = turn.outgoing ? -s * velocity : s * velocity
+        let commit = forceCommit || (along > 300) || (progress > 0.4 && along > -300)
+        let target: CGFloat = turn.outgoing ? (commit ? -s * w : 0) : (commit ? 0 : -s * w)
+        let remaining = max(abs(target - turn.moving.transform.tx), 1)
+        let spring = min(max(abs(along) / remaining, 0), 8)
+        UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: spring,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            turn.moving.transform = CGAffineTransform(translationX: target, y: 0)
+            self.dim.alpha = (turn.outgoing == commit) ? 0 : Self.dimAlpha
+        } completion: { _ in
+            turn.moving.layer.shadowOpacity = 0
+            self.dim.removeFromSuperview()
+            self.turn = nil
+            turn.done(commit)
+        }
+    }
+}

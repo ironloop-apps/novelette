@@ -249,7 +249,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
                                            navigationOrientation: .horizontal,
                                            options: turn == .curl ? nil : [.interPageSpacing: 0])
         // Without a data source the pager cannot be swiped; taps still turn pages.
-        created.dataSource = settings.swipe ? self : nil
+        // Slide is the page stack instead, as in Books, so the pager itself never moves pages.
+        created.dataSource = settings.swipe && turn != .slide ? self : nil
         created.delegate = self
         created.isDoubleSided = false
         addChild(created)
@@ -263,9 +264,57 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         // Without this, Curl's drag takes every touch and the pull never starts.
         for g in created.gestureRecognizers where g is UIPanGestureRecognizer { g.require(toFail: dismissPan) }
         for case let scroll as UIScrollView in created.view.subviews { scroll.panGestureRecognizer.require(toFail: dismissPan) }
+        // In Slide the page stack does the moving; the pager's scroll view stays put.
+        for case let scroll as UIScrollView in created.view.subviews { scroll.isScrollEnabled = turn != .slide }
         pager = created
         pagerStyle = style
+        setUpStack(enabled: turn == .slide && settings.swipe)
         return created
+    }
+
+    // MARK: Slide
+
+    private var stack: PageStack?
+
+    private func setUpStack(enabled: Bool) {
+        if stack == nil {
+            let made = PageStack(host: view)
+            made.pan.require(toFail: dismissPan)
+            made.begin = { [weak self] forward in self?.beginStackTurn(forward: forward) }
+            stack = made
+        }
+        stack?.rightToLeft = rtl
+        stack?.pan.isEnabled = enabled
+    }
+
+    /// A snapshot of this page goes on top and the pager moves to the next page under it,
+    /// or the snapshot goes underneath and the pager, now on the previous page, slides in over it.
+    private func beginStackTurn(forward: Bool) -> PageStack.Turn? {
+        guard let pager, let current = visible else { return nil }
+        guard let target = neighbour(of: current, forward: forward) else {
+            if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
+            return nil
+        }
+        guard let snapshot = pager.view.snapshotView(afterScreenUpdates: false) else { return nil }
+        snapshot.frame = pager.view.frame
+        let width = view.bounds.width
+        if forward {
+            view.insertSubview(snapshot, aboveSubview: pager.view)
+            pager.setViewControllers([target], direction: .forward, animated: false)
+            return PageStack.Turn(moving: snapshot, outgoing: true) { [weak self] turned in
+                if turned { self?.report(target) } else { pager.setViewControllers([current], direction: .reverse, animated: false) }
+                snapshot.removeFromSuperview()
+            }
+        }
+        view.insertSubview(snapshot, belowSubview: pager.view)
+        pager.setViewControllers([target], direction: .reverse, animated: false)
+        pager.view.transform = CGAffineTransform(translationX: rtl ? width : -width, y: 0)
+        return PageStack.Turn(moving: pager.view, outgoing: false) { [weak self] turned in
+            if turned { self?.report(target) } else { pager.setViewControllers([current], direction: .forward, animated: false) }
+            pager.view.transform = .identity
+            pager.view.layer.shadowOpacity = 0
+            snapshot.removeFromSuperview()
+        }
     }
 
     private var visible: ReaderPageController? { pager?.viewControllers?.first as? ReaderPageController }
@@ -355,6 +404,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     func turn(forward: Bool) {
+        if key?.settings.turn == .slide, let stack {
+            stack.animateTurn(forward: forward)
+            return
+        }
         guard let pager, let current = visible else { return }
         guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }

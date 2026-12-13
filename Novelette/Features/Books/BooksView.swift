@@ -871,7 +871,7 @@ enum BookHTML {
         \(nav.1)
         <script>
         \(script(paged: paged))
-        \(dragScript(enabled: paged && settings.swipe && settings.turn != .curl && !settings.rightToLeft))
+        \(dragScript(enabled: paged && settings.swipe && settings.turn == .none && !settings.rightToLeft))
         </script>
         </body></html>
         """
@@ -1275,8 +1275,9 @@ struct BookWebView: UIViewRepresentable {
         web.scrollView.isScrollEnabled = !paged
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.bounces = !paged
-        // Slide and Instant follow the finger in the page itself; Curl and right-to-left turn on a swipe.
-        if paged && settings.swipe && (settings.turn == .curl || settings.rightToLeft) {
+        // Slide is the page stack, as in the chapter reader; Instant follows the finger in the
+        // page itself; Curl and right-to-left Instant turn on a swipe.
+        if paged && settings.swipe && (settings.turn == .curl || (settings.turn == .none && settings.rightToLeft)) {
             for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
                 let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
                 swipe.direction = direction
@@ -1290,6 +1291,9 @@ struct BookWebView: UIViewRepresentable {
             down.delegate = context.coordinator
             context.coordinator.pullDown = down
             web.addGestureRecognizer(down)
+        }
+        if paged && settings.swipe && settings.turn == .slide {
+            context.coordinator.setUpStack(on: web)
         }
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
@@ -1473,8 +1477,81 @@ struct BookWebView: UIViewRepresentable {
             let settings = model.app.reader
             if settings.mode == .paged, settings.turn == .curl {
                 Task { await curl(dir, in: web) }
+            } else if settings.mode == .paged, settings.turn == .slide {
+                if stack == nil { setUpStack(on: web) }
+                stack?.animateTurn(forward: dir > 0)
             } else {
                 web.evaluateJavaScript("turn(\(dir))")
+            }
+        }
+
+        // MARK: Slide
+
+        private var stack: PageStack?
+
+        func setUpStack(on web: WKWebView) {
+            let made = stack ?? PageStack(host: web)
+            made.rightToLeft = model.app.reader.rightToLeft
+            // WebKit's own touch handling runs alongside, as it does for the other page gestures.
+            made.simultaneous = true
+            if let pullDown { made.pan.require(toFail: pullDown) }
+            made.begin = { [weak self, weak web] forward in
+                guard let self, let web else { return nil }
+                return await self.beginStackTurn(forward: forward, web: web)
+            }
+            stack = made
+        }
+
+        /// Moves the page on a page without animation and waits until it has drawn.
+        private func stepQuietly(_ dir: Int, in web: WKWebView) async -> Bool {
+            (try? await web.callAsyncJavaScript(
+                "if (!stepQuiet(dir)) return false; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+                arguments: ["dir": dir], in: nil, contentWorld: .page)) as? Bool ?? false
+        }
+
+        private func picture(of web: WKWebView) async -> UIImageView? {
+            guard let image = try? await web.takeSnapshot(configuration: nil) else { return nil }
+            let view = UIImageView(image: image)
+            view.frame = web.bounds
+            view.backgroundColor = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
+            return view
+        }
+
+        /// The web page can't stack, so pictures of the pages do: forward, a picture of this
+        /// page covers the web view, which moves on underneath, and the picture slides off.
+        /// Back, the web view moves back under that cover and a picture of the previous page
+        /// slides in over it. Either way the live page is in place when the pictures go.
+        private func beginStackTurn(forward: Bool, web: WKWebView) async -> PageStack.Turn? {
+            let dir = forward ? 1 : -1
+            model.userNavigated = true
+            if model.chrome { model.chrome = false }
+            guard let cover = await picture(of: web) else { return nil }
+            web.addSubview(cover)
+            guard await stepQuietly(dir, in: web) else {
+                // At a section edge the neighbouring section loads instead.
+                cover.removeFromSuperview()
+                model.boundary(dir)
+                return nil
+            }
+            let undo: (@escaping () -> Void) -> Void = { [weak self, weak web] then in
+                guard let self, let web else { then(); return }
+                Task { _ = await self.stepQuietly(-dir, in: web); then() }
+            }
+            if forward {
+                return PageStack.Turn(moving: cover, outgoing: true) { turned in
+                    if turned { cover.removeFromSuperview() } else { undo { cover.removeFromSuperview() } }
+                }
+            }
+            guard let arriving = await picture(of: web) else {
+                cover.removeFromSuperview()
+                return nil
+            }
+            let width = web.bounds.width
+            arriving.transform = CGAffineTransform(translationX: model.app.reader.rightToLeft ? width : -width, y: 0)
+            web.addSubview(arriving)
+            return PageStack.Turn(moving: arriving, outgoing: false) { turned in
+                let clear = { arriving.removeFromSuperview(); cover.removeFromSuperview() }
+                if turned { clear() } else { undo(clear) }
             }
         }
 
