@@ -13,6 +13,9 @@ struct ReaderRequest: Identifiable, Equatable {
 struct ReaderJump: Equatable {
     var chapterId: String
     var offset: Int
+    /// A jump the reader asked for (contents, next chapter) puts the controls away;
+    /// a mode switch from the settings sheet leaves them as they are.
+    var hidesControls = true
     var token = UUID()
 }
 
@@ -232,7 +235,7 @@ final class ReaderModel {
     func switchMode(to mode: ReaderSettings.Mode) {
         guard mode != shownMode else { return }
         app.store.flush()
-        jump = ReaderJump(chapterId: currentId, offset: app.store.position(chapter: currentId)?.offset ?? 0)
+        jump = ReaderJump(chapterId: currentId, offset: app.store.position(chapter: currentId)?.offset ?? 0, hidesControls: false)
         shownMode = mode
     }
 

@@ -141,7 +141,12 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         textView.layoutManager.ensureLayout(forGlyphRange: NSRange(location: 0, length: glyph + 1))
         let rect = textView.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         let y = clamped == 0 ? 0 : rect.minY
-        let maxY = max(textView.contentSize.height - textView.bounds.height, 0)
+        // A text view that was just filled hasn't measured itself yet (its content size can
+        // still be zero), so the end is taken from the laid-out text rather than contentSize.
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+        let used = textView.layoutManager.usedRect(for: textView.textContainer).height
+        let inset = textView.textContainerInset
+        let maxY = max(used + inset.top + inset.bottom - textView.bounds.height, 0)
         textView.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), maxY)), animated: false)
         // Report the offset asked for, not the line start read back: lines wrap differently
         // here than on a page, and the start of this line can belong to the page before.

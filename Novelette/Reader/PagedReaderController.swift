@@ -182,7 +182,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard let jump = pendingJump, view.bounds.width > 0, model.details[jump.chapterId] != nil else { return }
         pendingJump = nil
         layouts = [:]
-        show(chapter: jump.chapterId, offset: jump.offset, animated: false)
+        show(chapter: jump.chapterId, offset: jump.offset, animated: false, hidesControls: jump.hidesControls)
     }
 
     override func viewDidLayoutSubviews() {
@@ -355,13 +355,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         show(chapter: id, offset: offset, animated: false)
     }
 
-    private func show(chapter id: String, offset: Int, animated: Bool) {
+    private func show(chapter id: String, offset: Int, animated: Bool, hidesControls: Bool = false) {
         guard view.bounds.width > 0, let layout = layout(for: id) else { return }
         let page = offset == Int.max ? layout.pageCount - 1 : layout.page(containing: offset)
         guard let vc = pageController(id, page: page) else { return }
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
-        // Re-showing for a jump or a settings change isn't a page turn: the controls stay as they are.
-        report(vc, turned: false)
+        // Re-showing for a settings change isn't a page turn: the controls stay as they are.
+        report(vc, turned: hidesControls)
     }
 
     private var rtl: Bool { key?.settings.rightToLeft ?? false }
