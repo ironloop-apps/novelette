@@ -904,6 +904,13 @@ enum BookHTML {
           if (!animate) { void body.offsetWidth; body.style.transition = ''; }
           locate();
         }
+        // For the native curl: move a page without animation; false at a section edge.
+        function stepQuiet(dir) {
+          const p = page + dir;
+          if (!paged || p < 0 || p >= pageCount()) return false;
+          scrollToPage(p, false);
+          return true;
+        }
         function turn(dir) {
           if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
           const p = page + dir;
@@ -1064,9 +1071,9 @@ struct BookReaderView: View {
 
     private var chrome: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 14) {
                 Button { model?.save(); dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
+                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Close book")
                 .accessibilityIdentifier("book.close")
@@ -1075,16 +1082,17 @@ struct BookReaderView: View {
                     if model?.offline == true { Text("Offline copy").font(.caption2).foregroundStyle(Color(palette.secondary)) }
                 }
                 Spacer()
-                Button { showContents = true } label: { Image(systemName: "list.bullet").frame(width: 40, height: 40) }
+                Button { showContents = true } label: { Image(systemName: "list.bullet").font(.headline).frame(width: 36, height: 36) }
                     .disabled(model?.navigation.isEmpty ?? true)
                     .accessibilityLabel("Table of contents")
                     .accessibilityIdentifier("book.contents")
-                Button { showSettings = true } label: { Image(systemName: "textformat.size").frame(width: 40, height: 40) }
+                Button { showSettings = true } label: { Image(systemName: "textformat.size").font(.headline).frame(width: 36, height: 36) }
                     .accessibilityLabel("Reading appearance")
                     .accessibilityIdentifier("book.settings")
             }
-            .padding(.horizontal, 8)
-            .background(.regularMaterial)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .readerBar(palette, edge: .top)
             Spacer()
             HStack {
                 if let page = model?.page, let count = model?.pageCount {
@@ -1105,8 +1113,8 @@ struct BookReaderView: View {
                 .accessibilityIdentifier("book.progress")
             }
             .font(.footnote)
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.regularMaterial)
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 6)
+            .readerBar(palette, edge: .bottom)
         }
         .foregroundStyle(Color(palette.text))
     }
@@ -1310,7 +1318,7 @@ struct BookWebView: UIViewRepresentable {
             guard let web else { return }
             let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
             model.userNavigated = true
-            web.evaluateJavaScript("turn(\(forward ? 1 : -1))")
+            turnPage(forward ? 1 : -1)
         }
 
         weak var pullDown: UIPanGestureRecognizer?
@@ -1335,6 +1343,62 @@ struct BookWebView: UIViewRepresentable {
             return v.y > 0 && v.y > abs(v.x) * 1.5
         }
 
+        /// Turns a page: Slide and Instant are drawn by the page itself, Curl by UIKit,
+        /// the same page curl the chapter reader uses.
+        func turnPage(_ dir: Int) {
+            guard let web else { return }
+            let settings = model.app.reader
+            if settings.mode == .paged, settings.turn == .curl {
+                Task { await curl(dir, in: web) }
+            } else {
+                web.evaluateJavaScript("turn(\(dir))")
+            }
+        }
+
+        private var curling = false
+        private var curlPager: UIPageViewController?
+
+        /// The web page can't curl, so the curl runs over pictures of the two pages:
+        /// snapshot this page, cover the web view with it, move the web view on a page
+        /// unseen, snapshot that, and curl from one picture to the other. Then the live
+        /// page underneath is uncovered, already in place.
+        private func curl(_ dir: Int, in web: WKWebView) async {
+            guard !curling, let host = web.superview else { return }
+            curling = true
+            defer { if curlPager == nil { curling = false } }
+            guard let before = try? await web.takeSnapshot(configuration: nil) else {
+                web.evaluateJavaScript("turn(\(dir))"); return
+            }
+            let background = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
+            let cover = UIImageView(image: before)
+            cover.backgroundColor = background
+            cover.frame = web.frame
+            host.insertSubview(cover, aboveSubview: web)
+            let moved = (try? await web.callAsyncJavaScript(
+                "if (!stepQuiet(dir)) return false; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+                arguments: ["dir": dir], in: nil, contentWorld: .page)) as? Bool ?? false
+            guard moved, let after = try? await web.takeSnapshot(configuration: nil) else {
+                // At a section edge the next section loads instead; that has its own transition.
+                cover.removeFromSuperview()
+                web.evaluateJavaScript("turn(\(dir))")
+                return
+            }
+            let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
+            pager.isDoubleSided = false
+            pager.view.frame = web.frame
+            pager.view.isUserInteractionEnabled = false
+            pager.setViewControllers([SnapshotPage(before, background: background)], direction: .forward, animated: false)
+            host.insertSubview(pager.view, aboveSubview: cover)
+            cover.removeFromSuperview()
+            curlPager = pager
+            let forward = (dir > 0) != model.app.reader.rightToLeft
+            pager.setViewControllers([SnapshotPage(after, background: background)], direction: forward ? .forward : .reverse, animated: true) { [weak self] _ in
+                pager.view.removeFromSuperview()
+                self?.curlPager = nil
+                self?.curling = false
+            }
+        }
+
         @objc func tapped(_ tap: UITapGestureRecognizer) {
             guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
             let p = tap.location(in: web)
@@ -1343,8 +1407,8 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { withAnimation(.easeInOut(duration: 0.2)) { model.chrome = false }; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
-            case .previous: model.userNavigated = true; web.evaluateJavaScript("turn(-1)")
-            case .next: model.userNavigated = true; web.evaluateJavaScript("turn(1)")
+            case .previous: model.userNavigated = true; turnPage(-1)
+            case .next: model.userNavigated = true; turnPage(1)
             case .chrome: withAnimation(.easeInOut(duration: 0.2)) { model.chrome = true }
             }
         }
@@ -1476,5 +1540,23 @@ struct HighlightSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.fraction(0.3), .medium])
+    }
+}
+
+/// One still page for the book curl.
+private final class SnapshotPage: UIViewController {
+    private let image: UIImage
+    private let background: UIColor
+    init(_ image: UIImage, background: UIColor) {
+        self.image = image
+        self.background = background
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func loadView() {
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleToFill
+        view.backgroundColor = background
+        self.view = view
     }
 }

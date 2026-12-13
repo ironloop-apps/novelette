@@ -191,6 +191,34 @@ final class LibraryTours: ScreenshotTests {
         wait("categories.save").tap()
     }
 
+    /// Books curl like chapters when Curl is chosen, and Sepia bars stay sepia.
+    func testBookCurlInSepia() {
+        launch(["-readerTurn", "curl", "-readerTheme", "sepia"])
+        wait("library.novel.n-ember")
+        app.segmentedControls.buttons["Books"].tap()
+        wait("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
+        let pageLabel = wait("book.page")
+        sleep(2)
+        snap("06s-book-sepia-chrome")
+        let before = pageLabel.label
+        tapAt(0.5, 0.4) // hide the controls
+        tapAt(0.92, 0.5)
+        snap("06c-book-curl-mid-turn")
+        sleep(2)
+        snap("06d-book-curl-turned")
+        tapAt(0.5, 0.4)
+        XCTAssertNotEqual(wait("book.page").label, before, "a curl turns the page [\(element("book.page").value ?? "")]")
+        XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "the turned page no longer shows the section heading")
+        // And back.
+        tapAt(0.5, 0.4)
+        tapAt(0.08, 0.5)
+        sleep(2)
+        tapAt(0.5, 0.4)
+        XCTAssertEqual(wait("book.page").label, before, "curling back returns to the first page")
+    }
+
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")

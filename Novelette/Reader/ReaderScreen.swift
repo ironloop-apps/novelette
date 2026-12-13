@@ -105,7 +105,7 @@ struct ReaderScreen: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.regularMaterial)
+            .readerBar(palette, edge: .top)
 
             Spacer(minLength: 0)
                 .contentShape(Rectangle())
@@ -136,7 +136,7 @@ struct ReaderScreen: View {
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 6)
-            .background(.regularMaterial)
+            .readerBar(palette, edge: .bottom)
         }
         .foregroundStyle(Color(palette.text))
     }

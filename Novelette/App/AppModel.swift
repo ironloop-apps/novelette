@@ -217,6 +217,8 @@ final class AppModel {
             if let i = arguments.firstIndex(of: "-readerTheme"), i + 1 < arguments.count,
                let theme = ReaderSettings.Theme(rawValue: arguments[i + 1]) { settings.theme = theme }
             if arguments.contains("-readerRTL") { settings.rightToLeft = true }
+            if let i = arguments.firstIndex(of: "-readerTurn"), i + 1 < arguments.count,
+               let turn = ReaderSettings.Turn(rawValue: arguments[i + 1]) { settings.turn = turn }
             if let i = arguments.firstIndex(of: "-readerTapZones"), i + 1 < arguments.count,
                let zones = ReaderSettings.TapZonePreset(rawValue: arguments[i + 1]) { settings.tapZones = zones }
         } else {
