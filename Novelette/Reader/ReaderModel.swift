@@ -56,6 +56,7 @@ final class ReaderModel {
 
     init(app: AppModel, request: ReaderRequest) {
         self.app = app
+        shownMode = app.reader.mode
         novelId = request.novelId
         novelTitle = request.novelTitle
         currentId = request.chapterId
@@ -223,10 +224,16 @@ final class ReaderModel {
 
     func retry() async { await start() }
 
-    /// Re-issue the current position, for a freshly created reader view (mode switch).
-    func reanchor() {
+    /// The mode the reader view is built for. It follows the setting only through
+    /// `switchMode`, so the new view's first jump is where the old view left off
+    /// rather than wherever the chapter was opened.
+    private(set) var shownMode: ReaderSettings.Mode
+
+    func switchMode(to mode: ReaderSettings.Mode) {
+        guard mode != shownMode else { return }
         app.store.flush()
         jump = ReaderJump(chapterId: currentId, offset: app.store.position(chapter: currentId)?.offset ?? 0)
+        shownMode = mode
     }
 
     /// The rendered plain text of the current chapter, for "Copy chapter text".

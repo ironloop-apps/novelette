@@ -28,6 +28,10 @@ final class ChapterLayout {
         paginate()
     }
 
+    /// Takes the colours of `text`, the same chapter rendered in another theme. Lines
+    /// don't move, so the pages stay as they are.
+    func recolour(from text: NSAttributedString) { storage.takeColours(from: text) }
+
     private func paginate() {
         guard pageSize.width > 20, pageSize.height > 40 else { return }
         let totalGlyphs = layoutManager.numberOfGlyphs
@@ -130,5 +134,23 @@ final class PageTextView: UIView {
         guard glyphs.length > 0 else { return }
         layout.layoutManager.drawBackground(forGlyphRange: glyphs, at: .zero)
         layout.layoutManager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+    }
+}
+
+extension NSTextStorage {
+    /// Copies the colours of `text`, the same characters rendered in another theme,
+    /// leaving fonts and paragraphs (and so every line break) alone.
+    func takeColours(from text: NSAttributedString) {
+        guard text.length == length else { return }
+        let whole = NSRange(location: 0, length: length)
+        let names: [NSAttributedString.Key] = [.foregroundColor, .backgroundColor, .underlineColor, .strikethroughColor]
+        beginEditing()
+        for name in names { removeAttribute(name, range: whole) }
+        for name in names {
+            text.enumerateAttribute(name, in: whole) { value, range, _ in
+                if let value { addAttribute(name, value: value, range: range) }
+            }
+        }
+        endEditing()
     }
 }

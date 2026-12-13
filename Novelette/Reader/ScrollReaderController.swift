@@ -52,6 +52,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
         let changed = key != newKey
+        let colourOnly = key.map { $0.onlyColoursDiffer(from: newKey) } ?? false
         key = newKey
         view.backgroundColor = newKey.palette.background
         textView.backgroundColor = newKey.palette.background
@@ -60,6 +61,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
             appliedJump = jump.token
             pendingJump = jump
             DispatchQueue.main.async { [weak self] in self?.applyPending() }
+        } else if colourOnly {
+            DispatchQueue.main.async { [weak self] in self?.recolour() }
         } else if changed {
             DispatchQueue.main.async { [weak self] in self?.rerender(keepOffset: true) }
         }
@@ -103,11 +106,22 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         if let anchor { scroll(toCharacter: anchor) }
     }
 
+    /// A theme change: new colours on the same text, so nothing reflows or scrolls.
+    private func recolour() {
+        guard let key, let id = chapterId, let detail = model.details[id], view.bounds.width > 0 else { return }
+        let inset = textView.textContainerInset
+        let renderer = ChapterRenderer(settings: key.settings, palette: key.palette,
+                                       contentWidth: view.bounds.width - inset.left - inset.right, images: model.images)
+        let text = renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail))
+        guard text.length == textView.textStorage.length else { return rerender(keepOffset: true) }
+        textView.textStorage.takeColours(from: text)
+        textView.linkTextAttributes = [.foregroundColor: key.palette.text]
+    }
+
     private func topCharacter() -> Int? {
         guard textView.textStorage.length > 0 else { return nil }
-        let point = CGPoint(x: textView.textContainerInset.left + 1,
-                            y: textView.contentOffset.y + 2)
-        let inContainer = CGPoint(x: point.x - textView.textContainerInset.left, y: max(point.y - textView.textContainerInset.top, 0))
+        // The first line in the reading area: content offset y puts container y at the top inset.
+        let inContainer = CGPoint(x: 1, y: max(textView.contentOffset.y + 2, 0))
         return textView.layoutManager.characterIndex(for: inContainer, in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
     }
 
@@ -126,10 +140,12 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let glyph = textView.layoutManager.glyphIndexForCharacter(at: clamped)
         textView.layoutManager.ensureLayout(forGlyphRange: NSRange(location: 0, length: glyph + 1))
         let rect = textView.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let y = clamped == 0 ? 0 : rect.minY + textView.textContainerInset.top - 2
+        let y = clamped == 0 ? 0 : rect.minY
         let maxY = max(textView.contentSize.height - textView.bounds.height, 0)
         textView.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), maxY)), animated: false)
-        reportPosition()
+        // Report the offset asked for, not the line start read back: lines wrap differently
+        // here than on a page, and the start of this line can belong to the page before.
+        reportPosition(offset: clamped)
     }
 
     /// How far the screen has been pulled down past the top of the chapter.
@@ -142,11 +158,11 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         reportPosition()
     }
 
-    private func reportPosition() {
+    private func reportPosition(offset exact: Int? = nil) {
         guard let id = chapterId else { return }
         let maxY = max(textView.contentSize.height - textView.bounds.height, 1)
         let fraction = min(max(textView.contentOffset.y / maxY, 0), 1)
-        model.reportPosition(chapter: id, offset: topCharacter() ?? 0, fraction: fraction)
+        model.reportPosition(chapter: id, offset: exact ?? topCharacter() ?? 0, fraction: fraction)
         if fraction > 0.985 || textView.contentSize.height <= textView.bounds.height {
             model.reachedEnd(of: id)
         }

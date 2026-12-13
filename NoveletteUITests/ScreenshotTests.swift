@@ -458,6 +458,38 @@ final class NovelTours: ScreenshotTests {
 }
 
 final class ReaderTours: ScreenshotTests {
+    /// Paged -> scroll -> paged lands on the same page, and a theme change neither moves
+    /// the page nor hides the controls.
+    func testModeSwitchKeepsPlace() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 page")
+        tapAt(0.9, 0.5)
+        waitForState(containing: "page 2 of")
+        tapAt(0.9, 0.5)
+        waitForState(containing: "page 3 of")
+        let before = readerState
+        tapAt(0.5, 0.5)
+        wait("reader.settings", 3).tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        app.buttons["Sepia"].tap()
+        sleep(1)
+        XCTAssertEqual(readerState, before, "a theme change keeps the page")
+        XCTAssertTrue(element("reader.close").exists, "a theme change keeps the controls")
+        snap("24-mode-sepia-same-page")
+        app.buttons["Scroll"].tap()
+        XCTAssertTrue(wait("reader.scroll").exists, "scroll mode shows")
+        sleep(1)
+        snap("25-mode-scroll-same-place")
+        XCTAssertNotEqual(element("reader.progress").label, "0%", "scroll opens where paged was, not at the top")
+        app.buttons["Paged"].tap()
+        waitForState(containing: "n-ember-c3 page")
+        sleep(1)
+        XCTAssertEqual(readerState, before, "back in paged, the same page")
+        snap("26-mode-paged-same-page")
+    }
+
     func testPagedRightToLeftWithSideZones() {
         launch(["-readerRTL", "-readerTapZones", "leftRight"])
         openFirstNovel()

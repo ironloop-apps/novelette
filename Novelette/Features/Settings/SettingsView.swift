@@ -21,7 +21,7 @@ struct SettingsView: View {
                 }
                 Section("Reading") {
                     NavigationLink {
-                        ReaderSettingsForm(copyText: "")
+                        ReaderSettingsForm()
                     } label: { Label("Reader", systemImage: "textformat.size") }
                     .accessibilityIdentifier("settings.reader")
                     NavigationLink { DisplaySettingsView() } label: { Label("Display & Theme", systemImage: "paintpalette") }

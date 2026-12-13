@@ -6,6 +6,14 @@ struct ReaderLayoutKey: Equatable {
     var settings: ReaderSettings
     var palette: ReaderPalette
     var renderVersion: Int
+
+    /// True when only the theme changed, which recolours text without moving any line.
+    func onlyColoursDiffer(from other: ReaderLayoutKey) -> Bool {
+        var mine = settings
+        mine.theme = other.settings.theme
+        mine.themeColors = other.settings.themeColors
+        return mine == other.settings && renderVersion == other.renderVersion && palette != other.palette
+    }
 }
 
 /// One screen of the paged reader: a single page, or two facing pages on a wide iPad.
@@ -150,6 +158,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
         view.backgroundColor = newKey.palette.background
         let keyChanged = key != newKey
+        let oldKey = key
         key = newKey
         if let jump, jump.token != appliedJump {
             appliedJump = jump.token
@@ -158,7 +167,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             DispatchQueue.main.async { [weak self] in self?.applyPendingJump() }
             return
         }
-        if keyChanged { DispatchQueue.main.async { [weak self] in self?.relayoutKeepingPosition() } }
+        guard keyChanged else { return }
+        if let old = oldKey, old.onlyColoursDiffer(from: newKey) {
+            // A theme change moves no line: recolour the laid-out pages instead of paginating again.
+            DispatchQueue.main.async { [weak self] in self?.recolour() }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.relayoutKeepingPosition() }
+        }
     }
 
     private var pendingJump: ReaderJump?
@@ -319,6 +334,18 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     private var visible: ReaderPageController? { pager?.viewControllers?.first as? ReaderPageController }
 
+    private func recolour() {
+        guard let key, let v = visible else { return relayoutKeepingPosition() }
+        for (id, layout) in layouts {
+            guard let detail = model.details[id] else { layouts[id] = nil; continue }
+            let renderer = ChapterRenderer(settings: key.settings, palette: key.palette, contentWidth: pageSize.width, images: model.images)
+            layout.recolour(from: renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail)))
+        }
+        // Page views carry their palette, so the visible screen is rebuilt from the same layout.
+        guard let vc = pageController(v.chapterId, page: v.page) else { return }
+        ensurePager().setViewControllers([vc], direction: .forward, animated: false)
+    }
+
     private func relayoutKeepingPosition() {
         guard model.details[model.currentId] != nil else { return }
         let offset: Int
@@ -333,7 +360,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let page = offset == Int.max ? layout.pageCount - 1 : layout.page(containing: offset)
         guard let vc = pageController(id, page: page) else { return }
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
-        report(vc)
+        // Re-showing for a jump or a settings change isn't a page turn: the controls stay as they are.
+        report(vc, turned: false)
     }
 
     private var rtl: Bool { key?.settings.rightToLeft ?? false }
@@ -372,7 +400,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         report(v)
     }
 
-    private func report(_ vc: ReaderPageController) {
+    private func report(_ vc: ReaderPageController, turned: Bool = true) {
         if vc.chapterId != model.currentId { model.crossed(into: vc.chapterId) }
         model.pageIndex = vc.page
         model.pageCount = vc.layout.pageCount
@@ -383,7 +411,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let fraction = vc.layout.pageCount > 1 ? Double(vc.page) / Double(vc.layout.pageCount - 1) : 1
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
         if vc.lastPage == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }
-        if model.chromeVisible { model.chromeVisible = false }
+        if turned, model.chromeVisible { model.chromeVisible = false }
     }
 
     // MARK: Taps

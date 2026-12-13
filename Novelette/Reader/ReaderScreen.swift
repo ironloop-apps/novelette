@@ -19,13 +19,13 @@ struct ReaderScreen: View {
             Color(palette.background).ignoresSafeArea()
             if model.current != nil {
                 Group {
-                    if app.reader.mode == .paged {
+                    if model.shownMode == .paged {
                         PagedReaderView(model: model, key: key, jump: model.jump)
                     } else {
                         ScrollReaderView(model: model, key: key, jump: model.jump)
                     }
                 }
-                .id(app.reader.mode)
+                .id(model.shownMode)
                 .ignoresSafeArea()
             }
             if model.isLoading {
@@ -47,7 +47,7 @@ struct ReaderScreen: View {
             try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }
-        .onChange(of: app.reader.mode) { _, _ in model.reanchor() }
+        .onChange(of: app.reader.mode) { _, mode in model.switchMode(to: mode) }
         .onChange(of: model.closeRequested) { _, close in
             // The pull has already slid the reader away; remove it without a second slide.
             guard close else { return }
@@ -60,7 +60,7 @@ struct ReaderScreen: View {
             model.close()
         }
         .sheet(isPresented: $model.showSettings) {
-            ReaderSettingsSheet(copyText: model.plainText())
+            ReaderSettingsSheet(copyText: { [model] in model.plainText() })
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
@@ -112,7 +112,8 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
-    let copyText: String
+    /// The chapter's text, built only when copied (it renders the whole chapter).
+    var copyText: (() -> String)? = nil
 
     var body: some View {
         NavigationStack { ReaderSettingsForm(copyText: copyText) }
@@ -122,7 +123,7 @@ struct ReaderSettingsSheet: View {
 struct ReaderSettingsForm: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
-    let copyText: String
+    var copyText: (() -> String)? = nil
     @State private var copied = false
     @State private var confirmReset = false
 
@@ -240,10 +241,10 @@ struct ReaderSettingsForm: View {
             } header: { Text("Books") } footer: {
                 Text("Off, a book opens one section at a time, which is faster for long books. On, the whole book is one continuous document.")
             }
-            if !copyText.isEmpty {
+            if let copyText {
                 Section {
                     Button(copied ? "Copied" : "Copy Chapter Text") {
-                        UIPasteboard.general.string = copyText
+                        UIPasteboard.general.string = copyText()
                         copied = true
                     }
                 }

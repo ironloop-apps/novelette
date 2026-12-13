@@ -685,13 +685,20 @@ final class BookReaderModel {
         navigation = package.navigation
     }
 
+    /// A theme change: swap the page's colours in place, without reloading or moving.
+    func recolour(palette: ReaderPalette) {
+        lastPalette = palette
+        guard let css = try? String(data: JSONEncoder().encode(BookHTML.colours(palette)), encoding: .utf8) else { return render(palette: palette) }
+        run("document.getElementById('nv-colours').textContent = \(css);")
+    }
+
     func render(palette: ReaderPalette) {
         lastPalette = palette
         html = BookHTML.document(items: windowItems, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
                                  hasPrevious: windowed && sectionIndex > 0, hasNext: windowed && sectionIndex < items.count - 1)
     }
 
-    func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?) {
+    func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil) {
         // One section is loaded at a time: a report about another one is from the page being
         // replaced (it can still fire while the next section loads) and would show its page number.
         if windowed, items.indices.contains(sectionIndex), resource != items[sectionIndex].resource.id { return }
@@ -700,7 +707,8 @@ final class BookReaderModel {
         self.page = page
         pageCount = count
         let href = items.first { $0.resource.id == resource }?.resource.href
-        locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total)
+        locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
+                                     highlight: quote?.isEmpty == false ? quote : nil)
         guard Date().timeIntervalSince(lastSaved) > 4 else { return }
         save()
     }
@@ -830,7 +838,7 @@ enum BookHTML {
         """ : ""
         let layout = paged ? """
         html { height: 100%; overflow: hidden; }
-        body { will-change: transform; \(settings.turn == .none ? "" : "transition: transform 0.22s ease-out;") }
+        body { will-change: transform; }
         body { margin: 0; height: 100vh; box-sizing: border-box;
                padding: calc(env(safe-area-inset-top) + 36px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
@@ -839,8 +847,8 @@ enum BookHTML {
         \(spread)
         """ : """
         body { margin: 0 auto; width: var(--w); padding: calc(env(safe-area-inset-top) + 48px) 0 calc(env(safe-area-inset-bottom) + 96px); }
-        .nv-section + .nv-section { border-top: 1px solid \(hex(palette.element)); margin-top: 2em; padding-top: 2em; }
-        .nv-nav { display: block; width: 100%; margin: 2.5em 0; padding: 0.9em; border-radius: 12px; border: 1px solid \(hex(palette.element));
+        .nv-section + .nv-section { border-top: 1px solid; margin-top: 2em; padding-top: 2em; }
+        .nv-nav { display: block; width: 100%; margin: 2.5em 0; padding: 0.9em; border-radius: 12px; border: 1px solid;
                   font: inherit; font-size: 0.85em; color: inherit; background: transparent; }
         """
         let nav = paged ? ("", "") : (
@@ -853,8 +861,7 @@ enum BookHTML {
         <style>
         \(fontFaces)
         html { -webkit-text-size-adjust: 100%; }
-        body { background: \(hex(palette.background)) !important; color: \(hex(palette.text)) !important;
-               font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
+        body { font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
                line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
                hyphens: auto; -webkit-hyphens: auto; }
         body * { color: inherit !important; background-color: transparent !important; }
@@ -864,6 +871,9 @@ enum BookHTML {
         p { margin: 0 0 \(settings.paragraphSpacing)em; }
         img, svg { max-width: 100% !important; height: auto !important; }
         a { color: inherit !important; text-decoration: none; }
+        </style>
+        <style id="nv-colours">\(colours(palette))</style>
+        <style>
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
         </style></head><body>
         \(nav.0)
@@ -930,6 +940,12 @@ enum BookHTML {
         """
     }
 
+    /// The theme's colours, in their own style element so a theme change swaps just these.
+    static func colours(_ palette: ReaderPalette) -> String {
+        "body { background: \(hex(palette.background)) !important; color: \(hex(palette.text)) !important; } "
+            + ".nv-section + .nv-section, .nv-nav { border-color: \(hex(palette.element)) !important; }"
+    }
+
     private static func script(paged: Bool) -> String {
         """
         const paged = \(paged);
@@ -952,6 +968,26 @@ enum BookHTML {
         function sectionStartPage(s) { return Math.floor((docX(s.getBoundingClientRect()) + 1) / W()); }
         function sectionEndPage(secs, i) { return i + 1 < secs.length ? sectionStartPage(secs[i + 1]) : pageCount(); }
         function post(m) { window.webkit.messageHandlers.reader.postMessage(m); }
+        // The words at the top of the reading area: switching between paged and scroll,
+        // or reopening, lands on this text rather than on an estimate from a fraction.
+        function topQuote() {
+          const xs = [W() / 2, W() * 0.3, W() * 0.7];
+          for (let y = 30; y < window.innerHeight * 0.5; y += 6) {
+            for (const x of xs) {
+              const r = document.caretRangeFromPoint(x, y);
+              if (!r || r.startContainer.nodeType !== 3) continue;
+              const n = r.startContainer; let i = r.startOffset;
+              if (i >= n.data.length) continue;
+              const probe = document.createRange(); probe.setStart(n, i); probe.setEnd(n, i + 1);
+              const b = probe.getBoundingClientRect();
+              if (b.left < 0 || b.right > W() || b.bottom < y - 40 || b.top > y + 40) continue;
+              while (i > 0 && !/\s/.test(n.data[i - 1])) i--;
+              const q = n.data.slice(i, i + 48);
+              if (q.trim().length >= 12) return q;
+            }
+          }
+          return '';
+        }
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
@@ -959,14 +995,14 @@ enum BookHTML {
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
-            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n,
+            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: topQuote(),
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
             const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
-            post({ type: 'position', resource: current.dataset.resource, progression: within, total });
+            post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: topQuote() });
           }
         }
         let pending = null;
@@ -1014,7 +1050,8 @@ enum BookHTML {
             if (anchor) p = Math.floor((docX(anchor.getBoundingClientRect()) + 1) / W());
             else {
               const secs = sections(), i = secs.indexOf(s), start = sectionStartPage(s), end = sectionEndPage(secs, i);
-              p = start + Math.round(progression * Math.max(end - start - 1, 0));
+              // Progression is where the page starts within the section, as locate() reports it.
+              p = Math.min(Math.max(end - 1, start), start + Math.round(progression * (end - start)));
             }
             scrollToPage(p);
           } else {
@@ -1153,7 +1190,7 @@ struct BookReaderView: View {
                 removeCoverWithoutAnimation { app.bookRequest = nil }
             }
             .onChange(of: app.reader) { old, new in settingsChanged(old, new) }
-            .onChange(of: self.scheme) { _, _ in rerender() }
+            .onChange(of: self.scheme) { _, _ in if let model, model.html != nil { model.recolour(palette: palette) } }
     }
 
     /// Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
@@ -1167,7 +1204,10 @@ struct BookReaderView: View {
     private func settingsChanged(_ old: ReaderSettings, _ new: ReaderSettings) {
         var before = old
         before.readout = new.readout
-        if before != new { rerender() }
+        guard before != new else { return }
+        before.theme = new.theme
+        before.themeColors = new.themeColors
+        if before == new, let model, model.html != nil { model.recolour(palette: palette) } else { rerender() }
     }
 
     private func sheets(_ content: some View) -> some View {
@@ -1179,7 +1219,7 @@ struct BookReaderView: View {
                 }
             }
             .sheet(isPresented: $showSettings) {
-                ReaderSettingsSheet(copyText: "")
+                ReaderSettingsSheet()
                     .presentationDetents([.medium, .large])
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
@@ -1374,7 +1414,8 @@ struct BookWebView: UIViewRepresentable {
                 MainActor.assumeIsolated { PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open") }
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
-                             page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
+                             page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue,
+                             quote: body["quote"] as? String)
             case "boundary":
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "dragTurn":
