@@ -161,7 +161,9 @@ final class LibraryTours: ScreenshotTests {
         let turned = element("book.page").label
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
-        sleep(1)
+        // On a section's last page the drag loads the next section, which WebKit can take a while over on CI.
+        let dragDeadline = Date().addingTimeInterval(40)
+        while element("book.page").label == turned && Date() < dragDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertNotEqual(element("book.page").label, turned, "dragging should turn the page [\(element("book.page").value ?? "")]")
         tapAt(0.5, 0.4)
         wait("book.contents").tap()
