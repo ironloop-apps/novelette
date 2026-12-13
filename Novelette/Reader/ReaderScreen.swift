@@ -34,8 +34,8 @@ struct ReaderScreen: View {
                 errorView(error)
             }
             if model.chromeVisible || model.current == nil { chrome.transition(.opacity) }
-            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { scrollProgressBar }
-            if let notice = model.notice { noticeView(notice) }
+            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { ReaderProgressLine(palette: palette, progress: model.progress) }
+            if let notice = model.notice { ReaderNotice(text: notice) { model.notice = nil } }
         }
         .animation(.easeInOut(duration: 0.18), value: model.chromeVisible)
         .statusBarHidden(!model.chromeVisible && model.current != nil)
@@ -70,91 +70,27 @@ struct ReaderScreen: View {
     }
 
     private var chrome: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button { model.close(); dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Close reader")
-                .accessibilityIdentifier("reader.close")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.novelTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Text(model.current?.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button { model.showChapters = true } label: {
-                    Image(systemName: "list.bullet").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Chapters")
-                .accessibilityIdentifier("reader.chapters")
-                if app.reader.showCopyButton {
-                    Button {
-                        UIPasteboard.general.string = model.plainText()
-                        model.notice = "Chapter text copied"
-                    } label: {
-                        Image(systemName: "doc.on.doc").font(.headline).frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("Copy chapter text")
-                    .accessibilityIdentifier("reader.copy")
-                }
-                Button { model.showSettings = true } label: {
-                    Image(systemName: "textformat.size").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Reading settings")
-                .accessibilityIdentifier("reader.settings")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .readerBar(palette, edge: .top)
-
-            Spacer(minLength: 0)
-                .contentShape(Rectangle())
-                .onTapGesture { model.chromeVisible = false }
-
-            VStack(spacing: 8) {
-                if model.offlineCopy {
-                    Label("Reading the downloaded copy", systemImage: "arrow.down.circle.fill")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Button { Task { await model.previous() } } label: {
-                        Label("Previous", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 44, height: 36)
-                    }
-                    .disabled(model.current?.previousChapter == nil)
-                    .accessibilityIdentifier("reader.prev")
-                    Spacer()
-                    Text(progressText).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("reader.progress")
-                    Spacer()
-                    Button { Task { await model.next() } } label: {
-                        Label("Next", systemImage: "chevron.right").labelStyle(.iconOnly).frame(width: 44, height: 36)
-                    }
-                    .disabled(model.current?.nextChapter == nil)
-                    .accessibilityIdentifier("reader.next")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
-            .readerBar(palette, edge: .bottom)
-        }
-        .foregroundStyle(Color(palette.text))
-    }
-
-    private var scrollProgressBar: some View {
-        VStack {
-            Spacer()
-            GeometryReader { geo in
-                Capsule().fill(Color(palette.secondary).opacity(0.5))
-                    .frame(width: max(4, geo.size.width * model.progress), height: 2)
-            }
-            .frame(height: 2)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 4)
-        }
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        ReaderChrome(
+            palette: palette,
+            ids: .init(close: "reader.close", contents: "reader.chapters", settings: "reader.settings",
+                       previous: "reader.prev", next: "reader.next", progress: "reader.progress"),
+            caption: model.novelTitle,
+            title: model.current?.title ?? "",
+            offlineNote: model.offlineCopy ? "Reading the downloaded copy" : nil,
+            contentsLabel: "Chapters",
+            copy: app.reader.showCopyButton ? {
+                UIPasteboard.general.string = model.plainText()
+                model.notice = "Chapter text copied"
+            } : nil,
+            progress: progressText,
+            canGoPrevious: model.current?.previousChapter != nil,
+            canGoNext: model.current?.nextChapter != nil,
+            close: { model.close(); dismiss() },
+            contents: { model.showChapters = true },
+            settings: { model.showSettings = true },
+            previous: { Task { await model.previous() } },
+            next: { Task { await model.next() } },
+            hide: { model.chromeVisible = false })
     }
 
     private var progressText: String {
@@ -171,22 +107,6 @@ struct ReaderScreen: View {
             Button("Try Again") { Task { await model.retry() } }.buttonStyle(.borderedProminent)
         }
         .padding(32)
-    }
-
-    private func noticeView(_ text: String) -> some View {
-        VStack {
-            Spacer()
-            Text(text)
-                .font(.footnote.weight(.medium))
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.thickMaterial, in: Capsule())
-                .padding(.bottom, 90)
-        }
-        .task(id: text) {
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            model.notice = nil
-        }
-        .allowsHitTesting(false)
     }
 }
 

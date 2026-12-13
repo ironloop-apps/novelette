@@ -480,7 +480,8 @@ final class BookReaderModel {
     var progress: Double = 0
     var page: Int?
     var pageCount: Int?
-    var chrome = true
+    /// Controls start hidden, as in the chapter reader; a tap in the middle shows them.
+    var chrome = false
     /// Set by the pull-down gesture; the reader dismisses itself.
     var closeRequested = false
     var offline = false
@@ -508,6 +509,28 @@ final class BookReaderModel {
     init(book: Publication, app: AppModel) { self.book = book; self.app = app }
 
     var currentResource: String? { locator?.resourceId }
+
+    /// The contents entry for the section on screen, for the title in the controls.
+    var sectionTitle: String? {
+        func find(_ list: [PublicationNavigationItem]) -> String? {
+            for item in list {
+                if item.resourceId == currentResource { return item.title }
+                if let hit = find(item.children ?? []) { return hit }
+            }
+            return nil
+        }
+        return find(navigation)
+    }
+
+    private var currentIndex: Int? { currentResource.flatMap { r in items.firstIndex { $0.resource.id == r } } }
+    func canMoveSection(_ direction: Int) -> Bool { currentIndex.map { items.indices.contains($0 + direction) } ?? false }
+
+    /// The previous and next buttons: the start of the neighbouring section, like chapters.
+    func moveSection(_ direction: Int) {
+        guard let i = currentIndex, items.indices.contains(i + direction) else { return }
+        userNavigated = true
+        if windowed { boundary(direction, atStart: true) } else { go(to: items[i + direction].resource.id) }
+    }
 
     func load(palette: ReaderPalette, jump: PublicationLocator?) async {
         let package = app.books.package(book.id)
@@ -581,14 +604,14 @@ final class BookReaderModel {
     }
 
     /// Moves to the next or previous section when reading one section at a time.
-    func boundary(_ direction: Int) {
+    func boundary(_ direction: Int, atStart: Bool = false) {
         guard windowed, !switching else { return }
         let target = sectionIndex + direction
         guard items.indices.contains(target) else { return }
         switching = true
         save()
         sectionIndex = target
-        locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 ? 0 : 1)
+        locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 || atStart ? 0 : 1)
         if let lastPalette { render(palette: lastPalette) }
     }
 
@@ -848,6 +871,7 @@ enum BookHTML {
         \(nav.1)
         <script>
         \(script(paged: paged))
+        \(dragScript(enabled: paged && settings.swipe && settings.turn != .curl && !settings.rightToLeft))
         </script>
         </body></html>
         """
@@ -855,6 +879,57 @@ enum BookHTML {
 
     // Everything the native side calls lives here. A position is a resource id plus a
     // fraction through it, which survives font and layout changes.
+    /// Page turning that follows the finger, as the chapter reader's pager does: the
+    /// pages are one strip of columns, so dragging the strip shows the next page beside
+    /// this one, and letting go settles on whichever page is nearer or flicked toward.
+    private static func dragScript(enabled: Bool) -> String {
+        guard enabled else { return "" }
+        return """
+        (function () {
+          let sx = 0, sy = 0, t0 = 0, decided = false, dragging = false, base = 0, lastX = 0, lastT = 0, v = 0;
+          const hasSelection = () => { const s = window.getSelection(); return s && !s.isCollapsed; };
+          document.addEventListener('touchstart', e => {
+            if (e.touches.length !== 1) { decided = true; dragging = false; return; }
+            sx = lastX = e.touches[0].clientX; sy = e.touches[0].clientY; t0 = lastT = performance.now();
+            decided = false; dragging = false; v = 0;
+          }, { passive: true });
+          document.addEventListener('touchmove', e => {
+            const x = e.touches[0].clientX, dx = x - sx, dy = e.touches[0].clientY - sy;
+            if (!decided) {
+              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+              decided = true;
+              dragging = Math.abs(dx) > Math.abs(dy) && !hasSelection();
+              if (dragging) { document.body.style.transition = 'none'; base = -page * W(); post({ type: 'dragTurn' }); }
+            }
+            if (!dragging) return;
+            e.preventDefault();
+            const now = performance.now();
+            if (now > lastT) { v = (x - lastX) / (now - lastT); lastX = x; lastT = now; }
+            // Past the first or last page of the section the strip gives, as a scroll view does.
+            const atStart = page === 0 && dx > 0, atEnd = page === pageCount() - 1 && dx < 0;
+            const shift = atStart || atEnd ? dx / 3 : dx;
+            document.body.style.transform = 'translateX(' + (base + shift) + 'px)';
+          }, { passive: false });
+          const end = e => {
+            if (!dragging) return;
+            dragging = false;
+            const dx = (e.changedTouches[0] ? e.changedTouches[0].clientX : lastX) - sx;
+            let dir = 0;
+            if (dx < -W() / 2 || (v < -0.3 && dx < 0)) dir = 1;
+            else if (dx > W() / 2 || (v > 0.3 && dx > 0)) dir = -1;
+            // The settle always animates, as the chapter pager's does, Instant included.
+            document.body.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)';
+            setTimeout(() => { document.body.style.transition = ''; }, 300);
+            const p = page + dir;
+            if (dir !== 0 && (p < 0 || p >= pageCount())) { scrollToPage(page, true); post({ type: 'boundary', dir }); return; }
+            scrollToPage(p, true);
+          };
+          document.addEventListener('touchend', end);
+          document.addEventListener('touchcancel', end);
+        })();
+        """
+    }
+
     private static func script(paged: Bool) -> String {
         """
         const paged = \(paged);
@@ -1020,13 +1095,37 @@ struct BookReaderView: View {
                     Button("Close") { dismiss() }
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().tint(Color(palette.secondary)).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if model?.chrome ?? true { chrome }
+            if let model {
+                // For the tours, as the chapter reader's reader.state.
+                Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+                    .accessibilityLabel("Page \(model.page ?? 1) of \(model.pageCount ?? 1)")
+                    .accessibilityValue(model.debug)
+                    .accessibilityIdentifier("book.page")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
+            if model?.chrome ?? true || model?.html == nil { chrome.transition(.opacity) }
+            else if let model, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
+                ReaderProgressLine(palette: palette, progress: model.progress)
+            }
         }
-        .statusBarHidden(!(model?.chrome ?? true))
+        .animation(.easeInOut(duration: 0.18), value: model?.chrome ?? true)
+        .statusBarHidden(!(model?.chrome ?? true) && model?.html != nil)
+        .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await load() }
-        .onDisappear { model?.save() }
+        .task(id: model?.chrome ?? true) {
+            // Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
+            guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
+            try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
+            if !Task.isCancelled, !showSettings, !showContents { model.chrome = false }
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            model?.save()
+        }
         .onChange(of: model?.closeRequested ?? false) { _, close in
             guard close else { return }
             model?.save()
@@ -1045,7 +1144,11 @@ struct BookReaderView: View {
                 if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
             }
         }
-        .sheet(isPresented: $showSettings) { ReaderSettingsSheet(copyText: "").presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showSettings) {
+            ReaderSettingsSheet(copyText: "")
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
         .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
             WordLookupSheet(selection: selection, model: model)
         }
@@ -1070,53 +1173,29 @@ struct BookReaderView: View {
     }
 
     private var chrome: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button { model?.save(); dismiss() } label: {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Close book")
-                .accessibilityIdentifier("book.close")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(request.book.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if model?.offline == true { Text("Offline copy").font(.caption2).foregroundStyle(Color(palette.secondary)) }
-                }
-                Spacer()
-                Button { showContents = true } label: { Image(systemName: "list.bullet").font(.headline).frame(width: 36, height: 36) }
-                    .disabled(model?.navigation.isEmpty ?? true)
-                    .accessibilityLabel("Table of contents")
-                    .accessibilityIdentifier("book.contents")
-                Button { showSettings = true } label: { Image(systemName: "textformat.size").font(.headline).frame(width: 36, height: 36) }
-                    .accessibilityLabel("Reading appearance")
-                    .accessibilityIdentifier("book.settings")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .readerBar(palette, edge: .top)
-            Spacer()
-            HStack {
-                if let page = model?.page, let count = model?.pageCount {
-                    Text("Page \(page) of \(count)").accessibilityIdentifier("book.page")
-                        .accessibilityValue(model?.debug ?? "")
-                }
-                Spacer()
-                Button {
-                    // Tapping the readout cycles page, percentage and time left.
-                    guard let options = model?.availableReadouts, !options.isEmpty else { return }
-                    let at = options.firstIndex(of: app.reader.readout) ?? -1
-                    app.reader.readout = options[(at + 1) % options.count]
-                } label: {
-                    Text(model?.readoutText(app.reader.readout == .page ? .percent : app.reader.readout) ?? "")
-                        .monospacedDigit()
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("book.progress")
-            }
-            .font(.footnote)
-            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 6)
-            .readerBar(palette, edge: .bottom)
-        }
-        .foregroundStyle(Color(palette.text))
+        ReaderChrome(
+            palette: palette,
+            ids: .init(close: "book.close", contents: "book.contents", settings: "book.settings",
+                       previous: "book.prev", next: "book.next", progress: "book.progress"),
+            caption: request.book.title,
+            title: model?.sectionTitle ?? request.book.title,
+            offlineNote: model?.offline == true ? "Reading the downloaded copy" : nil,
+            contentsDisabled: model?.navigation.isEmpty ?? true,
+            progress: model?.readoutText(app.reader.readout) ?? "",
+            onProgressTap: {
+                // Tapping the readout cycles page, percentage and time left.
+                guard let options = model?.availableReadouts, !options.isEmpty else { return }
+                let at = options.firstIndex(of: app.reader.readout) ?? -1
+                app.reader.readout = options[(at + 1) % options.count]
+            },
+            canGoPrevious: model?.canMoveSection(-1) ?? false,
+            canGoNext: model?.canMoveSection(1) ?? false,
+            close: { model?.save(); dismiss() },
+            contents: { showContents = true },
+            settings: { showSettings = true },
+            previous: { model?.moveSection(-1) },
+            next: { model?.moveSection(1) },
+            hide: { model?.chrome = false })
     }
 }
 
@@ -1159,7 +1238,8 @@ struct BookWebView: UIViewRepresentable {
         web.scrollView.isScrollEnabled = !paged
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.bounces = !paged
-        if paged && settings.swipe {
+        // Slide and Instant follow the finger in the page itself; Curl and right-to-left turn on a swipe.
+        if paged && settings.swipe && (settings.turn == .curl || settings.rightToLeft) {
             for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
                 let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
                 swipe.direction = direction
@@ -1256,6 +1336,10 @@ struct BookWebView: UIViewRepresentable {
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue)
             case "boundary":
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
+            case "dragTurn":
+                // A finger drag turning the page: same as a swipe or tap turn.
+                model.userNavigated = true
+                if model.chrome { model.chrome = false }
             case "highlight":
                 lastHighlightTap = Date()
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
@@ -1347,6 +1431,8 @@ struct BookWebView: UIViewRepresentable {
         /// the same page curl the chapter reader uses.
         func turnPage(_ dir: Int) {
             guard let web else { return }
+            // Turning hides the controls, as in the chapter reader.
+            if model.chrome { model.chrome = false }
             let settings = model.app.reader
             if settings.mode == .paged, settings.turn == .curl {
                 Task { await curl(dir, in: web) }

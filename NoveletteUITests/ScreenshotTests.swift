@@ -148,8 +148,7 @@ final class LibraryTours: ScreenshotTests {
         sleep(2)
         snap("06-book-reader-paged")
         let before = pageLabel.label
-        // With the controls showing, a tap hides them; the next turns the page; the middle shows them again.
-        tapAt(0.5, 0.4)
+        // Controls start hidden, as in the chapter reader: a tap on the right edge turns the page; the middle shows them.
         tapAt(0.92, 0.5)
         sleep(1)
         snap("06b-book-reader-turned")
@@ -157,6 +156,14 @@ final class LibraryTours: ScreenshotTests {
         wait("book.page")
         XCTAssertNotEqual(element("book.page").label, before, "tapping the right edge should turn the page [\(element("book.page").value ?? "")]")
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "the turned page no longer shows the section heading")
+        // A drag follows the finger and settles on the next page, as chapters do.
+        tapAt(0.5, 0.5) // hide the controls
+        let turned = element("book.page").label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
+        sleep(1)
+        XCTAssertNotEqual(element("book.page").label, turned, "dragging should turn the page [\(element("book.page").value ?? "")]")
+        tapAt(0.5, 0.4)
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
         let deadline = Date().addingTimeInterval(40) // a section switch loads a new page in WebKit
@@ -165,6 +172,7 @@ final class LibraryTours: ScreenshotTests {
                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
         snap("07-book-reader-contents-jump")
         XCTAssertTrue(wait("book.close").exists, "the controls show a close button")
+        tapAt(0.5, 0.5) // hide them; the pull is on the page
         // A swipe down closes the book, as in Books.
         let web = wait("book.web")
         web.swipeDown()
@@ -201,9 +209,13 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
         let pageLabel = wait("book.page")
         sleep(2)
+        tapAt(0.5, 0.4)
+        wait("book.close")
+        sleep(1)
         snap("06s-book-sepia-chrome")
+        tapAt(0.5, 0.4)
+        sleep(1)
         let before = pageLabel.label
-        tapAt(0.5, 0.4) // hide the controls
         tapAt(0.92, 0.5)
         snap("06c-book-curl-mid-turn")
         sleep(2)
