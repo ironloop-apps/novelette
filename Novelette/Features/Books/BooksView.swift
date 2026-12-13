@@ -973,7 +973,9 @@ enum BookHTML {
         // or reopening, lands on this text rather than on an estimate from a fraction.
         function topQuote() {
           const xs = [W() / 2, W() * 0.3, W() * 0.7];
-          for (let y = 30; y < window.innerHeight * 0.5; y += 6) {
+          // Paged text starts below the body's top padding; nothing to hit above it.
+          const top = paged ? Math.max(0, parseFloat(getComputedStyle(document.body).paddingTop) - 4) : 30;
+          for (let y = top; y < window.innerHeight * 0.5; y += 6) {
             for (const x of xs) {
               const r = document.caretRangeFromPoint(x, y);
               if (!r || r.startContainer.nodeType !== 3) continue;
