@@ -223,12 +223,12 @@ final class LibraryTours: ScreenshotTests {
         tapAt(0.5, 0.4)
         XCTAssertNotEqual(wait("book.page").label, before, "a curl turns the page [\(element("book.page").value ?? "")]")
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "the turned page no longer shows the section heading")
-        // And back.
+        // And back, from the bottom middle (the edges both read forward by default).
         tapAt(0.5, 0.4)
-        tapAt(0.08, 0.5)
+        tapAt(0.5, 0.88)
         sleep(2)
-        tapAt(0.5, 0.4)
-        XCTAssertEqual(wait("book.page").label, before, "curling back returns to the first page")
+        XCTAssertEqual(element("book.page").label, before, "curling back returns to the first page")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "back on the page with the section heading")
     }
 
     func testLibraryBulkAndFilters() {

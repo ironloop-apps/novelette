@@ -199,7 +199,7 @@ final class CoverCell: UICollectionViewCell {
     private let finishedMark = UIImageView()
     private let progressTrack = UIView()
     private let progressFill = UIView()
-    private var progress: Double = 0
+    private var fillWidth: NSLayoutConstraint?
     private let titleLabel = UILabel()
     private let statusLabel = UILabel()
     private var representedURL: String?
@@ -240,6 +240,12 @@ final class CoverCell: UICollectionViewCell {
         progressTrack.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         progressFill.backgroundColor = .tintColor
         progressTrack.addSubview(progressFill)
+        progressFill.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
+            progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor),
+            progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
+        ])
 
         titleLabel.font = .preferredFont(forTextStyle: .footnote)
         titleLabel.numberOfLines = 2
@@ -312,12 +318,6 @@ final class CoverCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let b = progressTrack.bounds
-        progressFill.frame = CGRect(x: 0, y: 0, width: b.width * max(0.03, min(1, progress)), height: b.height)
-    }
-
     override func prepareForReuse() {
         super.prepareForReuse()
         imageTask?.cancel()
@@ -349,8 +349,11 @@ final class CoverCell: UICollectionViewCell {
         }
         finishedMark.isHidden = !item.finished || item.selecting
         progressTrack.isHidden = item.finished || item.progress == nil
-        progress = item.progress ?? 0
-        setNeedsLayout()
+        // A width constraint, so the fill sizes with the cover whenever that is laid out.
+        fillWidth?.isActive = false
+        fillWidth = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor,
+                                                         multiplier: max(0.03, min(1, item.progress ?? 0)))
+        fillWidth?.isActive = true
         check.isHidden = !item.selecting
         check.image = UIImage(systemName: item.selected ? "checkmark.circle.fill" : "circle")
         check.tintColor = item.selected ? .tintColor : .white
