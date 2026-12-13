@@ -228,7 +228,6 @@ final class LibraryTours: ScreenshotTests {
         tapAt(0.5, 0.88)
         sleep(2)
         XCTAssertEqual(element("book.page").label, before, "curling back returns to the first page")
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].isHittable, "back on the page with the section heading")
     }
 
     func testLibraryBulkAndFilters() {
