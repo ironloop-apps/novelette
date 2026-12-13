@@ -13,6 +13,10 @@ struct CoverGridItem: Hashable {
     var badge: Int?
     /// Downloaded for offline: a small symbol after the status.
     var offline = false
+    /// Reading progress, 0...1, drawn as a bar along the foot of the cover. Nil for unstarted.
+    var progress: Double?
+    /// Finished: a check mark on the cover instead of the bar.
+    var finished = false
     var selecting = false
     var selected = false
     var accessibilityId: String
@@ -192,6 +196,10 @@ final class CoverCell: UICollectionViewCell {
     private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
     private let badge = PaddedLabel()
     private let check = UIImageView()
+    private let finishedMark = UIImageView()
+    private let progressTrack = UIView()
+    private let progressFill = UIView()
+    private var progress: Double = 0
     private let titleLabel = UILabel()
     private let statusLabel = UILabel()
     private var representedURL: String?
@@ -220,6 +228,19 @@ final class CoverCell: UICollectionViewCell {
 
         check.preferredSymbolConfiguration = .init(pointSize: 22, weight: .regular)
 
+        // Finished: a filled check on the cover, white ring so it reads on any art.
+        finishedMark.image = UIImage(systemName: "checkmark.circle.fill",
+                                     withConfiguration: UIImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
+        finishedMark.preferredSymbolConfiguration = .init(pointSize: 20, weight: .semibold)
+        finishedMark.layer.shadowColor = UIColor.black.cgColor
+        finishedMark.layer.shadowOpacity = 0.3
+        finishedMark.layer.shadowRadius = 2
+        finishedMark.layer.shadowOffset = .zero
+        // In progress: a bar along the foot of the cover, heavy enough to read over art.
+        progressTrack.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        progressFill.backgroundColor = .tintColor
+        progressTrack.addSubview(progressFill)
+
         titleLabel.font = .preferredFont(forTextStyle: .footnote)
         titleLabel.numberOfLines = 2
         statusLabel.font = .preferredFont(forTextStyle: .caption2)
@@ -231,7 +252,7 @@ final class CoverCell: UICollectionViewCell {
         shadow.layer.shadowRadius = 3
         shadow.layer.shadowOffset = CGSize(width: 0, height: 2)
 
-        for v in [shadow, coverFrame, imageView, placeholder, blur, badge, check, titleLabel, statusLabel] as [UIView] {
+        for v in [shadow, coverFrame, imageView, placeholder, blur, progressTrack, badge, check, finishedMark, titleLabel, statusLabel] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         contentView.addSubview(shadow)
@@ -239,8 +260,10 @@ final class CoverCell: UICollectionViewCell {
         coverFrame.addSubview(placeholder)
         coverFrame.addSubview(imageView)
         coverFrame.addSubview(blur)
+        coverFrame.addSubview(progressTrack)
         contentView.addSubview(badge)
         contentView.addSubview(check)
+        contentView.addSubview(finishedMark)
         contentView.addSubview(titleLabel)
         contentView.addSubview(statusLabel)
 
@@ -268,6 +291,12 @@ final class CoverCell: UICollectionViewCell {
             badge.trailingAnchor.constraint(equalTo: coverFrame.trailingAnchor, constant: -5),
             badge.heightAnchor.constraint(equalToConstant: 18),
             badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
+            progressTrack.leadingAnchor.constraint(equalTo: coverFrame.leadingAnchor),
+            progressTrack.trailingAnchor.constraint(equalTo: coverFrame.trailingAnchor),
+            progressTrack.bottomAnchor.constraint(equalTo: coverFrame.bottomAnchor),
+            progressTrack.heightAnchor.constraint(equalToConstant: 4),
+            finishedMark.topAnchor.constraint(equalTo: coverFrame.topAnchor, constant: 5),
+            finishedMark.trailingAnchor.constraint(equalTo: coverFrame.trailingAnchor, constant: -5),
             check.bottomAnchor.constraint(equalTo: coverFrame.bottomAnchor, constant: -6),
             check.trailingAnchor.constraint(equalTo: coverFrame.trailingAnchor, constant: -6),
             titleLabel.topAnchor.constraint(equalTo: shadow.bottomAnchor, constant: 6),
@@ -282,6 +311,12 @@ final class CoverCell: UICollectionViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = progressTrack.bounds
+        progressFill.frame = CGRect(x: 0, y: 0, width: b.width * max(0.03, min(1, progress)), height: b.height)
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -312,6 +347,10 @@ final class CoverCell: UICollectionViewCell {
         } else {
             badge.isHidden = true
         }
+        finishedMark.isHidden = !item.finished || item.selecting
+        progressTrack.isHidden = item.finished || item.progress == nil
+        progress = item.progress ?? 0
+        setNeedsLayout()
         check.isHidden = !item.selecting
         check.image = UIImage(systemName: item.selected ? "checkmark.circle.fill" : "circle")
         check.tintColor = item.selected ? .tintColor : .white

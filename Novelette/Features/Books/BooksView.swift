@@ -88,7 +88,9 @@ struct BooksShelf: View {
                 let status: String = book.finished == true ? "Finished"
                     : book.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? "New"
                 return CoverGridItem(id: book.id, title: book.title, status: status, cover: book.cover,
-                                     offline: offline[book.id] != nil, accessibilityId: "book.\(book.id)")
+                                     offline: offline[book.id] != nil,
+                                     progress: book.totalProgression.map { min(1, max(0, $0)) },
+                                     finished: book.finished == true, accessibilityId: "book.\(book.id)")
             })
         }
     }
