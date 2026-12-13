@@ -981,7 +981,7 @@ enum BookHTML {
               const probe = document.createRange(); probe.setStart(n, i); probe.setEnd(n, i + 1);
               const b = probe.getBoundingClientRect();
               if (b.left < 0 || b.right > W() || b.bottom < y - 40 || b.top > y + 40) continue;
-              while (i > 0 && !/\s/.test(n.data[i - 1])) i--;
+              while (i > 0 && !/\\s/.test(n.data[i - 1])) i--;
               const q = n.data.slice(i, i + 48);
               if (q.trim().length >= 12) return q;
             }
