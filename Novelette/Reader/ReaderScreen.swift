@@ -78,10 +78,7 @@ struct ReaderScreen: View {
             title: model.current?.title ?? "",
             offlineNote: model.offlineCopy ? "Reading the downloaded copy" : nil,
             contentsLabel: "Chapters",
-            copy: app.reader.showCopyButton ? {
-                UIPasteboard.general.string = model.plainText()
-                model.notice = "Chapter text copied"
-            } : nil,
+            copy: app.reader.showCopyButton ? copyChapter : nil,
             progress: progressText,
             canGoPrevious: model.current?.previousChapter != nil,
             canGoNext: model.current?.nextChapter != nil,
@@ -91,6 +88,11 @@ struct ReaderScreen: View {
             previous: { Task { await model.previous() } },
             next: { Task { await model.next() } },
             hide: { model.chromeVisible = false })
+    }
+
+    private func copyChapter() {
+        UIPasteboard.general.string = model.plainText()
+        model.notice = "Chapter text copied"
     }
 
     private var progressText: String {

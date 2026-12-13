@@ -1106,7 +1106,7 @@ struct BookReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .allowsHitTesting(false)
             }
-            if model?.chrome ?? true || model?.html == nil { chrome.transition(.opacity) }
+            if (model?.chrome ?? true) || model?.html == nil { chrome.transition(.opacity) }
             else if let model, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ReaderProgressLine(palette: palette, progress: model.progress)
             }
@@ -1173,29 +1173,33 @@ struct BookReaderView: View {
     }
 
     private var chrome: some View {
-        ReaderChrome(
-            palette: palette,
-            ids: .init(close: "book.close", contents: "book.contents", settings: "book.settings",
-                       previous: "book.prev", next: "book.next", progress: "book.progress"),
-            caption: request.book.title,
-            title: model?.sectionTitle ?? request.book.title,
-            offlineNote: model?.offline == true ? "Reading the downloaded copy" : nil,
-            contentsDisabled: model?.navigation.isEmpty ?? true,
-            progress: model?.readoutText(app.reader.readout) ?? "",
-            onProgressTap: {
-                // Tapping the readout cycles page, percentage and time left.
-                guard let options = model?.availableReadouts, !options.isEmpty else { return }
-                let at = options.firstIndex(of: app.reader.readout) ?? -1
-                app.reader.readout = options[(at + 1) % options.count]
-            },
-            canGoPrevious: model?.canMoveSection(-1) ?? false,
-            canGoNext: model?.canMoveSection(1) ?? false,
+        let model = self.model
+        let ids = ReaderChrome.IDs(close: "book.close", contents: "book.contents", settings: "book.settings",
+                                   previous: "book.prev", next: "book.next", progress: "book.progress")
+        let title: String = model?.sectionTitle ?? request.book.title
+        let offline: String? = model?.offline == true ? "Reading the downloaded copy" : nil
+        let progress: String = model?.readoutText(app.reader.readout) ?? ""
+        let noContents: Bool = model?.navigation.isEmpty ?? true
+        let canPrevious: Bool = model?.canMoveSection(-1) ?? false
+        let canNext: Bool = model?.canMoveSection(1) ?? false
+        return ReaderChrome(
+            palette: palette, ids: ids, caption: request.book.title, title: title,
+            offlineNote: offline, contentsDisabled: noContents,
+            progress: progress, onProgressTap: cycleReadout,
+            canGoPrevious: canPrevious, canGoNext: canNext,
             close: { model?.save(); dismiss() },
             contents: { showContents = true },
             settings: { showSettings = true },
             previous: { model?.moveSection(-1) },
             next: { model?.moveSection(1) },
             hide: { model?.chrome = false })
+    }
+
+    /// Tapping the readout cycles page, percentage and time left.
+    private func cycleReadout() {
+        guard let options = model?.availableReadouts, !options.isEmpty else { return }
+        let at = options.firstIndex(of: app.reader.readout) ?? -1
+        app.reader.readout = options[(at + 1) % options.count]
     }
 }
 
@@ -1453,7 +1457,7 @@ struct BookWebView: UIViewRepresentable {
             curling = true
             defer { if curlPager == nil { curling = false } }
             guard let before = try? await web.takeSnapshot(configuration: nil) else {
-                web.evaluateJavaScript("turn(\(dir))"); return
+                web.evaluateJavaScript("turn(\(dir))", completionHandler: nil); return
             }
             let background = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
             let cover = UIImageView(image: before)
@@ -1466,7 +1470,7 @@ struct BookWebView: UIViewRepresentable {
             guard moved, let after = try? await web.takeSnapshot(configuration: nil) else {
                 // At a section edge the next section loads instead; that has its own transition.
                 cover.removeFromSuperview()
-                web.evaluateJavaScript("turn(\(dir))")
+                web.evaluateJavaScript("turn(\(dir))", completionHandler: nil)
                 return
             }
             let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
