@@ -1080,81 +1080,115 @@ struct BookReaderView: View {
 
     private var palette: ReaderPalette { app.reader.palette(systemDark: scheme == .dark) }
 
+    private var controlsShown: Bool { (model?.chrome ?? true) || model?.html == nil }
+
+    private var showsProgressLine: Bool {
+        app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar
+    }
+
     var body: some View {
+        sheets(behaviour(layers))
+    }
+
+    private var layers: some View {
         ZStack {
             Color(palette.background).ignoresSafeArea()
-            if let model, let html = model.html {
-                BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot)
-                    .ignoresSafeArea()
-                    .id(html.hashValue)
-            } else if let error = model?.error {
-                ContentUnavailableView {
-                    Label("Couldn't open the book", systemImage: "book.closed")
-                } description: { Text(error) } actions: {
-                    Button("Try Again") { Task { await load() } }
-                    Button("Close") { dismiss() }
-                }
-            } else {
-                ProgressView().tint(Color(palette.secondary)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if let model {
-                // For the tours, as the chapter reader's reader.state.
-                Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
-                    .accessibilityLabel("Page \(model.page ?? 1) of \(model.pageCount ?? 1)")
-                    .accessibilityValue(model.debug)
-                    .accessibilityIdentifier("book.page")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .allowsHitTesting(false)
-            }
-            if (model?.chrome ?? true) || model?.html == nil { chrome.transition(.opacity) }
-            else if let model, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
+            page
+            probe
+            if controlsShown {
+                chrome.transition(.opacity)
+            } else if let model, showsProgressLine {
                 ReaderProgressLine(palette: palette, progress: model.progress)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: model?.chrome ?? true)
-        .statusBarHidden(!(model?.chrome ?? true) && model?.html != nil)
-        .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
-        .task { await load() }
-        .task(id: model?.chrome ?? true) {
-            // Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
-            guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
-            try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-            if !Task.isCancelled, !showSettings, !showContents { model.chrome = false }
-        }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-            model?.save()
-        }
-        .onChange(of: model?.closeRequested ?? false) { _, close in
-            guard close else { return }
-            model?.save()
-            removeCoverWithoutAnimation { app.bookRequest = nil }
-        }
-        .onChange(of: app.reader) { old, new in
-            // The footer readout is not layout; everything else re-renders the page.
-            var before = old
-            before.readout = new.readout
-            if before != new { rerender() }
-        }
-        .onChange(of: scheme) { _, _ in rerender() }
-        .sheet(isPresented: $showContents) {
-            ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
-                showContents = false
-                if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
+        .animation(.easeInOut(duration: 0.18), value: controlsShown)
+    }
+
+    @ViewBuilder private var page: some View {
+        if let model, let html = model.html {
+            BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot)
+                .ignoresSafeArea()
+                .id(html.hashValue)
+        } else if let error = model?.error {
+            ContentUnavailableView {
+                Label("Couldn't open the book", systemImage: "book.closed")
+            } description: { Text(error) } actions: {
+                Button("Try Again") { Task { await load() } }
+                Button("Close") { dismiss() }
             }
+        } else {
+            ProgressView().tint(Color(palette.secondary)).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .sheet(isPresented: $showSettings) {
-            ReaderSettingsSheet(copyText: "")
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+    }
+
+    /// For the tours, as the chapter reader's reader.state.
+    @ViewBuilder private var probe: some View {
+        if let model {
+            let label: String = "Page \(model.page ?? 1) of \(model.pageCount ?? 1)"
+            Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+                .accessibilityLabel(label)
+                .accessibilityValue(model.debug)
+                .accessibilityIdentifier("book.page")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .allowsHitTesting(false)
         }
-        .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
-            WordLookupSheet(selection: selection, model: model)
-        }
-        .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
-            HighlightSheet(entry: entry) { model?.removeHighlight(entry) }
-        }
+    }
+
+    private func behaviour(_ content: some View) -> some View {
+        let themeScheme: ColorScheme? = app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light)
+        let chromeOn: Bool = model?.chrome ?? true
+        return content
+            .statusBarHidden(!controlsShown)
+            .preferredColorScheme(themeScheme)
+            .task { await load() }
+            .task(id: chromeOn) { await autoHide() }
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+                model?.save()
+            }
+            .onChange(of: model?.closeRequested ?? false) { _, close in
+                guard close else { return }
+                model?.save()
+                removeCoverWithoutAnimation { app.bookRequest = nil }
+            }
+            .onChange(of: app.reader) { old, new in settingsChanged(old, new) }
+            .onChange(of: self.scheme) { _, _ in rerender() }
+    }
+
+    /// Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
+    private func autoHide() async {
+        guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
+        try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
+        if !Task.isCancelled, !showSettings, !showContents { model.chrome = false }
+    }
+
+    /// The footer readout is not layout; everything else re-renders the page.
+    private func settingsChanged(_ old: ReaderSettings, _ new: ReaderSettings) {
+        var before = old
+        before.readout = new.readout
+        if before != new { rerender() }
+    }
+
+    private func sheets(_ content: some View) -> some View {
+        content
+            .sheet(isPresented: $showContents) {
+                ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
+                    showContents = false
+                    if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                ReaderSettingsSheet(copyText: "")
+                    .presentationDetents([.medium, .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+            .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
+                WordLookupSheet(selection: selection, model: model)
+            }
+            .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
+                HighlightSheet(entry: entry) { model?.removeHighlight(entry) }
+            }
     }
 
     private func load() async {
