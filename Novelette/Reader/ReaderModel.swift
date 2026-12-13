@@ -76,7 +76,7 @@ final class ReaderModel {
             if loadError == nil { loadError = "This chapter could not be loaded." }
             return
         }
-        let saved = app.store.position(chapter: detail.id)
+        let saved = position(of: detail.id)
         jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
         isLoading = false
         preloadNeighbours()
@@ -167,9 +167,30 @@ final class ReaderModel {
         preloadNeighbours()
     }
 
+    /// Latest positions, ahead of the disk: reported on every scroll frame, written at
+    /// most every half second (and on close), and read from here first.
+    private var positions: [String: OfflineStore.Position] = [:]
+    private var unsaved: Set<String> = []
+
+    func position(of id: String) -> OfflineStore.Position? {
+        positions[id] ?? app.store.position(chapter: id)
+    }
+
     func reportPosition(chapter id: String, offset: Int, fraction: Double) {
-        progress = fraction
-        app.store.setPosition(.init(offset: offset, fraction: fraction), chapter: id)
+        // Observers re-render on every write, so only a visible change is written.
+        if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
+        let p = OfflineStore.Position(offset: offset, fraction: fraction)
+        guard positions[id] != p else { return }
+        positions[id] = p
+        if unsaved.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.savePositions() }
+        }
+        unsaved.insert(id)
+    }
+
+    private func savePositions() {
+        for id in unsaved { if let p = positions[id] { app.store.setPosition(p, chapter: id) } }
+        unsaved = []
     }
 
     func reachedEnd(of id: String) {
@@ -191,6 +212,7 @@ final class ReaderModel {
     }
 
     func close() {
+        savePositions()
         if let id = pendingEnd, id == currentId { markRead(id) }
         app.store.flush()
     }
@@ -210,7 +232,7 @@ final class ReaderModel {
         offlineCopy = app.store.hasChapter(id)
         isLoading = false
         loadError = nil
-        let offset = atEnd ? Int.max : (app.store.position(chapter: detail.id)?.offset ?? 0)
+        let offset = atEnd ? Int.max : (position(of: detail.id)?.offset ?? 0)
         jump = ReaderJump(chapterId: id, offset: offset)
         preloadNeighbours()
     }
@@ -234,8 +256,7 @@ final class ReaderModel {
 
     func switchMode(to mode: ReaderSettings.Mode) {
         guard mode != shownMode else { return }
-        app.store.flush()
-        jump = ReaderJump(chapterId: currentId, offset: app.store.position(chapter: currentId)?.offset ?? 0, hidesControls: false)
+        jump = ReaderJump(chapterId: currentId, offset: position(of: currentId)?.offset ?? 0, hidesControls: false)
         shownMode = mode
     }
 

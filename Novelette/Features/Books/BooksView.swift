@@ -703,9 +703,10 @@ final class BookReaderModel {
         // replaced (it can still fire while the next section loads) and would show its page number.
         if windowed, items.indices.contains(sectionIndex), resource != items[sectionIndex].resource.id { return }
         let total = bookFraction(resource: resource, progression: progression, pageTotal: total)
-        progress = total
-        self.page = page
-        pageCount = count
+        // Each write re-renders the views reading it, so only changes are written.
+        if abs(progress - total) >= 0.001 { progress = total }
+        if self.page != page { self.page = page }
+        if pageCount != count { pageCount = count }
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
@@ -1410,7 +1411,7 @@ struct BookWebView: UIViewRepresentable {
             switch type {
             case "position":
                 guard let resource = body["resource"] as? String else { return }
-                model.debug = body["debug"] as? String ?? ""
+                if let d = body["debug"] as? String, d != model.debug { model.debug = d }
                 MainActor.assumeIsolated { PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open") }
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,

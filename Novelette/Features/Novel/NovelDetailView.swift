@@ -585,8 +585,21 @@ struct NovelDetailView: View {
 }
 
 /// Novel descriptions arrive as plain text, light Markdown, or a small HTML subset.
+@MainActor
 enum DescriptionText {
+    /// Parsed once per description: the header re-renders often (downloads, progress),
+    /// and the regexes plus the Markdown parse showed up in profiles.
+    private static var cache: [String: AttributedString] = [:]
+
     static func attributed(_ raw: String) -> AttributedString {
+        if let hit = cache[raw] { return hit }
+        let parsed = parse(raw)
+        if cache.count > 32 { cache.removeAll() }
+        cache[raw] = parsed
+        return parsed
+    }
+
+    private static func parse(_ raw: String) -> AttributedString {
         var text = raw
         if text.contains("<") {
             text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)

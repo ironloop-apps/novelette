@@ -34,7 +34,7 @@ struct ReaderScreen: View {
                 errorView(error)
             }
             if model.chromeVisible || model.current == nil { chrome.transition(.opacity) }
-            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { ReaderProgressLine(palette: palette, progress: model.progress) }
+            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { ChapterProgressLine(model: model, palette: palette) }
             if let notice = model.notice { ReaderNotice(text: notice) { model.notice = nil } }
         }
         .animation(.easeInOut(duration: 0.18), value: model.chromeVisible)
@@ -284,7 +284,7 @@ struct ReaderPreview: View {
             id: "preview", novelId: "", title: "Preview", number: 1,
             contentParagraphs: ["The lamplighters came out at dusk, one street at a time, and the city remembered its shape.",
                                 "“Again?” she asked. He only nodded, and lit the next one."])))
-        Text((try? AttributedString(text, including: \.uiKit)) ?? AttributedString(text.string))
+        PreviewLabel(text: text)
             .padding(.horizontal, CGFloat(min(settings.margin, 28)))
             .padding(.vertical, 14)
             .fixedSize(horizontal: false, vertical: true)
@@ -468,5 +468,36 @@ struct ReaderChapterList: UIViewRepresentable {
             guard let id = dataSource?.itemIdentifier(for: indexPath) else { return }
             parent.onTap(id)
         }
+    }
+}
+
+/// Reads the progress in its own body, so a scroll frame redraws the line rather than
+/// the whole reader screen.
+private struct ChapterProgressLine: View {
+    let model: ReaderModel
+    let palette: ReaderPalette
+    var body: some View { ReaderProgressLine(palette: palette, progress: model.progress) }
+}
+
+/// The rendered preview, shown as is: converting it to a SwiftUI AttributedString (and
+/// SwiftUI converting it back) cost more than drawing it, on every settings change.
+private struct PreviewLabel: UIViewRepresentable {
+    let text: NSAttributedString
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        if label.attributedText != text { label.attributedText = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
+        let width = proposal.width ?? 300
+        let fit = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(fit.height))
     }
 }

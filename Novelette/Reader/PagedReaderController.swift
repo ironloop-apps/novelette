@@ -349,7 +349,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func relayoutKeepingPosition() {
         guard model.details[model.currentId] != nil else { return }
         let offset: Int
-        if let v = visible { offset = v.layout.startOffset(ofPage: v.page) } else { offset = model.app.store.position(chapter: model.currentId)?.offset ?? 0 }
+        if let v = visible { offset = v.layout.startOffset(ofPage: v.page) } else { offset = model.position(of: model.currentId)?.offset ?? 0 }
         let id = visible?.chapterId ?? model.currentId
         layouts = [:]
         show(chapter: id, offset: offset, animated: false)
@@ -402,8 +402,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     private func report(_ vc: ReaderPageController, turned: Bool = true) {
         if vc.chapterId != model.currentId { model.crossed(into: vc.chapterId) }
-        model.pageIndex = vc.page
-        model.pageCount = vc.layout.pageCount
+        if model.pageIndex != vc.page { model.pageIndex = vc.page }
+        if model.pageCount != vc.layout.pageCount { model.pageCount = vc.layout.pageCount }
         // Exposed for UI tests, which assert real page turns rather than just taking pictures.
         probe.accessibilityLabel = "\(vc.chapterId) page \(vc.lastPage + 1) of \(vc.layout.pageCount)"
         view.bringSubviewToFront(probe)
