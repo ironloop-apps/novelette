@@ -98,6 +98,15 @@ struct CoverImage: View {
     @State private var image: UIImage?
     @State private var failed = false
 
+    init(url: String?, title: String = "", nsfw: Bool = false, mode: NsfwCoverMode? = nil) {
+        self.url = url
+        self.title = title
+        self.nsfw = nsfw
+        self.mode = mode
+        // A cover already in memory shows on the first frame, without a placeholder flash.
+        _image = State(initialValue: url.flatMap { $0.isEmpty ? nil : CoverCache.shared.cached($0) })
+    }
+
     private var blurred: Bool {
         switch mode {
         case .blur: return true
@@ -121,7 +130,7 @@ struct CoverImage: View {
         .clipped()
         .task(id: url) {
             guard let url, !url.isEmpty else { failed = true; return }
-            if let hit = CoverCache.shared.cached(url) { image = hit; return }
+            if let hit = CoverCache.shared.cached(url) { if image !== hit { image = hit }; return }
             let loaded = await CoverCache.shared.cover(for: url, api: app.api)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
             failed = loaded == nil
