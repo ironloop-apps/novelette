@@ -11,6 +11,8 @@ class ScreenshotTests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchArguments += ["-uiTesting"] + extra
+        // iPad landscape runs (profile workflow, device: ipad-landscape).
+        XCUIDevice.shared.orientation = ProcessInfo.processInfo.environment["NOVELETTE_LANDSCAPE"] == "1" ? .landscapeLeft : .portrait
         app.launch()
     }
 
@@ -458,6 +460,25 @@ final class NovelTours: ScreenshotTests {
 }
 
 final class ReaderTours: ScreenshotTests {
+    /// A slow source: the reader closes while the chapter is still loading, by the
+    /// close button and by a pull down, without waiting for the chapter.
+    func testCloseWhileLoading() {
+        launch(["-slowChapters"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
+        wait("reader.close", 3).tap()
+        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "the close button closes while loading")
+        XCTAssertTrue(wait("novel.read").isHittable)
+
+        wait("novel.read").tap()
+        XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "a pull down closes while loading | app: \(perf)")
+        XCTAssertTrue(wait("novel.read").isHittable)
+    }
+
     /// Paged -> scroll -> paged lands on the same page, and a theme change neither moves
     /// the page nor hides the controls.
     func testModeSwitchKeepsPlace() {

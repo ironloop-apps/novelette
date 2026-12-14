@@ -28,6 +28,10 @@ struct ReaderScreen: View {
                 .id(model.shownMode)
                 .ignoresSafeArea()
             }
+            if model.current == nil {
+                // Nothing to pull yet: the empty screen itself closes on a pull down.
+                PullToCloseSurface { model.closeRequested = true }.ignoresSafeArea()
+            }
             if model.isLoading {
                 ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
             } else if model.current == nil, let error = model.loadError {

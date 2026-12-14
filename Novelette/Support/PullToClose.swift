@@ -99,3 +99,43 @@ final class FrameWatch: NSObject {
         PerfProbe.shared.record("pull.frames", Double(frames))
     }
 }
+
+/// A pull-down-to-close surface for screens with nothing to scroll yet (loading, an
+/// error): the reader closes the same way whether or not its pages have arrived.
+struct PullToCloseSurface: UIViewRepresentable {
+    let closed: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.closed = closed }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var closed: () -> Void = {}
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: pan.view)
+            return v.y > abs(v.x)
+        }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard let view = g.view else { return }
+            switch g.state {
+            case .changed: PullToClose.track(view, by: g.translation(in: view).y)
+            case .ended, .cancelled, .failed:
+                PullToClose.release(view, velocity: g.state == .ended ? g.velocity(in: view).y : 0) { [weak self] in self?.closed() }
+            default: break
+            }
+        }
+    }
+}

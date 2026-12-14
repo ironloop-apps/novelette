@@ -1149,7 +1149,17 @@ struct BookReaderView: View {
             BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot)
                 .ignoresSafeArea()
                 .id(html.hashValue)
-        } else if let error = model?.error {
+        } else {
+            ZStack {
+                // Nothing to pull yet: the empty screen itself closes on a pull down.
+                PullToCloseSurface { removeCoverWithoutAnimation { app.bookRequest = nil } }.ignoresSafeArea()
+                waiting
+            }
+        }
+    }
+
+    @ViewBuilder private var waiting: some View {
+        if let error = model?.error {
             ContentUnavailableView {
                 Label("Couldn't open the book", systemImage: "book.closed")
             } description: { Text(error) } actions: {

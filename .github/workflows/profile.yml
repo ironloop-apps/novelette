@@ -15,6 +15,9 @@ on:
         description: "Record the simulator screen instead of Time Profiler"
         type: boolean
         default: false
+      device:
+        description: "Simulator: iphone, ipad (portrait) or ipad-landscape"
+        default: "iphone"
 
 jobs:
   profile:
@@ -36,10 +39,14 @@ jobs:
       - name: Pick and boot simulator
         id: sim
         run: |
-          UDID=$(scripts/pick-sim.sh)
+          UDID=$(DEVICE="${{ inputs.device }}" scripts/pick-sim.sh)
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+
+      - name: Tell the tours the orientation
+        if: inputs.device == 'ipad-landscape'
+        run: echo "TEST_RUNNER_NOVELETTE_LANDSCAPE=1" >> "$GITHUB_ENV"
 
       - name: Build for testing
         run: |
