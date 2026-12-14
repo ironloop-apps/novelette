@@ -254,7 +254,6 @@ struct NovelDetailView: View {
         if more > 0 { parts.append("\(more) related") }
         return parts.joined(separator: " · ")
     }
-    }
 
     private var pageFooter: some View {
         VStack(alignment: .leading, spacing: 16) {
