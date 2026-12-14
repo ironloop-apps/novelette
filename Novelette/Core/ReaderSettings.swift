@@ -147,6 +147,16 @@ struct ReaderSettings: Codable, Equatable {
     /// The column width fraction for a view of this size.
     func widthFraction(for size: CGSize) -> CGFloat { CGFloat(size.width > size.height ? widthLandscape : widthPortrait) }
 
+    /// The widest comfortable text column at this font size, about 70 characters (as
+    /// Apple's readable width): on an iPad a full-width line runs past 110.
+    var readableWidth: CGFloat { CGFloat(fontSize) * 34 }
+
+    /// The text column for a screen: the chosen fraction of the available width,
+    /// never wider than the readable width.
+    func columnWidth(available: CGFloat, size: CGSize) -> CGFloat {
+        min(available * widthFraction(for: size), readableWidth)
+    }
+
     static let storageKey = "reader.settings.v1"
 
     static func load(_ defaults: UserDefaults = .standard) -> ReaderSettings {

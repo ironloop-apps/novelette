@@ -33,6 +33,16 @@ struct ReaderChrome: View {
     let settings: () -> Void
     let previous: () -> Void
     let next: () -> Void
+    /// On iPad (regular width) the contents and settings open as popovers from their
+    /// buttons, as in Apple Books; on iPhone each screen shows them as sheets instead.
+    var popovers: Popovers?
+
+    struct Popovers {
+        var contentsShown: Binding<Bool>
+        var contents: () -> AnyView
+        var settingsShown: Binding<Bool>
+        var settings: () -> AnyView
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,6 +63,9 @@ struct ReaderChrome: View {
                 .disabled(contentsDisabled)
                 .accessibilityLabel(contentsLabel)
                 .accessibilityIdentifier(ids.contents)
+                .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
+                    popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
+                }
                 if let copy {
                     Button(action: copy) {
                         Image(systemName: "doc.on.doc").font(.headline).frame(width: 36, height: 36)
@@ -65,6 +78,9 @@ struct ReaderChrome: View {
                 }
                 .accessibilityLabel("Reading settings")
                 .accessibilityIdentifier(ids.settings)
+                .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
+                    popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

@@ -5,7 +5,11 @@ struct ReaderScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: ReaderModel
+
+    /// iPad full screen: contents and settings are popovers from their buttons.
+    private var wide: Bool { sizeClass == .regular }
 
     init(app: AppModel, request: ReaderRequest) {
         _model = State(initialValue: ReaderModel(app: app, request: request))
@@ -37,7 +41,8 @@ struct ReaderScreen: View {
             } else if model.current == nil, let error = model.loadError {
                 errorView(error)
             }
-            if model.chromeVisible || model.current == nil { chrome.transition(.opacity) }
+            // The controls stay while one of their popovers is open, since the popover hangs from them.
+            if model.chromeVisible || model.current == nil || (wide && (model.showSettings || model.showChapters)) { chrome.transition(.opacity) }
             else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { ChapterProgressLine(model: model, palette: palette) }
             if let notice = model.notice { ReaderNotice(text: notice) { model.notice = nil } }
         }
@@ -63,12 +68,12 @@ struct ReaderScreen: View {
             UIApplication.shared.isIdleTimerDisabled = false
             model.close()
         }
-        .sheet(isPresented: $model.showSettings) {
+        .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() })
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
-        .sheet(isPresented: $model.showChapters) {
+        .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
             ChapterListSheet(model: model)
         }
     }
@@ -90,7 +95,12 @@ struct ReaderScreen: View {
             contents: { model.showChapters = true },
             settings: { model.showSettings = true },
             previous: { Task { await model.previous() } },
-            next: { Task { await model.next() } })
+            next: { Task { await model.next() } },
+            popovers: wide ? .init(
+                contentsShown: $model.showChapters,
+                contents: { AnyView(ChapterListSheet(model: model).environment(app)) },
+                settingsShown: $model.showSettings,
+                settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil)
     }
 
     private func copyChapter() {

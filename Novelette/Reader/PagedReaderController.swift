@@ -200,9 +200,11 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let margin = CGFloat(key?.settings.margin ?? 22)
         // The text column is a fraction of the screen (narrower in landscape by default).
         let width = view.bounds.width - safe.left - safe.right
-        let fraction = key?.settings.widthFraction(for: view.bounds.size) ?? 1
-        let side = max(margin, (width - width * (spread ? 1 : fraction)) / 2 + (spread ? margin : 0))
-        return UIEdgeInsets(top: stableTop + 34, left: safe.left + side, bottom: max(safe.bottom, 12) + 40, right: safe.right + side)
+        let column = key?.settings.columnWidth(available: width - 2 * margin, size: view.bounds.size) ?? width
+        let side = spread ? margin * 2 : max(margin, (width - column) / 2)
+        // Text starts below where the top bar sits, so showing the controls covers only
+        // the running header, never a line of text.
+        return UIEdgeInsets(top: stableTop + 56, left: safe.left + side, bottom: max(safe.bottom, 12) + 40, right: safe.right + side)
     }
 
     /// Two facing pages: opted in, and the screen is wide enough to hold two readable columns.

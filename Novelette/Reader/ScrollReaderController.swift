@@ -88,8 +88,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let safe = view.safeAreaInsets
         let margin = CGFloat(key?.settings.margin ?? 22)
         let width = view.bounds.width - safe.left - safe.right
-        let fraction = key?.settings.widthFraction(for: view.bounds.size) ?? 1
-        let side = max(margin, (width - width * fraction) / 2)
+        let column = key?.settings.columnWidth(available: width - 2 * margin, size: view.bounds.size) ?? width
+        let side = max(margin, (width - column) / 2)
         return UIEdgeInsets(top: max(safe.top, 20) + 64, left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
     }
 

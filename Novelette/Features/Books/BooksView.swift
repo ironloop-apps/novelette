@@ -830,28 +830,30 @@ enum BookHTML {
         }.joined(separator: "\n")
         // Publisher CSS is kept but placed under ours for colour and size, so themes still apply.
         let safePublisher = publisherCSS.replacingOccurrences(of: "</style", with: "")
-        // --w is the text column: a fraction of the screen per orientation, minus margins.
+        // --w is the text column: a fraction of the screen per orientation, minus margins,
+        // and never wider than the readable width (an iPad line would otherwise run past 110 characters).
+        let readable = Int(settings.readableWidth)
         let widths = """
-        :root { --w: calc(\(Int(settings.widthPortrait * 100))vw - \(2 * m)px); }
-        @media (orientation: landscape) { :root { --w: calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px); } }
+        :root { --w: min(calc(\(Int(settings.widthPortrait * 100))vw - \(2 * m)px), \(readable)px); }
+        @media (orientation: landscape) { :root { --w: min(calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px), \(readable)px); } }
         """
         // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
         let spread = settings.spread ? """
         @media (orientation: landscape) and (min-width: 900px) {
-          body { padding: calc(env(safe-area-inset-top) + 28px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
+          body { padding: calc(max(env(safe-area-inset-top), 20px) + 56px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
         }
         """ : ""
         let layout = paged ? """
         html { height: 100%; overflow: hidden; }
         body { will-change: transform; }
         body { margin: 0; height: 100vh; box-sizing: border-box;
-               padding: calc(env(safe-area-inset-top) + 36px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
+               padding: calc(max(env(safe-area-inset-top), 20px) + 56px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
         .nv-section + .nv-section { break-before: column; }
         img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
         \(spread)
         """ : """
-        body { margin: 0 auto; width: var(--w); padding: calc(env(safe-area-inset-top) + 48px) 0 calc(env(safe-area-inset-bottom) + 96px); }
+        body { margin: 0 auto; width: var(--w); padding: calc(max(env(safe-area-inset-top), 20px) + 64px) 0 calc(env(safe-area-inset-bottom) + 96px); }
         .nv-section + .nv-section { border-top: 1px solid; margin-top: 2em; padding-top: 2em; }
         .nv-nav { display: block; width: 100%; margin: 2.5em 0; padding: 0.9em; border-radius: 12px; border: 1px solid;
                   font: inherit; font-size: 0.85em; color: inherit; background: transparent; }
@@ -1121,10 +1123,16 @@ struct BookReaderView: View {
     @State private var model: BookReaderModel?
     @State private var showContents = false
     @State private var showSettings = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPad full screen: contents and settings are popovers from their buttons.
+    private var wide: Bool { sizeClass == .regular }
 
     private var palette: ReaderPalette { app.reader.palette(systemDark: scheme == .dark) }
 
-    private var controlsShown: Bool { (model?.chrome ?? true) || model?.html == nil }
+    private var controlsShown: Bool {
+        // The controls stay while one of their popovers is open, since the popover hangs from them.
+        (model?.chrome ?? true) || model?.html == nil || (wide && (showSettings || showContents))
+    }
 
     private var showsProgressLine: Bool {
         app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar
@@ -1229,13 +1237,10 @@ struct BookReaderView: View {
 
     private func sheets(_ content: some View) -> some View {
         content
-            .sheet(isPresented: $showContents) {
-                ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
-                    showContents = false
-                    if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
-                }
+            .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 })) {
+                contentsPanel
             }
-            .sheet(isPresented: $showSettings) {
+            .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 })) {
                 ReaderSettingsSheet()
                     .presentationDetents([.medium, .large])
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -1282,7 +1287,19 @@ struct BookReaderView: View {
             contents: { showContents = true },
             settings: { showSettings = true },
             previous: { model?.moveSection(-1) },
-            next: { model?.moveSection(1) })
+            next: { model?.moveSection(1) },
+            popovers: wide ? .init(
+                contentsShown: $showContents,
+                contents: { AnyView(contentsPanel.environment(app)) },
+                settingsShown: $showSettings,
+                settings: { AnyView(ReaderSettingsSheet().environment(app)) }) : nil)
+    }
+
+    private var contentsPanel: some View {
+        ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
+            showContents = false
+            if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
+        }
     }
 
     /// Tapping the readout cycles page, percentage and time left.

@@ -112,7 +112,7 @@ struct SampleTransport: Transport {
             let items: [J] = (0..<3).map { i in [
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
-                             "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.prose.map { "<p>\($0)</p>" }.joined()] as J,
+                             "contentHtml": "<h2>Part \(i + 1)</h2>" + (Sample.prose + Sample.prose + Sample.prose).map { "<p>\($0)</p>" }.joined()] as J,
             ] }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):

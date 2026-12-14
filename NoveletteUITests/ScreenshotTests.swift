@@ -49,12 +49,20 @@ class ScreenshotTests: XCTestCase {
     @discardableResult
     func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
+        // Inside a popover (iPad), swipe the popover: a swipe on the page behind closes it.
+        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
         var tries = 0
-        while !(e.exists && e.isHittable) && tries < 6 { app.swipeUp(); tries += 1 }
+        while !(e.exists && e.isHittable) && tries < 6 { area.swipeUp(); tries += 1 }
         tries = 0
-        while !(e.exists && e.isHittable) && tries < 8 { app.swipeDown(); tries += 1 }
+        while !(e.exists && e.isHittable) && tries < 8 { area.swipeDown(); tries += 1 }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
+    }
+
+    /// A tab: the bottom tab bar on iPhone, the tab bar at the top on iPad.
+    func tab(_ name: String) -> XCUIElement {
+        let bar = app.tabBars.buttons[name]
+        return bar.exists ? bar : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
     /// The app's own timings (excluding test-tool overhead) and its worst main-thread stall.
@@ -363,7 +371,7 @@ final class NovelTours: ScreenshotTests {
         }
 
         // Downloads screen lists what was just downloaded.
-        app.tabBars.buttons["Settings"].tap()
+        tab("Settings").tap()
         scrollTo("settings.downloads").tap()
         XCTAssertTrue(wait("downloads.novel.n-ember").exists)
         snap("56-downloads")
@@ -372,7 +380,7 @@ final class NovelTours: ScreenshotTests {
     /// Filtering a 3,000-chapter list must feel immediate. It used to check the disk once per chapter.
     func testLongChapterListFiltersQuickly() {
         launch(["-largeLibrary"])
-        app.tabBars.buttons["Browse"].tap()
+        tab("Browse").tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
@@ -640,7 +648,7 @@ final class ReaderTours: ScreenshotTests {
 final class AppTours: ScreenshotTests {
     func testHistoryAndDiscover() {
         launch()
-        app.tabBars.buttons["History"].tap()
+        tab("History").tap()
         wait("history.expand.n-tide").tap()
         XCTAssertTrue(app.staticTexts["Chapter 2"].waitForExistence(timeout: 5), "expanding a day shows its chapters")
         sleep(1)
@@ -653,7 +661,7 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "clearing asks first")
         confirm.tap()
 
-        app.tabBars.buttons["Browse"].tap()
+        tab("Browse").tap()
         let segment = wait("browse.segment")
         segment.buttons["For You"].tap()
         XCTAssertTrue(wait("feed.n-quill").exists, "recommendations load")
@@ -668,7 +676,7 @@ final class AppTours: ScreenshotTests {
 
     func testWordsAndSettings() {
         launch()
-        app.tabBars.buttons["Settings"].tap()
+        tab("Settings").tap()
         scrollTo("settings.dictionaries").tap()
         wait("dictionaries.install.sample-en").tap()
         XCTAssertTrue(wait("dictionaries.installed.sample-en", 10).exists, "the dictionary installs")
@@ -723,12 +731,12 @@ final class AppTours: ScreenshotTests {
 
     func testOtherTabs() {
         launch()
-        app.tabBars.buttons["Updates"].tap()
+        tab("Updates").tap()
         wait("updates.n-ember")
         sleep(1)
         snap("30-updates")
 
-        app.tabBars.buttons["History"].tap()
+        tab("History").tap()
         wait("history.resume.n-ember")
         sleep(1)
         snap("31-history")
@@ -737,7 +745,7 @@ final class AppTours: ScreenshotTests {
         tapAt(0.5, 0.5)
         wait("reader.close").tap()
 
-        app.tabBars.buttons["Browse"].tap()
+        tab("Browse").tap()
         wait("browse.source.lanternhall")
         snap("32-browse")
         let search = app.searchFields.firstMatch
@@ -756,7 +764,7 @@ final class AppTours: ScreenshotTests {
         sleep(1)
         snap("34-source-listing")
 
-        app.tabBars.buttons["Settings"].tap()
+        tab("Settings").tap()
         wait("settings.connection")
         snap("35-settings")
         wait("settings.reader").tap()
