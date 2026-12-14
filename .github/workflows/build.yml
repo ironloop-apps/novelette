@@ -34,7 +34,7 @@ jobs:
   # The IPA builds while the UI tours run; it is published only when both pass.
   build:
     needs: number
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
@@ -82,7 +82,7 @@ jobs:
 
   ui:
     needs: number
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     strategy:
       fail-fast: false
