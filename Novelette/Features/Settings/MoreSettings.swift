@@ -417,6 +417,7 @@ struct DisplaySettingsView: View {
                 if app.gridDensity == .custom {
                     if app.isPad {
                         Stepper(value: $app.customColumnsPad, in: 3...8) { LabeledContent("Columns on iPad", value: "\(app.customColumnsPad)") }
+                            .accessibilityIdentifier("display.columns")
                     } else {
                         Stepper(value: $app.customColumnsPhone, in: 2...5) { LabeledContent("Columns on iPhone", value: "\(app.customColumnsPhone)") }
                             .accessibilityIdentifier("display.columns")

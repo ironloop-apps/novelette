@@ -59,6 +59,12 @@ class ScreenshotTests: XCTestCase {
         return e
     }
 
+    /// Closes an iPad popover the way a person does: a tap outside it.
+    func dismissPopover() {
+        let region = app.otherElements["PopoverDismissRegion"]
+        if region.exists { region.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.97)).tap() }
+    }
+
     /// A tab: the bottom tab bar on iPhone, the tab bar at the top on iPad.
     func tab(_ name: String) -> XCUIElement {
         let bar = app.tabBars.buttons[name]
@@ -239,7 +245,9 @@ final class LibraryTours: ScreenshotTests {
         tapAt(0.5, 0.4)
         tapAt(0.5, 0.88)
         sleep(2)
-        XCTAssertEqual(element("book.page").label, before, "curling back returns to the first page")
+        // The page number, not the total: the total can settle once the book's fonts arrive.
+        XCTAssertEqual(element("book.page").label.components(separatedBy: " of ").first, before.components(separatedBy: " of ").first,
+                       "curling back returns to the first page")
     }
 
     func testLibraryBulkAndFilters() {
@@ -347,7 +355,7 @@ final class NovelTours: ScreenshotTests {
         app.navigationBars.buttons["Cancel"].tap()
 
         // Related novels are one row near the top (no scrolling past the chapters), opening a page.
-        app.swipeDown(); app.swipeDown()
+        for _ in 0..<10 where !(element("novel.related").exists && element("novel.related").isHittable) { app.swipeDown() }
         wait("novel.related").tap()
         XCTAssertTrue(app.staticTexts["On Other Sources"].waitForExistence(timeout: 5), "linked novels should show")
         sleep(1)
@@ -452,12 +460,18 @@ final class NovelTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
         snap("15-reader-settings")
         app.buttons["Sepia"].tap()
-        // Close the sheet from the sheet itself; with it up, the page ignores a pull down.
         let sheetBar = app.navigationBars["Reading"]
-        sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+        if app.popovers.firstMatch.exists {
+            // iPad: a popover from the Aa button, closed by a tap outside it.
+            XCTAssertTrue(app.popovers.firstMatch.frame.minY < app.frame.height * 0.3, "the settings popover hangs from the top bar")
+            dismissPopover()
+        } else {
+            // iPhone: close the sheet from the sheet itself; with it up, the page ignores a pull down.
+            sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+        }
         let gone = NSPredicate(format: "exists == false")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: sheetBar)], timeout: 3), .completed, "dragging the sheet down closes it")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: sheetBar)], timeout: 3), .completed, "the settings close")
         XCTAssertTrue(wait("reader.state").exists, "closing the settings sheet keeps the reader open")
         sleep(1)
         snap("16-reader-sepia")

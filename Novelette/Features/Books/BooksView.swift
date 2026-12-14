@@ -997,6 +997,8 @@ enum BookHTML {
           }
           return '';
         }
+        // The words at the top of the page when last located, to hold the place through a reflow.
+        let lastQuote = '', lastResource = '';
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
@@ -1004,14 +1006,16 @@ enum BookHTML {
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
-            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: topQuote(),
+            const q = topQuote(); lastQuote = q; lastResource = secs[i].dataset.resource;
+            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
             const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
-            post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: topQuote() });
+            const q = topQuote(); lastQuote = q; lastResource = current.dataset.resource;
+            post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q });
           }
         }
         let pending = null;
@@ -1108,7 +1112,21 @@ enum BookHTML {
           const m = e.target.closest && e.target.closest('mark.nv-hl');
           if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
         }, true);
-        window.addEventListener('resize', () => { if (paged) scrollToPage(page); });
+        // Fonts and images arriving, or a rotation, reflow the text: the same page number
+        // would then show different words, so the place is found again by its text.
+        function keepPlace() {
+          const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
+          const r = s ? findQuote(s, lastQuote) : null;
+          if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
+          if (paged) scrollToPage(Math.floor((docX(r.getBoundingClientRect()) + 1) / W()), false);
+          else window.scrollTo(0, Math.max(0, r.getBoundingClientRect().top + window.scrollY - 90));
+          locate();
+        }
+        let reflowTimer = null;
+        function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
+        window.addEventListener('resize', reflowed);
+        if (document.fonts) { document.fonts.ready.then(reflowed); document.fonts.addEventListener('loadingdone', reflowed); }
+        document.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', reflowed); });
         """
     }
 }
