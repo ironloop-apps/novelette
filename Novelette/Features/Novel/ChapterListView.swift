@@ -47,7 +47,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
     func updateUIView(_ view: UICollectionView, context: Context) {
         context.coordinator.parent = self
-        context.coordinator.apply()
+        context.coordinator.apply(transaction: context.transaction)
     }
 
     /// What a row shows, apart from its chapter: a change here reconfigures just that row.
@@ -79,6 +79,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         /// ~70 ms each time, even for one line of text.
         private var boxes: [String: HostedBox] = [:]
         private var keys: [String: AnyHashable] = [:]
+        private var transaction = Transaction()
         private var cellKinds: [ObjectIdentifier: String] = [:]
 
         static var headerId: String { "page.header" }
@@ -128,7 +129,14 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             if let existing = boxes[kind] { box = existing } else { box = HostedBox(); boxes[kind] = box }
             if keys[kind] != key || box.view == nil {
                 keys[kind] = key
-                box.view = AnyView(make())
+                let animated = box.view != nil && transaction.animation != nil
+                withTransaction(transaction) { box.view = AnyView(make()) }
+                if animated, let collectionView {
+                    UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                        collectionView.collectionViewLayout.invalidateLayout()
+                        collectionView.layoutIfNeeded()
+                    }
+                }
             }
             if cellKinds[ObjectIdentifier(cell)] != kind {
                 cellKinds[ObjectIdentifier(cell)] = kind
@@ -139,8 +147,13 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private func hostFooter(_ cell: UICollectionViewCell) { host(cell, "footer", parent.footerKey, parent.footer) }
         private func hostChapterHeader(_ cell: UICollectionViewCell) { host(cell, "bar", parent.barKey, parent.chapterHeader) }
 
-        func apply() {
+        func apply(transaction: Transaction = Transaction()) {
             guard let dataSource else { return }
+            // A change made with animation (More/Less on the description) reaches the hosted
+            // parts inside that animation, and the list then resizes the cell in step with
+            // it instead of snapping to the new height.
+            self.transaction = transaction
+            defer { self.transaction = Transaction() }
             let started = CFAbsoluteTimeGetCurrent()
             defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
             // The hosted parts are rebuilt only if what they show changed.
@@ -220,7 +233,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             content.text = state.numberTitle ? "Chapter \(chapter.number.chapterLabel)" : chapter.title
             content.textProperties.color = chapter.isRead ? .secondaryLabel : .label
             content.textProperties.numberOfLines = 2
-            content.secondaryText = WireDate.relative(chapter.publishedAt)
+            // The number is always findable: in the subtitle, unless the title already leads with it.
+            let number = state.numberTitle || chapter.titleShowsNumber ? nil : "Chapter \(chapter.number.chapterLabel)"
+            content.secondaryText = [number, WireDate.relative(chapter.publishedAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             content.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
             content.secondaryTextProperties.color = .tertiaryLabel
             content.textToSecondaryTextVerticalPadding = 3

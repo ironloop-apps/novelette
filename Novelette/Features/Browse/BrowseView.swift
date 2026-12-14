@@ -291,7 +291,14 @@ struct NovelFeed: View {
 struct GenreView: View {
     @Environment(AppModel.self) private var app
     let genre: String
-    @State private var source: String = ""
+    @State private var source: String
+
+    /// `initialSource` opens the genre already filtered to one source (a genre tapped
+    /// on a novel's page); the filter menu still widens it to all sources.
+    init(genre: String, initialSource: String = "") {
+        self.genre = genre
+        _source = State(initialValue: initialSource)
+    }
     @State private var groups: [GenreGroup] = []
 
     var body: some View {

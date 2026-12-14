@@ -143,14 +143,15 @@ struct ConnectionSettingsView: View {
                 Button("Clear Credentials", role: .destructive) { confirmClear = true }
                     .padding()
                     .accessibilityIdentifier("connection.clear")
+                    // Anchored to its button, so on iPad it points at it.
+                    .confirmationDialog("Clear the server address and key?", isPresented: $confirmClear, titleVisibility: .visible) {
+                        Button("Clear Credentials", role: .destructive) {
+                            app.saveCredentials(Credentials(baseURL: "", apiKey: ""))
+                            url = ""; key = ""; status = nil
+                        }
+                    } message: { Text("Downloads and the saved Library for this server are removed from the device.") }
             }
         }
-        .confirmationDialog("Clear the server address and key?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear Credentials", role: .destructive) {
-                app.saveCredentials(Credentials(baseURL: "", apiKey: ""))
-                url = ""; key = ""; status = nil
-            }
-        } message: { Text("Downloads and the saved Library for this server are removed from the device.") }
         .navigationTitle("Connection")
         .themedBackground()
         .onAppear {
@@ -244,6 +245,13 @@ struct StorageSettingsView: View {
                 }
                 Button("Delete All Downloads", role: .destructive) { confirm = true }
                     .disabled(count == 0)
+                    // Anchored to its button, so on iPad it points at it.
+                    .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
+                        Button("Delete All", role: .destructive) {
+                            app.downloads.deleteAll()
+                            measure()
+                        }
+                    }
             }
             Section {
                 LabeledContent("Reading cache", value: ByteCountFormatter.string(fromByteCount: readingCache, countStyle: .file))
@@ -269,12 +277,6 @@ struct StorageSettingsView: View {
         .themedBackground()
         .onAppear(perform: measure)
         .onChange(of: app.downloads.revision) { _, _ in measure() }
-        .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Delete All", role: .destructive) {
-                app.downloads.deleteAll()
-                measure()
-            }
-        }
     }
 
     private func measure() {

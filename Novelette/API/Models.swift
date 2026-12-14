@@ -384,3 +384,18 @@ extension Double {
         self == rounded() ? String(Int(self)) : String(format: "%g", self)
     }
 }
+
+extension ChapterSummary {
+    /// True when the title already opens with this chapter's number ("Chapter 12: …",
+    /// "Ch. 12", "12 - …"), so showing the number again would only repeat it.
+    var titleShowsNumber: Bool {
+        let label = number.chapterLabel
+        let t = title.lowercased().trimmingCharacters(in: .whitespaces)
+        for prefix in ["chapter ", "chapter", "ch. ", "ch.", "ch ", "c", "#", "episode ", "ep. ", ""] where t.hasPrefix(prefix + label) {
+            let rest = t.dropFirst(prefix.count + label.count)
+            if let next = rest.first, next.isNumber { continue }
+            return true
+        }
+        return false
+    }
+}

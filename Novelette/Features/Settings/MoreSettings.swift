@@ -61,7 +61,9 @@ struct CategoriesSettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        // From a swipe action: centred, as there is no button left to point at.
+        .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete Category", role: .destructive) {
                 guard let c = deleting else { return }
                 app.categories.removeAll { $0.id == c.id }
@@ -296,13 +298,14 @@ struct WordbankView: View {
                     Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .disabled(list.isEmpty)
+                // Anchored to its button, so on iPad it points at it.
+                .confirmationDialog("Clear all \(kind == .word ? "words" : "highlights")?", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("Clear", role: .destructive) { app.wordbank.clear(kind: kind) }
+                }
             }
         }
         .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
             Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
-        }
-        .confirmationDialog("Clear all \(kind == .word ? "words" : "highlights")?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) { app.wordbank.clear(kind: kind) }
         }
     }
 
@@ -436,17 +439,18 @@ struct DisplaySettingsView: View {
             }
             Section {
                 Button("Reset to Defaults", role: .destructive) { confirmReset = true }
+                    // Anchored to its button, so on iPad it points at it.
+                    .confirmationDialog("Reset grid and colours?", isPresented: $confirmReset, titleVisibility: .visible) {
+                        Button("Reset", role: .destructive) {
+                            app.gridDensity = .compact; app.customColumnsPhone = 3; app.customColumnsPad = 5
+                            appearance = "system"
+                            AppTheme.Field.allCases.forEach { UserDefaults.standard.removeObject(forKey: $0.key) }
+                        }
+                    }
             }
         }
         .navigationTitle("Display & Theme")
         .themedBackground()
-        .confirmationDialog("Reset grid and colours?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) {
-                app.gridDensity = .compact; app.customColumnsPhone = 3; app.customColumnsPad = 5
-                appearance = "system"
-                AppTheme.Field.allCases.forEach { UserDefaults.standard.removeObject(forKey: $0.key) }
-            }
-        }
     }
 }
 
@@ -573,11 +577,12 @@ struct LogsView: View {
                     ShareLink(item: DiagnosticLog.shared.formatted()) { Label("Share", systemImage: "square.and.arrow.up") }
                     Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
+                // Anchored to its button, so on iPad it points at it.
+                .confirmationDialog("Clear logs?", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("Clear", role: .destructive) { DiagnosticLog.shared.clear(); events = [] }
+                }
             }
         }
         .refreshable { events = DiagnosticLog.shared.all }
-        .confirmationDialog("Clear logs?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) { DiagnosticLog.shared.clear(); events = [] }
-        }
     }
 }

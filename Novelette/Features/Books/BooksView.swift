@@ -217,12 +217,16 @@ private struct BookConfirmations: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Start from the beginning?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }), titleVisibility: .visible) {
+            // From a long-press menu: centred, as there is no button left to point at.
+            .alert("Start from the beginning?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } })) {
+                Button("Cancel", role: .cancel) {}
                 Button("Start Over", role: .destructive) {
                     if let book = reset { Task { try? await app.api.deletePublicationProgress(book.id); changed() } }
                 }
             } message: { Text("This clears your saved place in the book.") }
-            .confirmationDialog("Undo finished?", isPresented: Binding(get: { undo != nil }, set: { if !$0 { undo = nil } }), titleVisibility: .visible) {
+            // From a long-press menu: centred, as there is no button left to point at.
+            .alert("Undo finished?", isPresented: Binding(get: { undo != nil }, set: { if !$0 { undo = nil } })) {
+                Button("Cancel", role: .cancel) {}
                 Button("Undo Finished", role: .destructive) {
                     if let book = undo { Task { try? await app.api.setPublicationFinished(book.id, false); changed() } }
                 }

@@ -21,7 +21,16 @@ final class CoverCache: @unchecked Sendable {
     }
 
     private func key(_ url: String) -> String {
-        SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: Data(Self.identity(url).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The image a URL names. Presigned object links (S3/R2 `X-Amz-*` query) get a new
+    /// signature every time the chapter is fetched, so the signature isn't part of it.
+    static func identity(_ url: String) -> String {
+        guard url.contains("X-Amz-"), var parts = URLComponents(string: url) else { return url }
+        parts.queryItems = parts.queryItems?.filter { !$0.name.lowercased().hasPrefix("x-amz-") }
+        if parts.queryItems?.isEmpty == true { parts.queryItems = nil }
+        return parts.string ?? url
     }
 
     func cached(_ url: String) -> UIImage? { memory.object(forKey: key(url) + "@600" as NSString) }

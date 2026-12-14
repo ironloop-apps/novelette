@@ -282,6 +282,36 @@ final class AppModel {
 
     struct LibrarySnapshot: Codable { var library: [LibraryNovel]; var categories: [Category]; var progress: [ReadingProgress] }
 
+    // MARK: Feeds loaded at launch
+
+    /// Updates and History are fetched in the background at launch, so their tabs open
+    /// with data instead of a spinner; pulling down still refreshes them.
+    private(set) var updatesFeed: [NovelSummary]?
+    private(set) var historyFeed: HistoryResponse?
+
+    func preloadFeeds() async {
+        guard credentials.isComplete else { return }
+        async let updates = try? fetchUpdates()
+        async let history = try? api.history(page: 1)
+        if let u = await updates { updatesFeed = u }
+        if let h = await history { historyFeed = h }
+    }
+
+    /// The updated novels, with unread counts joined from reading progress (`/home`
+    /// carries none). Also kept on disk for offline launches.
+    func fetchUpdates() async throws -> [NovelSummary] {
+        var updates = try await api.home().updates ?? []
+        let progress = Dictionary(((try? await api.readingProgress()) ?? []).map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
+        for i in updates.indices where updates[i].unreadCount == nil {
+            updates[i].unreadCount = progress[updates[i].id]?.unreadCount
+        }
+        store.write(updates, key: "updates")
+        updatesFeed = updates
+        return updates
+    }
+
+    func noteHistory(_ first: HistoryResponse) { historyFeed = first }
+
     func loadLibrary() async {
         guard credentials.isComplete else { libraryLoaded = true; return }
         if !libraryLoaded, let cached = store.read(LibrarySnapshot.self, key: "library") {

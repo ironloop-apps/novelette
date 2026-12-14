@@ -338,10 +338,29 @@ final class NovelTours: ScreenshotTests {
         snap("54-migrate-sheet")
         app.navigationBars.buttons["Cancel"].tap()
 
-        for _ in 0..<8 { app.swipeUp() }
+        // Related novels are one row near the top (no scrolling past the chapters), opening a page.
+        app.swipeDown(); app.swipeDown()
+        wait("novel.related").tap()
         XCTAssertTrue(app.staticTexts["On Other Sources"].waitForExistence(timeout: 5), "linked novels should show")
         sleep(1)
-        snap("55-detail-shelves")
+        snap("55-detail-related")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // A genre opens that genre filtered to the novel's source.
+        let genre = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'novel.genre.'")).firstMatch
+        if genre.waitForExistence(timeout: 3) {
+            genre.tap()
+            XCTAssertTrue(app.navigationBars.element.waitForExistence(timeout: 3))
+            sleep(1)
+            snap("55b-genre-in-source")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        // More expands the description in place.
+        if element("novel.more").exists {
+            element("novel.more").tap()
+            sleep(1)
+            snap("55c-description-expanded")
+            element("novel.more").tap()
+        }
 
         // Downloads screen lists what was just downloaded.
         app.tabBars.buttons["Settings"].tap()

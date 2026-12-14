@@ -255,14 +255,15 @@ struct ReaderSettingsForm: View {
             }
             Section {
                 Button("Reset to Defaults", role: .destructive) { confirmReset = true }
+                    // Anchored to its button, so on iPad it points at it.
+                    .confirmationDialog("Reset every reading setting?", isPresented: $confirmReset, titleVisibility: .visible) {
+                        Button("Reset", role: .destructive) { app.reader = ReaderSettings() }
+                    }
                     .accessibilityIdentifier("settings.resetReader")
             }
         }
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Reset every reading setting?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { app.reader = ReaderSettings() }
-        }
     }
 
     private func colorBinding(theme: ReaderSettings.Theme, text: Bool, fallback: UIColor) -> Binding<Color> {

@@ -61,21 +61,27 @@ struct HistoryView: View {
                     } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Clear history options")
                     .accessibilityIdentifier("history.clear")
+                    // Anchored here so on iPad it points at the button, not the middle of the list.
+                    .confirmationDialog(confirmClear == "library" ? "Clear history for novels not in your Library?" : "Clear all reading history?",
+                                        isPresented: Binding(get: { confirmClear != nil }, set: { if !$0 { confirmClear = nil } }),
+                                        titleVisibility: .visible) {
+                        Button("Clear", role: .destructive) {
+                            let keep = confirmClear ?? "library"
+                            Task {
+                                do { try await app.api.clearHistory(keep: keep); await load(page: 1) }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    } message: { Text("Read marks are not affected; only the history list is cleared.") }
                 }
             }
-            .confirmationDialog(confirmClear == "library" ? "Clear history for novels not in your Library?" : "Clear all reading history?",
-                                isPresented: Binding(get: { confirmClear != nil }, set: { if !$0 { confirmClear = nil } }),
-                                titleVisibility: .visible) {
-                Button("Clear", role: .destructive) {
-                    let keep = confirmClear ?? "library"
-                    Task {
-                        do { try await app.api.clearHistory(keep: keep); await load(page: 1) }
-                        catch { self.error = error.localizedDescription }
-                    }
-                }
-            } message: { Text("Read marks are not affected; only the history list is cleared.") }
             .navigationDestination(for: Route.self) { routeDestination($0) }
-            .task { if !loaded { await load(page: 1) } }
+            .task {
+                guard !loaded else { return }
+                // Fetched at launch: show it now, without a spinner.
+                if let first = app.historyFeed { apply(first, page: 1); loaded = true; return }
+                await load(page: 1)
+            }
             .refreshable { await load(page: 1) }
             .onChange(of: app.readerRequest) { _, now in if now == nil { Task { await load(page: 1) } } }
         }
@@ -170,15 +176,20 @@ struct HistoryView: View {
         return date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
     }
 
+    private func apply(_ r: HistoryResponse, page: Int) {
+        let items = r.items ?? []
+        groups = page == 1 ? items : groups + items.filter { n in !groups.contains { $0.id == n.id } }
+        if page == 1 { entries = [:]; for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } } }
+        self.page = page
+        hasMore = r.hasMore ?? false
+    }
+
     private func load(page: Int) async {
         guard app.credentials.isComplete else { loaded = true; return }
         do {
             let r = try await app.api.history(page: page)
-            let items = r.items ?? []
-            groups = page == 1 ? items : groups + items.filter { n in !groups.contains { $0.id == n.id } }
-            if page == 1 { entries = [:]; for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } } }
-            self.page = page
-            hasMore = r.hasMore ?? false
+            if page == 1 { app.noteHistory(r) }
+            apply(r, page: page)
             error = nil
         } catch is CancellationError {
         } catch {

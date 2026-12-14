@@ -62,7 +62,9 @@ struct MigrateSheet: View {
                 if query.isEmpty { query = title }
                 await search()
             }
-            .confirmationDialog("Move to \(target?.source ?? "")?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
+            // From a list row: centred, rather than floating off the row on iPad.
+            .alert("Move to \(target?.source ?? "")?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } })) {
+                Button("Cancel", role: .cancel) {}
                 Button("Migrate") { if let target { Task { await migrate(to: target) } } }
             } message: {
                 Text("Read history and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")

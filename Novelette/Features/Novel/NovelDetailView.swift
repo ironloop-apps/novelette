@@ -23,7 +23,6 @@ struct NovelDetailView: View {
     @AppStorage("novel.filter.cache") private var cacheFilter = CacheFilter.any
     @State private var expanded = false
     @State private var busy = false
-    @State private var confirmRemove = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var migrating = false
@@ -108,10 +107,11 @@ struct NovelDetailView: View {
             },
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
-                                 continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error),
+                                 continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
+                                 linked: linked, related: related, similar: similar),
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated, linked: linked, related: related, similar: similar),
+                                 hydrated: novel?.chaptersHydrated),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
                        AnyHashable(sortMode), AnyHashable(newestFirst)],
             header: { pageHeader.modifier(HostedAppStyle(app: app)) },
@@ -128,6 +128,12 @@ struct NovelDetailView: View {
             onRefresh: { await load(force: true) })
         .navigationDestination(item: $pushTarget) { target in
             NovelDetailView(novelId: target.id, initialTitle: target.title)
+        }
+        .navigationDestination(item: $genreTarget) { target in
+            GenreView(genre: target.genre, initialSource: target.source)
+        }
+        .navigationDestination(isPresented: $showRelated) {
+            RelatedNovelsPage(title: title, linked: linked, related: related, similar: similar)
         }
         .onChange(of: listKey, initial: true) { _, _ in
             PerfProbe.shared.begin("chapters.update")
@@ -151,9 +157,27 @@ struct NovelDetailView: View {
         .toolbar { toolbar }
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
         .task { await load() }
-        .confirmationDialog("Remove \(title) from your library?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { Task { await toggleLibrary() } }
+    }
+
+    /// Adding is one tap. Removing asks first, in a menu that opens at the button itself
+    /// (a dialog on the page would float at the bottom of the screen on iPad).
+    @ViewBuilder private var libraryButton: some View {
+        let label = Image(systemName: libraryEntry != nil ? "bookmark.fill" : "bookmark")
+            .padding(.vertical, 4)
+            .frame(width: 32)
+        Group {
+            if libraryEntry != nil {
+                Menu {
+                    Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) { Task { await toggleLibrary() } }
+                } label: { label }
+            } else {
+                Button { Task { await toggleLibrary() } } label: { label }
+            }
         }
+        .buttonStyle(.bordered)
+        .disabled(busy || novel == nil)
+        .accessibilityLabel(libraryEntry != nil ? "Remove from Library" : "Add to Library")
+        .accessibilityIdentifier("novel.library")
     }
 
     // MARK: Header
@@ -163,14 +187,17 @@ struct NovelDetailView: View {
         var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
         var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
         var busy: Bool; var expanded: Bool; var error: String?
+        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]
     }
     private struct FooterKey: Hashable {
         var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
-        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]
     }
 
     struct PushTarget: Hashable, Identifiable { let id: String; let title: String }
     @State private var pushTarget: PushTarget?
+    struct GenreTarget: Hashable, Identifiable { let genre: String; let source: String; var id: String { source + "|" + genre } }
+    @State private var genreTarget: GenreTarget?
+    @State private var showRelated = false
 
     private var pageHeader: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -182,7 +209,51 @@ struct NovelDetailView: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 8)
             }
+            shelves
         }
+    }
+
+    /// Other copies and related novels: one row above the chapters that opens a page of
+    /// them. Below a long chapter list they were hundreds of rows away; as shelves above
+    /// it they pushed the chapters off screen.
+    @ViewBuilder private var shelves: some View {
+        let covers = (linked.map(\.cover) + related.map(\.cover) + similar.map(\.cover)).compactMap { $0 }.prefix(3)
+        let count = linked.count + related.count + similar.count
+        if count > 0 {
+            Button { showRelated = true } label: {
+                HStack(spacing: 12) {
+                    ZStack(alignment: .leading) {
+                        ForEach(Array(covers.enumerated()), id: \.offset) { i, cover in
+                            Color.clear.frame(width: 26, height: 39)
+                                .overlay { CoverImage(url: cover) }
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color(.systemBackground), lineWidth: 1.5))
+                                .offset(x: CGFloat(i) * 16)
+                        }
+                    }
+                    .frame(width: 26 + CGFloat(max(covers.count - 1, 0)) * 16, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(linked.isEmpty ? "Related Novels" : "Other Sources & Related").font(.subheadline.weight(.semibold))
+                        Text(relatedSummary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20).padding(.vertical, 6)
+            .accessibilityIdentifier("novel.related")
+        }
+    }
+
+    private var relatedSummary: String {
+        var parts: [String] = []
+        if !linked.isEmpty { parts.append("\(linked.count) on other \(linked.count == 1 ? "source" : "sources")") }
+        let more = related.count + similar.count
+        if more > 0 { parts.append("\(more) related") }
+        return parts.joined(separator: " · ")
+    }
     }
 
     private var pageFooter: some View {
@@ -191,11 +262,6 @@ struct NovelDetailView: View {
                 Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
                     .foregroundStyle(.secondary)
             }
-            if !linked.isEmpty {
-                shelf("On Other Sources", linked.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
-            }
-            if !related.isEmpty { shelf("Related", related.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
-            if !similar.isEmpty { shelf("You May Also Like", similar.map { ShelfItem(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) }) }
         }
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,17 +310,7 @@ struct NovelDetailView: View {
                 .disabled(continueTarget == nil)
                 .accessibilityIdentifier("novel.read")
 
-                Button {
-                    if libraryEntry != nil { confirmRemove = true } else { Task { await toggleLibrary() } }
-                } label: {
-                    Image(systemName: libraryEntry != nil ? "bookmark.fill" : "bookmark")
-                        .padding(.vertical, 4)
-                        .frame(width: 32)
-                }
-                .buttonStyle(.bordered)
-                .disabled(busy || novel == nil)
-                .accessibilityLabel(libraryEntry != nil ? "Remove from Library" : "Add to Library")
-                .accessibilityIdentifier("novel.library")
+                libraryButton
             }
             if let description = novel?.description, !description.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -264,15 +320,21 @@ struct NovelDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
                         .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("novel.more")
                 }
             }
             if let tags = novel?.tags, !tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(tags, id: \.self) { tag in
-                            Text(tag).font(.caption)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(Color(.secondarySystemFill), in: Capsule())
+                            // A genre opens that genre in this novel's source, as the old app did.
+                            Button { genreTarget = GenreTarget(genre: tag, source: novel?.source ?? "") } label: {
+                                Text(tag).font(.caption)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Color(.secondarySystemFill), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("novel.genre.\(tag)")
                         }
                     }
                 }
@@ -432,26 +494,6 @@ struct NovelDetailView: View {
                 app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].cached = false } }
             } catch { notice = error.localizedDescription }
         }
-    }
-
-    struct ShelfItem: Identifiable { let id: String; let title: String; let cover: String?; let subtitle: String }
-
-    private func shelf(_ heading: String, _ items: [ShelfItem]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(heading).font(.headline)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(items) { item in
-                        Button { pushTarget = PushTarget(id: item.id, title: item.title) } label: {
-                            NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle).frame(width: 96)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .listRowSeparator(.hidden)
-        .padding(.vertical, 4)
     }
 
     private func chaptersUpTo(_ c: ChapterSummary) -> [ChapterSummary] { chapters.filter { $0.number <= c.number } }
@@ -672,6 +714,47 @@ struct CoverPreview: View {
             drag = height
         } completion: {
             removeCoverWithoutAnimation { isPresented = false }
+        }
+    }
+}
+
+/// Every other copy and related novel of one book, as a page: the novel's own page keeps
+/// just one row for these so the chapter list starts near the top.
+struct RelatedNovelsPage: View {
+    let title: String
+    let linked: [LinkedNovel]
+    let related: [NovelSummary]
+    let similar: [NovelSummary]
+
+    private struct Item: Identifiable { let id: String; let title: String; let cover: String?; let subtitle: String? }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                section("On Other Sources", linked.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
+                section("Related", related.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) })
+                section("You May Also Like", similar.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) })
+            }
+            .padding(20)
+        }
+        .navigationTitle("Related")
+        .navigationBarTitleDisplayMode(.inline)
+        .themedBackground()
+    }
+
+    @ViewBuilder private func section(_ heading: String, _ items: [Item]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(heading).font(.title3.weight(.semibold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)], alignment: .leading, spacing: 16) {
+                    ForEach(items) { item in
+                        NavigationLink(value: Route.novel(id: item.id, title: item.title)) {
+                            NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 }

@@ -69,6 +69,8 @@ struct RootView: View {
         .task {
             if app.lockEnabled { unlock() } else { locked = false }
             app.downloads.resume()
+            // Updates and History load alongside the library rather than when first opened.
+            Task { await app.preloadFeeds() }
             await app.loadLibrary()
         }
         .onChange(of: app.openNovelFromPush) { _, id in if id != nil { tab = "library" } }

@@ -47,7 +47,13 @@ struct UpdatesView: View {
             .navigationTitle("Updates")
             .themedBackground()
             .navigationDestination(for: Route.self) { routeDestination($0) }
-            .task { if !loaded { await load() } }
+            .task {
+                guard !loaded else { return }
+                // Fetched at launch: show it now. Otherwise the copy from last time, then the network.
+                if let feed = app.updatesFeed { items = feed; loaded = true; return }
+                if items.isEmpty { items = app.store.read([NovelSummary].self, key: "updates") ?? [] }
+                await load()
+            }
             .refreshable { await load() }
         }
     }
@@ -55,14 +61,7 @@ struct UpdatesView: View {
     private func load() async {
         guard app.credentials.isComplete else { loaded = true; return }
         do {
-            var updates = try await app.api.home().updates ?? []
-            // `/home` carries no unread counts; join the per-novel reading progress for them.
-            let progress = Dictionary(((try? await app.api.readingProgress()) ?? []).map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
-            for i in updates.indices where updates[i].unreadCount == nil {
-                updates[i].unreadCount = progress[updates[i].id]?.unreadCount
-            }
-            items = updates
-            app.store.write(updates, key: "updates")
+            items = try await app.fetchUpdates()
             error = nil
         } catch is CancellationError {
         } catch {

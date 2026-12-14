@@ -251,9 +251,6 @@ struct LibraryView: View {
                     path.append(Route.novel(id: target, title: ""))
                 }
             }
-            .confirmationDialog("Remove \(selected.count) \(selected.count == 1 ? "novel" : "novels") from your Library?", isPresented: $confirmBulkRemove, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { bulk(.init(action: "remove", novelIds: Array(selected))) }
-            } message: { Text("Reading history and device downloads are kept.") }
             .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         }
         .onChange(of: app.openNovelFromPush) { _, id in
@@ -506,6 +503,10 @@ struct LibraryView: View {
             }
             .disabled(selected.isEmpty)
             .accessibilityIdentifier("library.bulk.actions")
+            // Anchored to the actions button, so on iPad it points at it instead of floating mid-screen.
+            .confirmationDialog("Remove \(selected.count) \(selected.count == 1 ? "novel" : "novels") from your Library?", isPresented: $confirmBulkRemove, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { bulk(.init(action: "remove", novelIds: Array(selected))) }
+            } message: { Text("Reading history and device downloads are kept.") }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)

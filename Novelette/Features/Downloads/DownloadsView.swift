@@ -88,13 +88,14 @@ struct DownloadsView: View {
             if !groups.isEmpty {
                 Section {
                     Button("Delete All Downloads", role: .destructive) { confirmDeleteAll = true }
+                        // Anchored to its button, so on iPad it points at it.
+                        .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                            Button("Delete All", role: .destructive) { app.downloads.deleteAll() }
+                        }
                 }
             }
         }
         .navigationTitle("Downloads")
         .themedBackground()
-        .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-            Button("Delete All", role: .destructive) { app.downloads.deleteAll() }
-        }
     }
 }
