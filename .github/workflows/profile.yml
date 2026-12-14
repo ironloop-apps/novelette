@@ -18,10 +18,13 @@ on:
       device:
         description: "Simulator: iphone, ipad (portrait) or ipad-landscape"
         default: "iphone"
+      runner:
+        description: "Runner image label (macos-15, macos-26)"
+        default: "macos-15"
 
 jobs:
   profile:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
