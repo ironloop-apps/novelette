@@ -510,50 +510,61 @@ struct NovelDetailView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
+            // Grouped as Apple's menus are: the everyday actions first, related ones folded
+            // into submenus, so the whole menu fits on screen (flat, it ran to 17 rows).
             Menu {
-                if let entry = libraryEntry {
-                    Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
-                        app.updateLibraryNovel(novelId) { $0.notifyNewChapters = on }
-                        Task { try? await app.api.setNotify(novelId, on) }
-                    })) { Label("Notify New Chapters", systemImage: "bell") }
-                    Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
-                        app.updateLibraryNovel(novelId) { $0.autoDownloadNewChapters = on }
-                        Task { try? await app.api.setAutoDownload(novelId, on) }
-                    })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
-                    if !app.categories.isEmpty {
-                        Menu {
-                            ForEach(app.categories) { c in
-                                let has = entry.categoryIds?.contains(c.id) == true
-                                Button {
-                                    var ids = Set(entry.categoryIds ?? [])
-                                    if has { ids.remove(c.id) } else { ids.insert(c.id) }
-                                    app.updateLibraryNovel(novelId) { $0.categoryIds = Array(ids) }
-                                    Task { try? await app.api.setCategories(novelId, Array(ids).sorted()) }
-                                } label: { Label(c.name, systemImage: has ? "checkmark" : "") }
-                            }
-                        } label: { Label("Categories", systemImage: "folder") }
-                    }
-                }
                 Section {
-                    Button { app.downloads.enqueue(chapters.filter { !$0.isRead }, novelTitle: title) } label: {
-                        Label("Download Unread", systemImage: "arrow.down.circle")
-                    }
-                    Button { app.downloads.enqueue(chapters, novelTitle: title) } label: { Label("Download All", systemImage: "arrow.down.circle.dotted") }
-                    Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
-                    Button { serverCache(chapters.filter { $0.cached != true }) } label: { Label("Cache All on Server", systemImage: "externaldrive.badge.plus") }
-                    Button(role: .destructive) { clearServerCache(chapters.filter { $0.cached == true }) } label: { Label("Clear Server Cache", systemImage: "externaldrive.badge.minus") }
-                }
-                Section {
-                    Button { setRead(chapters, read: true) } label: { Label("Mark All Read", systemImage: "checkmark.circle") }
-                    Button { setRead(chapters, read: false) } label: { Label("Mark All Unread", systemImage: "circle") }
                     Button { withAnimation { selecting = true } } label: { Label("Select Chapters", systemImage: "checklist") }
                     Button {
                         Task { busy = true; try? await app.api.refreshNovel(novelId); await load(force: true); busy = false }
                     } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
                     if let url = novel?.url, let link = URL(string: url) {
-                        Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
                         ShareLink(item: link, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
+                }
+                if let entry = libraryEntry {
+                    Section {
+                        Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
+                            app.updateLibraryNovel(novelId) { $0.notifyNewChapters = on }
+                            Task { try? await app.api.setNotify(novelId, on) }
+                        })) { Label("Notify New Chapters", systemImage: "bell") }
+                        Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
+                            app.updateLibraryNovel(novelId) { $0.autoDownloadNewChapters = on }
+                            Task { try? await app.api.setAutoDownload(novelId, on) }
+                        })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
+                        if !app.categories.isEmpty {
+                            Menu {
+                                ForEach(app.categories) { c in
+                                    let has = entry.categoryIds?.contains(c.id) == true
+                                    Button {
+                                        var ids = Set(entry.categoryIds ?? [])
+                                        if has { ids.remove(c.id) } else { ids.insert(c.id) }
+                                        app.updateLibraryNovel(novelId) { $0.categoryIds = Array(ids) }
+                                        Task { try? await app.api.setCategories(novelId, Array(ids).sorted()) }
+                                    } label: { Label(c.name, systemImage: has ? "checkmark" : "") }
+                                }
+                            } label: { Label("Categories", systemImage: "folder") }
+                        }
+                    }
+                }
+                Section {
+                    Menu {
+                        Button { app.downloads.enqueue(chapters.filter { !$0.isRead }, novelTitle: title) } label: {
+                            Label("Unread Chapters", systemImage: "arrow.down.circle")
+                        }
+                        Button { app.downloads.enqueue(chapters, novelTitle: title) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
+                        Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
+                    } label: { Label("Download", systemImage: "arrow.down.circle") }
+                    Menu {
+                        Button { serverCache(chapters.filter { $0.cached != true }) } label: { Label("Cache All on Server", systemImage: "externaldrive.badge.plus") }
+                        Button(role: .destructive) { clearServerCache(chapters.filter { $0.cached == true }) } label: { Label("Clear Server Cache", systemImage: "externaldrive.badge.minus") }
+                    } label: { Label("Server Cache", systemImage: "externaldrive") }
+                    Menu {
+                        Button { setRead(chapters, read: true) } label: { Label("Read", systemImage: "checkmark.circle") }
+                        Button { setRead(chapters, read: false) } label: { Label("Unread", systemImage: "circle") }
+                    } label: { Label("Mark All", systemImage: "checkmark.circle") }
+                }
+                Section {
                     Button { migrating = true } label: { Label("Migrate Source", systemImage: "arrow.left.arrow.right") }
                         .accessibilityIdentifier("novel.migrate")
                     Button {
@@ -563,6 +574,9 @@ struct NovelDetailView: View {
                             notice = "Looking for this novel on other sources. Check back in a minute."
                         }
                     } label: { Label("Find on Other Sources", systemImage: "magnifyingglass") }
+                    if let url = novel?.url, let link = URL(string: url) {
+                        Link(destination: link) { Label("Open in Browser", systemImage: "safari") }
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
