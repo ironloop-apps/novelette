@@ -199,7 +199,8 @@ final class LibraryTours: ScreenshotTests {
         print("book opened | app: \(perf)")
         app.navigationBars.buttons.firstMatch.tap()
         wait("book.b-1")
-        element("book.b-1").press(forDuration: 1.0)
+        sleep(1) // let the shelf settle: a press during the transition lands as a tap and opens the book
+        element("book.b-1").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Remove Offline Copy"].waitForExistence(timeout: 3), "book menu should offer removing the offline copy")
         snap("08-book-context-menu")
         app.buttons["Mark as Finished"].tap()

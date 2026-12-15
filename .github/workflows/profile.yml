@@ -71,7 +71,7 @@ jobs:
           xcodebuild test-without-building -configuration Release \
             -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd $ONLY \
+            -derivedDataPath build/dd $ONLY -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
             $([ "${{ inputs.repeat }}" -gt 1 ] && echo "-test-iterations ${{ inputs.repeat }} -run-tests-until-failure") \
             > build/test.log 2>&1
           status=$?
@@ -95,7 +95,7 @@ jobs:
           xcodebuild test-without-building -configuration Release \
             -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd $ONLY > build/test.log 2>&1
+            -derivedDataPath build/dd $ONLY -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 > build/test.log 2>&1
           status=$?
           kill -INT $XT 2>/dev/null; wait $XT
           tail -n 5 build/xctrace.log
