@@ -186,7 +186,7 @@ struct DictionariesSettingsView: View {
 struct PronunciationSettingsView: View {
     @State private var voice: String? = WordSpeaker.shared.voice
     @State private var rate: Float = WordSpeaker.shared.rate
-    private let voices = WordSpeaker.voices
+    @State private var voices: [WordSpeaker.VoiceOption] = []
 
     var body: some View {
         List {
@@ -205,7 +205,7 @@ struct PronunciationSettingsView: View {
                     WordSpeaker.shared.speak("Pronunciation")
                 }
                 ForEach(voices, id: \.identifier) { v in
-                    row(v.name, detail: v.language + (v.quality != .default ? " · Enhanced" : ""), selected: voice == v.identifier) {
+                    row(v.name, detail: v.language + (v.enhanced ? " · Enhanced" : ""), selected: voice == v.identifier) {
                         voice = v.identifier; WordSpeaker.shared.voice = v.identifier
                         WordSpeaker.shared.speak("Pronunciation", voice: v.identifier)
                     }
@@ -216,6 +216,7 @@ struct PronunciationSettingsView: View {
         }
         .navigationTitle("Pronunciation")
         .themedBackground()
+        .task { voices = await WordSpeaker.englishVoices() }
     }
 
     private func row(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
