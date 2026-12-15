@@ -694,6 +694,14 @@ final class ReaderTours: ScreenshotTests {
     /// Slide, going back: the page that slides in is the previous page from its first frame
     /// (it used to show the current page, then switch). Checked on the recording: a slow drag
     /// held halfway, then a tap back.
+    /// The reader's last page events, "what:page on the pager".
+    var trail: String { element("reader.trail").label }
+
+    /// The trail's page number for the Nth screen: the same page the state names.
+    func onPager(_ screen: Int) -> String {
+        page(screen).replacingOccurrences(of: "page ", with: "").replacingOccurrences(of: " of", with: "")
+    }
+
     func testSlideBackShowsPreviousPage() {
         launch()
         openFirstNovel()
@@ -709,12 +717,33 @@ final class ReaderTours: ScreenshotTests {
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)),
                    withVelocity: .slow, thenHoldForDuration: 1.5)
         waitForState(containing: page(2))
-        sleep(1)
-        print("slide back: tap back | app: \(perf)")
+        sleep(2)
+        print("slide back: after drag, trail: \(trail)")
+        XCTAssertTrue(trail.hasSuffix(":" + onPager(2)), "the pager still shows screen 2 once the turn is over: \(trail)")
         tapAt(0.1, 0.5)
         waitForState(containing: page(1))
-        sleep(1)
+        sleep(2)
+        print("slide back: after tap, trail: \(trail)")
+        XCTAssertTrue(trail.hasSuffix(":" + onPager(1)), "the pager still shows screen 1 once the turn is over: \(trail)")
         snap("30-slide-back-first-page")
+    }
+
+    /// Aa, opened and closed a few times: the times in the app, and (under the Time
+    /// Profiler) what the main thread does while the panel opens.
+    func testReaderSettingsOpenTimes() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(1))
+        for round in 1...4 {
+            sleep(1)
+            tapAt(0.5, 0.5)
+            wait("reader.settings", 3).tap()
+            XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+            sleep(1)
+            print("aa round \(round): open \(appTiming("aa.open") ?? 99)s, worst frame gap \(appTiming("aa.hitch") ?? 99)s, frames \(appTiming("aa.frames") ?? 0) | trail: \(trail) | app: \(perf)")
+            closeReaderSettings()
+        }
     }
 
     func testPagedRightToLeftWithSideZones() {

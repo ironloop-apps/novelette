@@ -131,6 +131,17 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     /// And one carrying the exact place kept ("<chapter> <offset> | text"), for the place checks.
     private let anchorProbe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
+    /// And one carrying the last few page events ("what: page on the pager"), for UI tests only.
+    private let trailProbe = UIView(frame: CGRect(x: 2, y: 0, width: 1, height: 1))
+    private var trail: [String] = []
+
+    private func note(_ what: String) {
+        guard PerfProbe.shared.enabled else { return }
+        let shown = visible.map { "\($0.lastPage + 1)" } ?? "-"
+        trail = Array((trail + ["\(what):\(shown)"]).suffix(16))
+        trailProbe.accessibilityLabel = trail.joined(separator: " ")
+        view.bringSubviewToFront(trailProbe)
+    }
 
     /// The text offset kept in place: the one asked for (a reopening, a mode switch), held
     /// through relayouts so repeated settings changes and reopenings never creep backwards
@@ -148,6 +159,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         anchorProbe.accessibilityIdentifier = "reader.anchor"
         anchorProbe.isUserInteractionEnabled = false
         view.addSubview(anchorProbe)
+        trailProbe.isAccessibilityElement = true
+        trailProbe.accessibilityIdentifier = "reader.trail"
+        trailProbe.isUserInteractionEnabled = false
+        view.addSubview(trailProbe)
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
@@ -357,6 +372,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         }
         guard let here = pageController(current.chapterId, page: current.page) else { return nil }
         clearTurnOverlays()
+        note("begin.\(forward ? "fwd" : "back")")
         // Forward: the next page underneath, this page on top. Back: this page underneath, the previous one arriving on top.
         let (under, over) = forward ? (target, here) : (here, target)
         for page in [under, over] { addOverlay(page) }
@@ -368,7 +384,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             over.view.transform = .identity
             over.view.layer.shadowOpacity = 0
             guard let self else { return }
-            if turned { self.finishTurn(on: target) } else { self.clearTurnOverlays() }
+            if turned { self.finishTurn(on: target, forward: forward) } else { self.note("undone"); self.clearTurnOverlays() }
         }
     }
 
@@ -393,13 +409,15 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         turnOverlays = []
         view.bringSubviewToFront(probe)
         view.bringSubviewToFront(anchorProbe)
+        view.bringSubviewToFront(trailProbe)
     }
 
     /// The turn landed on `target`: the pager moves there under the overlays, which go one
     /// frame after the pager's new page is on screen, so no frame shows the old page.
-    private func finishTurn(on target: ReaderPageController) {
+    private func finishTurn(on target: ReaderPageController, forward: Bool) {
         guard let pager, let page = pageController(target.chapterId, page: target.page) else { return clearTurnOverlays() }
-        pager.setViewControllers([page], direction: .forward, animated: false)
+        pager.setViewControllers([page], direction: forward != rtl ? .forward : .reverse, animated: false)
+        note("turned.\(forward ? "fwd" : "back")")
         report(page)
         overlayWait = (page, 0, false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.removeOverlaysWhenShown() }
@@ -411,7 +429,17 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func removeOverlaysWhenShown() {
         guard var wait = overlayWait else { return }
         wait.frames += 1
-        if wait.seen || wait.frames > 20 { overlayWait = nil; clearTurnOverlays(); return }
+        if wait.seen || wait.frames > 20 {
+            overlayWait = nil
+            // The pager must still hold the page it was given before the overlays uncover it.
+            if visible !== wait.page {
+                note("pager.lost")
+                pager?.setViewControllers([wait.page], direction: .forward, animated: false)
+            }
+            clearTurnOverlays()
+            note("uncovered")
+            return
+        }
         wait.seen = wait.page.view.window != nil
         overlayWait = wait
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.removeOverlaysWhenShown() }
@@ -449,6 +477,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         clearTurnOverlays()
         anchor = offset == Int.max ? nil : (id, offset)
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
+        note("show")
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
         report(vc, turned: hidesControls)
     }
@@ -486,6 +515,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
         guard completed, let v = visible else { return }
+        note("pager.finished")
         report(v)
     }
 
