@@ -348,7 +348,14 @@ final class NovelTours: ScreenshotTests {
         XCTAssertFalse(app.staticTexts["2 selected"].waitForExistence(timeout: 2), "the action ends selection")
 
         wait("novel.more").tap()
-        wait("novel.migrate").tap()
+        // A long menu: on iOS 27 items past its visible part appear only once scrolled to.
+        let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
+        for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)))
+        }
+        XCTAssertTrue(migrate.waitForExistence(timeout: 3), "the novel menu offers migrating")
+        migrate.tap()
         XCTAssertTrue(wait("migrate.n-ember-qp").exists)
         XCTAssertTrue(app.staticTexts["Timed out"].exists, "a failing source shows its error")
         sleep(1)

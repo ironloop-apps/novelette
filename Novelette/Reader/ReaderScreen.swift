@@ -435,10 +435,13 @@ struct ReaderChapterList: UIViewRepresentable {
 
         /// Once, when the list first has rows: open on the chapter being read.
         private func centreOnCurrent() {
-            guard !centred, let view, let dataSource,
-                  let path = dataSource.indexPath(for: parent.currentId) else { return }
+            guard !centred, let dataSource, dataSource.indexPath(for: parent.currentId) != nil else { return }
             centred = true
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
+                // Looked up again here: the list can be rebuilt in between (a popover
+                // re-creates it while presenting), and a stale row would crash UIKit.
+                guard let self, let view = self.view, let path = self.dataSource?.indexPath(for: self.parent.currentId),
+                      path.section < view.numberOfSections, path.item < view.numberOfItems(inSection: path.section) else { return }
                 view.layoutIfNeeded()
                 view.scrollToItem(at: path, at: .centeredVertically, animated: false)
             }
