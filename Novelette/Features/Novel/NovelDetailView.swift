@@ -319,7 +319,7 @@ struct NovelDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
                         .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("novel.more")
+                        .accessibilityIdentifier("novel.description.more")
                 }
             }
             if let tags = novel?.tags, !tags.isEmpty {

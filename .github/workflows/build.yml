@@ -34,7 +34,7 @@ jobs:
   # The IPA builds while the UI tours run; it is published only when both pass.
   build:
     needs: number
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
@@ -82,10 +82,13 @@ jobs:
 
   ui:
     needs: number
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      # One tour job at a time: the org gets only a couple of macOS machines at once, and
+      # jobs left waiting for one are dropped after 15 minutes.
+      max-parallel: 1
       matrix:
         tours: [LibraryTours, NovelTours, ReaderTours, AppTours]
     env:
@@ -124,6 +127,7 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:NoveletteUITests/${{ matrix.tours }} \
             -retry-tests-on-failure -test-iterations 2 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
             -resultBundlePath build/Test.xcresult \
             CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/test.log 2>&1
           status=$?

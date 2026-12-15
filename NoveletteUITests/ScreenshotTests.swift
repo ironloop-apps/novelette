@@ -372,11 +372,11 @@ final class NovelTours: ScreenshotTests {
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
         // More expands the description in place.
-        if element("novel.more").exists {
-            element("novel.more").tap()
+        if element("novel.description.more").exists {
+            element("novel.description.more").tap()
             sleep(1)
             snap("55c-description-expanded")
-            element("novel.more").tap()
+            element("novel.description.more").tap()
         }
 
         // Downloads screen lists what was just downloaded.

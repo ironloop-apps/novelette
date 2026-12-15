@@ -20,7 +20,7 @@ on:
         default: "iphone"
       runner:
         description: "Runner image label (macos-15, macos-26)"
-        default: "macos-26"
+        default: "xcode-27"
 
 jobs:
   profile:
