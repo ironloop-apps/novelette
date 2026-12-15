@@ -135,14 +135,19 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
     /// The chapter's text, built only when copied (it renders the whole chapter).
     var copyText: (() -> String)? = nil
     /// As a sheet (iPhone), a Done button closes it; a popover closes on a tap outside.
     var done: (() -> Void)? = nil
 
     var body: some View {
+        // The panel wears the reading theme, as in Books, so it stays one colour: the
+        // system's half-height glass took the page's tint, then went white as it settled.
+        let palette = app.reader.palette(systemDark: scheme == .dark)
         NavigationStack {
-            ReaderSettingsForm(copyText: copyText)
+            ReaderSettingsForm(copyText: copyText, themed: true)
                 .toolbar {
                     if let done {
                         ToolbarItem(placement: .confirmationAction) {
@@ -151,6 +156,8 @@ struct ReaderSettingsSheet: View {
                     }
                 }
         }
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
+        .presentationBackground(Color(palette.background))
     }
 }
 
@@ -169,6 +176,8 @@ struct ReaderSettingsForm: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     var copyText: (() -> String)? = nil
+    /// In the reader's panel: the reading theme's colours rather than the system's.
+    var themed = false
     @State private var copied = false
     @State private var confirmReset = false
 
@@ -176,6 +185,19 @@ struct ReaderSettingsForm: View {
         @Bindable var app = app
         let palette = app.reader.palette(systemDark: scheme == .dark)
         Form {
+            Group { sections(palette: palette) }
+                .listRowBackground(themed ? Color(palette.element) : nil)
+        }
+        .scrollContentBackground(themed ? .hidden : .automatic)
+        .background(themed ? Color(palette.background) : nil)
+        .navigationTitle("Reading")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
+    }
+
+    @ViewBuilder
+    private func sections(palette: ReaderPalette) -> some View {
+        @Bindable var app = app
             Section {
                 ReaderPreview(settings: app.reader, palette: palette)
                     .listRowInsets(EdgeInsets())
@@ -302,10 +324,6 @@ struct ReaderSettingsForm: View {
                     }
                     .accessibilityIdentifier("settings.resetReader")
             }
-        }
-        .navigationTitle("Reading")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
     }
 
     private func colorBinding(theme: ReaderSettings.Theme, text: Bool, fallback: UIColor) -> Binding<Color> {
