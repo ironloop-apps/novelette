@@ -52,9 +52,9 @@ struct ReaderScreen: View {
         .statusBarHidden(!model.chromeVisible && model.current != nil)
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
-        .task(id: model.chromeVisible) {
-            // Controls hide themselves after a while unless a sheet is open.
-            guard model.chromeVisible, app.reader.autoHide > 0, model.current != nil else { return }
+        .task(id: [model.chromeVisible, model.showSettings, model.showChapters]) {
+            // Controls hide themselves after a while unless a panel is open; closing one starts the wait again.
+            guard model.chromeVisible, !model.showSettings, !model.showChapters, app.reader.autoHide > 0, model.current != nil else { return }
             try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }

@@ -174,8 +174,11 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     /// The kept offset, while it is still on the top line.
     private func keptOnTopLine() -> Int? {
-        guard let kept, let range = topLineRange(), NSLocationInRange(kept, range) else { return nil }
-        return kept
+        guard let kept, let range = topLineRange() else { return nil }
+        if NSLocationInRange(kept, range) { return kept }
+        // Near the chapter's end its line can't reach the top: it stands while the view rests at the end.
+        if atEnd, kept >= range.location { return kept }
+        return nil
     }
 
     /// The characters of the line at the top of the reading area.
@@ -187,7 +190,21 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         return textView.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { kept = nil }
+    /// Scrolled as far as the text goes.
+    private var atEnd: Bool {
+        textView.contentOffset.y >= textView.contentSize.height - textView.bounds.height - 1
+    }
+
+    /// Where the kept offset was scrolled to; a touch that doesn't move the text keeps it.
+    private var keptY: CGFloat = 0
+
+    /// The text has really moved from the kept place (a bounce at the end isn't a move).
+    private func forgetKeptIfMoved() {
+        guard kept != nil else { return }
+        let y = textView.contentOffset.y
+        let keptAtEnd = keptY >= textView.contentSize.height - textView.bounds.height - 1
+        if y < keptY - 1 || (y > keptY + 1 && !keptAtEnd) { kept = nil }
+    }
 
     private func scroll(toCharacter offset: Int) {
         let length = textView.textStorage.length
@@ -212,6 +229,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let inset = textView.textContainerInset
         let maxY = max(used + inset.top + inset.bottom - textView.bounds.height, 0)
         textView.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), maxY)), animated: false)
+        keptY = textView.contentOffset.y
         // Report the offset asked for, not the line start read back: lines wrap differently
         // here than on a page, and the start of this line can belong to the page before.
         reportPosition(offset: clamped)
@@ -223,6 +241,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !restoring else { return }
         if trackPull(scrollView) { return }
+        if scrollView.isTracking || scrollView.isDecelerating { forgetKeptIfMoved() }
         if model.chromeVisible && scrollView.isDragging { model.chromeVisible = false }
         reportPosition()
     }
