@@ -66,6 +66,14 @@ jobs:
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
           xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec h264 --force build/screen.mp4 > build/video.log 2>&1 &
           REC=$!
+          # When the app stops going idle (a hang), sample its threads so the stack is in the artifact.
+          ( while sleep 5; do
+              if grep -qE "idle notification not received|exceeded execution time" build/test.log 2>/dev/null; then
+                pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
+                if [ -n "$pid" ]; then sample "$pid" 10 -file build/hang-sample.txt > /dev/null 2>&1; fi
+                break
+              fi
+            done ) &
           sleep 3
           set +e
           xcodebuild test-without-building -configuration Release \
@@ -123,4 +131,5 @@ jobs:
             build/profile-summary.txt
             build/test.log
             build/screen.mp4
+            build/hang-sample.txt
           retention-days: 7

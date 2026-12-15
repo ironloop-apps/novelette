@@ -237,10 +237,28 @@ final class WordSpeaker: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: "speech.rate") }
     }
 
-    static var voices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.lowercased().hasPrefix("en") }
-            .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+    struct VoiceOption: Sendable, Hashable {
+        let identifier: String
+        let name: String
+        let language: String
+        let enhanced: Bool
+    }
+
+    @MainActor private static var cachedVoices: [VoiceOption]?
+
+    /// The English voices. Asking iOS for them waits on the speech service, which can take
+    /// seconds; done while Settings was drawn, it froze the app. So it runs off the main
+    /// thread, once, when the Pronunciation page shows.
+    @MainActor static func englishVoices() async -> [VoiceOption] {
+        if let cachedVoices { return cachedVoices }
+        let list = await Task.detached(priority: .userInitiated) {
+            AVSpeechSynthesisVoice.speechVoices()
+                .filter { $0.language.lowercased().hasPrefix("en") }
+                .map { VoiceOption(identifier: $0.identifier, name: $0.name, language: $0.language, enhanced: $0.quality != .default) }
+                .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+        }.value
+        cachedVoices = list
+        return list
     }
 
     func speak(_ text: String, voice override: String? = nil, rate overrideRate: Float? = nil) {
