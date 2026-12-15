@@ -720,7 +720,8 @@ final class ReaderTours: ScreenshotTests {
         sleep(2)
         print("slide back: after drag, trail: \(trail)")
         XCTAssertTrue(trail.hasSuffix(":" + onPager(2)), "the pager still shows screen 2 once the turn is over: \(trail)")
-        tapAt(0.1, 0.5)
+        // The default tap zones go back from the bottom middle (both side edges go forward).
+        tapAt(0.5, 0.85)
         waitForState(containing: page(1))
         sleep(2)
         print("slide back: after tap, trail: \(trail)")
@@ -735,9 +736,12 @@ final class ReaderTours: ScreenshotTests {
         openFirstNovel()
         wait("novel.read").tap()
         waitForState(containing: "n-ember-c3 " + page(1))
+        print("SAMPLE NOW")
+        sleep(2)
         for round in 1...4 {
             sleep(1)
-            tapAt(0.5, 0.5)
+            // The controls stay up after the panel closes; show them only when hidden.
+            if !element("reader.settings").exists { tapAt(0.5, 0.3) }
             wait("reader.settings", 3).tap()
             XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
             sleep(1)

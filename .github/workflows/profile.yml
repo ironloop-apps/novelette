@@ -74,6 +74,14 @@ jobs:
                 break
               fi
             done ) &
+          # A test that prints "SAMPLE NOW" gets the app's threads sampled for 12 s from then.
+          ( while sleep 0.5; do
+              if grep -q "SAMPLE NOW" build/test.log 2>/dev/null; then
+                pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
+                if [ -n "$pid" ]; then sample "$pid" 12 1 -mayDie -file build/test-sample.txt > /dev/null 2>&1; fi
+                break
+              fi
+            done ) &
           sleep 3
           set +e
           xcodebuild test-without-building -configuration Release \
@@ -132,4 +140,5 @@ jobs:
             build/test.log
             build/screen.mp4
             build/hang-sample.txt
+            build/test-sample.txt
           retention-days: 7
