@@ -344,34 +344,77 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         stack?.pan.isEnabled = enabled
     }
 
-    /// A snapshot of this page goes on top and the pager moves to the next page under it,
-    /// or the snapshot goes underneath and the pager, now on the previous page, slides in over it.
+    /// Both pages of a turn are drawn as views of their own, over the pager: forward, a copy
+    /// of this page slides off and uncovers the next; back, the previous page slides in over
+    /// a copy of this one. The pager isn't touched until the turn is over, because a pager
+    /// told to show another page keeps drawing the old one for a frame or two, which showed
+    /// the current page sliding in before it switched to the previous one.
     private func beginStackTurn(forward: Bool) -> PageStack.Turn? {
-        guard let pager, let current = visible else { return nil }
+        guard let current = visible else { return nil }
         guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
             return nil
         }
-        guard let snapshot = pager.view.snapshotView(afterScreenUpdates: false) else { return nil }
-        snapshot.frame = pager.view.frame
-        let width = view.bounds.width
-        if forward {
-            view.insertSubview(snapshot, aboveSubview: pager.view)
-            pager.setViewControllers([target], direction: .forward, animated: false)
-            return PageStack.Turn(moving: snapshot, outgoing: true) { [weak self] turned in
-                if turned { self?.report(target) } else { pager.setViewControllers([current], direction: .reverse, animated: false) }
-                snapshot.removeFromSuperview()
-            }
+        guard let here = pageController(current.chapterId, page: current.page) else { return nil }
+        clearTurnOverlays()
+        // Forward: the next page underneath, this page on top. Back: this page underneath, the previous one arriving on top.
+        let (under, over) = forward ? (target, here) : (here, target)
+        for page in [under, over] { addOverlay(page) }
+        if !forward {
+            let width = view.bounds.width
+            over.view.transform = CGAffineTransform(translationX: rtl ? width : -width, y: 0)
         }
-        view.insertSubview(snapshot, belowSubview: pager.view)
-        pager.setViewControllers([target], direction: .reverse, animated: false)
-        pager.view.transform = CGAffineTransform(translationX: rtl ? width : -width, y: 0)
-        return PageStack.Turn(moving: pager.view, outgoing: false) { [weak self] turned in
-            if turned { self?.report(target) } else { pager.setViewControllers([current], direction: .forward, animated: false) }
-            pager.view.transform = .identity
-            pager.view.layer.shadowOpacity = 0
-            snapshot.removeFromSuperview()
+        return PageStack.Turn(moving: over.view, outgoing: forward) { [weak self] turned in
+            over.view.transform = .identity
+            over.view.layer.shadowOpacity = 0
+            guard let self else { return }
+            if turned { self.finishTurn(on: target) } else { self.clearTurnOverlays() }
         }
+    }
+
+    /// Page views laid over the pager for a turn, removed once the pager shows the page.
+    private var turnOverlays: [ReaderPageController] = []
+
+    private func addOverlay(_ page: ReaderPageController) {
+        addChild(page)
+        page.view.frame = pager?.view.frame ?? view.bounds
+        if let pager { view.insertSubview(page.view, aboveSubview: turnOverlays.last?.view ?? pager.view) } else { view.addSubview(page.view) }
+        page.didMove(toParent: self)
+        turnOverlays.append(page)
+    }
+
+    private func clearTurnOverlays() {
+        overlayWait = nil
+        for page in turnOverlays {
+            page.willMove(toParent: nil)
+            page.view.removeFromSuperview()
+            page.removeFromParent()
+        }
+        turnOverlays = []
+        view.bringSubviewToFront(probe)
+        view.bringSubviewToFront(anchorProbe)
+    }
+
+    /// The turn landed on `target`: the pager moves there under the overlays, which go one
+    /// frame after the pager's new page is on screen, so no frame shows the old page.
+    private func finishTurn(on target: ReaderPageController) {
+        guard let pager, let page = pageController(target.chapterId, page: target.page) else { return clearTurnOverlays() }
+        pager.setViewControllers([page], direction: .forward, animated: false)
+        report(page)
+        overlayWait = (page, 0, false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.removeOverlaysWhenShown() }
+    }
+
+    /// The page the pager was just given, and how long it has been waited for.
+    private var overlayWait: (page: ReaderPageController, frames: Int, seen: Bool)?
+
+    private func removeOverlaysWhenShown() {
+        guard var wait = overlayWait else { return }
+        wait.frames += 1
+        if wait.seen || wait.frames > 20 { overlayWait = nil; clearTurnOverlays(); return }
+        wait.seen = wait.page.view.window != nil
+        overlayWait = wait
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.removeOverlaysWhenShown() }
     }
 
     private var visible: ReaderPageController? { pager?.viewControllers?.first as? ReaderPageController }
@@ -403,6 +446,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard view.bounds.width > 0, let layout = layout(for: id) else { return }
         let page = offset == Int.max ? layout.pageCount - 1 : layout.page(containing: offset)
         guard let vc = pageController(id, page: page) else { return }
+        clearTurnOverlays()
         anchor = offset == Int.max ? nil : (id, offset)
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.

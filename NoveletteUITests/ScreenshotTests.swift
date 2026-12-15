@@ -691,6 +691,32 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(wait("novel.title").exists, "the novel shows again")
     }
 
+    /// Slide, going back: the page that slides in is the previous page from its first frame
+    /// (it used to show the current page, then switch). Checked on the recording: a slow drag
+    /// held halfway, then a tap back.
+    func testSlideBackShowsPreviousPage() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(1))
+        tapAt(0.9, 0.5)
+        waitForState(containing: page(2))
+        tapAt(0.9, 0.5)
+        waitForState(containing: page(3))
+        sleep(1)
+        print("slide back: drag starts | app: \(perf)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 1.5)
+        waitForState(containing: page(2))
+        sleep(1)
+        print("slide back: tap back | app: \(perf)")
+        tapAt(0.1, 0.5)
+        waitForState(containing: page(1))
+        sleep(1)
+        snap("30-slide-back-first-page")
+    }
+
     func testPagedRightToLeftWithSideZones() {
         launch(["-readerRTL", "-readerTapZones", "leftRight"])
         openFirstNovel()
