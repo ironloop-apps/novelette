@@ -11,6 +11,16 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     private var chapterId: String?
     private var laidOutWidth: CGFloat = 0
     private var restoring = false
+    /// Largest top inset seen for this width, as in paged mode (see ReaderGeometry).
+    private var stableTop: CGFloat = 0
+    /// The exact offset asked for (a reopening, a mode switch). Lines start elsewhere here
+    /// than on a page, so it is kept, not the top line's start, until the reader scrolls;
+    /// otherwise every switch would creep back to an earlier line start.
+    private var kept: Int?
+    /// A left-edge drag slides the reader away to close it, as going back does elsewhere.
+    private let edgePan = UIScreenEdgePanGestureRecognizer()
+    /// For the UI tests: "<chapter> <offset> | text" of the top line's place, plus the line itself.
+    private let anchorProbe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
 
     init(model: ReaderModel) {
         self.model = model
@@ -35,12 +45,35 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
-        // Swipe left for the next chapter, right for the previous one.
+        edgePan.edges = .left
+        edgePan.delegate = self
+        edgePan.addTarget(self, action: #selector(handleEdgePan(_:)))
+        view.addGestureRecognizer(edgePan)
+        // The text doesn't scroll under a back drag; touches away from the edge are unaffected.
+        textView.panGestureRecognizer.require(toFail: edgePan)
+        // Swipe left for the next chapter, right for the previous one (not from the edge: that closes).
         for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
             let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
             swipe.direction = direction
             swipe.delegate = self
+            swipe.require(toFail: edgePan)
             textView.addGestureRecognizer(swipe)
+        }
+        anchorProbe.isAccessibilityElement = true
+        anchorProbe.accessibilityIdentifier = "reader.anchor"
+        anchorProbe.isUserInteractionEnabled = false
+        view.addSubview(anchorProbe)
+    }
+
+    @objc private func handleEdgePan(_ g: UIScreenEdgePanGestureRecognizer) {
+        switch g.state {
+        case .changed:
+            PullToClose.track(view, by: g.translation(in: view).x, axis: .horizontal)
+        case .ended, .cancelled, .failed:
+            PullToClose.release(view, velocity: g.state == .ended ? g.velocity(in: view).x : 0, axis: .horizontal) { [weak self] in
+                self?.model.closeRequested = true
+            }
+        default: break
         }
     }
 
@@ -51,6 +84,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
+        // Switched to paged: this view is fading out, so it isn't laid out again.
+        guard newKey.settings.mode == .scroll else { return }
         let changed = key != newKey
         let colourOnly = key.map { $0.onlyColoursDiffer(from: newKey) } ?? false
         key = newKey
@@ -72,30 +107,42 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         super.viewDidLayoutSubviews()
         if view.bounds.width != laidOutWidth {
             laidOutWidth = view.bounds.width
+            stableTop = 0
             if pendingJump != nil { applyPending() } else { rerender(keepOffset: true) }
+        } else if chapterId != nil, insets().top != textView.textContainerInset.top {
+            // The safe area arrived (or grew) after the first layout: move the text, keeping the top line.
+            rerender(keepOffset: true)
         }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
     }
 
     private func applyPending() {
         guard let jump = pendingJump, view.bounds.width > 0, model.details[jump.chapterId] != nil else { return }
         pendingJump = nil
         chapterId = jump.chapterId
+        kept = jump.offset == Int.max ? nil : jump.offset
         rerender(keepOffset: false)
         scroll(toCharacter: jump.offset)
+        PerfProbe.shared.end("mode.switch")
     }
 
     private func insets() -> UIEdgeInsets {
         let safe = view.safeAreaInsets
+        stableTop = ReaderGeometry.stableTop(stableTop, safe: safe.top)
         let margin = CGFloat(key?.settings.margin ?? 22)
         let width = view.bounds.width - safe.left - safe.right
         let column = key?.settings.columnWidth(available: width - 2 * margin, size: view.bounds.size) ?? width
         let side = max(margin, (width - column) / 2)
-        return UIEdgeInsets(top: max(safe.top, 20) + 64, left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
+        return UIEdgeInsets(top: ReaderGeometry.top(stableTop: stableTop), left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
     }
 
     private func rerender(keepOffset: Bool) {
         guard let key, let id = chapterId, let detail = model.details[id], view.bounds.width > 0 else { return }
-        let anchor = keepOffset ? topCharacter() : nil
+        let anchor = keepOffset ? (keptOnTopLine() ?? topCharacter()) : nil
         let inset = insets()
         textView.textContainerInset = inset
         let renderer = ChapterRenderer(settings: key.settings, palette: key.palette,
@@ -124,6 +171,23 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let inContainer = CGPoint(x: 1, y: max(textView.contentOffset.y + 2, 0))
         return textView.layoutManager.characterIndex(for: inContainer, in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
     }
+
+    /// The kept offset, while it is still on the top line.
+    private func keptOnTopLine() -> Int? {
+        guard let kept, let range = topLineRange(), NSLocationInRange(kept, range) else { return nil }
+        return kept
+    }
+
+    /// The characters of the line at the top of the reading area.
+    private func topLineRange() -> NSRange? {
+        guard let top = topCharacter() else { return nil }
+        let glyph = textView.layoutManager.glyphIndexForCharacter(at: min(top, textView.textStorage.length - 1))
+        var glyphs = NSRange()
+        textView.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &glyphs)
+        return textView.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { kept = nil }
 
     private func scroll(toCharacter offset: Int) {
         let length = textView.textStorage.length
@@ -167,7 +231,9 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         guard let id = chapterId else { return }
         let maxY = max(textView.contentSize.height - textView.bounds.height, 1)
         let fraction = min(max(textView.contentOffset.y / maxY, 0), 1)
-        model.reportPosition(chapter: id, offset: exact ?? topCharacter() ?? 0, fraction: fraction)
+        let offset = exact ?? keptOnTopLine() ?? topCharacter() ?? 0
+        model.reportPosition(chapter: id, offset: offset, fraction: fraction)
+        if PerfProbe.shared.enabled { describePlace(chapter: id, offset: offset) }
         if fraction > 0.985 || textView.contentSize.height <= textView.bounds.height {
             model.reachedEnd(of: id)
         }
@@ -196,7 +262,23 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         return true
     }
 
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    /// For the place checks: the kept offset, and the whole line shown at the top of the reading area.
+    private func describePlace(chapter id: String, offset: Int) {
+        let text = textView.textStorage.string as NSString
+        let line = topLineRange().map { text.substring(with: $0) } ?? ""
+        anchorProbe.accessibilityLabel = ReaderGeometry.describe(chapter: id, offset: offset, in: text)
+            + " || line: " + line.replacingOccurrences(of: "\n", with: " ")
+        view.bringSubviewToFront(anchorProbe)
+    }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === edgePan else { return true }
+        return !model.showSettings && !model.showChapters
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        g !== edgePan && other !== edgePan
+    }
 
     @objc private func handleTap() {
         if textView.selectedRange.length > 0 { return }

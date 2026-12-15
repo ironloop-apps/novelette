@@ -87,6 +87,21 @@ final class ReaderPageController: UIViewController {
     }
 }
 
+/// The reading area's top edge, shared by both modes so a mode switch keeps the top
+/// line where it was: below the top bar, and never moved by the status bar coming and
+/// going (the largest inset seen is kept; 24 covers an iPad's status bar from the start).
+enum ReaderGeometry {
+    static func stableTop(_ seen: CGFloat, safe: CGFloat) -> CGFloat { max(seen, safe, 24) }
+    static func top(stableTop: CGFloat) -> CGFloat { stableTop + 56 }
+
+    /// "chapter offset | text" for the UI tests' place checks.
+    static func describe(chapter: String, offset: Int, in text: NSString) -> String {
+        let start = max(0, min(offset, text.length))
+        let snippet = text.substring(with: NSRange(location: start, length: min(60, text.length - start)))
+        return "\(chapter) \(offset) | " + snippet.replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
@@ -99,6 +114,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private var layouts: [String: ChapterLayout] = [:]
     private var key: ReaderLayoutKey?
     private var laidOutSize: CGSize = .zero
+    private var laidOutTop: CGFloat = 0
     private var appliedJump: UUID?
     /// Largest top inset seen for this size. Hiding the status bar shrinks the safe area
     /// on some devices; ignoring that keeps the pagination from jumping on every chrome toggle.
@@ -113,6 +129,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     /// A 1-pt accessibility element carrying "<chapter> page N of M" for UI tests.
     private let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    /// And one carrying the exact place kept ("<chapter> <offset> | text"), for the place checks.
+    private let anchorProbe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
+
+    /// The text offset kept in place: the one asked for (a reopening, a mode switch), held
+    /// through relayouts so repeated settings changes and reopenings never creep backwards
+    /// to page starts. A page turn replaces it with the new screen's first character.
+    private var anchor: (chapter: String, offset: Int)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -121,6 +144,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         probe.accessibilityIdentifier = "reader.state"
         probe.isUserInteractionEnabled = false
         view.addSubview(probe)
+        anchorProbe.isAccessibilityElement = true
+        anchorProbe.accessibilityIdentifier = "reader.anchor"
+        anchorProbe.isUserInteractionEnabled = false
+        view.addSubview(anchorProbe)
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
@@ -156,6 +183,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
+        // Switched to scroll: this view is fading out, so it isn't laid out again.
+        guard newKey.settings.mode == .paged else { return }
         view.backgroundColor = newKey.palette.background
         let keyChanged = key != newKey
         let oldKey = key
@@ -183,20 +212,31 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         pendingJump = nil
         layouts = [:]
         show(chapter: jump.chapterId, offset: jump.offset, animated: false, hidesControls: jump.hidesControls)
+        PerfProbe.shared.end("mode.switch")
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if view.bounds.size != laidOutSize {
-            if view.bounds.size.width != laidOutSize.width || view.bounds.size.height != laidOutSize.height { stableTop = 0 }
+            stableTop = 0
             laidOutSize = view.bounds.size
+            laidOutTop = contentInsets.top
             if pendingJump != nil { applyPendingJump() } else { relayoutKeepingPosition() }
+        } else if contentInsets.top != laidOutTop, visible != nil {
+            // The safe area arrived (or grew) after the first layout: lay out again, in place.
+            laidOutTop = contentInsets.top
+            relayoutKeepingPosition()
         }
     }
 
     private var contentInsets: UIEdgeInsets {
         let safe = view.safeAreaInsets
-        stableTop = max(stableTop, safe.top, 20)
+        stableTop = ReaderGeometry.stableTop(stableTop, safe: safe.top)
         let margin = CGFloat(key?.settings.margin ?? 22)
         // The text column is a fraction of the screen (narrower in landscape by default).
         let width = view.bounds.width - safe.left - safe.right
@@ -204,7 +244,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let side = spread ? margin * 2 : max(margin, (width - column) / 2)
         // Text starts below where the top bar sits, so showing the controls covers only
         // the running header, never a line of text.
-        return UIEdgeInsets(top: stableTop + 56, left: safe.left + side, bottom: max(safe.bottom, 12) + 40, right: safe.right + side)
+        return UIEdgeInsets(top: ReaderGeometry.top(stableTop: stableTop), left: safe.left + side, bottom: max(safe.bottom, 12) + 40, right: safe.right + side)
     }
 
     /// Two facing pages: opted in, and the screen is wide enough to hold two readable columns.
@@ -350,9 +390,11 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     private func relayoutKeepingPosition() {
         guard model.details[model.currentId] != nil else { return }
-        let offset: Int
-        if let v = visible { offset = v.layout.startOffset(ofPage: v.page) } else { offset = model.position(of: model.currentId)?.offset ?? 0 }
         let id = visible?.chapterId ?? model.currentId
+        let offset: Int
+        if let a = anchor, a.chapter == id { offset = a.offset }
+        else if let v = visible { offset = v.layout.startOffset(ofPage: v.page) }
+        else { offset = model.position(of: model.currentId)?.offset ?? 0 }
         layouts = [:]
         show(chapter: id, offset: offset, animated: false)
     }
@@ -361,6 +403,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard view.bounds.width > 0, let layout = layout(for: id) else { return }
         let page = offset == Int.max ? layout.pageCount - 1 : layout.page(containing: offset)
         guard let vc = pageController(id, page: page) else { return }
+        anchor = offset == Int.max ? nil : (id, offset)
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
         report(vc, turned: hidesControls)
@@ -409,7 +452,16 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         // Exposed for UI tests, which assert real page turns rather than just taking pictures.
         probe.accessibilityLabel = "\(vc.chapterId) page \(vc.lastPage + 1) of \(vc.layout.pageCount)"
         view.bringSubviewToFront(probe)
-        let start = vc.layout.startOffset(ofPage: vc.page)
+        // The kept place while it is on screen; otherwise this screen's first character.
+        let first = vc.layout.startOffset(ofPage: vc.page)
+        let end = vc.layout.characterRanges[safe: vc.lastPage].map { NSMaxRange($0) } ?? first
+        let start: Int
+        if let a = anchor, a.chapter == vc.chapterId, a.offset >= first, a.offset < max(end, first + 1) { start = a.offset }
+        else { start = first; anchor = nil }
+        if PerfProbe.shared.enabled {
+            anchorProbe.accessibilityLabel = ReaderGeometry.describe(chapter: vc.chapterId, offset: start, in: vc.layout.storage.string as NSString)
+            view.bringSubviewToFront(anchorProbe)
+        }
         let fraction = vc.layout.pageCount > 1 ? Double(vc.page) / Double(vc.layout.pageCount - 1) : 1
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
         if vc.lastPage == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }

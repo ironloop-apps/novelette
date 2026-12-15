@@ -30,6 +30,8 @@ struct ReaderScreen: View {
                     }
                 }
                 .id(model.shownMode)
+                // A mode switch crossfades: the new view is already laid out at the same line.
+                .transition(.opacity)
                 .ignoresSafeArea()
             }
             if model.current == nil {
@@ -56,7 +58,11 @@ struct ReaderScreen: View {
             try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }
-        .onChange(of: app.reader.mode) { _, mode in model.switchMode(to: mode) }
+        .onChange(of: app.reader.mode) { _, mode in
+            PerfProbe.shared.begin("mode.switch")
+            FrameWatch.shared.watch("mode")
+            withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
+        }
         .onChange(of: model.closeRequested) { _, close in
             // The pull has already slid the reader away; remove it without a second slide.
             guard close else { return }
@@ -93,7 +99,11 @@ struct ReaderScreen: View {
             canGoNext: model.current?.nextChapter != nil,
             close: { model.close(); dismiss() },
             contents: { model.showChapters = true },
-            settings: { model.showSettings = true },
+            settings: {
+                PerfProbe.shared.begin("aa.open")
+                FrameWatch.shared.watch("aa")
+                model.showSettings = true
+            },
             previous: { Task { await model.previous() } },
             next: { Task { await model.next() } },
             popovers: wide ? .init(
@@ -274,6 +284,7 @@ struct ReaderSettingsForm: View {
         }
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
     }
 
     private func colorBinding(theme: ReaderSettings.Theme, text: Bool, fallback: UIColor) -> Binding<Color> {
@@ -288,20 +299,22 @@ struct ReaderSettingsForm: View {
     }
 }
 
-/// A few lines in the current settings, so changes can be judged without opening a chapter.
+/// Two short lines in the current settings: font, size, spacing and colours at a glance.
+/// Kept small, since the page itself shows every change behind the panel.
 struct ReaderPreview: View {
     let settings: ReaderSettings
     let palette: ReaderPalette
 
     var body: some View {
         let renderer = ChapterRenderer(settings: settings, palette: palette, contentWidth: 300, images: [:])
-        let text = renderer.render(title: "Preview", blocks: ChapterContent.blocks(for: ChapterDetail(
-            id: "preview", novelId: "", title: "Preview", number: 1,
-            contentParagraphs: ["The lamplighters came out at dusk, one street at a time, and the city remembered its shape.",
-                                "“Again?” she asked. He only nodded, and lit the next one."])))
-        PreviewLabel(text: text)
-            .padding(.horizontal, CGFloat(min(settings.margin, 28)))
-            .padding(.vertical, 14)
+        let rendered = NSMutableAttributedString(attributedString: renderer.render(title: "", blocks: ChapterContent.blocks(for: ChapterDetail(
+            id: "preview", novelId: "", title: "", number: 1,
+            contentParagraphs: ["The lamplighters came out at dusk.", "“Again?” she asked. He nodded."]))))
+        // No heading: the empty title line is dropped.
+        if rendered.string.hasPrefix("\n") { rendered.deleteCharacters(in: NSRange(location: 0, length: 1)) }
+        PreviewLabel(text: rendered)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(palette.background))
@@ -504,7 +517,9 @@ private struct PreviewLabel: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = 0
+        // The largest sizes wrap; past four lines the rest is cut rather than growing the panel.
+        label.numberOfLines = 4
+        label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }

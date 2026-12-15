@@ -16,9 +16,11 @@ enum PullToClose {
         return controller.view
     }
 
-    static func track(_ view: UIView, by dy: CGFloat) {
+    enum Axis { case vertical, horizontal }
+
+    static func track(_ view: UIView, by dy: CGFloat, axis: Axis = .vertical) {
         guard let screen = screen(of: view) else { return }
-        screen.transform = CGAffineTransform(translationX: 0, y: max(0, dy))
+        screen.transform = axis == .vertical ? CGAffineTransform(translationX: 0, y: max(0, dy)) : CGAffineTransform(translationX: max(0, dy), y: 0)
         // For the tours: proof that the visible screen followed the finger.
         let probe = PerfProbe.shared
         if probe.enabled {
@@ -33,18 +35,21 @@ enum PullToClose {
 
     /// Releases the pull: closes when pulled far or flicked, otherwise springs back.
     /// `closed` runs once the screen is fully off.
-    static func release(_ view: UIView, velocity: CGFloat, closed: @escaping () -> Void) {
+    static func release(_ view: UIView, velocity: CGFloat, axis: Axis = .vertical, closed: @escaping () -> Void) {
         guard let screen = screen(of: view) else { return }
-        let current = screen.transform.ty
-        let close = current > 120 || (velocity > 700 && current > 10)
-        let target = close ? screen.bounds.height : 0
+        let vertical = axis == .vertical
+        let current = vertical ? screen.transform.ty : screen.transform.tx
+        // Sideways, as going back: past a third of the width, or a flick.
+        let close = vertical ? (current > 120 || (velocity > 700 && current > 10))
+                             : (current > screen.bounds.width / 3 || (velocity > 500 && current > 20))
+        let target = close ? (vertical ? screen.bounds.height : screen.bounds.width) : 0
         let distance = max(abs(target - current), 1)
         // UIKit's spring takes velocity as a fraction of the distance per second.
         let springVelocity = min(max(velocity / distance, 0), 12)
         UIView.animate(withDuration: close ? 0.28 : 0.4, delay: 0,
                        usingSpringWithDamping: close ? 1 : 0.86, initialSpringVelocity: springVelocity,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
-            screen.transform = CGAffineTransform(translationX: 0, y: target)
+            screen.transform = vertical ? CGAffineTransform(translationX: 0, y: target) : CGAffineTransform(translationX: target, y: 0)
         } completion: { _ in
             if close {
                 FrameWatch.shared.stop()
@@ -92,11 +97,20 @@ final class FrameWatch: NSObject {
         frames += 1
     }
 
-    func stop() {
+    func stop(as name: String = "pull") {
         link?.invalidate()
         link = nil
-        PerfProbe.shared.record("pull.hitch", worst)
-        PerfProbe.shared.record("pull.frames", Double(frames))
+        PerfProbe.shared.record(name + ".hitch", worst)
+        PerfProbe.shared.record(name + ".frames", Double(frames))
+    }
+
+    /// Watches frames for a short while after an action (opening a panel, switching modes).
+    func watch(_ name: String, for seconds: Double = 0.8) {
+        guard PerfProbe.shared.enabled else { return }
+        link?.invalidate()
+        link = nil
+        start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.stop(as: name) }
     }
 }
 

@@ -110,6 +110,27 @@ class ScreenshotTests: XCTestCase {
         add(note)
     }
 
+    /// The reader's kept place: "<chapter> <offset> | text from there", plus in scroll the top line.
+    struct Place { var offset: Int; var text: String; var line: String }
+    var place: Place {
+        let label = element("reader.anchor").label
+        let parts = label.components(separatedBy: " | ")
+        let head = parts.first?.split(separator: " ") ?? []
+        let rest = parts.dropFirst().joined(separator: " | ").components(separatedBy: " || line: ")
+        return Place(offset: Int(head.last ?? "") ?? -1, text: rest.first ?? "", line: rest.count > 1 ? rest[1] : "")
+    }
+
+    /// Closes the reading settings: a tap outside the popover on iPad, a drag down on the sheet's bar on iPhone.
+    func closeReaderSettings() {
+        if app.popovers.firstMatch.exists { dismissPopover() }
+        else {
+            let bar = app.navigationBars["Reading"]
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        }
+        XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "the reading settings close")
+    }
+
     func tapAt(_ x: CGFloat, _ y: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
@@ -571,6 +592,97 @@ final class ReaderTours: ScreenshotTests {
         sleep(1)
         XCTAssertEqual(readerState, before, "back in paged, the same page")
         snap("26-mode-paged-same-page")
+    }
+
+    /// Exact places, in characters: reopening a chapter brings back the same line in both
+    /// modes, paged -> scroll -> paged -> scroll never creeps, and the page's first line is
+    /// scroll's top line. A left-edge drag closes the scroll reader. Opening Aa and the mode
+    /// switch are timed in the app, with the worst gap between frames.
+    func testReaderKeepsExactPlace() {
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(1))
+        tapAt(0.9, 0.5)
+        waitForState(containing: page(2))
+        tapAt(0.9, 0.5)
+        waitForState(containing: page(3))
+        let paged = place
+        XCTAssertGreaterThan(paged.offset, 0, "the paged place is reported: \(element("reader.anchor").label)")
+
+        // Reopening in paged: the same place.
+        tapAt(0.5, 0.5)
+        wait("reader.close", 3).tap()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(3))
+        XCTAssertEqual(place.offset, paged.offset, "reopening in paged keeps the place")
+
+        // Aa, timed in the app.
+        tapAt(0.5, 0.5)
+        wait("reader.settings", 3).tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        sleep(1)
+        let aaOpen = appTiming("aa.open") ?? 99, aaGap = appTiming("aa.hitch") ?? 99
+        print("aa: open \(aaOpen)s, worst frame gap \(aaGap)s | app: \(perf)")
+        reportSlow(aaGap, 0.1, "opening Aa dropped frames: worst gap \(aaGap)s")
+        snap("27-aa-open")
+
+        // To scroll: the page's first line becomes the top line.
+        app.buttons["Scroll"].tap()
+        XCTAssertTrue(wait("reader.scroll").exists)
+        sleep(1)
+        let scrolled = place
+        print("to scroll: \(appTiming("mode.switch") ?? 99)s, worst frame gap \(appTiming("mode.hitch") ?? 99)s | app: \(perf)")
+        XCTAssertEqual(scrolled.offset, paged.offset, "scroll opens at the paged place")
+        XCTAssertTrue(scrolled.line.contains(paged.text.prefix(10)), "the page's first line tops the scroll: '\(scrolled.line)' vs '\(paged.text)'")
+        snap("28-scroll-same-line")
+
+        // Scroll on, close, reopen: the same line.
+        closeReaderSettings()
+        wait("reader.scroll").swipeUp()
+        sleep(2)
+        let moved = place
+        XCTAssertGreaterThan(moved.offset, scrolled.offset, "scrolling moves the place")
+        tapAt(0.5, 0.5)
+        wait("reader.close", 3).tap()
+        wait("novel.read").tap()
+        XCTAssertTrue(wait("reader.scroll").exists)
+        sleep(1)
+        XCTAssertEqual(place.offset, moved.offset, "reopening in scroll keeps the place")
+
+        // Back to paged: the page holding that line, the place kept exactly.
+        tapAt(0.5, 0.5)
+        wait("reader.settings", 3).tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
+        app.buttons["Paged"].tap()
+        waitForState(containing: "n-ember-c3 page")
+        sleep(1)
+        print("to paged: \(appTiming("mode.switch") ?? 99)s, worst frame gap \(appTiming("mode.hitch") ?? 99)s | app: \(perf)")
+        XCTAssertEqual(place.offset, moved.offset, "paged keeps the scroll place")
+        let shown = app.descendants(matching: .any).matching(identifier: "reader.pageText").allElementsBoundByIndex
+            .map(\.label).joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
+        XCTAssertTrue(shown.contains(moved.text.prefix(16)), "the page shows the scroll's top line: '\(moved.text)'")
+        snap("29-paged-same-place")
+
+        // And scroll again: no creeping back.
+        app.buttons["Scroll"].tap()
+        XCTAssertTrue(wait("reader.scroll").exists)
+        sleep(1)
+        XCTAssertEqual(place.offset, moved.offset, "back in scroll, the same place")
+
+        // A short left-edge drag springs back; a long one closes the reader.
+        closeReaderSettings()
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.4)
+        sleep(1)
+        XCTAssertTrue(element("reader.scroll").exists, "a short edge drag springs back")
+        XCTAssertEqual(place.offset, moved.offset, "and leaves the place alone")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 5), "a left-edge drag closes the scroll reader | app: \(perf)")
+        XCTAssertTrue(wait("novel.title").exists, "the novel shows again")
     }
 
     func testPagedRightToLeftWithSideZones() {
