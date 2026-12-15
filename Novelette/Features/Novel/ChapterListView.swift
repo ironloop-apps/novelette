@@ -71,9 +71,6 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         /// The filter or sort changed; its new rows arrive in a later update.
         private var revealPending = false
         private weak var collectionView: UICollectionView?
-        private weak var headerCell: UICollectionViewCell?
-        private weak var footerCell: UICollectionViewCell?
-        private weak var barCell: UICollectionViewCell?
         /// Each hosted part is hosted once and fed new content through an observed box, so a
         /// change is a SwiftUI update in place. Replacing a cell's hosting configuration cost
         /// ~70 ms each time, even for one line of text.
@@ -107,9 +104,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let host = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()
-                if id == Self.headerId { self.headerCell = cell; self.hostHeader(cell) }
-                else if id == Self.barId { self.barCell = cell; self.hostChapterHeader(cell) }
-                else { self.footerCell = cell; self.hostFooter(cell) }
+                if id == Self.headerId { self.host(cell, "header") }
+                else if id == Self.barId { self.host(cell, "bar") }
+                else { self.host(cell, "footer") }
             }
             let row = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
                 guard let self, let state = self.states[id] else { return }
@@ -124,28 +121,40 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             dataSource = source
         }
 
-        private func host<V: View>(_ cell: UICollectionViewCell, _ kind: String, _ key: AnyHashable, _ make: () -> V) {
+        /// Brings a hosted part's content up to date. The cells only show the box, so this
+        /// needs no cell: cells are reused between the parts, and a remembered cell can
+        /// be showing another part by now (the page header once showed the chapter bar).
+        private func refresh(_ kind: String) {
+            let p = parent
+            let key: AnyHashable
+            let make: () -> AnyView
+            switch kind {
+            case "header": key = p.headerKey; make = { AnyView(p.header()) }
+            case "bar": key = p.barKey; make = { AnyView(p.chapterHeader()) }
+            default: key = p.footerKey; make = { AnyView(p.footer()) }
+            }
             let box: HostedBox
             if let existing = boxes[kind] { box = existing } else { box = HostedBox(); boxes[kind] = box }
-            if keys[kind] != key || box.view == nil {
-                keys[kind] = key
-                let animated = box.view != nil && transaction.animation != nil
-                withTransaction(transaction) { box.view = AnyView(make()) }
-                if animated, let collectionView {
-                    UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
-                        collectionView.collectionViewLayout.invalidateLayout()
-                        collectionView.layoutIfNeeded()
-                    }
+            guard keys[kind] != key || box.view == nil else { return }
+            keys[kind] = key
+            let animated = box.view != nil && transaction.animation != nil
+            withTransaction(transaction) { box.view = make() }
+            if animated, let collectionView {
+                UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                    collectionView.collectionViewLayout.invalidateLayout()
+                    collectionView.layoutIfNeeded()
                 }
             }
+        }
+
+        private func host(_ cell: UICollectionViewCell, _ kind: String) {
+            refresh(kind)
+            guard let box = boxes[kind] else { return }
             if cellKinds[ObjectIdentifier(cell)] != kind {
                 cellKinds[ObjectIdentifier(cell)] = kind
                 cell.contentConfiguration = UIHostingConfiguration { HostedBoxView(box: box) }.margins(.all, 0)
             }
         }
-        private func hostHeader(_ cell: UICollectionViewCell) { host(cell, "header", parent.headerKey, parent.header) }
-        private func hostFooter(_ cell: UICollectionViewCell) { host(cell, "footer", parent.footerKey, parent.footer) }
-        private func hostChapterHeader(_ cell: UICollectionViewCell) { host(cell, "bar", parent.barKey, parent.chapterHeader) }
 
         func apply(transaction: Transaction = Transaction()) {
             guard let dataSource else { return }
@@ -157,9 +166,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let started = CFAbsoluteTimeGetCurrent()
             defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
             // The hosted parts are rebuilt only if what they show changed.
-            if let headerCell { hostHeader(headerCell) }
-            if let footerCell { hostFooter(footerCell) }
-            if let barCell { hostChapterHeader(barCell) }
+            // Only parts already on screen once; the rest are built when first shown.
+            for kind in ["header", "footer", "bar"] where boxes[kind] != nil { refresh(kind) }
             PerfProbe.shared.record("list.host", CFAbsoluteTimeGetCurrent() - started)
 
             let p = parent
