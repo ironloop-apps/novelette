@@ -282,6 +282,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     @objc private func handleTap() {
         if textView.selectedRange.length > 0 { return }
+        // A tap on the page behind an open panel closes the panel, and does nothing else.
+        if model.showSettings || model.showChapters { model.showSettings = false; model.showChapters = false; return }
         model.chromeVisible.toggle()
     }
 }

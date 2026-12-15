@@ -120,12 +120,14 @@ class ScreenshotTests: XCTestCase {
         return Place(offset: Int(head.last ?? "") ?? -1, text: rest.first ?? "", line: rest.count > 1 ? rest[1] : "")
     }
 
-    /// Closes the reading settings: a tap outside the popover on iPad, a drag down on the sheet's bar on iPhone.
+    /// Closes the reading settings: a tap outside the popover on iPad; on iPhone one drag down
+    /// on the half-height sheet (it must close in one move, not scroll the form first).
     func closeReaderSettings() {
         if app.popovers.firstMatch.exists { dismissPopover() }
         else {
+            XCTAssertTrue(element("settings.done").exists, "the settings sheet has a Done button")
             let bar = app.navigationBars["Reading"]
-            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         }
         XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "the reading settings close")
@@ -670,8 +672,12 @@ final class ReaderTours: ScreenshotTests {
         sleep(1)
         XCTAssertEqual(place.offset, moved.offset, "back in scroll, the same place")
 
+        // A tap on the page behind the sheet closes it (iPad: outside the popover).
+        if app.popovers.firstMatch.exists { dismissPopover() } else { tapAt(0.5, 0.2) }
+        XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "a tap on the page closes the settings")
+        XCTAssertEqual(place.offset, moved.offset, "and doesn't move the place")
+
         // A short left-edge drag springs back; a long one closes the reader.
-        closeReaderSettings()
         sleep(1)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),

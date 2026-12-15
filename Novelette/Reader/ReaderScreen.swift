@@ -75,9 +75,8 @@ struct ReaderScreen: View {
             model.close()
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
-            ReaderSettingsSheet(copyText: { [model] in model.plainText() })
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
+                .readerPanelPresentation()
         }
         .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
             ChapterListSheet(model: model)
@@ -138,9 +137,31 @@ struct ReaderScreen: View {
 struct ReaderSettingsSheet: View {
     /// The chapter's text, built only when copied (it renders the whole chapter).
     var copyText: (() -> String)? = nil
+    /// As a sheet (iPhone), a Done button closes it; a popover closes on a tap outside.
+    var done: (() -> Void)? = nil
 
     var body: some View {
-        NavigationStack { ReaderSettingsForm(copyText: copyText) }
+        NavigationStack {
+            ReaderSettingsForm(copyText: copyText)
+                .toolbar {
+                    if let done {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", action: done).accessibilityIdentifier("settings.done")
+                        }
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    /// The reading settings as a half-height sheet over the page, which stays live behind it.
+    /// A drag on the panel resizes it rather than scrolling the form first, so one drag
+    /// down from half height closes it.
+    func readerPanelPresentation() -> some View {
+        presentationDetents([.medium, .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationContentInteraction(.resizes)
     }
 }
 

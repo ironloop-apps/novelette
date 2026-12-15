@@ -477,6 +477,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
         let p = g.location(in: view)
         let point = CGPoint(x: p.x / max(view.bounds.width, 1), y: p.y / max(view.bounds.height, 1))
+        // A tap on the page behind an open panel closes the panel, and does nothing else.
+        if model.showSettings || model.showChapters { model.showSettings = false; model.showChapters = false; return }
         if model.chromeVisible { model.chromeVisible = false; return }
         switch TapZones.action(at: point, key?.settings ?? ReaderSettings()) {
         case .previous: turn(forward: false)

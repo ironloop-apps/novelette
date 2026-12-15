@@ -486,6 +486,9 @@ final class BookReaderModel {
     var pageCount: Int?
     /// Controls start hidden, as in the chapter reader; a tap in the middle shows them.
     var chrome = false
+    /// A settings or contents panel is open over the page; a tap on the page closes it.
+    var panelOpen = false
+    var closePanels = 0
     /// Set by the pull-down gesture; the reader dismisses itself.
     var closeRequested = false
     var offline = false
@@ -1222,6 +1225,8 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
+            .onChange(of: showSettings || showContents) { _, open in model?.panelOpen = open }
+            .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
@@ -1259,9 +1264,8 @@ struct BookReaderView: View {
                 contentsPanel
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 })) {
-                ReaderSettingsSheet()
-                    .presentationDetents([.medium, .large])
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                ReaderSettingsSheet(done: { showSettings = false })
+                    .readerPanelPresentation()
             }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model)
@@ -1697,6 +1701,7 @@ struct BookWebView: UIViewRepresentable {
             let p = tap.location(in: web)
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let settings = model.app.reader
+            if model.panelOpen { model.closePanels += 1; return }
             if model.chrome { withAnimation(.easeInOut(duration: 0.2)) { model.chrome = false }; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
