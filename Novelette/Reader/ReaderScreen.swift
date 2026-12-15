@@ -326,14 +326,18 @@ struct ReaderPreview: View {
     let settings: ReaderSettings
     let palette: ReaderPalette
 
-    var body: some View {
+    private var text: NSAttributedString {
         let renderer = ChapterRenderer(settings: settings, palette: palette, contentWidth: 300, images: [:])
         let rendered = NSMutableAttributedString(attributedString: renderer.render(title: "", blocks: ChapterContent.blocks(for: ChapterDetail(
             id: "preview", novelId: "", title: "", number: 1,
             contentParagraphs: ["The lamplighters came out at dusk.", "“Again?” she asked. He nodded."]))))
         // No heading: the empty title line is dropped.
         if rendered.string.hasPrefix("\n") { rendered.deleteCharacters(in: NSRange(location: 0, length: 1)) }
-        PreviewLabel(text: rendered)
+        return rendered
+    }
+
+    var body: some View {
+        PreviewLabel(text: text)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .fixedSize(horizontal: false, vertical: true)
