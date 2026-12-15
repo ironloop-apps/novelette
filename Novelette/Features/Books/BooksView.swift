@@ -838,7 +838,7 @@ enum BookHTML {
         @media (orientation: landscape) { :root { --w: min(calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px), \(readable)px); } }
         """
         // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
-        let spread = settings.spread ? """
+        let spread = settings.twoPages ? """
         @media (orientation: landscape) and (min-width: 900px) {
           body { padding: calc(max(env(safe-area-inset-top), 20px) + 56px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
         }

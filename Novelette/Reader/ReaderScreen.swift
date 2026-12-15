@@ -214,8 +214,8 @@ struct ReaderSettingsForm: View {
                     Toggle("Mark read on the last page", isOn: $app.reader.markReadOnLastPage)
                     Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
                     if UIDevice.current.userInterfaceIdiom == .pad {
-                        Toggle("Two pages in landscape", isOn: $app.reader.spread)
-                        if app.reader.spread { Toggle("First page on its own", isOn: $app.reader.spreadCoverAlone) }
+                        Toggle("Two pages in landscape", isOn: $app.reader.twoPages)
+                        if app.reader.twoPages { Toggle("First page on its own", isOn: $app.reader.twoPagesCoverAlone) }
                     }
                 }
                 Section {

@@ -36,6 +36,19 @@ class ScreenshotTests: XCTestCase {
 
     var readerState: String { element("reader.state").label }
 
+    /// iPad landscape shows two pages a screen, as Books does, and the reader state names
+    /// the right-hand page: screen N ends on page 2N, or on the chapter's last page.
+    var twoPages: Bool {
+        ProcessInfo.processInfo.environment["NOVELETTE_LANDSCAPE"] == "1" && UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    /// The state text for the Nth screen of a chapter (1-based).
+    func page(_ screen: Int) -> String {
+        guard twoPages else { return "page \(screen) of" }
+        let total = Int(readerState.components(separatedBy: " of ").last ?? "") ?? Int.max
+        return "page \(min(screen * 2, total)) of"
+    }
+
     func waitForState(containing text: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -451,13 +464,13 @@ final class NovelTours: ScreenshotTests {
 
         let start = readerState
         tapAt(0.9, 0.5)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         snap("13-reader-paged-tap-next")
         app.swipeLeft()
-        waitForState(containing: "page 3 of")
+        waitForState(containing: page(3))
         // The default "Edges" layout: both edges go forward, the bottom middle goes back.
         tapAt(0.5, 0.88)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         XCTAssertNotEqual(start, readerState)
 
         tapAt(0.5, 0.5)
@@ -490,7 +503,7 @@ final class NovelTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 3))
         snap("17-reader-chapter-list")
         wait("reader.chapter.n-ember-c5").tap()
-        waitForState(containing: "n-ember-c5 page 1 of")
+        waitForState(containing: "n-ember-c5 " + page(1))
         snap("18-reader-jumped-chapter-5")
 
         // Paging back from the first page crosses into the previous chapter's last page.
@@ -536,9 +549,9 @@ final class ReaderTours: ScreenshotTests {
         wait("novel.read").tap()
         waitForState(containing: "n-ember-c3 page")
         tapAt(0.9, 0.5)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         tapAt(0.9, 0.5)
-        waitForState(containing: "page 3 of")
+        waitForState(containing: page(3))
         let before = readerState
         tapAt(0.5, 0.5)
         wait("reader.settings", 3).tap()
@@ -564,14 +577,14 @@ final class ReaderTours: ScreenshotTests {
         launch(["-readerRTL", "-readerTapZones", "leftRight"])
         openFirstNovel()
         wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 page 1 of")
+        waitForState(containing: "n-ember-c3 " + page(1))
         // Right-to-left mirrors the layout: the left edge moves forward.
         tapAt(0.08, 0.5)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         app.swipeRight()
-        waitForState(containing: "page 3 of")
+        waitForState(containing: page(3))
         tapAt(0.92, 0.5)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         snap("20-reader-rtl")
 
         tapAt(0.5, 0.5)
@@ -589,9 +602,9 @@ final class ReaderTours: ScreenshotTests {
         launch()
         openFirstNovel()
         wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 page 1 of")
+        waitForState(containing: "n-ember-c3 " + page(1))
         app.swipeLeft()
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
         XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "pulling the page down closes the reader | app: \(perf)")
@@ -604,7 +617,7 @@ final class ReaderTours: ScreenshotTests {
         launch()
         openFirstNovel()
         wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 page 1 of")
+        waitForState(containing: "n-ember-c3 " + page(1))
         // Switch to Curl the way a reader would, from the settings sheet.
         tapAt(0.5, 0.4)
         wait("reader.settings").tap()
@@ -620,16 +633,16 @@ final class ReaderTours: ScreenshotTests {
         // Tap the right edge: the page should curl over and advance.
         tapAt(0.92, 0.5)
         snap("24-reader-curl-mid-turn")
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         sleep(1)
         snap("25-reader-curl-turned")
         // Dragging from the right edge curls too.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
-        waitForState(containing: "page 3 of")
+        waitForState(containing: page(3))
         // And back from the bottom middle.
         tapAt(0.5, 0.88)
-        waitForState(containing: "page 2 of")
+        waitForState(containing: page(2))
         // Pulling the page down closes the reader, as in Books.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))

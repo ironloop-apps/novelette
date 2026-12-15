@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NovelDetailView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let novelId: String
     let initialTitle: String
 
@@ -108,7 +109,7 @@ struct NovelDetailView: View {
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
-                                 linked: linked, related: related, similar: similar),
+                                 linked: linked, related: related, similar: similar, wide: wide),
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
                                  hydrated: novel?.chaptersHydrated),
@@ -187,7 +188,7 @@ struct NovelDetailView: View {
         var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
         var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
         var busy: Bool; var expanded: Bool; var error: String?
-        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]
+        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
     }
     private struct FooterKey: Hashable {
         var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
@@ -266,11 +267,15 @@ struct NovelDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// iPad: a larger cover with the title and the buttons beside it, as in Books,
+    /// instead of a phone-width button stretched across the screen.
+    private var wide: Bool { sizeClass == .regular }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: wide ? 24 : 16) {
                 Color.clear
-                    .frame(width: 112, height: 168)
+                    .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
@@ -279,10 +284,10 @@ struct NovelDetailView: View {
                     .accessibilityLabel("View cover image")
                     .accessibilityAddTraits(.isButton)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                    Text(title).font(wide ? .title2.weight(.bold) : .title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("novel.title")
                     if let author = novel?.author, !author.isEmpty {
-                        Text(author).font(.subheadline).foregroundStyle(.secondary)
+                        Text(author).font(wide ? .body : .subheadline).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 6) {
                         if let status = novel?.status, !status.isEmpty {
@@ -295,22 +300,15 @@ struct NovelDetailView: View {
                     if fromCache {
                         Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
                     }
+                    if wide {
+                        Spacer(minLength: 12)
+                        actions
+                    }
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            HStack(spacing: 10) {
-                Button {
-                    if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id) }
-                } label: {
-                    Label(readLabel, systemImage: "book.fill")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(continueTarget == nil)
-                .accessibilityIdentifier("novel.read")
-
-                libraryButton
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !wide { actions }
             if let description = novel?.description, !description.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(DescriptionText.attributed(description))
@@ -340,6 +338,24 @@ struct NovelDetailView: View {
             }
         }
         .padding()
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Button {
+                if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id) }
+            } label: {
+                Label(readLabel, systemImage: "book.fill")
+                    .frame(maxWidth: wide ? nil : .infinity)
+                    .frame(minWidth: wide ? 220 : nil)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(continueTarget == nil)
+            .accessibilityIdentifier("novel.read")
+
+            libraryButton
+        }
     }
 
     private var readLabel: String {

@@ -209,7 +209,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     /// Two facing pages: opted in, and the screen is wide enough to hold two readable columns.
     private var spread: Bool {
-        guard key?.settings.spread == true else { return false }
+        guard key?.settings.twoPages == true else { return false }
         return view.bounds.width > view.bounds.height && view.bounds.width >= 900
     }
 
@@ -226,7 +226,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func slots(for page: Int, in layout: ChapterLayout) -> [Int?] {
         let valid: (Int) -> Int? = { $0 >= 0 && $0 < layout.pageCount ? $0 : nil }
         guard spread else { return [page] }
-        let coverAlone = key?.settings.spreadCoverAlone ?? true
+        let coverAlone = key?.settings.twoPagesCoverAlone ?? false
         let first = coverAlone ? ((page + 1) / 2) * 2 - 1 : (page / 2) * 2
         let pair = [valid(first), valid(first + 1)]
         return (key?.settings.rightToLeft ?? false) ? pair.reversed() : pair

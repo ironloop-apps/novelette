@@ -108,9 +108,11 @@ struct ReaderSettings: Codable, Equatable {
     var tapZones: TapZonePreset = .edge
     var tapInversion: TapZoneInversion = .none
     var pageBreak: PageBreak = .preferSentences
-    /// iPad landscape: two facing pages.
-    var spread = false
-    var spreadCoverAlone = true
+    /// iPad landscape: two facing pages, as in Books. Renamed from `spread` (off by
+    /// default) so settings saved by earlier builds pick up the new default.
+    var twoPages = true
+    /// Chapters have no cover, so by default a chapter starts on the left page.
+    var twoPagesCoverAlone = false
     var preloadNext = true
     var showCopyButton = false
     var scrollProgress = true
@@ -137,7 +139,7 @@ struct ReaderSettings: Codable, Equatable {
         markReadAtBottom = v(.markReadAtBottom, markReadAtEnd); markReadOnLastPage = v(.markReadOnLastPage, markReadAtEnd)
         swipeChapters = v(.swipeChapters, d.swipeChapters); pagedProgressBar = v(.pagedProgressBar, d.pagedProgressBar); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
         tapZones = v(.tapZones, d.tapZones); tapInversion = v(.tapInversion, d.tapInversion); pageBreak = v(.pageBreak, d.pageBreak)
-        spread = v(.spread, d.spread); spreadCoverAlone = v(.spreadCoverAlone, d.spreadCoverAlone); preloadNext = v(.preloadNext, d.preloadNext)
+        twoPages = v(.twoPages, d.twoPages); twoPagesCoverAlone = v(.twoPagesCoverAlone, d.twoPagesCoverAlone); preloadNext = v(.preloadNext, d.preloadNext)
         showCopyButton = v(.showCopyButton, d.showCopyButton); scrollProgress = v(.scrollProgress, d.scrollProgress)
         wholeBook = v(.wholeBook, d.wholeBook); readout = v(.readout, d.readout)
         // Before tap layouts existed, turning edge taps off meant no tap zones.
