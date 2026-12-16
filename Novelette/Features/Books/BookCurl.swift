@@ -1,0 +1,235 @@
+import UIKit
+import WebKit
+
+/// Curl for books that follows the finger, as in Apple Books.
+///
+/// A web page can't curl, so the curl runs over pictures of pages: this page, the next
+/// and the previous one, made ahead of time while nothing moves. UIKit's own page curl
+/// shows them, and its drag is attached to the web view (`gestureRecognizers` may be moved
+/// to another view to choose where the curl can be grabbed), so the page curls under the
+/// finger from the first touch. The pictures stay hidden until a curl starts; when it
+/// lands, the live page moves on underneath and the pictures go.
+@MainActor
+final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    private weak var web: WKWebView?
+    private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
+    var rightToLeft = false
+    /// The page colour behind a picture.
+    var background: () -> UIColor = { .systemBackground }
+    /// Moves the live page on by one and reports the new place; false at a section edge.
+    var step: (Int) async -> Bool = { _ in false }
+    /// Past the first or last page of a section: the neighbouring section loads.
+    var boundary: (Int) -> Void = { _ in }
+    /// A turn began, by drag or tap.
+    var began: () -> Void = {}
+
+    private var current: UIImage?
+    private var next: UIImage?
+    private var previous: UIImage?
+    private var nextIsEdge = false
+    private var previousIsEdge = false
+    /// The place and size the pictures were made for.
+    private var preparedFor: (page: Int, count: Int, size: CGSize)?
+    private var lastPlace: (page: Int, count: Int)?
+    private var preparing = false
+    private var turning = false
+    private var pendingStep = 0
+    private var refreshScheduled = false
+
+    init(web: WKWebView, gestures: Bool, pullDown: UIGestureRecognizer?) {
+        self.web = web
+        super.init()
+        pager.isDoubleSided = false
+        pager.dataSource = self
+        pager.delegate = self
+        pager.view.isHidden = true
+        // The pictures never take touches; the drag lives on the web view.
+        pager.view.isUserInteractionEnabled = false
+        for g in pager.gestureRecognizers {
+            if g is UITapGestureRecognizer || !gestures { g.isEnabled = false; continue }
+            if let pullDown { g.require(toFail: pullDown) }
+            g.addTarget(self, action: #selector(dragged(_:)))
+            web.addGestureRecognizer(g)
+        }
+    }
+
+    // MARK: Pictures
+
+    /// The page reported where it is now (after loading, a turn, or any other move).
+    func noted(page: Int, count: Int) {
+        lastPlace = (page, count)
+        scheduleRefresh()
+    }
+
+    /// The page changed in a way its number doesn't show (theme, font, a jump): make new pictures.
+    func invalidate() {
+        preparedFor = nil
+        current = nil; next = nil; previous = nil
+        scheduleRefresh()
+    }
+
+    private func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        // Let the page settle (fonts, a run of position reports) before taking pictures.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            Task { await self.refresh() }
+        }
+    }
+
+    private func refresh() async {
+        guard !preparing, !turning, let web, let place = lastPlace, web.window != nil else { return }
+        let size = web.bounds.size
+        if let p = preparedFor, p.page == place.page, p.count == place.count, p.size == size {
+            // Same place: only fill in what a turn left missing.
+            if current != nil, (next != nil || nextIsEdge), (previous != nil || previousIsEdge) { return }
+        } else {
+            current = nil; next = nil; previous = nil; nextIsEdge = false; previousIsEdge = false
+        }
+        await prepare(place: place, size: size)
+    }
+
+    private func prepare(place: (page: Int, count: Int), size: CGSize) async {
+        guard let web, let host = web.superview else { return }
+        preparing = true
+        defer { preparing = false }
+        install(in: host, over: web)
+        if current == nil { current = try? await web.takeSnapshot(configuration: nil) }
+        guard let current else { return }
+        // A picture of this page covers the live one while it steps to its neighbours and back.
+        // It sits beside the web view, not inside it, so it isn't in the pictures, and it takes
+        // touches so nothing lands on a page that is only passing through.
+        let cover = UIImageView(image: current)
+        cover.frame = web.frame
+        cover.backgroundColor = background()
+        cover.isUserInteractionEnabled = true
+        host.insertSubview(cover, aboveSubview: web)
+        defer { cover.removeFromSuperview() }
+        for dir in [1, -1] {
+            if dir > 0, next != nil || nextIsEdge { continue }
+            if dir < 0, previous != nil || previousIsEdge { continue }
+            guard await peek(dir, in: web) else {
+                if dir > 0 { nextIsEdge = true } else { previousIsEdge = true }
+                continue
+            }
+            let picture = try? await web.takeSnapshot(configuration: nil)
+            _ = await peek(-dir, in: web)
+            if dir > 0 { next = picture } else { previous = picture }
+        }
+        // Anything moved meanwhile (a turn, a jump): these pictures are for an old place.
+        guard let now = lastPlace, now.page == place.page, now.count == place.count, web.bounds.size == size else {
+            preparedFor = nil
+            scheduleRefresh()
+            return
+        }
+        preparedFor = (place.page, place.count, size)
+        pager.setViewControllers([page(current, step: 0)], direction: .forward, animated: false)
+    }
+
+    /// Moves the live page by one without telling anyone, and waits until it has drawn.
+    private func peek(_ dir: Int, in web: WKWebView) async -> Bool {
+        (try? await web.callAsyncJavaScript(
+            "if (!peekStep(dir)) return false; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+            arguments: ["dir": dir], in: nil, contentWorld: .page)) as? Bool ?? false
+    }
+
+    private func install(in host: UIView, over web: WKWebView) {
+        pager.view.frame = web.frame
+        if pager.view.superview !== host {
+            pager.view.removeFromSuperview()
+            host.insertSubview(pager.view, aboveSubview: web)
+        } else {
+            host.bringSubviewToFront(pager.view)
+        }
+    }
+
+    private func page(_ image: UIImage, step: Int) -> UIViewController {
+        let vc = SnapshotPage(image, background: background())
+        vc.view.tag = step
+        return vc
+    }
+
+    private var ready: Bool {
+        guard let web, let p = preparedFor, current != nil else { return false }
+        return p.size == web.bounds.size && !preparing
+    }
+
+    // MARK: Turning
+
+    /// A tap turn, curled through; false when the pictures aren't ready (the caller curls the old way).
+    func turn(_ dir: Int) -> Bool {
+        guard ready, !turning else { return false }
+        if dir > 0, nextIsEdge { boundary(1); return true }
+        if dir < 0, previousIsEdge { boundary(-1); return true }
+        guard let image = dir > 0 ? next : previous else { return false }
+        began()
+        turning = true
+        pendingStep = dir
+        pager.view.isHidden = false
+        let forward = (dir > 0) != rightToLeft
+        pager.setViewControllers([page(image, step: dir)], direction: forward ? .forward : .reverse, animated: true) { [weak self] _ in
+            Task { await self?.land(dir) }
+        }
+        return true
+    }
+
+    /// A drag at a section's first or last page loads the neighbouring section; anywhere else
+    /// UIKit's curl takes it (see `willTransitionTo`).
+    @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        guard g.state == .began, ready, !turning else { return }
+        let dir = ((g.velocity(in: g.view).x < 0) != rightToLeft) ? 1 : -1
+        if dir > 0, nextIsEdge { boundary(1) }
+        if dir < 0, previousIsEdge { boundary(-1) }
+    }
+
+    func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
+        neighbour(forward: !rightToLeft)
+    }
+
+    func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
+        neighbour(forward: rightToLeft)
+    }
+
+    private func neighbour(forward: Bool) -> UIViewController? {
+        guard ready, !turning else { return nil }
+        if forward { return next.map { page($0, step: 1) } }
+        return previous.map { page($0, step: -1) }
+    }
+
+    /// A drag started a curl: show the pictures, which look the same as the live page until it moves.
+    func pageViewController(_ pvc: UIPageViewController, willTransitionTo pending: [UIViewController]) {
+        pendingStep = pending.first?.view.tag ?? 0
+        turning = true
+        began()
+        pager.view.isHidden = false
+    }
+
+    func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
+                            previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+        guard completed, pendingStep != 0 else {
+            turning = false
+            pager.view.isHidden = true
+            return
+        }
+        Task { await land(pendingStep) }
+    }
+
+    /// The curl landed: the live page moves on under the pictures, then they go.
+    private func land(_ dir: Int) async {
+        defer { turning = false; pendingStep = 0 }
+        let moved = await step(dir)
+        if moved {
+            // Keep the pictures that are still right: the page left behind is the new neighbour.
+            if dir > 0 { previous = current; current = next; next = nil; previousIsEdge = false; nextIsEdge = false }
+            else { next = current; current = previous; previous = nil; nextIsEdge = false; previousIsEdge = false }
+            if let p = preparedFor { preparedFor = (p.page + dir, p.count, p.size) }
+            if let current { pager.setViewControllers([page(current, step: 0)], direction: .forward, animated: false) }
+        } else {
+            invalidate()
+        }
+        pager.view.isHidden = true
+        scheduleRefresh()
+    }
+}

@@ -292,6 +292,37 @@ final class LibraryTours: ScreenshotTests {
                        "curling back returns to the first page")
     }
 
+    /// Book curls follow the finger, as in Apple Books: a slow drag held halfway keeps the
+    /// page half curled (checked on the recording), and letting go turns it, forward and back.
+    func testBookCurlFollowsFinger() {
+        launch(["-readerTurn", "curl"])
+        wait("library.novel.n-ember")
+        app.segmentedControls.buttons["Books"].tap()
+        wait("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
+        let first = wait("book.page").label.components(separatedBy: " of ").first ?? ""
+        // The pictures of the neighbouring pages are made once the page settles.
+        sleep(3)
+        print("book curl hold: drag starts")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 2.5)
+        sleep(2)
+        let second = element("book.page").label.components(separatedBy: " of ").first ?? ""
+        print("book curl hold: first \(first), after drag \(second)")
+        XCTAssertNotEqual(second, first, "a curl dragged past halfway turns the page")
+        sleep(2)
+        print("book curl hold back: drag starts")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 2.5)
+        sleep(2)
+        let back = element("book.page").label.components(separatedBy: " of ").first ?? ""
+        print("book curl hold back: after drag \(back)")
+        XCTAssertEqual(back, first, "curling back returns to the first page")
+    }
+
     /// Books in Slide, going back: by tap and by a held drag. The recording is the check that
     /// the page sliding in is the previous one from its first frame; the page number is checked here.
     func testBookSlideBack() {

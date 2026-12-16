@@ -1038,6 +1038,17 @@ enum BookHTML {
           scrollToPage(p, false);
           return true;
         }
+        // For the curl's pictures: move a page and say nothing; the curl steps back at once.
+        function peekStep(dir) {
+          const p = page + dir;
+          if (!paged || p < 0 || p >= pageCount()) return false;
+          page = p;
+          const body = document.body;
+          body.style.transition = 'none';
+          body.style.transform = 'translateX(' + (-page * W()) + 'px)';
+          void body.offsetWidth; body.style.transition = '';
+          return true;
+        }
         function turn(dir) {
           if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
           const p = page + dir;
@@ -1372,8 +1383,8 @@ struct BookWebView: UIViewRepresentable {
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.bounces = !paged
         // Slide is the page stack, as in the chapter reader; Instant follows the finger in the
-        // page itself; Curl and right-to-left Instant turn on a swipe.
-        if paged && settings.swipe && (settings.turn == .curl || (settings.turn == .none && settings.rightToLeft)) {
+        // page itself; Curl is UIKit's curl over pictures (BookCurl); right-to-left Instant turns on a swipe.
+        if paged && settings.swipe && settings.turn == .none && settings.rightToLeft {
             for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
                 let swipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
                 swipe.direction = direction
@@ -1391,6 +1402,9 @@ struct BookWebView: UIViewRepresentable {
         if paged && settings.swipe && settings.turn == .slide {
             context.coordinator.setUpStack(on: web)
         }
+        if paged && settings.turn == .curl {
+            context.coordinator.setUpCurl(on: web, gestures: settings.swipe)
+        }
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
         let coordinator = context.coordinator
@@ -1406,6 +1420,7 @@ struct BookWebView: UIViewRepresentable {
         coordinator.observeOverscroll(web.scrollView)
         model.runner = { [weak web, weak coordinator] script in
             guard let web, let coordinator else { return }
+            coordinator.bookCurl?.invalidate()
             if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
         }
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
@@ -1415,6 +1430,7 @@ struct BookWebView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {
         if let command = model.command, command.token != context.coordinator.lastCommand {
             context.coordinator.lastCommand = command.token
+            context.coordinator.bookCurl?.invalidate()
             if context.coordinator.loaded { web.evaluateJavaScript(command.script) } else { context.coordinator.queued.append(command.script) }
         }
     }
@@ -1468,6 +1484,9 @@ struct BookWebView: UIViewRepresentable {
                 guard let resource = body["resource"] as? String else { return }
                 if let d = body["debug"] as? String, d != model.debug { model.debug = d }
                 MainActor.assumeIsolated { PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open") }
+                if let page = (body["page"] as? NSNumber)?.intValue, let count = (body["count"] as? NSNumber)?.intValue {
+                    bookCurl?.noted(page: page, count: count)
+                }
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue,
@@ -1573,13 +1592,37 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { model.chrome = false }
             let settings = model.app.reader
             if settings.mode == .paged, settings.turn == .curl {
-                Task { await curl(dir, in: web) }
+                if bookCurl?.turn(dir) != true { Task { await curl(dir, in: web) } }
             } else if settings.mode == .paged, settings.turn == .slide {
                 if stack == nil { setUpStack(on: web) }
                 stack?.animateTurn(forward: dir > 0)
             } else {
                 web.evaluateJavaScript("turn(\(dir))")
             }
+        }
+
+        // MARK: Curl
+
+        private(set) var bookCurl: BookCurl?
+
+        func setUpCurl(on web: WKWebView, gestures: Bool) {
+            let made = BookCurl(web: web, gestures: gestures, pullDown: pullDown)
+            made.rightToLeft = model.app.reader.rightToLeft
+            made.background = { [weak self, weak web] in
+                guard let self else { return .systemBackground }
+                return self.model.app.reader.palette(systemDark: web?.traitCollection.userInterfaceStyle == .dark).background
+            }
+            made.step = { [weak self, weak web] dir in
+                guard let self, let web else { return false }
+                return await self.stepQuietly(dir, in: web)
+            }
+            made.boundary = { [weak self] dir in self?.model.boundary(dir) }
+            made.began = { [weak self] in
+                guard let self else { return }
+                self.model.userNavigated = true
+                if self.model.chrome { self.model.chrome = false }
+            }
+            bookCurl = made
         }
 
         // MARK: Slide
@@ -1879,7 +1922,7 @@ struct HighlightSheet: View {
 }
 
 /// One still page for the book curl.
-private final class SnapshotPage: UIViewController {
+final class SnapshotPage: UIViewController {
     private let image: UIImage
     private let background: UIColor
     init(_ image: UIImage, background: UIColor) {
