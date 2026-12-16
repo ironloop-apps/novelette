@@ -205,7 +205,7 @@ final class AppModel {
         var settings: ReaderSettings
         if testing {
             // Each tour starts on the Novels shelf, whichever shelf the last one ended on.
-            UserDefaults.standard.removeObject(forKey: "library.shelf")
+            if !arguments.contains("-keepShelf") { UserDefaults.standard.removeObject(forKey: "library.shelf") }
             let suite = "uitest.\(UUID().uuidString)"
             defaults = UserDefaults(suiteName: suite) ?? .standard
             store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(suite))

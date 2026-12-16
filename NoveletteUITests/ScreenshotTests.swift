@@ -359,6 +359,26 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertEqual(back, first, "dragging back returns to the first page")
     }
 
+    /// A sideways swipe moves between Novels and Books, and the Library reopens on the shelf it was left on.
+    func testShelfSwipeAndRestore() {
+        launch()
+        let cover = wait("library.novel.n-ember")
+        let books = app.segmentedControls.buttons["Books"]
+        cover.swipeLeft()
+        XCTAssertTrue(wait("book.b-1").exists, "a left swipe shows the Books shelf")
+        XCTAssertTrue(books.isSelected, "the picker follows the swipe")
+        wait("book.b-1").swipeRight()
+        XCTAssertTrue(wait("library.novel.n-ember").exists, "a right swipe goes back to Novels")
+        XCTAssertFalse(books.isSelected)
+        wait("library.novel.n-ember").swipeLeft()
+        XCTAssertTrue(wait("book.b-1").exists)
+        sleep(1)
+        app.terminate()
+        launch(["-keepShelf"])
+        XCTAssertTrue(wait("book.b-1", 15).exists, "the Library reopens on Books")
+        XCTAssertTrue(app.segmentedControls.buttons["Books"].isSelected)
+    }
+
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")
