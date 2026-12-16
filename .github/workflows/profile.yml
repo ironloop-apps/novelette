@@ -25,7 +25,7 @@ on:
 jobs:
   profile:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -61,16 +61,17 @@ jobs:
 
       - name: Run tours on video
         if: inputs.video
-        timeout-minutes: 35
+        timeout-minutes: 50
         run: |
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
           xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec h264 --force build/screen.mp4 > build/video.log 2>&1 &
           REC=$!
           # When the app stops going idle (a hang), sample its threads so the stack is in the artifact.
           ( while sleep 5; do
-              if grep -qE "idle notification not received|exceeded execution time" build/test.log 2>/dev/null; then
+              if grep -qE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null; then
                 pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
-                if [ -n "$pid" ]; then sample "$pid" 10 -file build/hang-sample.txt > /dev/null 2>&1; fi
+                xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot build/hang.png > /dev/null 2>&1
+                if [ -n "$pid" ]; then sample "$pid" 10 -mayDie -file build/hang-sample.txt > /dev/null 2>&1; fi
                 break
               fi
             done ) &
@@ -140,5 +141,6 @@ jobs:
             build/test.log
             build/screen.mp4
             build/hang-sample.txt
+            build/hang.png
             build/test-sample.txt
           retention-days: 7
