@@ -134,6 +134,15 @@ class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "the reading settings close")
     }
 
+    /// Opens the menu on a navigation title (a title menu), whichever element the title shows as.
+    func openTitleMenu(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let bar = app.navigationBars.firstMatch
+        let button = bar.buttons[title], text = bar.staticTexts[title]
+        if button.waitForExistence(timeout: 3) { button.tap() }
+        else if text.exists { text.tap() }
+        else { XCTFail("no title '\(title)' to open", file: file, line: line) }
+    }
+
     /// Brings up the reader's controls unless they're already up (they stay a while after a panel closes).
     func showControls() {
         if !element("reader.close").exists { tapAt(0.5, 0.3) }
@@ -161,16 +170,21 @@ final class LibraryTours: ScreenshotTests {
         // Everything under the navigation bar shares its left edge.
         let edge = app.searchFields.firstMatch.frame.minX
         for (name, x) in [("shelf picker", element("library.shelf").frame.minX),
-                          ("category chips", element("library.category.All").frame.minX),
                           ("first column of covers", leftmostCover())] {
             XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the search field")
         }
 
-        wait("library.category.Plan to read").tap()
+        // Categories are a menu on the title, as in Files and Reminders.
+        openTitleMenu("Library")
+        snap("02a-library-category-menu")
+        app.buttons["Plan to read"].firstMatch.tap()
         XCTAssertTrue(element("library.novel.n-lamp").waitForExistence(timeout: 3), "category filter should show its novels")
         XCTAssertFalse(element("library.novel.n-ember").exists, "category filter should hide other novels")
+        XCTAssertTrue(app.navigationBars.staticTexts["Plan to read"].exists || app.navigationBars.buttons["Plan to read"].exists,
+                      "the title names the category on show")
         snap("02-library-category")
-        wait("library.category.All").tap()
+        openTitleMenu("Plan to read")
+        app.buttons["All Novels"].firstMatch.tap()
         XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 3))
 
         app.segmentedControls.buttons["Books"].tap()

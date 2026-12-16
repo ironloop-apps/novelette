@@ -114,7 +114,7 @@ struct LockScreen: View {
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill").font(.system(size: 40)).foregroundStyle(.secondary)
                 Text("Novelette is locked").font(.headline)
-                if locked { Button("Unlock", action: unlock).buttonStyle(.borderedProminent) }
+                if locked { Button("Unlock", action: unlock).glassProminentButton() }
             }
         }
     }

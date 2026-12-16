@@ -128,7 +128,7 @@ struct ReaderScreen: View {
         VStack(spacing: 12) {
             Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(.secondary)
             Text(error).multilineTextAlignment(.center).foregroundStyle(Color(palette.text))
-            Button("Try Again") { Task { await model.retry() } }.buttonStyle(.borderedProminent)
+            Button("Try Again") { Task { await model.retry() } }.glassProminentButton()
         }
         .padding(32)
     }

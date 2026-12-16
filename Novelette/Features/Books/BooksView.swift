@@ -1890,7 +1890,8 @@ struct WordLookupSheet: View {
                 Text(label).font(.caption.weight(.semibold))
             }
             .frame(maxWidth: .infinity).padding(.vertical, 10)
-            .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true, fallback: .thin)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("lookup.\(label.lowercased())")

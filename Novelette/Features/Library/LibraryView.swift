@@ -210,7 +210,7 @@ struct LibraryView: View {
                         Text("Add the server address and API key to see your library.")
                     } actions: {
                         NavigationLink("Open Connection Settings", value: Route.connection)
-                            .buttonStyle(.borderedProminent)
+                            .glassProminentButton()
                             .accessibilityIdentifier("library.connect")
                     }
                 } else {
@@ -218,9 +218,6 @@ struct LibraryView: View {
                     // one is visible, so nothing is rebuilt, re-fetched or re-decoded.
                     ZStack {
                         novelGrid
-                            // The chips belong to this shelf, so switching shelves never
-                            // changes the shared header's height (and re-lays out both grids).
-                            .topBar { if !headerHidden { categoryChips } }
                             .opacity(shelf == .novels ? 1 : 0)
                             .allowsHitTesting(shelf == .novels)
                             .accessibilityHidden(shelf != .novels)
@@ -253,7 +250,8 @@ struct LibraryView: View {
                 PerfProbe.shared.begin(key)
                 DispatchQueue.main.async { PerfProbe.shared.end(key) }
             }
-            .navigationTitle("Library")
+            .navigationTitle(libraryTitle)
+            .toolbarTitleMenu { categoryMenu }
             .themedBackground()
             // Inline: the large title collapsed into a blank band under the shelf header.
             .navigationBarTitleDisplayMode(.inline)
@@ -272,7 +270,13 @@ struct LibraryView: View {
             .onChange(of: query) { _, _ in showHeader() }
             .onAppear { headerHidden = false }
             .navigationDestination(for: Route.self) { route in destination(route) }
-            .safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
+            // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
+            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+            .toolbar {
+                if selecting {
+                    ToolbarItemGroup(placement: .bottomBar) { bulkBar }
+                }
+            }
             .sheet(item: $categoryTarget) { target in CategoryPicker(target: target) }
             .sheet(item: $migrateTarget) { novel in
                 MigrateSheet(novelId: novel.id, title: novel.title) { target in
@@ -306,35 +310,28 @@ struct LibraryView: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder private var categoryChips: some View {
-        if !app.categories.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    chip("All", selected: category == nil) { category = nil }
-                    ForEach(app.categories) { c in
-                        chip(c.name, selected: category == c.id) { category = c.id }
-                    }
-                    let loose = app.library.filter { ($0.categoryIds ?? []).isEmpty }.count
-                    if loose > 0 {
-                        chip("Uncategorized · \(loose)", selected: category == Self.uncategorized, id: "Uncategorized") { category = Self.uncategorized }
-                    }
+    /// Categories as a menu on the title, as Files, Photos and Reminders switch what a
+    /// screen shows: one control in the navigation bar rather than a row of chips under it.
+    @ViewBuilder private var categoryMenu: some View {
+        if shelf == .novels && !app.categories.isEmpty {
+            Picker("Category", selection: $category) {
+                Label("All Novels", systemImage: "books.vertical").tag(Int?.none)
+                ForEach(app.categories) { c in
+                    Label(c.name, systemImage: "folder").tag(Int?.some(c.id))
                 }
-                .padding(.horizontal, ShelfMetrics.margin)
+                let loose = app.library.filter { ($0.categoryIds ?? []).isEmpty }.count
+                if loose > 0 {
+                    Label("Uncategorized · \(loose)", systemImage: "tray").tag(Int?.some(Self.uncategorized))
+                }
             }
-            .padding(.bottom, 8)
         }
     }
 
-    private func chip(_ text: String, selected: Bool, id: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(text)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(selected ? Color.accentColor.opacity(0.18) : Color(.secondarySystemFill), in: Capsule())
-                .foregroundStyle(selected ? Color.accentColor : .primary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("library.category.\(id ?? text)")
+    /// The title names the category on show, so the menu's choice is visible without opening it.
+    private var libraryTitle: String {
+        guard shelf == .novels, let category else { return "Library" }
+        if category == Self.uncategorized { return "Uncategorized" }
+        return app.categories.first { $0.id == category }?.name ?? "Library"
     }
 
     @ViewBuilder private var novelGrid: some View {
@@ -478,7 +475,8 @@ struct LibraryView: View {
     private var bulkBar: some View {
         let ids = Array(selected)
         let picked = app.library.filter { selected.contains($0.id) }
-        return HStack(spacing: 20) {
+        // Items for the bottom toolbar, which takes the tab bar's place while selecting.
+        return Group {
             Button(selected.count == novels.count ? "None" : "All") {
                 selected = selected.count == novels.count ? [] : Set(novels.prefix(500).map(\.id))
             }
@@ -530,7 +528,7 @@ struct LibraryView: View {
                 Button { bulk(.init(action: "refresh", novelIds: ids)) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 Button(role: .destructive) { confirmBulkRemove = true } label: { Label("Remove from Library", systemImage: "trash") }
             } label: {
-                Image(systemName: "ellipsis.circle").font(.title2)
+                Label("Actions", systemImage: "ellipsis.circle")
             }
             .disabled(selected.isEmpty)
             .accessibilityIdentifier("library.bulk.actions")
@@ -539,10 +537,6 @@ struct LibraryView: View {
                 Button("Remove", role: .destructive) { bulk(.init(action: "remove", novelIds: Array(selected))) }
             } message: { Text("Reading history and device downloads are kept.") }
         }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        // Floats over the shelf in glass, as iOS 26's own toolbars do.
-        .glassSurface(in: Capsule(), fallback: .bar)
-        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     private var activeFilters: Int {

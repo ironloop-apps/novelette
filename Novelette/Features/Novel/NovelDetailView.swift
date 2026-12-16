@@ -142,7 +142,13 @@ struct NovelDetailView: View {
             // Ends once the main thread is free again: the cost of SwiftUI applying the change.
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
-        .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
+        // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
+        .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+        .toolbar {
+            if selecting {
+                ToolbarItemGroup(placement: .bottomBar) { selectionBar }
+            }
+        }
         .sheet(isPresented: $migrating) {
             MigrateSheet(novelId: novelId, title: title) { target in
                 migrating = false
@@ -461,7 +467,8 @@ struct NovelDetailView: View {
 
     private var selectionBar: some View {
         let picked = chapters.filter { selected.contains($0.id) }
-        return HStack(spacing: 18) {
+        // Items for the bottom toolbar, which takes the tab bar's place while selecting.
+        return Group {
             Button(selected.count == shownChapters.count ? "None" : "All") {
                 selected = selected.count == shownChapters.count ? [] : Set(shownChapters.map(\.id))
             }
@@ -483,11 +490,6 @@ struct NovelDetailView: View {
             .disabled(selected.isEmpty)
             .accessibilityIdentifier("novel.selection.download")
         }
-        .font(.title3)
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        // Floats over the chapter list in glass, as iOS 26's own toolbars do.
-        .glassSurface(in: Capsule(), fallback: .bar)
-        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     private func endSelection() { withAnimation { selecting = false; selected = [] } }
