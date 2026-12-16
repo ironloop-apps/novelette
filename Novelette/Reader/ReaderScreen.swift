@@ -135,6 +135,8 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
+    /// The panel's corners, set so its border can follow them.
+    static let corner: CGFloat = 28
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     /// The chapter's text, built only when copied (it renders the whole chapter).
@@ -157,8 +159,15 @@ struct ReaderSettingsSheet: View {
                 }
         }
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
-        // A shade off the page, so the panel stands apart from the page it sits on.
-        .presentationBackground(Color(palette.element))
+        // The page's own colours; a hairline border and a shadow set the panel apart from the page.
+        .presentationBackground {
+            ZStack {
+                Color(palette.background)
+                RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                    .strokeBorder(Color(palette.text).opacity(palette.isDark ? 0.22 : 0.16), lineWidth: 1)
+            }
+        }
+        .presentationCornerRadius(Self.corner)
         .presentationDragIndicator(.visible)
         .background(SheetShadow())
     }
@@ -214,10 +223,10 @@ struct ReaderSettingsForm: View {
         let palette = app.reader.palette(systemDark: scheme == .dark)
         Form {
             Group { sections(palette: palette) }
-                .listRowBackground(themed ? Color(palette.background) : nil)
+                .listRowBackground(themed ? Color(palette.element) : nil)
         }
         .scrollContentBackground(themed ? .hidden : .automatic)
-        .background(themed ? Color(palette.element) : nil)
+        .background(themed ? Color(palette.background) : nil)
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
