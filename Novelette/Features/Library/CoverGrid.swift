@@ -27,6 +27,9 @@ struct CoverGridSection: Hashable {
     var items: [CoverGridItem]
 }
 
+/// A scroll that a screen may answer by hiding or showing its headers.
+enum CoverGridScroll { case down, up, top }
+
 /// A cover grid the way Apple's apps build them: a UICollectionView with a diffable data
 /// source, reused cells, and covers drawn from an in-memory cache synchronously when present.
 /// SwiftUI owns the screen around it; this owns only the scrolling grid.
@@ -38,6 +41,8 @@ struct CoverGrid: UIViewRepresentable {
     var menu: (String) -> UIMenu?
     var onRefresh: () async -> Void
     var titleColor: UIColor?
+    /// Which way the reader is scrolling, for screens that tuck their headers away.
+    var onScroll: ((CoverGridScroll) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -72,6 +77,35 @@ struct CoverGrid: UIViewRepresentable {
         private var dataSource: UICollectionViewDiffableDataSource<String, String>?
         private var items: [String: CoverGridItem] = [:]
         private var lastSections: [CoverGridSection] = []
+        private var lastY: CGFloat = 0
+        private var lastInset: CGFloat = 0
+        private var travel: CGFloat = 0
+        private var lastMove: CoverGridScroll?
+
+        /// Reports a move once a drag has gone far enough one way: down past 30 points hides
+        /// headers, up past 20 shows them, and the top always shows them.
+        func scrollViewDidScroll(_ scroll: UIScrollView) {
+            guard let report = parent.onScroll else { return }
+            let inset = scroll.adjustedContentInset.top
+            let y = scroll.contentOffset.y + inset
+            defer { lastY = y; lastInset = inset }
+            // Headers coming or going change the inset; that moves nothing the reader did.
+            guard inset == lastInset else { travel = 0; return }
+            if y <= 4 { travel = 0; send(.top, report); return }
+            // The bounce past the end isn't a change of direction.
+            let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height + inset
+            guard scroll.isTracking || scroll.isDecelerating, y < end else { return }
+            let dy = y - lastY
+            if dy != 0, (dy > 0) != (travel > 0) { travel = 0 }
+            travel += dy
+            if travel > 30 { send(.down, report) } else if travel < -20 { send(.up, report) }
+        }
+
+        private func send(_ move: CoverGridScroll, _ report: (CoverGridScroll) -> Void) {
+            guard move != lastMove else { return }
+            lastMove = move
+            report(move)
+        }
 
         init(_ parent: CoverGrid) {
             self.parent = parent

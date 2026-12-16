@@ -53,6 +53,18 @@ struct NovelCard: View {
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @State private var path = NavigationPath()
+    /// True while the bars are tucked away during a scroll down the shelf.
+    @State private var headerHidden = false
+
+    private func scrolled(_ move: CoverGridScroll) {
+        let hide = move == .down && !selecting && query.isEmpty
+        if hide != headerHidden { withAnimation(.easeInOut(duration: 0.25)) { headerHidden = hide } }
+    }
+
+    private func showHeader() {
+        if headerHidden { withAnimation(.easeInOut(duration: 0.25)) { headerHidden = false } }
+    }
+
     /// Kept between launches: the Library opens on the shelf it was left on.
     @AppStorage("library.shelf") private var shelf = Shelf.novels
     @State private var category: Int? = nil
@@ -208,12 +220,13 @@ struct LibraryView: View {
                         novelGrid
                             // The chips belong to this shelf, so switching shelves never
                             // changes the shared header's height (and re-lays out both grids).
-                            .topBar { categoryChips }
+                            .topBar { if !headerHidden { categoryChips } }
                             .opacity(shelf == .novels ? 1 : 0)
                             .allowsHitTesting(shelf == .novels)
                             .accessibilityHidden(shelf != .novels)
                         BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource,
-                                   reportSources: { bookSources = $0 }, open: { path.append(Route.book($0)) })
+                                   reportSources: { bookSources = $0 }, open: { path.append(Route.book($0)) },
+                                   onScroll: scrolled)
                             .opacity(shelf == .books ? 1 : 0)
                             .allowsHitTesting(shelf == .books)
                             .accessibilityHidden(shelf != .books)
@@ -249,8 +262,15 @@ struct LibraryView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .topBar {
-                if app.credentials.isComplete { header }
+                if app.credentials.isComplete && !headerHidden { header }
             }
+            // Scrolling down the shelf tucks the bars away (title, search, shelf picker, chips),
+            // as Safari and Books do; scrolling back up or reaching the top brings them back.
+            .toolbar(headerHidden ? .hidden : .visible, for: .navigationBar)
+            .onChange(of: shelf) { _, _ in showHeader() }
+            .onChange(of: selecting) { _, _ in showHeader() }
+            .onChange(of: query) { _, _ in showHeader() }
+            .onAppear { headerHidden = false }
             .navigationDestination(for: Route.self) { route in destination(route) }
             .safeAreaInset(edge: .bottom) { if selecting { bulkBar } }
             .sheet(item: $categoryTarget) { target in CategoryPicker(target: target) }
@@ -339,7 +359,8 @@ struct LibraryView: View {
                       },
                       menu: { id in app.inLibrary(id).map(menu(for:)) },
                       onRefresh: { await app.loadLibrary() },
-                      titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)))
+                      titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
+                      onScroll: scrolled)
         }
     }
 

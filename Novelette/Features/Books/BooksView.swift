@@ -69,6 +69,8 @@ struct BooksShelf: View {
     }
 
     var open: (Publication) -> Void = { _ in }
+    /// Which way the shelf is scrolling, so the Library can tuck its headers away.
+    var onScroll: ((CoverGridScroll) -> Void)? = nil
 
     /// Rebuilt only when what the shelf shows changes, so switching shelves costs nothing here.
     @State private var sections: [CoverGridSection] = []
@@ -100,7 +102,8 @@ struct BooksShelf: View {
                   onTap: { id in if let book = books.first(where: { $0.id == id }) { open(book) } },
                   menu: { id in books.first(where: { $0.id == id }).map(menu(for:)) },
                   onRefresh: { await app.loadPublications(force: true) },
-                  titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)))
+                  titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
+                  onScroll: onScroll)
         .overlay(alignment: .top) {
             if view == .series, looseCount > 0 {
                 let loose = looseCount
