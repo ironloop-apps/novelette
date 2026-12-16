@@ -66,15 +66,22 @@ jobs:
           ONLY=""; for t in ${{ inputs.tests }}; do ONLY="$ONLY -only-testing:$t"; done
           xcrun simctl io "${{ steps.sim.outputs.udid }}" recordVideo --codec h264 --force build/screen.mp4 > build/video.log 2>&1 &
           REC=$!
-          # When the app stops going idle (a hang), sample its threads so the stack is in the artifact.
-          ( while sleep 5; do
-              if grep -qE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null; then
+          # Each time the app stops going idle or a query stalls (up to four times), record the
+          # screen, the app's threads and the busiest processes, so a hang and a starved machine
+          # can be told apart.
+          ( seen=0; n=0
+            while sleep 5; do
+              count=$(grep -cE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null)
+              if [ "${count:-0}" -gt "$seen" ] && [ "$n" -lt 4 ]; then
+                seen=$count; n=$((n+1))
                 pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
-                xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot build/hang.png > /dev/null 2>&1
-                if [ -n "$pid" ]; then sudo sample "$pid" 10 -file build/hang-sample.txt > build/sample.log 2>&1; fi
-                break
+                xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot build/hang-$n.png > /dev/null 2>&1
+                top -l 2 -o cpu -n 12 -stats pid,command,cpu,state > build/top-$n.txt 2>&1
+                tail -3 build/test.log > build/hang-$n-at.txt 2>&1
+                if [ -n "$pid" ]; then sudo sample "$pid" 8 -file build/hang-sample-$n.txt >> build/sample.log 2>&1; fi
               fi
             done ) &
+          WATCH=$!
           # A test that prints "SAMPLE NOW" gets the app's threads sampled for 12 s from then.
           ( while sleep 0.5; do
               if grep -q "SAMPLE NOW" build/test.log 2>/dev/null; then
@@ -93,6 +100,7 @@ jobs:
             $([ "${{ inputs.repeat }}" -gt 1 ] && echo "-test-iterations ${{ inputs.repeat }} -run-tests-until-failure") \
             > build/test.log 2>&1
           status=$?
+          kill $WATCH 2>/dev/null
           kill -INT $REC; wait $REC
           ls -la build/screen.mp4
           grep -E "Test Case|error:" build/test.log | sed 's#^/Users/runner/work/[^ ]*/##' || true
@@ -141,8 +149,8 @@ jobs:
             build/profile-summary.txt
             build/test.log
             build/screen.mp4
-            build/hang-sample.txt
-            build/hang.png
+            build/hang-*
+            build/top-*
             build/test-sample.txt
             build/sample.log
           retention-days: 7
