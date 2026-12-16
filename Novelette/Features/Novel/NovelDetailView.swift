@@ -145,7 +145,7 @@ struct NovelDetailView: View {
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
-        .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+        .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if selecting {
                 ToolbarItemGroup(placement: .bottomBar) { selectionBar }

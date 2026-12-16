@@ -445,19 +445,25 @@ final class LibraryTours: ScreenshotTests {
     func testLibraryMenusOpenQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        // Where the buttons are, found once: during the taps below the test makes no queries,
+        // so the sample and the recording show the app's own work, not the test tool's.
+        let spots = ["library.filter", "library.sort"].map { id -> XCUICoordinate in
+            let f = wait(id).frame
+            return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        }
         sleep(3)
         print("SAMPLE NOW")
         sleep(1)
         for round in 1...2 {
-            for (button, item) in [("library.filter", "Categories"), ("library.sort", "Newest First")] {
-                let start = Date()
-                wait(button).tap()
+            for (spot, item) in zip(spots, ["Categories", "Newest First"]) {
+                spot.tap()
+                sleep(2)
                 let opened = app.buttons[item].firstMatch.waitForExistence(timeout: 5)
-                let took = Date().timeIntervalSince(start)
-                print("menu round \(round) \(button): opened \(opened) after \(String(format: "%.2f", took))s, worst freeze \(appTiming("stall") ?? 99)s")
-                XCTAssertTrue(opened, "\(button) opens its menu")
-                // Close it with a tap on the status bar, which lands on nothing behind the menu.
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).tap()
+                print("menu round \(round) \(item): opened \(opened)")
+                XCTAssertTrue(opened, "the menu with \(item) opens")
+                // Close it with a tap in the grid's left margin, beside the menu: on iOS 26 a tap
+                // on the status bar leaves menus open.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.6)).tap()
                 sleep(1)
             }
         }

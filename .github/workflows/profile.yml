@@ -71,7 +71,7 @@ jobs:
               if grep -qE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null; then
                 pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
                 xcrun simctl io "${{ steps.sim.outputs.udid }}" screenshot build/hang.png > /dev/null 2>&1
-                if [ -n "$pid" ]; then sample "$pid" 10 -mayDie -file build/hang-sample.txt > /dev/null 2>&1; fi
+                if [ -n "$pid" ]; then sudo sample "$pid" 10 -file build/hang-sample.txt > build/sample.log 2>&1; fi
                 break
               fi
             done ) &
@@ -79,7 +79,8 @@ jobs:
           ( while sleep 0.5; do
               if grep -q "SAMPLE NOW" build/test.log 2>/dev/null; then
                 pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
-                if [ -n "$pid" ]; then sample "$pid" 12 1 -mayDie -file build/test-sample.txt > /dev/null 2>&1; fi
+                # sudo: without it the runner returns an empty call graph.
+                if [ -n "$pid" ]; then sudo sample "$pid" 12 1 -file build/test-sample.txt > build/sample.log 2>&1; fi
                 break
               fi
             done ) &
@@ -143,4 +144,5 @@ jobs:
             build/hang-sample.txt
             build/hang.png
             build/test-sample.txt
+            build/sample.log
           retention-days: 7

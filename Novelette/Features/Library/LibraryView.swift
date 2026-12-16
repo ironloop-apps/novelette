@@ -273,7 +273,7 @@ struct LibraryView: View {
             .onAppear { headerHidden = false }
             .navigationDestination(for: Route.self) { route in destination(route) }
             // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
-            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+            .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
             .toolbar {
                 if selecting {
                     ToolbarItemGroup(placement: .bottomBar) { bulkBar }
