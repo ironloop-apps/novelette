@@ -292,6 +292,41 @@ final class LibraryTours: ScreenshotTests {
                        "curling back returns to the first page")
     }
 
+    /// Books in Slide, going back: by tap and by a held drag. The recording is the check that
+    /// the page sliding in is the previous one from its first frame; the page number is checked here.
+    func testBookSlideBack() {
+        launch(["-readerTurn", "slide"])
+        wait("library.novel.n-ember")
+        app.segmentedControls.buttons["Books"].tap()
+        wait("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
+        let pageLabel = wait("book.page")
+        sleep(2)
+        let first = pageLabel.label.components(separatedBy: " of ").first ?? ""
+        tapAt(0.92, 0.5)
+        sleep(2)
+        tapAt(0.92, 0.5)
+        sleep(2)
+        let third = element("book.page").label.components(separatedBy: " of ").first ?? ""
+        print("book slide: first \(first), after two turns \(third)")
+        XCTAssertNotEqual(third, first, "two taps turn the page")
+        print("book slide back: tap")
+        tapAt(0.5, 0.88)
+        sleep(2)
+        let second = element("book.page").label.components(separatedBy: " of ").first ?? ""
+        print("book slide back: after tap \(second)")
+        XCTAssertNotEqual(second, third, "a tap at the bottom middle goes back")
+        print("book slide back: drag")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 1.5)
+        sleep(2)
+        let back = element("book.page").label.components(separatedBy: " of ").first ?? ""
+        print("book slide back: after drag \(back)")
+        XCTAssertEqual(back, first, "dragging back returns to the first page")
+    }
+
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")

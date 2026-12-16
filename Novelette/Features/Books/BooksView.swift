@@ -1639,7 +1639,17 @@ struct BookWebView: UIViewRepresentable {
                     if turned { cover.removeFromSuperview() } else { undo { cover.removeFromSuperview() } }
                 }
             }
-            guard let arriving = await picture(of: web) else {
+            // The picture of the previous page must not be this page again: WebKit can hand back
+            // the old frame before the moved page has reached the screen, which slid the current
+            // page in and then jumped. Wait a frame and look again until it has changed.
+            var arriving = await picture(of: web)
+            for _ in 0..<8 {
+                guard let shown = arriving?.image, let old = cover.image, Self.samePicture(shown, old) else { break }
+                _ = try? await web.callAsyncJavaScript("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));",
+                                                       arguments: [:], in: nil, contentWorld: .page)
+                arriving = await picture(of: web)
+            }
+            guard let arriving else {
                 cover.removeFromSuperview()
                 return nil
             }
@@ -1650,6 +1660,27 @@ struct BookWebView: UIViewRepresentable {
                 let clear = { arriving.removeFromSuperview(); cover.removeFromSuperview() }
                 if turned { clear() } else { undo(clear) }
             }
+        }
+
+        /// Two pictures of the web view show the same page: compared as small grey thumbnails,
+        /// which any change of page (different lines of text) tells apart.
+        static func samePicture(_ a: UIImage, _ b: UIImage) -> Bool {
+            func thumb(_ image: UIImage) -> [UInt8]? {
+                guard let cg = image.cgImage else { return nil }
+                let side = 48
+                var bytes = [UInt8](repeating: 0, count: side * side)
+                let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                    guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                                  bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                    context.interpolationQuality = .low
+                    context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+                    return true
+                }
+                return drawn ? bytes : nil
+            }
+            guard let x = thumb(a), let y = thumb(b) else { return false }
+            return x == y
         }
 
         private var curling = false
