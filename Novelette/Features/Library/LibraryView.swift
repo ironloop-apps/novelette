@@ -36,7 +36,6 @@ struct NovelCard: View {
                             .padding(5)
                     }
                 }
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
             Text(title)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(titleHex.isEmpty ? Color.primary : Color(hex: titleHex))
@@ -87,6 +86,8 @@ struct LibraryView: View {
     @State private var migrateTarget: LibraryNovel?
     @State private var confirmBulkRemove = false
     @State private var notice: String?
+    /// Counts finished bulk actions, to key the success haptic on.
+    @State private var bulkDone = 0
 
     /// `nil` category id means "Uncategorized".
     static let uncategorized = -1
@@ -267,6 +268,7 @@ struct LibraryView: View {
             .toolbar(headerHidden ? .hidden : .visible, for: .navigationBar)
             .onChange(of: shelf) { _, _ in showHeader() }
             .onChange(of: selecting) { _, _ in showHeader() }
+            .sensoryFeedback(.success, trigger: bulkDone)
             .onChange(of: query) { _, _ in showHeader() }
             .onAppear { headerHidden = false }
             .navigationDestination(for: Route.self) { route in destination(route) }
@@ -458,6 +460,7 @@ struct LibraryView: View {
                 await app.loadLibrary()
                 let failed = result.failed ?? []
                 if failed.isEmpty {
+                    bulkDone += 1
                     if selecting { withAnimation { selecting = false; selected = [] } }
                     if request.action == "download" || request.action == "refresh" {
                         notice = "Queued on the server for \(result.applied ?? request.novelIds.count) \(request.novelIds.count == 1 ? "novel" : "novels")."

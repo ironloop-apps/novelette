@@ -57,7 +57,12 @@ struct MigrateSheet: View {
             .navigationTitle("Migrate Source")
             .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            // While moving, the list is inert and a spinner sits in the bar, as in Apple's apps.
+            .disabled(moving)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                if moving { ToolbarItem(placement: .confirmationAction) { ProgressView() } }
+            }
             .task {
                 if query.isEmpty { query = title }
                 await search()
@@ -69,7 +74,6 @@ struct MigrateSheet: View {
             } message: {
                 Text("Read history and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")
             }
-            .overlay { if moving { ProgressView().controlSize(.large).padding(30).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }
         }
     }
 

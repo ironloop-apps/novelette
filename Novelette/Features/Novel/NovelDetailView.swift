@@ -24,6 +24,8 @@ struct NovelDetailView: View {
     @AppStorage("novel.filter.cache") private var cacheFilter = CacheFilter.any
     @State private var expanded = false
     @State private var busy = false
+    /// Counts mark read / unread actions from the selection bar, to key the haptic on.
+    @State private var markDone = 0
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var migrating = false
@@ -162,6 +164,7 @@ struct NovelDetailView: View {
         .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
+        .sensoryFeedback(.success, trigger: markDone)
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
         .task { await load() }
     }
@@ -182,6 +185,8 @@ struct NovelDetailView: View {
             }
         }
         .glassButton()
+        .sensoryFeedback(.success, trigger: libraryEntry != nil) { old, new in !old && new }
+        .sensoryFeedback(.impact(weight: .light), trigger: libraryEntry != nil) { old, new in old && !new }
         .disabled(busy || novel == nil)
         .accessibilityLabel(libraryEntry != nil ? "Remove from Library" : "Add to Library")
         .accessibilityIdentifier("novel.library")
@@ -476,8 +481,8 @@ struct NovelDetailView: View {
             Text("\(selected.count) selected").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
             Menu {
-                Button { setRead(picked, read: true); endSelection() } label: { Label("Mark Read", systemImage: "checkmark.circle") }
-                Button { setRead(picked, read: false); endSelection() } label: { Label("Mark Unread", systemImage: "circle") }
+                Button { setRead(picked, read: true); markDone += 1; endSelection() } label: { Label("Mark Read", systemImage: "checkmark.circle") }
+                Button { setRead(picked, read: false); markDone += 1; endSelection() } label: { Label("Mark Unread", systemImage: "circle") }
             } label: { Image(systemName: "checkmark.circle") }
             .disabled(selected.isEmpty)
             .accessibilityIdentifier("novel.selection.mark")

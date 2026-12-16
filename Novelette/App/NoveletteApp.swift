@@ -64,8 +64,11 @@ struct RootView: View {
         .overlay {
             if app.lockEnabled && (locked || obscured) {
                 LockScreen(locked: locked) { unlock() }
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: app.lockEnabled && (locked || obscured))
+        .sensoryFeedback(.success, trigger: locked) { old, new in old && !new }
         .task {
             if app.lockEnabled { unlock() } else { locked = false }
             app.downloads.resume()

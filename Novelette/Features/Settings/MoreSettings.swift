@@ -142,10 +142,10 @@ struct DictionariesSettingsView: View {
                         if let p = app.dictionaries.progress[entry.id] {
                             if p >= 0 { ProgressView(value: p).frame(width: 60) } else { ProgressView() }
                         } else if !app.dictionaries.installed.contains(where: { $0.id == entry.id }) {
-                            Button("Install") { install(entry) }.buttonStyle(.bordered)
+                            Button("Install") { install(entry) }.glassButton()
                                 .accessibilityIdentifier("dictionaries.install.\(entry.id)")
                         } else if app.dictionaries.isOutdated(entry) {
-                            Button("Update") { install(entry) }.buttonStyle(.bordered)
+                            Button("Update") { install(entry) }.glassButton()
                         } else {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         }

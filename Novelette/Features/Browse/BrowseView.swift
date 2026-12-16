@@ -159,13 +159,6 @@ struct SourceListingView: View {
 
     var body: some View {
         ScrollView {
-            if let listings = source.supportedListings, listings.count > 1 {
-                Picker("Listing", selection: $listing) {
-                    ForEach(listings, id: \.key) { Text($0.label).tag($0.key) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-            }
             LazyVGrid(columns: columns, spacing: 18) {
                 ForEach(items) { novel in
                     NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) {
@@ -179,6 +172,15 @@ struct SourceListingView: View {
                 }
             }
             .padding()
+        }
+        .topBar {
+            if let listings = source.supportedListings, listings.count > 1 {
+                Picker("Listing", selection: $listing) {
+                    ForEach(listings, id: \.key) { Text($0.label).tag($0.key) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal).padding(.bottom, 6)
+            }
         }
         .overlay {
             if loading && items.isEmpty { ProgressView() }

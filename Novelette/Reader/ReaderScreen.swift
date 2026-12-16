@@ -125,12 +125,14 @@ struct ReaderScreen: View {
     }
 
     private func errorView(_ error: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(.secondary)
-            Text(error).multilineTextAlignment(.center).foregroundStyle(Color(palette.text))
+        ContentUnavailableView {
+            Label("Couldn't Load Chapter", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(error)
+        } actions: {
             Button("Try Again") { Task { await model.retry() } }.glassProminentButton()
         }
-        .padding(32)
+        .foregroundStyle(Color(palette.text))
     }
 }
 
@@ -434,6 +436,7 @@ struct TapZoneGuide: View {
 struct ChapterListSheet: View {
     let model: ReaderModel
     @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -445,6 +448,11 @@ struct ChapterListSheet: View {
                 .overlay { if model.chapters.isEmpty { ProgressView() } }
                 .navigationTitle("Chapters")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.accessibilityIdentifier("chapters.done")
+                    }
+                }
         }
         .presentationDetents([.large])
     }

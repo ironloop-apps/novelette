@@ -292,9 +292,17 @@ struct BookDetailView: View {
             }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
-                    Text(DescriptionText.attributed(description)).font(.subheadline)
-                        .lineLimit(expanded ? nil : 6)
-                        .onTapGesture { withAnimation { expanded.toggle() } }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(DescriptionText.attributed(description)).font(.subheadline)
+                            .lineLimit(expanded ? nil : 6)
+                        // No line count is available, so a long description is the signal.
+                        if description.count > 300 {
+                            Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("bookdetail.description.more")
+                        }
+                    }
                 }
             }
         }
@@ -1852,6 +1860,7 @@ struct WordLookupSheet: View {
                             UIPasteboard.general.string = passage ? text : (result?.matched ?? text)
                             copied = true
                         }
+                        .sensoryFeedback(.success, trigger: copied) { _, new in new }
                         action(saved ? "Saved" : "Save", saved ? "bookmark.fill" : "bookmark") {
                             guard !saved else { return }
                             if let result, let model { model.saveWord(result, from: selection) }
@@ -1862,6 +1871,7 @@ struct WordLookupSheet: View {
                             }
                             saved = true
                         }
+                        .sensoryFeedback(.success, trigger: saved) { old, new in !old && new }
                         .disabled(saved)
                     }
                     .padding(.top, 6)
@@ -1902,15 +1912,17 @@ struct HighlightSheet: View {
     @Environment(\.dismiss) private var dismiss
     let entry: WordbankEntry
     let remove: () -> Void
+    @State private var copied = false
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
                 Text("“\(entry.word)”").font(.title3)
                 HStack {
-                    Button { UIPasteboard.general.string = entry.word } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        .buttonStyle(.bordered)
+                    Button { UIPasteboard.general.string = entry.word; copied = true } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        .glassButton()
+                        .sensoryFeedback(.success, trigger: copied)
                     Button(role: .destructive) { remove(); dismiss() } label: { Label("Remove Highlight", systemImage: "trash") }
-                        .buttonStyle(.bordered)
+                        .glassButton()
                 }
                 Spacer()
             }
