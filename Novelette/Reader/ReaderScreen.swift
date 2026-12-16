@@ -157,18 +157,46 @@ struct ReaderSettingsSheet: View {
                 }
         }
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
-        .presentationBackground(Color(palette.background))
+        // A shade off the page, so the panel stands apart from the page it sits on.
+        .presentationBackground(Color(palette.element))
+        .presentationDragIndicator(.visible)
+        .background(SheetShadow())
+    }
+}
+
+/// A soft shadow along the sheet's edge. A sheet over a live page has no dimming, and in
+/// the reading theme's colours it otherwise runs into the page behind it.
+struct SheetShadow: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { ShadowFinder() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    final class ShadowFinder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            // The sheet's own view clips to its rounded corners; the shadow goes on the view holding it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, var top = self.window?.rootViewController else { return }
+                while let next = top.presentedViewController { top = next }
+                guard let holder = top.view.superview, !holder.clipsToBounds else { return }
+                holder.layer.shadowColor = UIColor.black.cgColor
+                holder.layer.shadowOpacity = 0.22
+                holder.layer.shadowRadius = 18
+                holder.layer.shadowOffset = CGSize(width: 0, height: -2)
+            }
+        }
     }
 }
 
 extension View {
-    /// The reading settings as a half-height sheet over the page, which stays live behind it.
-    /// A drag on the panel resizes it rather than scrolling the form first, so one drag
-    /// down from half height closes it.
+    /// The reading settings as a half-height panel over the page, which stays live behind
+    /// it, as Books' Themes & Settings: one height only, so one drag down closes it from
+    /// anywhere (with a full-height stop too, a drag from full height only got to half).
+    /// The form scrolls inside it.
     func readerPanelPresentation() -> some View {
-        presentationDetents([.medium, .large])
+        presentationDetents([.medium])
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            .presentationContentInteraction(.resizes)
+            .presentationContentInteraction(.scrolls)
     }
 }
 
@@ -186,10 +214,10 @@ struct ReaderSettingsForm: View {
         let palette = app.reader.palette(systemDark: scheme == .dark)
         Form {
             Group { sections(palette: palette) }
-                .listRowBackground(themed ? Color(palette.element) : nil)
+                .listRowBackground(themed ? Color(palette.background) : nil)
         }
         .scrollContentBackground(themed ? .hidden : .automatic)
-        .background(themed ? Color(palette.background) : nil)
+        .background(themed ? Color(palette.element) : nil)
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }

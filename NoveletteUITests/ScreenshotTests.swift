@@ -126,9 +126,10 @@ class ScreenshotTests: XCTestCase {
         if app.popovers.firstMatch.exists { dismissPopover() }
         else {
             XCTAssertTrue(element("settings.done").exists, "the settings sheet has a Done button")
+            // One drag down on the panel's title bar closes it, whatever the form is scrolled to.
             let bar = app.navigationBars["Reading"]
-            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.98)))
         }
         XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "the reading settings close")
     }
@@ -877,10 +878,8 @@ final class ReaderTours: ScreenshotTests {
         let curl = scrollTo("settings.turn").buttons["Curl"]
         curl.tap()
         XCTAssertTrue(curl.isSelected, "Curl should be selected")
-        // Close the sheet by dragging its top edge down (a swipe only scrolls a long sheet).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertFalse(app.navigationBars["Reading"].waitForExistence(timeout: 2), "the settings sheet should close")
+        // Scrolled down to Curl, one drag on the title bar still closes it.
+        closeReaderSettings()
         sleep(1)
         if element("reader.close").exists { tapAt(0.5, 0.4) }
         // Tap the right edge: the page should curl over and advance.
