@@ -1618,12 +1618,17 @@ struct BookWebView: UIViewRepresentable {
         /// page covers the web view, which moves on underneath, and the picture slides off.
         /// Back, the web view moves back under that cover and a picture of the previous page
         /// slides in over it. Either way the live page is in place when the pictures go.
+        ///
+        /// The pictures sit beside the web view, above it in its superview, never inside it:
+        /// a picture of the web view taken on a device includes its subviews, so a cover inside
+        /// it made the "previous page" a picture of the cover, and the current page slid in.
         private func beginStackTurn(forward: Bool, web: WKWebView) async -> PageStack.Turn? {
             let dir = forward ? 1 : -1
             model.userNavigated = true
             if model.chrome { model.chrome = false }
-            guard let cover = await picture(of: web) else { return nil }
-            web.addSubview(cover)
+            guard let host = web.superview, let cover = await picture(of: web) else { return nil }
+            cover.frame = web.frame
+            host.insertSubview(cover, aboveSubview: web)
             guard await stepQuietly(dir, in: web) else {
                 // At a section edge the neighbouring section loads instead.
                 cover.removeFromSuperview()
@@ -1639,23 +1644,24 @@ struct BookWebView: UIViewRepresentable {
                     if turned { cover.removeFromSuperview() } else { undo { cover.removeFromSuperview() } }
                 }
             }
-            // The picture of the previous page must not be this page again: WebKit can hand back
-            // the old frame before the moved page has reached the screen, which slid the current
-            // page in and then jumped. Wait a frame and look again until it has changed.
+            // The picture of the previous page must not be this page again. If WebKit hands
+            // back the old frame, wait a frame and look again.
             var arriving = await picture(of: web)
-            for _ in 0..<8 {
+            for _ in 0..<4 {
                 guard let shown = arriving?.image, let old = cover.image, Self.samePicture(shown, old) else { break }
                 _ = try? await web.callAsyncJavaScript("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));",
                                                        arguments: [:], in: nil, contentWorld: .page)
                 arriving = await picture(of: web)
             }
-            guard let arriving else {
+            // Still the same picture: no slide rather than the wrong page; the live page is already back.
+            guard let arriving, let shown = arriving.image, let old = cover.image, !Self.samePicture(shown, old) else {
                 cover.removeFromSuperview()
                 return nil
             }
+            arriving.frame = web.frame
             let width = web.bounds.width
             arriving.transform = CGAffineTransform(translationX: model.app.reader.rightToLeft ? width : -width, y: 0)
-            web.addSubview(arriving)
+            host.insertSubview(arriving, aboveSubview: cover)
             return PageStack.Turn(moving: arriving, outgoing: false) { turned in
                 let clear = { arriving.removeFromSuperview(); cover.removeFromSuperview() }
                 if turned { clear() } else { undo(clear) }

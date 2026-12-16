@@ -381,6 +381,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             over.view.transform = CGAffineTransform(translationX: rtl ? width : -width, y: 0)
         }
         return PageStack.Turn(moving: over.view, outgoing: forward) { [weak self] turned in
+            // A page that ended off screen (forward and turned, or back and undone) stays out of
+            // sight: put back in place it covered the screen again until the overlays went,
+            // which flashed this page once after a forward turn.
+            if turned == forward { over.view.isHidden = true }
             over.view.transform = .identity
             over.view.layer.shadowOpacity = 0
             guard let self else { return }

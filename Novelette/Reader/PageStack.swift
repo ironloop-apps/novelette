@@ -107,7 +107,8 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
             moving.layer.shadowRadius = 10
             moving.layer.shadowOffset = .zero
             moving.layer.shadowPath = UIBezierPath(rect: moving.bounds).cgPath
-            dim.frame = host.bounds
+            // The moving page may sit beside the host rather than inside it (the book's pictures).
+            dim.frame = moving.superview.map { host.convert(host.bounds, to: $0) } ?? host.bounds
             moving.superview?.insertSubview(dim, belowSubview: moving)
             ready()
         }
