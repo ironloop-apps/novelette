@@ -165,8 +165,12 @@ struct ReaderSettingsSheet: View {
         .presentationBackground {
             ZStack {
                 Color(palette.background)
-                RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
-                    .strokeBorder(Color(palette.text).opacity(palette.isDark ? 0.22 : 0.16), lineWidth: 1)
+                // Only on the sheet (iPhone): a popover has its own shape, arrow and shadow, and
+                // a rounded border drawn inside it missed its corners.
+                if done != nil {
+                    RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                        .strokeBorder(Color(palette.text).opacity(palette.isDark ? 0.22 : 0.16), lineWidth: 1)
+                }
             }
         }
         .presentationCornerRadius(Self.corner)
@@ -237,9 +241,15 @@ struct ReaderSettingsForm: View {
     @ViewBuilder
     private func sections(palette: ReaderPalette) -> some View {
         @Bindable var app = app
+            // The preview sits on the panel itself, above the first group, as Books shows its
+            // sample text: inside the group its square page-coloured block covered the group's corners.
             Section {
                 ReaderPreview(settings: app.reader, palette: palette)
-                    .listRowInsets(EdgeInsets())
+                    .clipped()
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowBackground(Color.clear)
+            }
+            Section {
                 Picker("Mode", selection: $app.reader.mode) {
                     ForEach(ReaderSettings.Mode.allCases) { Text($0.label).tag($0) }
                 }
