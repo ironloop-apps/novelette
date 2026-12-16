@@ -873,6 +873,31 @@ final class ReaderTours: ScreenshotTests {
         print("paged pull | app: \(perf)")
     }
 
+    /// Curl follows the finger: a slow drag held halfway keeps the page half curled (checked
+    /// on the recording), and letting go past halfway turns it.
+    func testCurlFollowsFinger() {
+        launch(["-readerTurn", "curl"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(1))
+        sleep(2)
+        print("curl hold: drag starts | app: \(perf)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 2.5)
+        sleep(2)
+        print("curl hold: after release, state \(readerState) | trail: \(trail)")
+        waitForState(containing: page(2))
+        sleep(1)
+        print("curl hold back: drag starts")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 2.5)
+        sleep(2)
+        print("curl hold back: after release, state \(readerState) | trail: \(trail)")
+        waitForState(containing: page(1))
+    }
+
     func testScrollReaderDark() {
         launch(["-readerMode", "scroll", "-readerTheme", "dark"])
         openFirstNovel()
