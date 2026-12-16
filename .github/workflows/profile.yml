@@ -69,7 +69,8 @@ jobs:
           # Each time the app stops going idle or a query stalls (up to four times), record the
           # screen, the app's threads and the busiest processes, so a hang and a starved machine
           # can be told apart.
-          ( seen=0; n=0
+          # set +e: the step shell runs with -e, and grep -c exits 1 on no match, which ended this loop.
+          ( set +e; seen=0; n=0
             while sleep 5; do
               count=$(grep -cE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null)
               if [ "${count:-0}" -gt "$seen" ] && [ "$n" -lt 4 ]; then

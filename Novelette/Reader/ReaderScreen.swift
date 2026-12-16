@@ -3,7 +3,6 @@ import UIKit
 
 struct ReaderScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: ReaderModel
@@ -96,7 +95,13 @@ struct ReaderScreen: View {
             progress: progressText,
             canGoPrevious: model.current?.previousChapter != nil,
             canGoNext: model.current?.nextChapter != nil,
-            close: { model.close(); dismiss() },
+            // Clears the request that presents the reader, the same path the pull down takes,
+            // rather than the environment's dismiss, which a close while loading sometimes missed.
+            close: {
+                PerfProbe.shared.record("close.tap", 1)
+                model.close()
+                app.readerRequest = nil
+            },
             contents: { model.showChapters = true },
             settings: {
                 PerfProbe.shared.begin("aa.open")

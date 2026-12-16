@@ -689,7 +689,7 @@ final class ReaderTours: ScreenshotTests {
         wait("novel.read").tap()
         XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
         wait("reader.close", 3).tap()
-        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "the close button closes while loading")
+        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "the close button closes while loading | app: \(perf)")
         XCTAssertTrue(wait("novel.read").isHittable)
 
         wait("novel.read").tap()
