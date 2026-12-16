@@ -214,6 +214,9 @@ final class AppModel {
             transport = SampleTransport()
             settings = ReaderSettings()
             settings.autoHide = 0 // UI tests take their time between steps
+            // Tours run the app dark and the readers in sepia, the way it is used; a test can ask otherwise.
+            settings.theme = .sepia
+            UserDefaults.standard.set(arguments.contains("-lightApp") ? "system" : "dark", forKey: "app.appearance")
             if let i = arguments.firstIndex(of: "-readerMode"), i + 1 < arguments.count,
                let mode = ReaderSettings.Mode(rawValue: arguments[i + 1]) { settings.mode = mode }
             if let i = arguments.firstIndex(of: "-readerTheme"), i + 1 < arguments.count,

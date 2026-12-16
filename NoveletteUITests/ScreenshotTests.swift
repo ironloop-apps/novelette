@@ -440,6 +440,29 @@ final class LibraryTours: ScreenshotTests {
         snap("01r-library-refreshed")
     }
 
+    /// The Filter and Sort menus open promptly with a big library. The profile run samples the
+    /// app's threads from "SAMPLE NOW", so what the main thread does while they open is on record.
+    func testLibraryMenusOpenQuickly() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(3)
+        print("SAMPLE NOW")
+        sleep(1)
+        for round in 1...2 {
+            for (button, item) in [("library.filter", "Categories"), ("library.sort", "Newest First")] {
+                let start = Date()
+                wait(button).tap()
+                let opened = app.buttons[item].firstMatch.waitForExistence(timeout: 5)
+                let took = Date().timeIntervalSince(start)
+                print("menu round \(round) \(button): opened \(opened) after \(String(format: "%.2f", took))s, worst freeze \(appTiming("stall") ?? 99)s")
+                XCTAssertTrue(opened, "\(button) opens its menu")
+                // Close it with a tap on the status bar, which lands on nothing behind the menu.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).tap()
+                sleep(1)
+            }
+        }
+    }
+
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
@@ -609,7 +632,8 @@ final class NovelTours: ScreenshotTests {
         wait("reader.settings").tap()
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
         snap("15-reader-settings")
-        app.buttons["Sepia"].tap()
+        // Tours start in Sepia; pick another theme to see it change.
+        app.buttons["Dark"].tap()
         let sheetBar = app.navigationBars["Reading"]
         if app.popovers.firstMatch.exists {
             // iPad: a popover from the Aa button, closed by a tap outside it.
@@ -685,7 +709,7 @@ final class ReaderTours: ScreenshotTests {
         showControls()
         wait("reader.settings", 3).tap()
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
-        app.buttons["Sepia"].tap()
+        app.buttons["Light"].tap()
         sleep(1)
         XCTAssertEqual(readerState, before, "a theme change keeps the page")
         XCTAssertTrue(element("reader.close").exists, "a theme change keeps the controls")
