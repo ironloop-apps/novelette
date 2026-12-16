@@ -25,18 +25,21 @@ struct BrowseView: View {
                 if searched || searching {
                     resultsView
                 } else {
-                    VStack(spacing: 0) {
+                    // The picker rides in a bar the list scrolls under, rather than on a strip of its own.
+                    Group {
+                        switch segment {
+                        case .sources: sourcesList
+                        case .forYou: NovelFeed(id: "for-you") { page in try await app.api.recommendations(page: page) }
+                        case .genres: genreList
+                        }
+                    }
+                    .topBar {
                         Picker("Browse", selection: $segment) {
                             ForEach(Segment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .padding(.horizontal).padding(.bottom, 6)
                         .accessibilityIdentifier("browse.segment")
-                        switch segment {
-                        case .sources: sourcesList
-                        case .forYou: NovelFeed(id: "for-you") { page in try await app.api.recommendations(page: page) }
-                        case .genres: genreList
-                        }
                     }
                 }
             }

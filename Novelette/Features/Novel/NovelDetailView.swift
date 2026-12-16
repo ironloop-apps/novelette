@@ -175,7 +175,7 @@ struct NovelDetailView: View {
                 Button { Task { await toggleLibrary() } } label: { label }
             }
         }
-        .buttonStyle(.bordered)
+        .glassButton()
         .disabled(busy || novel == nil)
         .accessibilityLabel(libraryEntry != nil ? "Remove from Library" : "Add to Library")
         .accessibilityIdentifier("novel.library")
@@ -278,7 +278,7 @@ struct NovelDetailView: View {
                     .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+                    .coverShadow(radius: 10)
                     .onTapGesture { showCover = true }
                     .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")
@@ -350,7 +350,7 @@ struct NovelDetailView: View {
                     .frame(minWidth: wide ? 220 : nil)
                     .padding(.vertical, 4)
             }
-            .buttonStyle(.borderedProminent)
+            .glassProminentButton()
             .disabled(continueTarget == nil)
             .accessibilityIdentifier("novel.read")
 
@@ -485,7 +485,9 @@ struct NovelDetailView: View {
         }
         .font(.title3)
         .padding(.horizontal, 20).padding(.vertical, 12)
-        .background(.bar)
+        // Floats over the chapter list in glass, as iOS 26's own toolbars do.
+        .glassSurface(in: Capsule(), fallback: .bar)
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     private func endSelection() { withAnimation { selecting = false; selected = [] } }
@@ -724,7 +726,7 @@ struct CoverPreview: View {
                 Button { close(height: geo.size.height) } label: {
                     Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
+                .glassButton().buttonBorderShape(.circle)
                 .padding(.horizontal, 16).padding(.top, 8)
                 .opacity(closing ? 0 : 1)
                 .accessibilityLabel("Close")

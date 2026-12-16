@@ -31,7 +31,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: scripts/next-build.sh | tee -a "$GITHUB_OUTPUT"
 
-  # The IPA builds while the UI tours run; it is published only when both pass.
+  # The IPA builds while the UI tours run. It is published as soon as it builds and its unit
+  # tests pass: the tours have already passed on the side branch before anything reaches main,
+  # so waiting another hour for them here only delays the build. They still run, and a failure
+  # still marks the run red.
   build:
     needs: number
     runs-on: xcode-27
@@ -167,7 +170,7 @@ jobs:
           if-no-files-found: warn
 
   publish:
-    needs: [number, build, ui]
+    needs: [number, build]
     # Test-only and tooling pushes still run the tours but publish nothing.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.number.outputs.publish == 'true'
     runs-on: ubuntu-latest

@@ -24,6 +24,7 @@ struct NovelCard: View {
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay { CoverImage(url: cover, title: title, nsfw: nsfw, mode: mode) }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .coverShadow(radius: 5)
                 .overlay(alignment: .topTrailing) {
                     if let badge, badge > 0 {
                         Text(badge > 99 ? "99+" : "\(badge)")
@@ -509,7 +510,9 @@ struct LibraryView: View {
             } message: { Text("Reading history and device downloads are kept.") }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
-        .background(.bar)
+        // Floats over the shelf in glass, as iOS 26's own toolbars do.
+        .glassSurface(in: Capsule(), fallback: .bar)
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     private var activeFilters: Int {
@@ -713,15 +716,3 @@ struct CategoryPicker: View {
 /// One margin for everything on the shelf, matching the navigation bar's search field and buttons.
 enum ShelfMetrics { static let margin: CGFloat = 20 }
 
-private extension View {
-    /// A bar pinned under the navigation bar. On iOS 26 it gets the system scroll-edge
-    /// effect, like the navigation bar itself, instead of a separate material band.
-    @ViewBuilder func topBar<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        let bar = content()
-        if #available(iOS 26, *) {
-            safeAreaBar(edge: .top, spacing: 0) { bar }
-        } else {
-            safeAreaInset(edge: .top, spacing: 0) { bar.background(.bar) }
-        }
-    }
-}

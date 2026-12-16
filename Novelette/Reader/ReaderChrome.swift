@@ -45,6 +45,146 @@ struct ReaderChrome: View {
     }
 
     var body: some View {
+        if #available(iOS 26, *) { floating } else { bars }
+    }
+
+    // MARK: Buttons, shared by both looks
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "chevron.down").font(.headline).frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .accessibilityLabel("Close")
+        .accessibilityIdentifier(ids.close)
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(caption).font(.caption).foregroundStyle(Color(palette.secondary)).lineLimit(1)
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+        }
+    }
+
+    private var contentsButton: some View {
+        Button(action: contents) {
+            Image(systemName: "list.bullet").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(contentsDisabled)
+        .accessibilityLabel(contentsLabel)
+        .accessibilityIdentifier(ids.contents)
+        .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
+            popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
+        }
+    }
+
+    @ViewBuilder private var copyButton: some View {
+        if let copy {
+            Button(action: copy) {
+                Image(systemName: "doc.on.doc").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Copy text")
+            .accessibilityIdentifier("reader.copy")
+        }
+    }
+
+    private var settingsButton: some View {
+        Button(action: settings) {
+            Image(systemName: "textformat.size").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Reading settings")
+        .accessibilityIdentifier(ids.settings)
+        .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
+            popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
+        }
+    }
+
+    private var progressReadout: some View {
+        Group {
+            if let onProgressTap {
+                Button(action: onProgressTap) { Text(progress) }.buttonStyle(.plain)
+            } else {
+                Text(progress)
+            }
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(Color(palette.secondary))
+        .accessibilityIdentifier(ids.progress)
+    }
+
+    private var previousButton: some View {
+        Button(action: previous) {
+            Label("Previous", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(!canGoPrevious)
+        .accessibilityIdentifier(ids.previous)
+    }
+
+    private var nextButton: some View {
+        Button(action: next) {
+            Label("Next", systemImage: "chevron.right").labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(!canGoNext)
+        .accessibilityIdentifier(ids.next)
+    }
+
+    // MARK: iOS 26: floating glass, as in Books
+
+    /// The controls float over the page in glass, as in Apple Books on iOS 26: no bars,
+    /// the page runs to the edges, and the glass takes its colour from the page beneath.
+    @available(iOS 26, *)
+    private var floating: some View {
+        VStack(spacing: 0) {
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 10) {
+                    closeButton.glassEffect(.regular.interactive(), in: Circle())
+                    titleBlock
+                        .padding(.horizontal, 16).padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .glassEffect(.regular, in: Capsule())
+                    Spacer(minLength: 0)
+                    HStack(spacing: 0) {
+                        contentsButton
+                        copyButton
+                        settingsButton
+                    }
+                    .padding(.horizontal, 4)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+
+            // The page shows through: drags scroll or turn it, and a tap on it hides these
+            // controls (each reader's page does that), so nothing is caught here.
+            Color.clear.allowsHitTesting(false)
+
+            VStack(spacing: 8) {
+                if let offlineNote {
+                    Label(offlineNote, systemImage: "arrow.down.circle.fill")
+                        .font(.caption).foregroundStyle(Color(palette.secondary))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .glassEffect(.regular, in: Capsule())
+                }
+                HStack {
+                    previousButton
+                    Spacer()
+                    progressReadout
+                    Spacer()
+                    nextButton
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: 440)
+                .glassEffect(.regular.interactive(), in: Capsule())
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+        }
+        .foregroundStyle(Color(palette.text))
+    }
+
+    // MARK: Before iOS 26: bars in the page colour
+
+    private var bars: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Button(action: close) {
@@ -162,7 +302,7 @@ struct ReaderNotice: View {
             Text(text)
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.thickMaterial, in: Capsule())
+                .glassSurface(in: Capsule(), fallback: .thickMaterial)
                 .padding(.bottom, 90)
         }
         .task(id: text) {

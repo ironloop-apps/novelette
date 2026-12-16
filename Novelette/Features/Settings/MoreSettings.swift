@@ -274,14 +274,13 @@ struct WordbankView: View {
                 .accessibilityIdentifier("wordbank.entry.\(entry.word)")
             }
         }
-        .safeAreaInset(edge: .top) {
+        .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)
                 Text("Highlights").tag(WordbankEntry.Kind.passage)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal).padding(.vertical, 8)
-            .background(.bar)
             .accessibilityIdentifier("wordbank.kind")
         }
         .buttonStyle(.plain)

@@ -15,6 +15,7 @@ struct UpdatesView: View {
                             Color.clear.frame(width: 48, height: 72)
                                 .overlay { CoverImage(url: novel.cover, title: novel.title, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode) }
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .coverShadow(radius: 3)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(novel.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                                 if let latest = novel.latestChapter { Text(latest).font(.caption).foregroundStyle(.secondary).lineLimit(1) }

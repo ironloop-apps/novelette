@@ -94,6 +94,7 @@ struct HistoryView: View {
                     Color.clear.frame(width: 40, height: 60)
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .coverShadow(radius: 3)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(g.novelTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(summary(g)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

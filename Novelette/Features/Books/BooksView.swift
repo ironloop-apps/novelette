@@ -253,7 +253,7 @@ struct BookDetailView: View {
                     Color.clear.frame(width: 112, height: 168)
                         .overlay { CoverImage(url: book.cover, title: book.title) }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+                        .coverShadow(radius: 10)
                         .onTapGesture { showCover = true }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
@@ -276,12 +276,12 @@ struct BookDetailView: View {
                         Label(book.totalProgression == nil ? "Read" : "Continue", systemImage: "book.fill")
                             .frame(maxWidth: .infinity).padding(.vertical, 4)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassProminentButton()
                     .accessibilityIdentifier("bookdetail.read")
                     Button { showContents = true } label: {
                         Label("Go To", systemImage: "list.bullet").padding(.vertical, 4)
                     }
-                    .buttonStyle(.bordered)
+                    .glassButton()
                     .disabled(navigation.isEmpty)
                     .accessibilityIdentifier("bookdetail.goto")
                 }
