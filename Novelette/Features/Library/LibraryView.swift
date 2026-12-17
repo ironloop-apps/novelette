@@ -261,7 +261,10 @@ struct LibraryView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .topBar {
-                if app.credentials.isComplete && !headerHidden { header }
+                // The shelf picker goes up with the title bar rather than vanishing under it.
+                if app.credentials.isComplete && !headerHidden {
+                    header.transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
             // Scrolling down the shelf tucks the bars away (title, search, shelf picker, chips),
             // as Safari and Books do; scrolling back up or reaching the top brings them back.

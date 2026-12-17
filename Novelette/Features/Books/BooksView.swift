@@ -1583,6 +1583,8 @@ struct BookWebView: UIViewRepresentable {
             coordinator.bookCurl?.invalidate()
             if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
         }
+        // Hidden until the page is at its place: otherwise the first page shows, then jumps.
+        web.alpha = 0
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         return web
     }
@@ -1679,6 +1681,12 @@ struct BookWebView: UIViewRepresentable {
                 model.paintHighlights()
                 for script in queued { _ = try? await web.evaluateJavaScript(script) }
                 queued = []
+                // Fonts arriving reflow the text and the place is found again; show the page
+                // once that has happened (at most a second on), so it appears already in place.
+                _ = try? await web.callAsyncJavaScript(
+                    "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 120)); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+                    arguments: [:], in: nil, contentWorld: .page)
+                UIView.animate(withDuration: 0.15) { web.alpha = 1 }
             }
         }
 

@@ -64,10 +64,16 @@ class ScreenshotTests: XCTestCase {
         let e = element(id)
         // Inside a popover (iPad), swipe the popover: a swipe on the page behind closes it.
         let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        // Short drags low on the screen: a half-height sheet's top edge sits mid-screen, where a
+        // swipe tugs the sheet instead of scrolling it, and full swipes can skip over a row.
+        func drag(_ from: CGFloat, _ to: CGFloat) {
+            area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+        }
         var tries = 0
-        while !(e.exists && e.isHittable) && tries < 6 { area.swipeUp(); tries += 1 }
+        while !(e.exists && e.isHittable) && tries < 12 { drag(0.85, 0.65); tries += 1 }
         tries = 0
-        while !(e.exists && e.isHittable) && tries < 8 { area.swipeDown(); tries += 1 }
+        while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
     }
@@ -556,6 +562,26 @@ final class LibraryTours: ScreenshotTests {
                 sleep(1)
             }
         }
+    }
+
+    /// Scrolling down the shelf takes the shelf picker away with the title bar, and scrolling
+    /// back up brings both back. The recording is the check that the picker moves with the bar.
+    func testLibraryHeaderLeavesWithTitle() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(2)
+        let picker = element("library.shelf")
+        XCTAssertTrue(picker.isHittable, "the shelf picker shows at the top")
+        print("header: drag down the shelf")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(2)
+        XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker leaves with the title bar")
+        print("header: drag back up")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(2)
+        XCTAssertTrue(picker.waitForExistence(timeout: 3) && picker.isHittable, "the shelf picker comes back with the title bar")
     }
 
     func testLargeLibrarySwitchesShelvesQuickly() {
