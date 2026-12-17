@@ -379,7 +379,8 @@ final class LibraryTours: ScreenshotTests {
         launch(["-readerTurn", "slide"])
         func openBook() {
             wait("library.novel.n-ember", 15)
-            if !element("book.b-1").exists { app.segmentedControls.buttons["Books"].tap() }
+            // The Books shelf is laid out off screen while Novels shows, so always pick it.
+            app.segmentedControls.buttons["Books"].tap()
             wait("book.b-1").tap()
             wait("bookdetail.read").tap()
             XCTAssertTrue(wait("book.page", 40).exists, "the book should open")
