@@ -166,7 +166,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             guard let box = boxes[kind] else { return }
             if cellKinds[ObjectIdentifier(cell)] != kind {
                 cellKinds[ObjectIdentifier(cell)] = kind
-                cell.contentConfiguration = UIHostingConfiguration { HostedBoxView(box: box) }.margins(.all, 0)
+                cell.contentConfiguration = UIHostingConfiguration { HostedBoxView(box: box, pinTop: kind == "header") }.margins(.all, 0)
             }
         }
 
@@ -348,7 +348,19 @@ final class HostedBox {
 
 struct HostedBoxView: View {
     let box: HostedBox
-    var body: some View { box.view }
+    /// The page header keeps its own height, from the top of its cell, while the cell grows or
+    /// shrinks around it (More on the description). Left to fit the cell, it was squeezed into
+    /// the old height for the first frames, its parts sliding over each other before snapping open.
+    var pinTop = false
+    var body: some View {
+        if pinTop {
+            box.view
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            box.view
+        }
+    }
 }
 
 struct HostedAppStyle: ViewModifier {
