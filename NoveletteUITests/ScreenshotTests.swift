@@ -423,7 +423,7 @@ final class LibraryTours: ScreenshotTests {
         let turns = numbers.count == 2 ? min(2, numbers[1] - numbers[0]) : 1
         for _ in 0..<turns { tapAt(0.92, 0.5); sleep(2) }
         let left = steadyPlace()
-        print("book place left: \(left)")
+        print("book place left: \(left) | \(element("book.page").value ?? "")")
         XCTAssertFalse(left.top.isEmpty, "the page reports its first words")
 
         // Close and reopen.
@@ -433,7 +433,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(wait("book.page", 40).exists)
         waitForFirstWords()
         let reopened = steadyPlace()
-        print("book place reopened: \(reopened)")
+        print("book place reopened: \(reopened) | \(element("book.page").value ?? "")")
         XCTAssertEqual(reopened.page, left.page, "reopening shows the same page")
         XCTAssertEqual(reopened.top, left.top, "reopening shows the same first words")
 
@@ -447,7 +447,7 @@ final class LibraryTours: ScreenshotTests {
         launch(["-readerTurn", "slide"])
         openBook()
         let relaunched = steadyPlace()
-        print("book place after relaunch: \(leftAgain) -> \(relaunched)")
+        print("book place after relaunch: \(leftAgain) -> \(relaunched) | \(element("book.page").value ?? "")")
         XCTAssertEqual(relaunched.page, leftAgain.page, "after the app is closed in the background, the same page")
         XCTAssertEqual(relaunched.top, leftAgain.top, "after the app is closed in the background, the same first words")
     }

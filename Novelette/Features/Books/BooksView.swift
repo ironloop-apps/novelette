@@ -568,11 +568,17 @@ final class BookReaderModel {
             use(package)
             offline = true
         }
+        func describe(_ l: PublicationLocator?) -> String {
+            guard let l else { return "none" }
+            return "\(l.resourceId)@\(String(format: "%.3f", l.progression ?? -1))[\(l.revisionId)]\(l.updatedAt == nil ? "" : "+t")"
+        }
         if let jump {
+            trace = "from=jump \(describe(jump))"
             locator = PublicationLocator(revisionId: revision, resourceId: jump.resourceId, fragment: jump.fragment,
                                          progression: jump.progression, highlight: jump.highlight)
         } else {
             let local = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
+            trace = "from=\(local == nil ? "server" : "local") \(describe(local)) rev=\(revision)"
             if let local {
                 // Open at this device's place straight away, as Books does; the server's
                 // place (another device) is checked once the page is up.
@@ -587,10 +593,13 @@ final class BookReaderModel {
             }
         }
         if let resource = locator?.resourceId, let i = items.firstIndex(where: { $0.resource.id == resource }) { sectionIndex = i }
+        trace += " go=\(describe(locator))"
         await MainActor.run { PerfProbe.shared.end("book.data"); PerfProbe.shared.begin("book.webkit") }
         render(palette: palette)
     }
 
+    /// For the tours: where the book opened from, and whether the server's place was taken.
+    var trace = ""
     /// Set when the reader turns a page or jumps; a late server position never overrides that.
     var userNavigated = false
     private let openedAt = Date()
@@ -609,6 +618,7 @@ final class BookReaderModel {
         if let mine = Self.savedDate(local.updatedAt) {
             guard let theirs = Self.savedDate(remote.updatedAt), theirs > mine.addingTimeInterval(5) else { return }
         }
+        trace += " adopted=\(remote.resourceId)@\(remote.progression ?? -1)"
         go(to: remote.resourceId, fragment: remote.fragment, progression: remote.progression ?? 0, quote: remote.highlight)
     }
 
@@ -1044,7 +1054,7 @@ enum BookHTML {
           return '';
         }
         // Where topQuote's words start, for textFraction.
-        let topAt = null;
+        let topAt = null, goTrace = '';
         // How far through a section's text a point is, by characters: the same whatever the
         // layout, so it tells apart copies of the same words before and after fonts reflow the page.
         function textFraction(section, node, index) {
@@ -1080,7 +1090,7 @@ enum BookHTML {
             lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
             post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
-                          + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
+                          + ' ' + goTrace + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
@@ -1184,6 +1194,7 @@ enum BookHTML {
           // A saved place's progression is how far through the section's text its words are.
           const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY, progression);
           const anchor = target || range;
+          goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).length + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
           held = range ? { resource, quote, fraction: progression } : null;
           if (paged) {
             let p;
@@ -1337,7 +1348,7 @@ struct BookReaderView: View {
             let label: String = "Page \(model.page ?? 1) of \(model.pageCount ?? 1)"
             Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
                 .accessibilityLabel(label)
-                .accessibilityValue(model.debug)
+                .accessibilityValue(model.trace + " | " + model.debug)
                 .accessibilityIdentifier("book.page")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .allowsHitTesting(false)
