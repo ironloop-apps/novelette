@@ -403,9 +403,26 @@ final class LibraryTours: ScreenshotTests {
             let top = value.components(separatedBy: " top=").last ?? ""
             return (e.label, top)
         }
+        // A reading taken while a page or section is still loading is stale: take one that holds.
+        func steadyPlace() -> (page: String, top: String) {
+            var last = place()
+            for _ in 0..<10 {
+                sleep(2)
+                let now = place()
+                if now == last { return now }
+                last = now
+            }
+            return last
+        }
         openBook()
-        for _ in 0..<3 { tapAt(0.92, 0.5); sleep(2) }
-        let left = place()
+        // Up to the section's last page without crossing into the next one. In the sample book
+        // that page starts with words that also appear earlier in the section.
+        let opened = steadyPlace()
+        print("book place opened: \(opened)")
+        let numbers = opened.page.split(separator: " ").compactMap { Int($0) }
+        let turns = numbers.count == 2 ? min(2, numbers[1] - numbers[0]) : 1
+        for _ in 0..<turns { tapAt(0.92, 0.5); sleep(2) }
+        let left = steadyPlace()
         print("book place left: \(left)")
         XCTAssertFalse(left.top.isEmpty, "the page reports its first words")
 
@@ -415,13 +432,13 @@ final class LibraryTours: ScreenshotTests {
         wait("bookdetail.read").tap()
         XCTAssertTrue(wait("book.page", 40).exists)
         waitForFirstWords()
-        let reopened = place()
+        let reopened = steadyPlace()
         print("book place reopened: \(reopened)")
         XCTAssertEqual(reopened.page, left.page, "reopening shows the same page")
         XCTAssertEqual(reopened.top, left.top, "reopening shows the same first words")
 
         // Turn once more, leave the app straight away, and have it closed in the background.
-        tapAt(0.92, 0.5)
+        tapAt(0.5, 0.88) // back a page (bottom middle)
         sleep(1)
         let leftAgain = place()
         XCUIDevice.shared.press(.home)
@@ -429,7 +446,7 @@ final class LibraryTours: ScreenshotTests {
         app.terminate()
         launch(["-readerTurn", "slide"])
         openBook()
-        let relaunched = place()
+        let relaunched = steadyPlace()
         print("book place after relaunch: \(leftAgain) -> \(relaunched)")
         XCTAssertEqual(relaunched.page, leftAgain.page, "after the app is closed in the background, the same page")
         XCTAssertEqual(relaunched.top, leftAgain.top, "after the app is closed in the background, the same first words")
