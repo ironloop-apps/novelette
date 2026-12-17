@@ -633,8 +633,13 @@ final class NovelTours: ScreenshotTests {
         // More expands the description in place.
         XCTAssertTrue(element("novel.description.more").exists, "a long description offers More")
         if element("novel.description.more").exists {
+            // More opens the text below in place: what's above it stays put.
+            let buttonBefore = element("novel.read").frame.minY
             element("novel.description.more").tap()
             sleep(1)
+            let buttonAfter = element("novel.read").frame.minY
+            print("more: Continue at \(buttonBefore) before, \(buttonAfter) after")
+            XCTAssertEqual(buttonAfter, buttonBefore, accuracy: 2, "More leaves the page above it where it was")
             print("more expand: \(perf)")
             snap("55c-description-expanded")
             element("novel.description.more").tap()

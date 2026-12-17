@@ -140,23 +140,25 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             if let existing = boxes[kind] { box = existing } else { box = HostedBox(); boxes[kind] = box }
             guard keys[kind] != key || box.view == nil else { return }
             keys[kind] = key
-            let animated = box.view != nil && transaction.animation != nil
+            let updating = box.view != nil
+            let kept = updating && kind == "header" ? collectionView?.contentOffset : nil
             withTransaction(transaction) { box.view = make() }
-            if animated, let collectionView {
-                // The hosted view takes new content on its next layout pass. Run that pass
-                // now, so the animated relayout below measures the new height; otherwise it
-                // measured the old one and the real height snapped in a frame later (More on
-                // the description jerked open).
-                let flushStart = CFAbsoluteTimeGetCurrent()
+            if let kept, let collectionView,
+               collectionView.visibleCells.contains(where: { cellKinds[ObjectIdentifier($0)] == kind }) {
+                // The header's height can change in place (More on the description). Size it now
+                // and keep the scroll position, so it opens downward. Left to the list's own
+                // self-sizing a pass later, the list kept the Chapters row still and pushed the
+                // cover and buttons up off the screen over a few frames.
                 for cell in collectionView.visibleCells where cellKinds[ObjectIdentifier(cell)] == kind {
                     cell.contentView.setNeedsLayout()
                     cell.contentView.layoutIfNeeded()
                 }
-                PerfProbe.shared.record("expand.flush", CFAbsoluteTimeGetCurrent() - flushStart)
-                FrameWatch.shared.watch("expand", for: 0.6)
-                UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                UIView.performWithoutAnimation {
                     collectionView.collectionViewLayout.invalidateLayout()
                     collectionView.layoutIfNeeded()
+                    let inset = collectionView.adjustedContentInset
+                    let lowest = max(-inset.top, collectionView.contentSize.height - collectionView.bounds.height + inset.bottom)
+                    collectionView.contentOffset.y = min(max(kept.y, -inset.top), lowest)
                 }
             }
         }
