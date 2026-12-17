@@ -12,6 +12,8 @@ import WebKit
 @MainActor
 final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
     private weak var web: WKWebView?
+    /// The drag recognizers moved onto the web view.
+    private var drags: [UIGestureRecognizer] = []
     private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
     var rightToLeft = false
     /// The page colour behind a picture.
@@ -50,7 +52,14 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
             if let pullDown { g.require(toFail: pullDown) }
             g.addTarget(self, action: #selector(dragged(_:)))
             web.addGestureRecognizer(g)
+            drags.append(g)
         }
+    }
+
+    /// The pager's own drag recognizers are switched off while text is selected, so dragging
+    /// a selection handle can't curl the page.
+    func setSelectionActive(_ on: Bool) {
+        for g in drags { g.isEnabled = !on }
     }
 
     // MARK: Pictures

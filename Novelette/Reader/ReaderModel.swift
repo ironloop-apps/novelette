@@ -63,6 +63,18 @@ final class ReaderModel {
         novelId = request.novelId
         novelTitle = request.novelTitle
         currentId = request.chapterId
+        // iOS can kill a backgrounded app, so pending progress and the read mark are written now.
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushPending() }
+        }
+    }
+
+    @ObservationIgnored private nonisolated(unsafe) var backgroundObserver: NSObjectProtocol?
+
+    deinit {
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     }
 
     var current: ChapterDetail? { details[currentId] }
@@ -94,7 +106,12 @@ final class ReaderModel {
             if record { recordOpen(id) }
             return hit
         }
-        if let running = loading[id] { return await running.value }
+        if let running = loading[id] {
+            let result = await running.value
+            // A preload that was already in flight didn't record; the real open still has to.
+            if record, result != nil { recordOpen(id) }
+            return result
+        }
         let api = app.api
         let store = app.store
         let task = Task<ChapterDetail?, Never> {
@@ -177,6 +194,8 @@ final class ReaderModel {
     }
 
     func reportPosition(chapter id: String, offset: Int, fraction: Double) {
+        // Moving back up away from the end withdraws the pending read mark.
+        if pendingEnd == id, fraction < 0.985 { pendingEnd = nil }
         // Observers re-render on every write, so only a visible change is written.
         if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
         let p = OfflineStore.Position(offset: offset, fraction: fraction)
@@ -211,7 +230,9 @@ final class ReaderModel {
         }
     }
 
-    func close() {
+    func close() { flushPending() }
+
+    private func flushPending() {
         savePositions()
         if let id = pendingEnd, id == currentId { markRead(id) }
         app.store.flush()
@@ -219,7 +240,9 @@ final class ReaderModel {
 
     // MARK: Navigation commands
 
-    func open(_ id: String, atEnd: Bool = false) async {
+    /// `startIfFinished`: a chapter already read to its end opens at the top (chrome Next/Previous),
+    /// not on its last page where the saved position would put it.
+    func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false) async {
         showChapters = false
         if details[id] == nil { isLoading = true }
         guard let detail = await load(id, record: true) else {
@@ -232,19 +255,21 @@ final class ReaderModel {
         offlineCopy = app.store.hasChapter(id)
         isLoading = false
         loadError = nil
-        let offset = atEnd ? Int.max : (position(of: detail.id)?.offset ?? 0)
+        let saved = position(of: detail.id)
+        let finished = (saved?.fraction ?? 0) >= 0.985
+        let offset = atEnd ? Int.max : (startIfFinished && finished ? 0 : (saved?.offset ?? 0))
         jump = ReaderJump(chapterId: id, offset: offset)
         preloadNeighbours()
     }
 
     func next() async {
         guard let id = current?.nextChapter?.id else { notice = "This is the latest chapter."; return }
-        await open(id)
+        await open(id, startIfFinished: true)
     }
 
     func previous() async {
         guard let id = current?.previousChapter?.id else { return }
-        await open(id)
+        await open(id, startIfFinished: true)
     }
 
     func retry() async { await start() }

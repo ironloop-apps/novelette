@@ -15,8 +15,7 @@ struct NovelDetailView: View {
     }
     private var resume: ReadingProgress? { entry.resume ?? app.progress[novelId] }
     private var fromCache: Bool { entry.detail != nil && entry.fetchedAt == nil }
-    @State private var actionError: String?
-    private var error: String? { actionError ?? entry.error }
+    private var error: String? { entry.error }
     @State private var loading = true
     @AppStorage("novel.newestFirst") private var newestFirst = true
     @AppStorage("novel.filter.read") private var readFilter = ReadFilter.any
@@ -128,7 +127,33 @@ struct NovelDetailView: View {
                 }
             },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
-            onRefresh: { await load(force: true) })
+            onRefresh: { await load(force: true) },
+            leadingSwipe: { id in
+                guard let chapter = chapters.first(where: { $0.id == id }) else { return nil }
+                let action = UIContextualAction(style: .normal, title: chapter.isRead ? "Unread" : "Read") { _, _, done in
+                    setRead([chapter], read: !chapter.isRead); done(true)
+                }
+                action.image = UIImage(systemName: chapter.isRead ? "circle" : "checkmark.circle")
+                action.backgroundColor = .systemBlue
+                return UISwipeActionsConfiguration(actions: [action])
+            },
+            trailingSwipe: { id in
+                guard let chapter = chapters.first(where: { $0.id == id }) else { return nil }
+                let action: UIContextualAction
+                if app.downloads.isDownloaded(chapter.id) {
+                    action = UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
+                        app.downloads.delete([chapter]); done(true)
+                    }
+                    action.image = UIImage(systemName: "trash")
+                } else {
+                    action = UIContextualAction(style: .normal, title: "Download") { _, _, done in
+                        app.downloads.enqueue([chapter], novelTitle: title); done(true)
+                    }
+                    action.image = UIImage(systemName: "arrow.down.circle")
+                    action.backgroundColor = .systemIndigo
+                }
+                return UISwipeActionsConfiguration(actions: [action])
+            })
         .navigationDestination(item: $pushTarget) { target in
             NovelDetailView(novelId: target.id, initialTitle: target.title)
         }
@@ -576,7 +601,10 @@ struct NovelDetailView: View {
                             Label("Unread Chapters", systemImage: "arrow.down.circle")
                         }
                         Button { app.downloads.enqueue(chapters, novelTitle: title) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
-                        Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
+                        // A submenu asks first, as the library button's Remove does.
+                        Menu {
+                            Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
+                        } label: { Label("Delete All Downloads…", systemImage: "trash") }
                     } label: { Label("Download", systemImage: "arrow.down.circle") }
                     Menu {
                         Button { serverCache(chapters.filter { $0.cached != true }) } label: { Label("Cache All on Server", systemImage: "externaldrive.badge.plus") }
@@ -657,7 +685,8 @@ struct NovelDetailView: View {
                 await app.loadLibrary()
             }
         } catch {
-            actionError = error.localizedDescription
+            // The page is already showing, so the error goes in an alert, not the empty-page message.
+            notice = error.localizedDescription
         }
     }
 }

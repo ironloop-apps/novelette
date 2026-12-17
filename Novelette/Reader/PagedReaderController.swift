@@ -352,7 +352,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         if stack == nil {
             let made = PageStack(host: view)
             made.pan.require(toFail: dismissPan)
-            made.begin = { [weak self] forward in self?.beginStackTurn(forward: forward) }
+            made.begin = { [weak self] forward in await self?.beginStackTurn(forward: forward) }
             stack = made
         }
         stack?.rightToLeft = rtl
@@ -364,8 +364,14 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     /// a copy of this one. The pager isn't touched until the turn is over, because a pager
     /// told to show another page keeps drawing the old one for a frame or two, which showed
     /// the current page sliding in before it switched to the previous one.
-    private func beginStackTurn(forward: Bool) -> PageStack.Turn? {
+    private func beginStackTurn(forward: Bool) async -> PageStack.Turn? {
         guard let current = visible else { return nil }
+        // At a chapter's edge the next chapter may still be loading: wait for it instead of dropping the turn.
+        if neighbour(of: current, forward: forward) == nil, let missing = unloadedNeighbour(of: current, forward: forward) {
+            await model.load(missing, record: false)
+            // If the screen changed while waiting, this turn is stale.
+            guard visible === current else { return nil }
+        }
         guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
             return nil
@@ -480,6 +486,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard let vc = pageController(id, page: page) else { return }
         clearTurnOverlays()
         anchor = offset == Int.max ? nil : (id, offset)
+        isTurning = false
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
         note("show")
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
@@ -503,6 +510,17 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         return pageController(prev, page: layout.pageCount - 1)
     }
 
+    /// The id of the adjacent chapter when it exists but its text hasn't arrived yet.
+    private func unloadedNeighbour(of current: ReaderPageController, forward: Bool) -> String? {
+        let detail = model.details[current.chapterId]
+        if forward {
+            guard current.lastPage + 1 >= current.layout.pageCount, let id = detail?.nextChapter?.id else { return nil }
+            return model.details[id] == nil ? id : nil
+        }
+        guard current.page == 0, let id = detail?.previousChapter?.id else { return nil }
+        return model.details[id] == nil ? id : nil
+    }
+
     // MARK: Data source
 
     // Right-to-left reading swaps which swipe direction moves forward.
@@ -516,8 +534,14 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         return neighbour(of: current, forward: rtl)
     }
 
+    /// A finger curl or slide has started: taps are ignored until it settles.
+    func pageViewController(_ pvc: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
+        isTurning = true
+    }
+
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+        isTurning = false
         guard completed, let v = visible else { return }
         note("pager.finished")
         report(v)
@@ -565,20 +589,46 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         }
     }
 
+    /// True from the start of a pager turn (tap or finger) until it has settled, or while
+    /// a missing chapter is being fetched for one. Taps in that time are ignored: a second
+    /// setViewControllers during a curl breaks the pager's appearance transitions.
+    private var isTurning = false
+
     func turn(forward: Bool) {
         if key?.settings.turn == .slide, let stack {
             stack.animateTurn(forward: forward)
             return
         }
-        guard let pager, let current = visible else { return }
-        guard let target = neighbour(of: current, forward: forward) else {
-            if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
+        guard !isTurning, pager != nil, let current = visible else { return }
+        if let target = neighbour(of: current, forward: forward) {
+            perform(turnTo: target, forward: forward)
             return
         }
+        if let missing = unloadedNeighbour(of: current, forward: forward) {
+            // The adjacent chapter is still loading: wait for it, then turn once.
+            isTurning = true
+            Task { [weak self] in
+                guard let self else { return }
+                await self.model.load(missing, record: false)
+                guard let now = self.visible, now === current, let target = self.neighbour(of: now, forward: forward) else {
+                    self.isTurning = false
+                    return
+                }
+                self.perform(turnTo: target, forward: forward)
+            }
+            return
+        }
+        if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
+    }
+
+    private func perform(turnTo target: ReaderPageController, forward: Bool) {
+        guard let pager else { isTurning = false; return }
         let animated = key?.settings.turn != ReaderSettings.Turn.none
         // In right-to-left reading the next page comes in from the left.
         let direction: UIPageViewController.NavigationDirection = forward != rtl ? .forward : .reverse
+        isTurning = true
         pager.setViewControllers([target], direction: direction, animated: animated) { [weak self] _ in
+            self?.isTurning = false
             if animated { self?.report(target) }
         }
         if !animated { report(target) }

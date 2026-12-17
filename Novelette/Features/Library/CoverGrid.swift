@@ -45,6 +45,8 @@ struct CoverGrid: UIViewRepresentable {
     var onScroll: ((CoverGridScroll) -> Void)? = nil
     /// While selecting: a sideways drag across covers selects (or deselects) them, as in Photos.
     var onSetSelected: ((String, Bool) -> Void)? = nil
+    /// Whether the screen has tucked its headers away; the grid forgets its last move when they return.
+    var headerHidden = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -74,6 +76,9 @@ struct CoverGrid: UIViewRepresentable {
             coordinator.columns = columns
             view.setCollectionViewLayout(Coordinator.layout(columns: columns), animated: false)
         }
+        // Headers can come back without a scroll (Select, shelf change, search); the next
+        // scroll down must then be reported again, not swallowed as a repeat.
+        if !headerHidden { coordinator.headerShown() }
         coordinator.apply(sections, animated: false)
     }
 
@@ -106,6 +111,10 @@ struct CoverGrid: UIViewRepresentable {
             if dy != 0, (dy > 0) != (travel > 0) { travel = 0 }
             travel += dy
             if travel > 30 { send(.down, report) } else if travel < -20 { send(.up, report) }
+        }
+
+        func headerShown() {
+            if lastMove == .down { lastMove = nil; travel = 0 }
         }
 
         private func send(_ move: CoverGridScroll, _ report: (CoverGridScroll) -> Void) {

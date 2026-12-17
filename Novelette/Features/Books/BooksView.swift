@@ -781,7 +781,11 @@ final class BookReaderModel {
         app.store.write(stored, key: "book-position:\(book.id)")
         let api = app.api
         let id = book.id
-        Task { try? await api.savePublicationProgress(id, locator) }
+        // lastSent stays set while in flight (no duplicates); a failed save clears it so the next report retries.
+        Task { [weak self] in
+            do { try await api.savePublicationProgress(id, locator) }
+            catch { if self?.lastSent == locator { self?.lastSent = nil } }
+        }
     }
 
     /// Set by the web view once it exists; scripts before that wait for the page to load.
@@ -961,7 +965,16 @@ enum BookHTML {
           let sx = 0, sy = 0, t0 = 0, decided = false, dragging = false, base = 0, lastX = 0, lastT = 0, v = 0;
           const hasSelection = () => { const s = window.getSelection(); return s && !s.isCollapsed; };
           document.addEventListener('touchstart', e => {
-            if (e.touches.length !== 1) { decided = true; dragging = false; return; }
+            if (e.touches.length !== 1) {
+              // A second finger cancels a drag in progress: settle back on this page, as a cancelled drag does.
+              if (dragging) {
+                dragging = false;
+                document.body.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)';
+                setTimeout(() => { document.body.style.transition = ''; }, 300);
+                scrollToPage(page, true);
+              }
+              decided = true; return;
+            }
             sx = lastX = e.touches[0].clientX; sy = e.touches[0].clientY; t0 = lastT = performance.now();
             decided = false; dragging = false; v = 0;
           }, { passive: true });
@@ -1277,6 +1290,21 @@ enum BookHTML {
           const m = document.querySelector('mark[data-id="' + id + '"]'); if (!m) return;
           const parent = m.parentNode; while (m.firstChild) parent.insertBefore(m.firstChild, m); parent.removeChild(m); parent.normalize();
         }
+        // The native side needs to know about a selection (taps and page drags must leave it alone)
+        // and about a finger on a highlight (its tap must not also turn the page).
+        let lastSel = false;
+        document.addEventListener('selectionchange', () => {
+          const s = window.getSelection(), on = !!(s && !s.isCollapsed);
+          if (on !== lastSel) { lastSel = on; post({ type: 'selection', active: on }); }
+        });
+        let hlDown = false;
+        document.addEventListener('touchstart', (e) => {
+          hlDown = !!(e.touches.length === 1 && e.target.closest && e.target.closest('mark.nv-hl'));
+          if (hlDown) post({ type: 'highlightTouch', down: true });
+        }, { passive: true, capture: true });
+        const hlUp = () => { if (hlDown) { hlDown = false; post({ type: 'highlightTouch', down: false }); } };
+        document.addEventListener('touchend', hlUp, true);
+        document.addEventListener('touchcancel', hlUp, true);
         document.addEventListener('click', (e) => {
           const m = e.target.closest && e.target.closest('mark.nv-hl');
           if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
@@ -1585,6 +1613,7 @@ struct BookWebView: UIViewRepresentable {
         }
         // Hidden until the page is at its place: otherwise the first page shows, then jumps.
         web.alpha = 0
+        coordinator.html = html
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         return web
     }
@@ -1618,10 +1647,18 @@ struct BookWebView: UIViewRepresentable {
         var loaded = false
         var queued: [String] = []
         private var lastHighlightTap = Date.distantPast
+        /// A finger is down on a highlight; its tap belongs to the highlight sheet.
+        private var highlightDown = false
+        /// Kept from the page's selection reports so taps and drags can be decided without a JS round trip.
+        private var hasSelection = false
+        private var selectionClearedAt = Date.distantPast
+        /// The document, kept to load it again if the web content process dies.
+        var html = ""
         private var offsetObservation: NSKeyValueObservation?
 
         init(model: BookReaderModel) { self.model = model }
 
+        /// Only a finger pulling counts: a fling that bounces at the end must not jump a section.
         /// Pulling past either end of a section loads the neighbouring one.
         func observeOverscroll(_ scroll: UIScrollView) {
             offsetObservation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
@@ -1629,7 +1666,7 @@ struct BookWebView: UIViewRepresentable {
                 let size = scroll.contentSize
                 let bounds = scroll.bounds.size
                 MainActor.assumeIsolated {
-                    guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking || scroll.isDecelerating else { return }
+                    guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking else { return }
                     if self.model.app.reader.mode != .paged {
                         if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
                         else if offset.y < -90 { self.model.boundary(-1) }
@@ -1659,6 +1696,11 @@ struct BookWebView: UIViewRepresentable {
                 // A finger drag turning the page: same as a swipe or tap turn.
                 model.userNavigated = true
                 if model.chrome { model.chrome = false }
+            case "selection":
+                setSelection((body["active"] as? Bool) ?? false)
+            case "highlightTouch":
+                highlightDown = (body["down"] as? Bool) ?? false
+                if !highlightDown { lastHighlightTap = Date() }
             case "highlight":
                 lastHighlightTap = Date()
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
@@ -1668,11 +1710,48 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
+        /// While text is selected the page turns, pull to close and curl stay off, so dragging a handle
+        /// can't turn a page or close the book.
+        private func setSelection(_ on: Bool) {
+            if hasSelection && !on { selectionClearedAt = Date() }
+            hasSelection = on
+            stack?.pan.isEnabled = !on
+            pullDown?.isEnabled = !on
+            bookCurl?.setSelectionActive(on)
+        }
+
+        /// Shows the page again and frees the reader after a load that went wrong.
+        private func recover(_ web: WKWebView) {
+            model.switching = false
+            UIView.animate(withDuration: 0.15) { web.alpha = 1 }
+        }
+
+        func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            recover(web)
+        }
+
+        func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            recover(web)
+        }
+
+        /// The web content process was killed (usually memory): load the book again; didFinish
+        /// then returns to the saved place.
+        func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+            loaded = false
+            setSelection(false)
+            highlightDown = false
+            model.switching = false
+            guard !html.isEmpty else { recover(web); return }
+            web.alpha = 0
+            web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
+        }
+
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             Task {
                 await MainActor.run { PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport") }
                 loaded = true
                 model.switching = false
+                highlightDown = false
                 if let l = model.locator {
                     _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")))")
                 } else {
@@ -1747,6 +1826,7 @@ struct BookWebView: UIViewRepresentable {
 
         /// The pull only starts on a mostly downward drag, so sideways page swipes stay page turns.
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            if hasSelection && !(g is UITapGestureRecognizer) { return false }
             guard g === pullDown, let pan = g as? UIPanGestureRecognizer else { return true }
             let v = pan.velocity(in: pan.view)
             return v.y > 0 && v.y > abs(v.x) * 1.5
@@ -1945,7 +2025,10 @@ struct BookWebView: UIViewRepresentable {
         }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {
-            guard let web, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
+            guard let web, !highlightDown, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
+            // A tap with a selection only clears it (WebKit does that); the selection report can
+            // land just before or after this tap, so a just-cleared selection counts too.
+            if hasSelection || Date().timeIntervalSince(selectionClearedAt) < 0.35 { return }
             let p = tap.location(in: web)
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let settings = model.app.reader

@@ -61,13 +61,11 @@ struct RootView: View {
         .tint(accentHex.isEmpty ? nil : Color(hex: accentHex))
         .modifier(AppTextColors(main: textHex, sub: subHex))
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-        .overlay {
-            if app.lockEnabled && (locked || obscured) {
-                LockScreen(locked: locked) { unlock() }
-                    .transition(.opacity)
-            }
+        // The lock lives in its own window above everything, so the reader, the book and any
+        // sheet (all presented above this view) are covered too, in the app switcher as well.
+        .onChange(of: LockState(shown: app.lockEnabled && (locked || obscured), locked: locked), initial: true) { _, state in
+            LockCover.shared.update(state, unlock: unlock)
         }
-        .animation(.easeInOut(duration: 0.2), value: app.lockEnabled && (locked || obscured))
         .sensoryFeedback(.success, trigger: locked) { old, new in old && !new }
         .task {
             if app.lockEnabled { unlock() } else { locked = false }
@@ -104,6 +102,40 @@ struct RootView: View {
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Novelette") { ok, _ in
             DispatchQueue.main.async { if ok { locked = false } }
         }
+    }
+}
+
+struct LockState: Equatable {
+    let shown: Bool
+    let locked: Bool
+}
+
+/// A window at alert level that holds the lock screen while the app is locked or in the switcher.
+@MainActor
+final class LockCover {
+    static let shared = LockCover()
+    private var window: UIWindow?
+
+    func update(_ state: LockState, unlock: @escaping () -> Void) {
+        guard state.shown else {
+            guard let window else { return }
+            UIView.animate(withDuration: 0.2, animations: { window.alpha = 0 }) { _ in
+                // Shown again while fading: keep it.
+                if window.alpha == 0 { window.isHidden = true }
+            }
+            return
+        }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState != .unattached }
+        guard let scene else { return }
+        let window = self.window ?? UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        let host = UIHostingController(rootView: LockScreen(locked: state.locked, unlock: unlock))
+        host.view.backgroundColor = .clear
+        window.rootViewController = host
+        window.alpha = 1
+        window.isHidden = false
+        self.window = window
     }
 }
 

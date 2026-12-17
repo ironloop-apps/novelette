@@ -28,6 +28,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     var onTap: (String) -> Void
     var menu: (String) -> UIMenu?
     var onRefresh: () async -> Void
+    /// Swipe actions for a chapter row, as Mail's: leading marks, trailing files away.
+    var leadingSwipe: ((String) -> UISwipeActionsConfiguration?)? = nil
+    var trailingSwipe: ((String) -> UISwipeActionsConfiguration?)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -91,6 +94,17 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 if kind == "chapters" {
                     var config = UICollectionLayoutListConfiguration(appearance: .plain)
                     config.backgroundColor = .clear
+                    // No swipes while selecting: a sideways drag there should only select.
+                    config.leadingSwipeActionsConfigurationProvider = { [weak self] path in
+                        guard let self, let id = self.dataSource?.itemIdentifier(for: path),
+                              let state = self.states[id], !state.selecting else { return nil }
+                        return self.parent.leadingSwipe?(id)
+                    }
+                    config.trailingSwipeActionsConfigurationProvider = { [weak self] path in
+                        guard let self, let id = self.dataSource?.itemIdentifier(for: path),
+                              let state = self.states[id], !state.selecting else { return nil }
+                        return self.parent.trailingSwipe?(id)
+                    }
                     return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
                 }
                 let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240))

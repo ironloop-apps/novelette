@@ -11,6 +11,10 @@ struct BrowseView: View {
     @State private var error: String?
     @State private var segment = Segment.sources
     @State private var searchPage = 1
+    /// The term the shown results are for; paging uses it, not whatever is in the field now.
+    @State private var submittedTerm = ""
+    /// Bumped by every new search and every clear, so a late answer can tell it is stale.
+    @State private var searchToken = 0
     @State private var searchHasMore = false
     @State private var loadingMore = false
     @State private var genres: [GenreGroup] = []
@@ -47,7 +51,7 @@ struct BrowseView: View {
             .themedBackground()
             .searchable(text: $query, prompt: "Search all sources")
             .onSubmit(of: .search) { Task { await search() } }
-            .onChange(of: query) { _, new in if new.isEmpty { searched = false; results = [] } }
+            .onChange(of: query) { _, new in if new.isEmpty { searchToken += 1; searching = false; searched = false; results = []; searchHasMore = false } }
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task { if sources.isEmpty { await loadSources() } }
         }
@@ -106,33 +110,42 @@ struct BrowseView: View {
         }
         .overlay {
             if searching { ProgressView() }
-            else if results.isEmpty { ContentUnavailableView.search(text: query) }
+            else if results.isEmpty { ContentUnavailableView.search(text: submittedTerm) }
         }
     }
 
     private func search() async {
         let term = query.trimmingCharacters(in: .whitespaces)
         guard !term.isEmpty else { return }
+        searchToken += 1
+        let token = searchToken
+        submittedTerm = term
         searching = true
-        defer { searching = false; searched = true }
         do {
             let r = try await app.api.search(term)
+            guard token == searchToken else { return }
             results = r.items ?? []
             searchPage = 1
             searchHasMore = r.hasNextPage ?? false
             failedSources = (r.failedSources ?? []) + (r.timedOutSources ?? [])
         } catch {
+            guard token == searchToken else { return }
             results = []
             failedSources = [error.localizedDescription]
         }
+        searching = false
+        searched = true
     }
 
     private func loadMoreResults() async {
         guard !loadingMore else { return }
         loadingMore = true
         defer { loadingMore = false }
-        let term = query.trimmingCharacters(in: .whitespaces)
-        guard let r = try? await app.api.search(term, page: searchPage + 1) else { searchHasMore = false; return }
+        let term = submittedTerm
+        let token = searchToken
+        let r = try? await app.api.search(term, page: searchPage + 1)
+        guard token == searchToken else { return }
+        guard let r else { searchHasMore = false; return }
         let new = (r.items ?? []).filter { n in !results.contains { $0.id == n.id } }
         results += new
         searchPage += 1

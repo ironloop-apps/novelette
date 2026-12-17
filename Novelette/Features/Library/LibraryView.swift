@@ -87,6 +87,8 @@ struct LibraryView: View {
     @State private var categoryTarget: CategoryTarget?
     @State private var migrateTarget: LibraryNovel?
     @State private var confirmBulkRemove = false
+    /// The novel a long-press "Remove from Library" is waiting on a confirmation for.
+    @State private var removeTarget: LibraryNovel?
     @State private var notice: String?
     /// Counts finished bulk actions, to key the success haptic on.
     @State private var bulkDone = 0
@@ -243,12 +245,19 @@ struct LibraryView: View {
             .onChange(of: listKey, initial: true) { _, _ in
                 PerfProbe.shared.begin("library.update")
                 novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
+                // Selected novels that a search, filter or category hid are no longer selected.
+                if !selected.isEmpty {
+                    let kept = selected.intersection(Set(novels.map(\.id)))
+                    if kept.count != selected.count { selected = kept }
+                }
                 DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
             }
             .onChange(of: gridKey, initial: true) { _, _ in
                 gridSections = [CoverGridSection(title: "", items: buildGridItems())]
             }
             .onChange(of: shelf) { _, new in
+                // Selecting belongs to the novels shelf; leaving it ends the selection.
+                if new != .novels && selecting { selecting = false; selected = [] }
                 let key = "shelf.\(new == .novels ? "novels" : "books")"
                 PerfProbe.shared.begin(key)
                 DispatchQueue.main.async { PerfProbe.shared.end(key) }
@@ -293,6 +302,14 @@ struct LibraryView: View {
                     path.append(Route.novel(id: target, title: ""))
                 }
             }
+            .confirmationDialog("Remove this novel from your Library?",
+                                isPresented: Binding(get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } }),
+                                titleVisibility: .visible, presenting: removeTarget) { novel in
+                Button("Remove", role: .destructive) {
+                    app.library.removeAll { $0.id == novel.id }
+                    Task { try? await app.api.removeFromLibrary(novel.id) }
+                }
+            } message: { novel in Text("\(novel.title) will be removed. Reading history and device downloads are kept.") }
             .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         }
         .onChange(of: app.openNovelFromPush) { _, id in
@@ -353,6 +370,21 @@ struct LibraryView: View {
             } actions: {
                 if app.libraryError != nil { Button("Try Again") { Task { await app.loadLibrary() } } }
             }
+        } else if novels.isEmpty, !query.isEmpty || activeFilters > 0 || category != nil {
+            // Library has novels, but the search, filters or category hide them all. (Asking for one
+            // of those also keeps this from flashing before the first list is worked out.)
+            if query.isEmpty {
+                ContentUnavailableView {
+                    Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text(category != nil && activeFilters == 0 ? "No novels in this category." : "No novels match the current filters.")
+                } actions: {
+                    if activeFilters > 0 { Button("Clear Filters") { clearFilters() } }
+                    if category != nil { Button("Show All Novels") { category = nil } }
+                }
+            } else {
+                ContentUnavailableView.search(text: query)
+            }
         } else {
             CoverGrid(sections: gridSections, columns: app.gridColumnCount, api: app.api,
                       onTap: { id in
@@ -368,7 +400,8 @@ struct LibraryView: View {
                       onScroll: scrolled,
                       onSetSelected: selecting ? { id, on in
                           if !on { selected.remove(id) } else if selected.count < 500 { selected.insert(id) }
-                      } : nil)
+                      } : nil,
+                      headerHidden: headerHidden)
         }
     }
 
@@ -421,7 +454,12 @@ struct LibraryView: View {
         ]
         let actions: [UIMenuElement] = [
             UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { _ in
-                Task { try? await app.api.refreshNovel(novel.id); notice = "Refresh queued for \(novel.title)." }
+                Task {
+                    do {
+                        try await app.api.refreshNovel(novel.id)
+                        notice = "Refresh queued for \(novel.title)."
+                    } catch { notice = error.localizedDescription }
+                }
             },
             UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { _ in migrateTarget = novel },
         ]
@@ -433,8 +471,7 @@ struct LibraryView: View {
             downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in app.downloads.deleteNovel(novel.id) })
         }
         let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-            app.library.removeAll { $0.id == novel.id }
-            Task { try? await app.api.removeFromLibrary(novel.id) }
+            removeTarget = novel
         }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: top),
@@ -489,8 +526,10 @@ struct LibraryView: View {
         let picked = app.library.filter { selected.contains($0.id) }
         // Items for the bottom toolbar, which takes the tab bar's place while selecting.
         return Group {
-            Button(selected.count == novels.count ? "None" : "All") {
-                selected = selected.count == novels.count ? [] : Set(novels.prefix(500).map(\.id))
+            // Compared against what is visible; the server takes at most 500 at once.
+            let allPicked = !novels.isEmpty && novels.prefix(500).allSatisfy { selected.contains($0.id) }
+            Button(allPicked ? "None" : "All") {
+                selected = allPicked ? [] : Set(novels.prefix(500).map(\.id))
             }
             .accessibilityIdentifier("library.bulk.all")
             Spacer()
@@ -551,6 +590,10 @@ struct LibraryView: View {
         }
     }
 
+    private func clearFilters() {
+        updateFilter = .all; statusFilter = .any; sourceFilter = ""; sourceExclude = false; categoryFilterJSON = "{}"
+    }
+
     private var activeFilters: Int {
         (updateFilter == .all ? 0 : 1) + (statusFilter == .any ? 0 : 1) + (sourceFilter.isEmpty ? 0 : 1) + categoryFilters.count
     }
@@ -593,7 +636,7 @@ struct LibraryView: View {
                     } label: { Label("Categories", systemImage: "folder") }
                     if activeFilters > 0 {
                         Button("Clear Filters", role: .destructive) {
-                            updateFilter = .all; statusFilter = .any; sourceFilter = ""; sourceExclude = false; categoryFilterJSON = "{}"
+                            clearFilters()
                         }
                     }
                 } label: {
@@ -693,17 +736,10 @@ struct CategoryPicker: View {
                 Section {
                     HStack {
                         TextField("New category", text: $newName)
-                        Button("Add") {
-                            let name = newName.trimmingCharacters(in: .whitespaces)
-                            guard !name.isEmpty else { return }
-                            newName = ""
-                            Task {
-                                if let made = try? await app.api.createCategory(String(name.prefix(60))) {
-                                    app.categories.append(made)
-                                    chosen.insert(made.id)
-                                }
-                            }
-                        }
+                            .onSubmit { addCategory() }
+                        // Borderless, or the whole List row becomes one tap target.
+                        Button("Add") { addCategory() }
+                            .buttonStyle(.borderless)
                     }
                 }
             }
@@ -721,6 +757,18 @@ struct CategoryPicker: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func addCategory() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        newName = ""
+        Task {
+            if let made = try? await app.api.createCategory(String(name.prefix(60))) {
+                app.categories.append(made)
+                chosen.insert(made.id)
+            }
+        }
     }
 
     private func cycle(_ id: Int) {

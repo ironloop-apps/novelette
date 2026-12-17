@@ -607,6 +607,64 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertEqual(wait("library.bulk.count").label, "0 selected", "dragging again from a selected cover deselects | \(perf)")
     }
 
+    /// Selection only covers what is on show: a search drops hidden novels from it, and leaving
+    /// the novels shelf ends it (it used to strand the screen with no Done and no tab bar).
+    func testLibrarySelectionFollowsSearchAndShelf() {
+        launch()
+        wait("library.novel.n-ember")
+        wait("library.select").tap()
+        element("library.novel.n-ember").tap()
+        element("library.novel.n-glass").tap()
+        XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("Ember")
+        sleep(1)
+        XCTAssertEqual(wait("library.bulk.count").label, "1 selected", "a novel the search hides is no longer selected")
+        snap("56-library-selection-search")
+        search.typeText("zzzz")
+        let none = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
+        XCTAssertTrue(none.waitForExistence(timeout: 3), "a search with no matches says so instead of a blank grid")
+        snap("57-library-no-results")
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        else if search.buttons.firstMatch.exists { search.buttons.firstMatch.tap() }
+        sleep(1)
+        print("selection: switch shelf while selecting")
+        wait("library.shelf").buttons["Books"].tap()
+        sleep(1)
+        XCTAssertFalse(element("library.bulk.count").exists, "leaving the novels shelf ends selection")
+        XCTAssertTrue(app.tabBars.firstMatch.exists || app.buttons["Updates"].exists, "the tab bar is back")
+        wait("library.shelf").buttons["Novels"].tap()
+        XCTAssertEqual(wait("library.select").label, "Select")
+    }
+
+    /// After Select and Done bring the header back, scrolling down still hides it.
+    func testLibraryHeaderHidesAgainAfterSelect() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(2)
+        let picker = element("library.shelf")
+        let down = { self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            .press(forDuration: 0.05, thenDragTo: self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5) }
+        down()
+        sleep(2)
+        XCTAssertFalse(picker.exists && picker.isHittable, "scrolling down hides the header")
+        // Up a little to get the Select button back, then Select and Done.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(2)
+        wait("library.select").tap()
+        sleep(1)
+        wait("library.select").tap()
+        sleep(1)
+        XCTAssertTrue(picker.isHittable, "the header shows after Done")
+        print("header: drag down after Select and Done")
+        down()
+        sleep(2)
+        XCTAssertFalse(picker.exists && picker.isHittable, "scrolling down hides the header again")
+    }
+
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
@@ -712,6 +770,29 @@ final class NovelTours: ScreenshotTests {
     }
 
     /// Filtering a 3,000-chapter list must feel immediate. It used to check the disk once per chapter.
+    /// Chapters swipe as Mail's messages do: right marks read or unread, left downloads.
+    func testChapterSwipeActions() {
+        launch()
+        openFirstNovel()
+        let row = scrollTo("chapter.n-ember-c18")
+        row.swipeRight()
+        let mark = app.buttons.matching(NSPredicate(format: "label == 'Read' OR label == 'Unread'")).firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 3), "swiping right offers Read or Unread")
+        snap("58-chapter-swipe-right")
+        let before = mark.label
+        mark.tap()
+        sleep(1)
+        row.swipeRight()
+        XCTAssertTrue(mark.waitForExistence(timeout: 3))
+        XCTAssertNotEqual(mark.label, before, "the swipe marked the chapter")
+        row.swipeLeft() // closes the leading actions
+        sleep(1)
+        row.swipeLeft()
+        let file = app.buttons.matching(NSPredicate(format: "label == 'Download' OR label == 'Delete'")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 3), "swiping left offers Download or Delete")
+        snap("59-chapter-swipe-left")
+    }
+
     func testLongChapterListFiltersQuickly() {
         launch(["-largeLibrary"])
         tab("Browse").tap()
