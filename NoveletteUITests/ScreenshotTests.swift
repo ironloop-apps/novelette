@@ -553,8 +553,11 @@ final class NovelTours: ScreenshotTests {
         if element("novel.description.more").exists {
             element("novel.description.more").tap()
             sleep(1)
+            print("more expand: \(perf)")
             snap("55c-description-expanded")
             element("novel.description.more").tap()
+            sleep(1)
+            print("more collapse: \(perf)")
         }
 
         // Downloads screen lists what was just downloaded.

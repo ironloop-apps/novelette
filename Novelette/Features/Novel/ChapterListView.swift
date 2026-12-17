@@ -104,6 +104,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let host = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()
+                // A growing header reveals its new lines as it opens instead of drawing them
+                // over the rows still sliding down.
+                cell.clipsToBounds = true
                 if id == Self.headerId { self.host(cell, "header") }
                 else if id == Self.barId { self.host(cell, "bar") }
                 else { self.host(cell, "footer") }
@@ -140,6 +143,15 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let animated = box.view != nil && transaction.animation != nil
             withTransaction(transaction) { box.view = make() }
             if animated, let collectionView {
+                // The hosted view takes new content on its next layout pass. Run that pass
+                // now, so the animated relayout below measures the new height; otherwise it
+                // measured the old one and the real height snapped in a frame later (More on
+                // the description jerked open).
+                for cell in collectionView.visibleCells where cellKinds[ObjectIdentifier(cell)] == kind {
+                    cell.contentView.setNeedsLayout()
+                    cell.contentView.layoutIfNeeded()
+                }
+                FrameWatch.shared.watch("expand", for: 0.6)
                 UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                     collectionView.collectionViewLayout.invalidateLayout()
                     collectionView.layoutIfNeeded()
