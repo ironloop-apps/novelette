@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Timings for UI tests: named intervals measured inside the app, plus the longest
 /// main-thread stall seen. Test-tool overhead (accessibility queries over a big screen)
@@ -75,20 +76,40 @@ final class PerfProbe {
 }
 
 /// A 1-point element carrying the probe's summary for UI tests to read.
+///
+/// A plain UIKit view whose label is read when a test asks for it. It used to be SwiftUI
+/// state updated on every new stall, and each update re-rendered the screen around it: an
+/// open menu was then rebuilt in place (and UIKit searched the whole screen for focus), which
+/// made a longer stall, which updated the label again. On a slow CI machine that kept going.
 struct PerfProbeView: View {
-    @State private var text = ""
     var body: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityIdentifier("perf.probe")
-                .accessibilityLabel(text)
-        }
-        // Below the status bar, where taps reach the app.
-        .padding(.top, 64)
-        .onAppear {
+        ProbeElement()
+            .frame(width: 1, height: 1)
+            // Below the status bar, where taps reach the app.
+            .padding(.top, 64)
+            .allowsHitTesting(false)
+    }
+
+    private struct ProbeElement: UIViewRepresentable {
+        func makeUIView(context: Context) -> ProbeView {
             PerfProbe.shared.startWatchdog()
-            PerfProbe.shared.onChange = { text = PerfProbe.shared.summary }
+            return ProbeView()
+        }
+        func updateUIView(_ view: ProbeView, context: Context) {}
+    }
+
+    final class ProbeView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+            isAccessibilityElement = true
+            accessibilityIdentifier = "perf.probe"
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
+        override var accessibilityLabel: String? {
+            get { PerfProbe.shared.summary }
+            set {}
         }
     }
 }
