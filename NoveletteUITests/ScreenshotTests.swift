@@ -601,6 +601,7 @@ final class NovelTours: ScreenshotTests {
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
         // More expands the description in place.
+        XCTAssertTrue(element("novel.description.more").exists, "a long description offers More")
         if element("novel.description.more").exists {
             element("novel.description.more").tap()
             sleep(1)

@@ -147,10 +147,12 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 // now, so the animated relayout below measures the new height; otherwise it
                 // measured the old one and the real height snapped in a frame later (More on
                 // the description jerked open).
+                let flushStart = CFAbsoluteTimeGetCurrent()
                 for cell in collectionView.visibleCells where cellKinds[ObjectIdentifier(cell)] == kind {
                     cell.contentView.setNeedsLayout()
                     cell.contentView.layoutIfNeeded()
                 }
+                PerfProbe.shared.record("expand.flush", CFAbsoluteTimeGetCurrent() - flushStart)
                 FrameWatch.shared.watch("expand", for: 0.6)
                 UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                     collectionView.collectionViewLayout.invalidateLayout()

@@ -321,14 +321,8 @@ struct NovelDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
             if !wide { actions }
             if let description = novel?.description, !description.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(DescriptionText.attributed(description))
-                        .font(.subheadline)
-                        .lineLimit(expanded ? nil : 5)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("novel.description.more")
+                NovelDescription(text: DescriptionText.attributed(description), expanded: expanded) {
+                    withAnimation(.easeInOut(duration: 0.3)) { expanded.toggle() }
                 }
             }
             if let tags = novel?.tags, !tags.isEmpty {
@@ -792,6 +786,42 @@ struct RelatedNovelsPage: View {
                         .buttonStyle(.plain)
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A novel's description: five lines, and More only when the text runs past them, as the
+/// App Store and Books show it.
+struct NovelDescription: View {
+    let text: AttributedString
+    let expanded: Bool
+    let toggle: () -> Void
+    @State private var fullHeight: CGFloat = 0
+    @State private var shortHeight: CGFloat = 0
+
+    private var cut: Bool { fullHeight > shortHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text)
+                .font(.subheadline)
+                .lineLimit(expanded ? nil : 5)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    // The text's full and five-line heights, measured out of sight.
+                    ZStack {
+                        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        Text(text).font(.subheadline).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
+                    }
+                    .hidden()
+                }
+            if cut || expanded {
+                Button(expanded ? "Less" : "More", action: toggle)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("novel.description.more")
             }
         }
     }
