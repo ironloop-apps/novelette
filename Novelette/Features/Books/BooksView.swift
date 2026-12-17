@@ -1211,7 +1211,7 @@ enum BookHTML {
           const anchor = target || range;
           goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).map(m => m.fraction.toFixed(3) + '@p' + pageOfRange(m.range)).join(',')
                     + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
-          held = range ? { resource, quote, fraction: progression } : null;
+          held = range ? { resource, quote, fraction: progression, range, until: performance.now() + 4000 } : null;
           if (paged) {
             let p;
             if (anchor) p = target ? Math.floor((docX(target.getBoundingClientRect()) + 1) / W()) : pageOfRange(range);
@@ -1225,6 +1225,21 @@ enum BookHTML {
             const y = anchor ? (range ? startRect(range) : anchor.getBoundingClientRect()).top + window.scrollY - 90 : s.offsetTop + s.offsetHeight * progression - 80;
             window.scrollTo(0, Math.max(0, y)); locate();
           }
+          if (held) requestAnimationFrame(holdTick);
+        }
+        // For a few seconds after a reopen the text can still settle (fonts, styles, the
+        // controls' insets), and not every settle sends an event. Each frame, the page follows
+        // the held words until they stop moving or the reader moves.
+        function holdTick() {
+          if (!held || !held.range || performance.now() > held.until) return;
+          if (paged) {
+            const p = pageOfRange(held.range);
+            if (p !== page && p >= 0 && p < pageCount()) scrollToPage(p, false);
+          } else {
+            const y = Math.max(0, startRect(held.range).top + window.scrollY - 90);
+            if (Math.abs(y - window.scrollY) > 2) { window.scrollTo(0, y); locate(); }
+          }
+          requestAnimationFrame(holdTick);
         }
         function selectionInfo() {
           const sel = window.getSelection(); if (!sel || sel.rangeCount === 0) return null;
