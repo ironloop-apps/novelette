@@ -603,7 +603,26 @@ final class BookReaderModel {
         if remote.revisionId != revision { guard let r = rebase(remote) else { return }; remote = r }
         let same = remote.resourceId == local.resourceId && abs((remote.progression ?? 0) - (local.progression ?? 0)) < 0.02
         guard !same, !userNavigated, Date().timeIntervalSince(openedAt) < 3 else { return }
+        // Only a place saved later than this device's (another device's reading) moves the
+        // page. An older one is this device's own last save that never reached the server
+        // (the app was closed right after a turn), and would pull the reader backwards.
+        if let mine = Self.savedDate(local.updatedAt) {
+            guard let theirs = Self.savedDate(remote.updatedAt), theirs > mine.addingTimeInterval(5) else { return }
+        }
         go(to: remote.resourceId, fragment: remote.fragment, progression: remote.progression ?? 0, quote: remote.highlight)
+    }
+
+    /// A saved place's time, as this app writes it or as the server sends it (with up to
+    /// nanoseconds, which the formatter does not read, so the fraction is cut to milliseconds).
+    static func savedDate(_ text: String?) -> Date? {
+        guard var text else { return nil }
+        if let dot = text.firstIndex(of: "."), let end = text[dot...].firstIndex(where: { !$0.isNumber && $0 != "." }) {
+            let digits = text[text.index(after: dot)..<end]
+            text = String(text[..<dot]) + "." + String((digits + "000").prefix(3)) + String(text[end...])
+        }
+        let precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return precise.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
     /// A place saved against an older revision of the book, moved onto this one by the
@@ -728,16 +747,28 @@ final class BookReaderModel {
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
-        guard Date().timeIntervalSince(lastSaved) > 4 else { return }
+        // At most one save every few seconds while pages turn, and always one for the
+        // last turn: a run of turns followed by leaving the app used to lose the last pages.
+        trailingSave?.cancel()
+        guard Date().timeIntervalSince(lastSaved) > 4 else {
+            trailingSave = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled { self?.save() }
+            }
+            return
+        }
         save()
     }
+    @ObservationIgnored private var trailingSave: Task<Void, Never>?
 
     func save() {
         guard let locator, locator != lastSent else { return }
         lastSaved = Date()
         lastSent = locator
         if let total = locator.totalProgression { app.notePublicationProgress(book.id, total: total) }
-        app.store.write(locator, key: "book-position:\(book.id)")
+        var stored = locator
+        stored.updatedAt = ISO8601DateFormatter().string(from: Date())
+        app.store.write(stored, key: "book-position:\(book.id)")
         let api = app.api
         let id = book.id
         Task { try? await api.savePublicationProgress(id, locator) }
@@ -1013,6 +1044,12 @@ enum BookHTML {
         }
         // The words at the top of the page when last located, to hold the place through a reflow.
         let lastQuote = '', lastResource = '';
+        // The exact words a reopen or jump went to. Until the reader moves, positions report
+        // these words rather than whatever starts the page: fonts arriving after the first
+        // layout reflow the text, and the page's first words before the reflow are earlier
+        // text, so holding onto them landed a page back (and saved that, drifting further).
+        let held = null;
+        function heldQuote(resource) { return held && held.resource === resource ? held.quote : null; }
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
@@ -1020,15 +1057,16 @@ enum BookHTML {
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
-            const q = topQuote(); lastQuote = q; lastResource = secs[i].dataset.resource;
+            const q = heldQuote(secs[i].dataset.resource) || topQuote(); lastQuote = q; lastResource = secs[i].dataset.resource;
             post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
-                   debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth });
+                   debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
+                          + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
             const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
-            const q = topQuote(); lastQuote = q; lastResource = current.dataset.resource;
+            const q = heldQuote(current.dataset.resource) || topQuote(); lastQuote = q; lastResource = current.dataset.resource;
             post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q });
           }
         }
@@ -1044,6 +1082,7 @@ enum BookHTML {
         }
         // For the native curl: move a page without animation; false at a section edge.
         function stepQuiet(dir) {
+          held = null;
           const p = page + dir;
           if (!paged || p < 0 || p >= pageCount()) return false;
           scrollToPage(p, false);
@@ -1061,6 +1100,7 @@ enum BookHTML {
           return true;
         }
         function turn(dir) {
+          held = null;
           if (!paged) { window.scrollBy(0, dir * (window.innerHeight - 120)); return; }
           const p = page + dir;
           // Past either end of the section: the app loads the neighbouring one.
@@ -1083,6 +1123,7 @@ enum BookHTML {
           if (fragment) { try { target = s.querySelector('#' + CSS.escape(fragment)); } catch (e) {} }
           const range = target ? null : findQuote(s, quote);
           const anchor = target || range;
+          held = range ? { resource, quote } : null;
           if (paged) {
             let p;
             if (anchor) p = Math.floor((docX(anchor.getBoundingClientRect()) + 1) / W());
@@ -1150,6 +1191,8 @@ enum BookHTML {
         let reflowTimer = null;
         function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
         window.addEventListener('resize', reflowed);
+        // A finger moving the page (a drag turn, a scroll) lets go of the held place.
+        document.addEventListener('touchmove', () => { held = null; }, { passive: true, capture: true });
         if (document.fonts) { document.fonts.ready.then(reflowed); document.fonts.addEventListener('loadingdone', reflowed); }
         document.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', reflowed); });
         """
@@ -1160,6 +1203,7 @@ enum BookHTML {
 
 struct BookReaderView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     let request: BookRequest
@@ -1254,6 +1298,8 @@ struct BookReaderView: View {
                 UIApplication.shared.isIdleTimerDisabled = false
                 model?.save()
             }
+            // Leaving the app (home, app switcher) keeps the place even if the app is then closed.
+            .onChange(of: scenePhase) { _, phase in if phase != .active { model?.save() } }
             .onChange(of: model?.closeRequested ?? false) { _, close in
                 guard close else { return }
                 model?.save()

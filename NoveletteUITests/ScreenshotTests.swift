@@ -373,6 +373,57 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertEqual(back, first, "dragging back returns to the first page")
     }
 
+    /// Reopening a book lands on the same page, with the same words at its top: after
+    /// closing it, and after leaving the app and having it closed in the background.
+    func testBookReopensOnSamePage() {
+        launch(["-readerTurn", "slide"])
+        func openBook() {
+            wait("library.novel.n-ember", 15)
+            if !element("book.b-1").exists { app.segmentedControls.buttons["Books"].tap() }
+            wait("book.b-1").tap()
+            wait("bookdetail.read").tap()
+            XCTAssertTrue(wait("book.page", 40).exists, "the book should open")
+            // Fonts load after the first layout; the place has to survive that reflow.
+            sleep(5)
+        }
+        func place() -> (page: String, top: String) {
+            let e = element("book.page")
+            let value = (e.value as? String) ?? ""
+            let top = value.components(separatedBy: " top=").last ?? ""
+            return (e.label, top)
+        }
+        openBook()
+        for _ in 0..<3 { tapAt(0.92, 0.5); sleep(2) }
+        let left = place()
+        print("book place left: \(left)")
+        XCTAssertFalse(left.top.isEmpty, "the page reports its first words")
+
+        // Close and reopen.
+        tapAt(0.5, 0.4)
+        wait("book.close").tap()
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(wait("book.page", 40).exists)
+        sleep(5)
+        let reopened = place()
+        print("book place reopened: \(reopened)")
+        XCTAssertEqual(reopened.page, left.page, "reopening shows the same page")
+        XCTAssertEqual(reopened.top, left.top, "reopening shows the same first words")
+
+        // Turn once more, leave the app straight away, and have it closed in the background.
+        tapAt(0.92, 0.5)
+        sleep(1)
+        let leftAgain = place()
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.terminate()
+        launch(["-readerTurn", "slide"])
+        openBook()
+        let relaunched = place()
+        print("book place after relaunch: \(leftAgain) -> \(relaunched)")
+        XCTAssertEqual(relaunched.page, leftAgain.page, "after the app is closed in the background, the same page")
+        XCTAssertEqual(relaunched.top, leftAgain.top, "after the app is closed in the background, the same first words")
+    }
+
     /// A sideways swipe moves between Novels and Books, and the Library reopens on the shelf it was left on.
     func testShelfSwipeAndRestore() {
         launch()
