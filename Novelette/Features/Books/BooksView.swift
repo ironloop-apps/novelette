@@ -1090,7 +1090,7 @@ enum BookHTML {
             lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
             post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
-                          + ' ' + goTrace + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
+                          + ' ' + goTrace + ' moves=' + moves.join('>') + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
@@ -1103,7 +1103,11 @@ enum BookHTML {
         }
         let pending = null;
         window.addEventListener('scroll', () => { if (pending) return; pending = setTimeout(() => { pending = null; locate(); }, 200); });
+        // For the tours: the last few page moves and where they came from.
+        let moves = [];
+        function noteMove(what) { moves.push(what); if (moves.length > 5) moves.shift(); }
         function scrollToPage(p, animate) {
+          noteMove((scrollToPage.caller && scrollToPage.caller.name || '?') + ':' + p + '/' + pageCount());
           page = Math.max(0, Math.min(p, pageCount() - 1));
           const body = document.body;
           if (!animate) { body.style.transition = 'none'; }
@@ -1194,7 +1198,8 @@ enum BookHTML {
           // A saved place's progression is how far through the section's text its words are.
           const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY, progression);
           const anchor = target || range;
-          goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).length + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
+          goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).map(m => m.fraction.toFixed(3) + '@p' + pageOfRange(m.range)).join(',')
+                    + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
           held = range ? { resource, quote, fraction: progression } : null;
           if (paged) {
             let p;

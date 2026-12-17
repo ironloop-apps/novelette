@@ -376,7 +376,9 @@ final class LibraryTours: ScreenshotTests {
     /// Reopening a book lands on the same page, with the same words at its top: after
     /// closing it, and after leaving the app and having it closed in the background.
     func testBookReopensOnSamePage() {
-        launch(["-readerTurn", "slide"])
+        // One data folder for both launches, so the relaunch finds what the first one saved.
+        let storeSuite = UUID().uuidString
+        launch(["-readerTurn", "slide", "-storeSuite", storeSuite])
         // WebKit can take tens of seconds to start on CI; then fonts load after the first
         // layout, and the place has to survive that reflow.
         func waitForFirstWords() {
@@ -444,7 +446,7 @@ final class LibraryTours: ScreenshotTests {
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.terminate()
-        launch(["-readerTurn", "slide"])
+        launch(["-readerTurn", "slide", "-storeSuite", storeSuite, "-keepShelf"])
         openBook()
         let relaunched = steadyPlace()
         print("book place after relaunch: \(leftAgain) -> \(relaunched) | \(element("book.page").value ?? "")")

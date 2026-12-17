@@ -206,7 +206,10 @@ final class AppModel {
         if testing {
             // Each tour starts on the Novels shelf, whichever shelf the last one ended on.
             if !arguments.contains("-keepShelf") { UserDefaults.standard.removeObject(forKey: "library.shelf") }
-            let suite = "uitest.\(UUID().uuidString)"
+            // A test that relaunches the app passes the same -storeSuite each time to keep its data.
+            let suite: String
+            if let i = arguments.firstIndex(of: "-storeSuite"), i + 1 < arguments.count { suite = "uitest." + arguments[i + 1] }
+            else { suite = "uitest.\(UUID().uuidString)" }
             defaults = UserDefaults(suiteName: suite) ?? .standard
             store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
             creds = Credentials(baseURL: "https://reader.example.invalid", apiKey: "sample")
