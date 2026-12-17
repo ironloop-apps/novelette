@@ -377,6 +377,17 @@ final class LibraryTours: ScreenshotTests {
     /// closing it, and after leaving the app and having it closed in the background.
     func testBookReopensOnSamePage() {
         launch(["-readerTurn", "slide"])
+        // WebKit can take tens of seconds to start on CI; then fonts load after the first
+        // layout, and the place has to survive that reflow.
+        func waitForFirstWords() {
+            let deadline = Date().addingTimeInterval(45)
+            while Date() < deadline {
+                let value = (element("book.page").value as? String) ?? ""
+                if let top = value.components(separatedBy: " top=").last, value.contains(" top="), !top.isEmpty { break }
+                sleep(1)
+            }
+            sleep(4)
+        }
         func openBook() {
             wait("library.novel.n-ember", 15)
             // The Books shelf is laid out off screen while Novels shows, so always pick it.
@@ -384,8 +395,7 @@ final class LibraryTours: ScreenshotTests {
             wait("book.b-1").tap()
             wait("bookdetail.read").tap()
             XCTAssertTrue(wait("book.page", 40).exists, "the book should open")
-            // Fonts load after the first layout; the place has to survive that reflow.
-            sleep(5)
+            waitForFirstWords()
         }
         func place() -> (page: String, top: String) {
             let e = element("book.page")
@@ -404,7 +414,7 @@ final class LibraryTours: ScreenshotTests {
         wait("book.close").tap()
         wait("bookdetail.read").tap()
         XCTAssertTrue(wait("book.page", 40).exists)
-        sleep(5)
+        waitForFirstWords()
         let reopened = place()
         print("book place reopened: \(reopened)")
         XCTAssertEqual(reopened.page, left.page, "reopening shows the same page")

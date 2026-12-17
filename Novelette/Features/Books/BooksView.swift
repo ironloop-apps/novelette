@@ -1116,12 +1116,45 @@ enum BookHTML {
           }
           return null;
         }
+        // Every place the words appear in a section. The top of a page is often the short end
+        // of a paragraph ("he said."), which can appear more than once.
+        function quoteRanges(section, quote) {
+          const found = [];
+          if (!quote) return found;
+          const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+          let node; while ((node = walker.nextNode())) {
+            let i = node.data.indexOf(quote);
+            while (i >= 0) {
+              const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length); found.push(r);
+              i = node.data.indexOf(quote, i + 1);
+            }
+          }
+          return found;
+        }
+        function pageOfRange(r) { return Math.floor((docX(r.getBoundingClientRect()) + 1) / W()); }
+        function yOfRange(r) { return r.getBoundingClientRect().top + window.scrollY; }
+        // The copy of the words nearest where the place should be (a page, or a height when scrolling).
+        function nearestQuote(section, quote, page, y) {
+          let best = null, bestDistance = Infinity;
+          for (const r of quoteRanges(section, quote)) {
+            const d = paged ? Math.abs(pageOfRange(r) - page) : Math.abs(yOfRange(r) - y);
+            if (d < bestDistance) { bestDistance = d; best = r; }
+          }
+          return best;
+        }
         function goTo(resource, fragment, progression, quote) {
           const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(resource) + '"]');
           if (!s) { locate(); return; }
           let target = null;
           if (fragment) { try { target = s.querySelector('#' + CSS.escape(fragment)); } catch (e) {} }
-          const range = target ? null : findQuote(s, quote);
+          let estimatePage = 0, estimateY = 0;
+          if (paged) {
+            const secs = sections(), i = secs.indexOf(s), start = sectionStartPage(s), end = sectionEndPage(secs, i);
+            estimatePage = Math.min(Math.max(end - 1, start), start + Math.round(progression * (end - start)));
+          } else {
+            estimateY = s.offsetTop + s.offsetHeight * progression;
+          }
+          const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY);
           const anchor = target || range;
           held = range ? { resource, quote } : null;
           if (paged) {
@@ -1182,7 +1215,7 @@ enum BookHTML {
         // would then show different words, so the place is found again by its text.
         function keepPlace() {
           const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
-          const r = s ? findQuote(s, lastQuote) : null;
+          const r = s ? nearestQuote(s, lastQuote, page, window.scrollY) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
           if (paged) scrollToPage(Math.floor((docX(r.getBoundingClientRect()) + 1) / W()), false);
           else window.scrollTo(0, Math.max(0, r.getBoundingClientRect().top + window.scrollY - 90));
