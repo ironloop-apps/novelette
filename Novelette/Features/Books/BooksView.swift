@@ -1037,10 +1037,21 @@ enum BookHTML {
               if (b.left < 0 || b.right > W() || b.bottom < y - 40 || b.top > y + 40) continue;
               while (i > 0 && !/\\s/.test(n.data[i - 1])) i--;
               const q = n.data.slice(i, i + 48);
-              if (q.trim().length >= 12) return q;
+              if (q.trim().length >= 12) { topAt = { node: n, index: i }; return q; }
             }
           }
+          topAt = null;
           return '';
+        }
+        // Where topQuote's words start, for textFraction.
+        let topAt = null;
+        // How far through a section's text a point is, by characters: the same whatever the
+        // layout, so it tells apart copies of the same words before and after fonts reflow the page.
+        function textFraction(section, node, index) {
+          const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+          let before = -1, total = 0, n;
+          while ((n = walker.nextNode())) { if (n === node) before = total + index; total += n.data.length; }
+          return before < 0 || total === 0 ? null : before / total;
         }
         // The words at the top of the page when last located, to hold the place through a reflow.
         let lastQuote = '', lastResource = '';
@@ -1048,25 +1059,35 @@ enum BookHTML {
         // these words rather than whatever starts the page: fonts arriving after the first
         // layout reflow the text, and the page's first words before the reflow are earlier
         // text, so holding onto them landed a page back (and saved that, drifting further).
-        let held = null;
-        function heldQuote(resource) { return held && held.resource === resource ? held.quote : null; }
+        let held = null, lastFraction = null;
+        function heldFor(resource) { return held && held.resource === resource ? held : null; }
+        // The words at the top of a section's page, and how far through the section they are.
+        function placeIn(section, fallback) {
+          const h = heldFor(section.dataset.resource);
+          if (h) return { q: h.quote, within: h.fraction ?? fallback };
+          const q = topQuote();
+          const f = topAt ? textFraction(section, topAt.node, topAt.index) : null;
+          return { q, within: f ?? fallback };
+        }
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
             const p = page, n = pageCount();
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
-            const within = Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1);
-            const q = heldQuote(secs[i].dataset.resource) || topQuote(); lastQuote = q; lastResource = secs[i].dataset.resource;
+            const place = placeIn(secs[i], Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1));
+            const q = place.q, within = place.within;
+            lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
             post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
                           + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
             for (const s of secs) { if (s.offsetTop <= y) current = s; else break; }
-            const within = Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1);
+            const place = placeIn(current, Math.min(Math.max((y - current.offsetTop) / Math.max(current.offsetHeight, 1), 0), 1));
+            const within = place.within;
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
-            const q = heldQuote(current.dataset.resource) || topQuote(); lastQuote = q; lastResource = current.dataset.resource;
+            const q = place.q; lastQuote = q; lastResource = current.dataset.resource; lastFraction = within;
             post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q });
           }
         }
@@ -1122,23 +1143,29 @@ enum BookHTML {
           const found = [];
           if (!quote) return found;
           const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
-          let node; while ((node = walker.nextNode())) {
+          let node, total = 0;
+          while ((node = walker.nextNode())) {
             let i = node.data.indexOf(quote);
             while (i >= 0) {
-              const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length); found.push(r);
+              const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length);
+              found.push({ range: r, at: total + i });
               i = node.data.indexOf(quote, i + 1);
             }
+            total += node.data.length;
           }
+          for (const f of found) f.fraction = total > 0 ? f.at / total : 0;
           return found;
         }
         function pageOfRange(r) { return Math.floor((docX(r.getBoundingClientRect()) + 1) / W()); }
         function yOfRange(r) { return r.getBoundingClientRect().top + window.scrollY; }
-        // The copy of the words nearest where the place should be (a page, or a height when scrolling).
-        function nearestQuote(section, quote, page, y) {
+        // The copy of the words nearest where the place should be: by how far through the text
+        // it is when that's known, otherwise by page (or height when scrolling).
+        function nearestQuote(section, quote, page, y, fraction) {
           let best = null, bestDistance = Infinity;
-          for (const r of quoteRanges(section, quote)) {
-            const d = paged ? Math.abs(pageOfRange(r) - page) : Math.abs(yOfRange(r) - y);
-            if (d < bestDistance) { bestDistance = d; best = r; }
+          for (const m of quoteRanges(section, quote)) {
+            const d = fraction != null ? Math.abs(m.fraction - fraction)
+                    : paged ? Math.abs(pageOfRange(m.range) - page) : Math.abs(yOfRange(m.range) - y);
+            if (d < bestDistance) { bestDistance = d; best = m.range; }
           }
           return best;
         }
@@ -1154,9 +1181,10 @@ enum BookHTML {
           } else {
             estimateY = s.offsetTop + s.offsetHeight * progression;
           }
-          const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY);
+          // A saved place's progression is how far through the section's text its words are.
+          const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY, progression);
           const anchor = target || range;
-          held = range ? { resource, quote } : null;
+          held = range ? { resource, quote, fraction: progression } : null;
           if (paged) {
             let p;
             if (anchor) p = Math.floor((docX(anchor.getBoundingClientRect()) + 1) / W());
@@ -1215,7 +1243,7 @@ enum BookHTML {
         // would then show different words, so the place is found again by its text.
         function keepPlace() {
           const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
-          const r = s ? nearestQuote(s, lastQuote, page, window.scrollY) : null;
+          const r = s ? nearestQuote(s, lastQuote, page, window.scrollY, lastFraction) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
           if (paged) scrollToPage(Math.floor((docX(r.getBoundingClientRect()) + 1) / W()), false);
           else window.scrollTo(0, Math.max(0, r.getBoundingClientRect().top + window.scrollY - 90));
