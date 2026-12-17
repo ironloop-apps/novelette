@@ -584,6 +584,29 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(picker.waitForExistence(timeout: 3) && picker.isHittable, "the shelf picker comes back with the title bar")
     }
 
+    /// Selecting by dragging across covers, as in Photos: a sideways drag selects every cover
+    /// it passes, and a drag that starts on a selected cover deselects them again.
+    func testLibraryDragSelects() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(2)
+        wait("library.select").tap()
+        sleep(1)
+        let covers = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.novel.'"))
+        let top = covers.element(boundBy: 0).frame
+        let row = (0..<min(covers.count, 8)).map { covers.element(boundBy: $0).frame }.filter { abs($0.minY - top.minY) < 4 }
+        XCTAssertGreaterThanOrEqual(row.count, 2, "a row has at least two covers")
+        let start = covers.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4))
+        let end = covers.element(boundBy: row.count - 1).coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.4))
+        print("drag select: across \(row.count) covers")
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+        XCTAssertEqual(wait("library.bulk.count").label, "\(row.count) selected", "dragging across a row selects it | \(perf)")
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+        XCTAssertEqual(wait("library.bulk.count").label, "0 selected", "dragging again from a selected cover deselects | \(perf)")
+    }
+
     func testLargeLibrarySwitchesShelvesQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))

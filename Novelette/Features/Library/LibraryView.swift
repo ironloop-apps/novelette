@@ -362,7 +362,10 @@ struct LibraryView: View {
                       menu: { id in app.inLibrary(id).map(menu(for:)) },
                       onRefresh: { await app.loadLibrary() },
                       titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
-                      onScroll: scrolled)
+                      onScroll: scrolled,
+                      onSetSelected: selecting ? { id, on in
+                          if !on { selected.remove(id) } else if selected.count < 500 { selected.insert(id) }
+                      } : nil)
         }
     }
 
