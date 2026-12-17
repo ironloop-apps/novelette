@@ -1170,8 +1170,19 @@ enum BookHTML {
           for (const f of found) f.fraction = total > 0 ? f.at / total : 0;
           return found;
         }
-        function pageOfRange(r) { return Math.floor((docX(r.getBoundingClientRect()) + 1) / W()); }
-        function yOfRange(r) { return r.getBoundingClientRect().top + window.scrollY; }
+        // Where a run of words starts, from the box of its first character. The box of the whole
+        // run is off by a page in WebKit's paged columns (a reopen landed a page short); a single
+        // character's box is right, as topQuote finds when it reads the top of the page.
+        function startRect(r) {
+          const probe = document.createRange();
+          probe.setStart(r.startContainer, r.startOffset);
+          if (r.startContainer.nodeType === 3) probe.setEnd(r.startContainer, Math.min(r.startOffset + 1, r.startContainer.data.length));
+          else probe.collapse(true);
+          const rects = probe.getClientRects();
+          return rects.length ? rects[0] : r.getBoundingClientRect();
+        }
+        function pageOfRange(r) { return Math.floor((docX(startRect(r)) + 1) / W()); }
+        function yOfRange(r) { return startRect(r).top + window.scrollY; }
         // The copy of the words nearest where the place should be: by how far through the text
         // it is when that's known, otherwise by page (or height when scrolling).
         function nearestQuote(section, quote, page, y, fraction) {
@@ -1203,7 +1214,7 @@ enum BookHTML {
           held = range ? { resource, quote, fraction: progression } : null;
           if (paged) {
             let p;
-            if (anchor) p = Math.floor((docX(anchor.getBoundingClientRect()) + 1) / W());
+            if (anchor) p = target ? Math.floor((docX(target.getBoundingClientRect()) + 1) / W()) : pageOfRange(range);
             else {
               const secs = sections(), i = secs.indexOf(s), start = sectionStartPage(s), end = sectionEndPage(secs, i);
               // Progression is where the page starts within the section, as locate() reports it.
@@ -1211,7 +1222,7 @@ enum BookHTML {
             }
             scrollToPage(p);
           } else {
-            const y = anchor ? anchor.getBoundingClientRect().top + window.scrollY - 90 : s.offsetTop + s.offsetHeight * progression - 80;
+            const y = anchor ? (range ? startRect(range) : anchor.getBoundingClientRect()).top + window.scrollY - 90 : s.offsetTop + s.offsetHeight * progression - 80;
             window.scrollTo(0, Math.max(0, y)); locate();
           }
         }
@@ -1261,8 +1272,8 @@ enum BookHTML {
           const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
           const r = s ? nearestQuote(s, lastQuote, page, window.scrollY, lastFraction) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
-          if (paged) scrollToPage(Math.floor((docX(r.getBoundingClientRect()) + 1) / W()), false);
-          else window.scrollTo(0, Math.max(0, r.getBoundingClientRect().top + window.scrollY - 90));
+          if (paged) scrollToPage(pageOfRange(r), false);
+          else window.scrollTo(0, Math.max(0, startRect(r).top + window.scrollY - 90));
           locate();
         }
         let reflowTimer = null;
