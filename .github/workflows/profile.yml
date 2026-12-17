@@ -72,7 +72,7 @@ jobs:
           # set +e: the step shell runs with -e, and grep -c exits 1 on no match, which ended this loop.
           ( set +e; seen=0; n=0
             while sleep 5; do
-              count=$(grep -cE "idle notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null)
+              count=$(grep -cE "notification not received|exceeded execution time|\(retry 1\)" build/test.log 2>/dev/null)
               if [ "${count:-0}" -gt "$seen" ] && [ "$n" -lt 4 ]; then
                 seen=$count; n=$((n+1))
                 pid=$(pgrep -f "/Novelette.app/Novelette" | head -1)
