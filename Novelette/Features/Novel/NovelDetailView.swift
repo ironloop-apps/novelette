@@ -321,8 +321,12 @@ struct NovelDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
             if !wide { actions }
             if let description = novel?.description, !description.isEmpty {
+                // More opens the text in place at once, as the App Store and Books do. Animated,
+                // the header inside the list's cell and the cell itself moved out of step.
                 NovelDescription(text: DescriptionText.attributed(description), expanded: expanded) {
-                    withAnimation(.easeInOut(duration: 0.3)) { expanded.toggle() }
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    withTransaction(instant) { expanded.toggle() }
                 }
             }
             if let tags = novel?.tags, !tags.isEmpty {
