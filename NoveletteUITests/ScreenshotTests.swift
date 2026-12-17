@@ -349,6 +349,14 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
         let pageLabel = wait("book.page")
         sleep(2)
+        // The book opens at its saved place. Two turns must stay inside the section: crossing
+        // into the next one loads it, and that's not what this test is about.
+        for _ in 0..<4 {
+            let numbers = pageLabel.label.split(separator: " ").compactMap { Int($0) }
+            guard numbers.count == 2, numbers[1] - numbers[0] < 2, numbers[0] > 1 else { break }
+            tapAt(0.5, 0.88)
+            sleep(2)
+        }
         let first = pageLabel.label.components(separatedBy: " of ").first ?? ""
         tapAt(0.92, 0.5)
         sleep(2)
