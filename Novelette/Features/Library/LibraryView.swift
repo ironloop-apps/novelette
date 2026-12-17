@@ -57,7 +57,9 @@ struct LibraryView: View {
 
     private func scrolled(_ move: CoverGridScroll) {
         let hide = move == .down && !selecting && query.isEmpty
-        if hide != headerHidden { withAnimation(.easeInOut(duration: 0.25)) { headerHidden = hide } }
+        // The system slides the title bar away in about a tenth of a second; the shelf picker
+        // goes with it at the same pace rather than lingering behind.
+        if hide != headerHidden { withAnimation(hide ? .easeIn(duration: 0.12) : .easeOut(duration: 0.2)) { headerHidden = hide } }
     }
 
     private func showHeader() {
@@ -263,7 +265,8 @@ struct LibraryView: View {
             .topBar {
                 // The shelf picker goes up with the title bar rather than vanishing under it.
                 if app.credentials.isComplete && !headerHidden {
-                    header.transition(.move(edge: .top).combined(with: .opacity))
+                    header.transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                                  removal: .offset(y: -90).combined(with: .opacity)))
                 }
             }
             // Scrolling down the shelf tucks the bars away (title, search, shelf picker, chips),
