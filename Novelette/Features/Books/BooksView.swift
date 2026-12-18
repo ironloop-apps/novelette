@@ -1611,8 +1611,10 @@ struct BookWebView: UIViewRepresentable {
             coordinator.bookCurl?.invalidate()
             if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
         }
-        // Hidden until the page is at its place: otherwise the first page shows, then jumps.
-        web.alpha = 0
+        // Covered until the page is at its place: otherwise the first page shows, then jumps.
+        // A cover, not alpha 0: a transparent view takes no touches, so the book couldn't be
+        // swiped closed while a part was loading.
+        context.coordinator.coverPage(web)
         coordinator.html = html
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         return web
@@ -1723,7 +1725,27 @@ struct BookWebView: UIViewRepresentable {
         /// Shows the page again and frees the reader after a load that went wrong.
         private func recover(_ web: WKWebView) {
             model.switching = false
-            UIView.animate(withDuration: 0.15) { web.alpha = 1 }
+            revealPage()
+        }
+
+        private var cover: UIView?
+
+        /// A plain sheet in the page colour over the web view; it lets touches through.
+        func coverPage(_ web: WKWebView) {
+            let sheet = cover ?? UIView()
+            sheet.isUserInteractionEnabled = false
+            sheet.backgroundColor = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
+            sheet.frame = web.bounds
+            sheet.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            sheet.alpha = 1
+            web.addSubview(sheet)
+            cover = sheet
+        }
+
+        func revealPage() {
+            guard let sheet = cover else { return }
+            cover = nil
+            UIView.animate(withDuration: 0.15, animations: { sheet.alpha = 0 }) { _ in sheet.removeFromSuperview() }
         }
 
         func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -1742,7 +1764,7 @@ struct BookWebView: UIViewRepresentable {
             highlightDown = false
             model.switching = false
             guard !html.isEmpty else { recover(web); return }
-            web.alpha = 0
+            coverPage(web)
             web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
         }
 
@@ -1765,7 +1787,7 @@ struct BookWebView: UIViewRepresentable {
                 _ = try? await web.callAsyncJavaScript(
                     "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 120)); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
                     arguments: [:], in: nil, contentWorld: .page)
-                UIView.animate(withDuration: 0.15) { web.alpha = 1 }
+                revealPage()
             }
         }
 
