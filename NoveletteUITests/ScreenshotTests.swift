@@ -979,7 +979,9 @@ final class ReaderTours: ScreenshotTests {
             wait("novel.read").tap()
             if mode == "paged" {
                 waitForState(containing: "n-ember-c3 " + page(1))
-                for n in 2...4 { tapAt(0.9, 0.5); waitForState(containing: page(n)) }
+                // Page 2 only: an iPad spread has as few as three pages, and the last page
+                // counts as finished, which opens at the top on purpose.
+                tapAt(0.9, 0.5); waitForState(containing: page(2))
             } else {
                 XCTAssertTrue(wait("reader.scroll").exists)
                 for _ in 0..<3 {
@@ -998,9 +1000,9 @@ final class ReaderTours: ScreenshotTests {
             sleep(3)
             print("restore \(mode): from list \(place.offset)")
             XCTAssertEqual(place.offset, left.offset, "\(mode): the chapter list opens the chapter at its place")
-            closeReader(mode)
 
-            // After the app is closed in the background, from Continue.
+            // The app goes to the background with the reader still open and is closed
+            // there; Continue opens the place.
             XCUIDevice.shared.press(.home)
             sleep(2)
             app.terminate()
@@ -1022,7 +1024,8 @@ final class ReaderTours: ScreenshotTests {
         }
         showControls()
         wait("reader.close", 3).tap()
-        XCTAssertTrue(wait("novel.title").exists)
+        // The novel page may be scrolled down to the chapter, with its title out of view.
+        XCTAssertTrue(element(mode == "scroll" ? "reader.scroll" : "reader.state").waitForNonExistence(timeout: 8), "the reader closed")
     }
 
     func testReaderKeepsExactPlace() {
