@@ -60,7 +60,8 @@ class ScreenshotTests: XCTestCase {
 
     /// Swipes until a lazily built row exists and can be tapped.
     @discardableResult
-    func scrollTo(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    /// `up`: the row is above what shows (back from a page lower down), so look upward first.
+    func scrollTo(_ id: String, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
         // Inside a popover (iPad), swipe the popover: a swipe on the page behind closes it.
         let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
@@ -71,9 +72,11 @@ class ScreenshotTests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
         }
         var tries = 0
+        if up { while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 } }
+        tries = 0
         while !(e.exists && e.isHittable) && tries < 12 { drag(0.85, 0.65); tries += 1 }
         tries = 0
-        while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 }
+        if !up { while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 } }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
     }
@@ -612,6 +615,18 @@ final class LibraryTours: ScreenshotTests {
     func testLibrarySelectionFollowsSearchAndShelf() {
         launch()
         wait("library.novel.n-ember")
+        // The shelf first: an open search hides the Select button on iPhone, as in Apple's apps.
+        wait("library.select").tap()
+        element("library.novel.n-ember").tap()
+        XCTAssertEqual(wait("library.bulk.count").label, "1 selected")
+        print("selection: switch shelf while selecting")
+        wait("library.shelf").buttons["Books"].tap()
+        sleep(1)
+        XCTAssertFalse(element("library.bulk.count").exists, "leaving the novels shelf ends selection")
+        XCTAssertTrue(app.tabBars.firstMatch.exists || app.buttons["Updates"].exists, "the tab bar is back")
+        wait("library.shelf").buttons["Novels"].tap()
+        XCTAssertEqual(wait("library.select").label, "Select")
+
         wait("library.select").tap()
         element("library.novel.n-ember").tap()
         element("library.novel.n-glass").tap()
@@ -627,16 +642,6 @@ final class LibraryTours: ScreenshotTests {
         let none = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
         XCTAssertTrue(none.waitForExistence(timeout: 3), "a search with no matches says so instead of a blank grid")
         snap("57-library-no-results")
-        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
-        else if search.buttons.firstMatch.exists { search.buttons.firstMatch.tap() }
-        sleep(1)
-        print("selection: switch shelf while selecting")
-        wait("library.shelf").buttons["Books"].tap()
-        sleep(1)
-        XCTAssertFalse(element("library.bulk.count").exists, "leaving the novels shelf ends selection")
-        XCTAssertTrue(app.tabBars.firstMatch.exists || app.buttons["Updates"].exists, "the tab bar is back")
-        wait("library.shelf").buttons["Novels"].tap()
-        XCTAssertEqual(wait("library.select").label, "Select")
     }
 
     /// After Select and Done bring the header back, scrolling down still hides it.
@@ -1326,7 +1331,7 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(wait("storage.clearReadingCache").exists)
         snap("70-storage")
         app.navigationBars.buttons.firstMatch.tap()
-        scrollTo("settings.connection").tap()
+        scrollTo("settings.connection", up: true).tap()
         wait("connection.showKey").tap()
         XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
         XCTAssertTrue(wait("connection.clear").exists)
