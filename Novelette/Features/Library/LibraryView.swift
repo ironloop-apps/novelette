@@ -54,11 +54,12 @@ struct LibraryView: View {
     @State private var path = NavigationPath()
     /// True while the bars are tucked away during a scroll down the shelf.
     @State private var headerHidden = false
+    /// Where the shelf picker ends on screen while shown: how far it goes up to leave.
+    @State private var headerBottom: CGFloat = 200
 
     private func scrolled(_ move: CoverGridScroll) {
         let hide = move == .down && !selecting && query.isEmpty
-        // The title bar slides with UIKit's own bar animation (NavigationBarSlide); the shelf
-        // picker moves on the same curve and time, so the whole header goes as one piece.
+        // The title bar and the shelf picker slide up together on one curve (NavigationBarSlide).
         if hide != headerHidden { withAnimation(NavigationBarSlide.animation) { headerHidden = hide } }
     }
 
@@ -272,14 +273,23 @@ struct LibraryView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .topBar {
-                // The shelf picker goes up with the title bar rather than vanishing under it.
-                if app.credentials.isComplete && !headerHidden {
-                    header.transition(.move(edge: .top).combined(with: .opacity))
+                if app.credentials.isComplete {
+                    // Moved, never removed: taking it out changes the safe area, and the shelf
+                    // under it jumped by the header's height in one frame.
+                    header
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
+                            if !headerHidden { headerBottom = bottom }
+                        }
+                        .offset(y: headerHidden ? -headerBottom : 0)
+                        .opacity(headerHidden ? 0 : 1)
+                        .allowsHitTesting(!headerHidden)
+                        .accessibilityHidden(headerHidden)
                 }
             }
             // Scrolling down the shelf tucks the bars away (title, search, shelf picker, chips),
-            // as Safari does; scrolling back up or reaching the top brings them back. SwiftUI's
-            // .toolbar(.hidden) snaps the bar away in a frame or two, so UIKit slides it instead.
+            // as Safari does; scrolling back up or reaching the top brings them back. They move
+            // by transform only, with the layout left as it is, so the shelf stays still under the
+            // reader's finger while the header slides off it.
             .background { NavigationBarSlide(hidden: headerHidden) }
             .onChange(of: shelf) { _, _ in showHeader() }
             .onChange(of: selecting) { _, _ in showHeader() }
@@ -841,14 +851,15 @@ private extension View {
     }
 }
 
-/// Hides and shows the navigation bar with UIKit's animated slide (as Safari's bars go), for
-/// the screen it sits in only. Other screens pushed on top keep their bar: it is shown again
-/// before anything is pushed.
+/// Slides the navigation bar (title, search) up off the screen and back, for the screen it sits
+/// in only. It moves by transform: hiding the bar for real changes the safe area, which moved
+/// everything under it in a single frame. A screen pushed on top gets the bar back in place.
 struct NavigationBarSlide: UIViewRepresentable {
     let hidden: Bool
 
-    /// UIKit's bar slide, for content that moves with the bar.
-    static let animation = Animation.easeInOut(duration: Double(UINavigationController.hideShowBarDuration))
+    static let duration = 0.3
+    /// The same curve and time for SwiftUI content that moves with the bar.
+    static let animation = Animation.easeInOut(duration: duration)
 
     func makeUIView(context: Context) -> Probe {
         let probe = Probe()
@@ -863,11 +874,11 @@ struct NavigationBarSlide: UIViewRepresentable {
 
     final class Probe: UIView {
         var wantsHidden = false
+        private weak var movedBar: UINavigationBar?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window == nil { page()?.navigationController?.setNavigationBarHidden(false, animated: false) }
-            else { sync(animated: false) }
+            if window == nil { restore() } else { sync(animated: false) }
         }
 
         /// The view controller this screen is, as the navigation controller holds it.
@@ -884,17 +895,42 @@ struct NavigationBarSlide: UIViewRepresentable {
             return nil
         }
 
-        /// Set while the bar is hidden by this screen, so a screen pushed over it gets the bar back.
-        private var hidBar = false
+        private func restore() {
+            guard let bar = movedBar else { return }
+            movedBar = nil
+            bar.layer.removeAllAnimations()
+            bar.transform = .identity
+            bar.alpha = 1
+        }
 
         func sync(animated: Bool) {
             guard let page = page(), let nav = page.navigationController else { return }
-            guard nav.topViewController === page else {
-                if hidBar { hidBar = false; nav.setNavigationBarHidden(false, animated: animated) }
+            let bar = nav.navigationBar
+            // Another screen on top keeps its bar where it belongs.
+            guard nav.topViewController === page, wantsHidden else {
+                if movedBar != nil {
+                    if animated && nav.topViewController === page {
+                        UIView.animate(withDuration: NavigationBarSlide.duration, delay: 0,
+                                       options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
+                            bar.transform = .identity
+                            bar.alpha = 1
+                        }
+                        movedBar = nil
+                    } else { restore() }
+                }
                 return
             }
-            if nav.isNavigationBarHidden != wantsHidden { nav.setNavigationBarHidden(wantsHidden, animated: animated) }
-            hidBar = wantsHidden
+            let shift = -bar.frame.maxY
+            guard movedBar == nil || bar.transform.ty != shift else { return }
+            movedBar = bar
+            let move = {
+                bar.transform = CGAffineTransform(translationX: 0, y: shift)
+                bar.alpha = 0
+            }
+            if animated {
+                UIView.animate(withDuration: NavigationBarSlide.duration, delay: 0,
+                               options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: move)
+            } else { move() }
         }
     }
 }
