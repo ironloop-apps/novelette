@@ -774,6 +774,30 @@ final class NovelTours: ScreenshotTests {
         snap("56-downloads")
     }
 
+    /// Migrating swaps the novel's page for the new copy in place: Back goes to the Library,
+    /// not to the old, disabled copy underneath.
+    func testMigrateReplacesPage() {
+        launch()
+        openFirstNovel()
+        wait("novel.more").tap()
+        let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
+        for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)))
+        }
+        XCTAssertTrue(migrate.waitForExistence(timeout: 3))
+        migrate.tap()
+        wait("migrate.n-ember-qp").tap()
+        XCTAssertTrue(app.alerts.buttons["Migrate"].waitForExistence(timeout: 3))
+        app.alerts.buttons["Migrate"].tap()
+        XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes after migrating")
+        sleep(2)
+        snap("54b-migrated")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(wait("library.shelf").exists, "Back after a migration returns to the Library")
+        XCTAssertFalse(element("novel.title").exists, "no old copy is left under the new one")
+    }
+
     /// Filtering a 3,000-chapter list must feel immediate. It used to check the disk once per chapter.
     /// Chapters swipe as Mail's messages do: right marks read or unread, left downloads.
     func testChapterSwipeActions() {
