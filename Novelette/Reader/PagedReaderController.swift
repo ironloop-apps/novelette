@@ -264,7 +264,9 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     /// Two facing pages: opted in, and the screen is wide enough to hold two readable columns.
     private var spread: Bool {
-        guard key?.settings.twoPages == true else { return false }
+        // iPad only: a Plus or Pro Max phone on its side is over 900 points wide, but too short
+        // for two pages, and it has no setting to turn them off.
+        guard key?.settings.twoPages == true, traitCollection.userInterfaceIdiom == .pad else { return false }
         return view.bounds.width > view.bounds.height && view.bounds.width >= 900
     }
 
@@ -368,7 +370,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         guard let current = visible else { return nil }
         // At a chapter's edge the next chapter may still be loading: wait for it instead of dropping the turn.
         if neighbour(of: current, forward: forward) == nil, let missing = unloadedNeighbour(of: current, forward: forward) {
-            await model.load(missing, record: false)
+            await loadNeighbour(missing, forward: forward)
             // If the screen changed while waiting, this turn is stale.
             guard visible === current else { return nil }
         }
@@ -511,6 +513,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     /// The id of the adjacent chapter when it exists but its text hasn't arrived yet.
+    /// Loads the chapter a turn is waiting for; a failure says so rather than leaving the tap dead.
+    private func loadNeighbour(_ id: String, forward: Bool) async {
+        if await model.load(id, record: false) == nil {
+            model.notice = "The \(forward ? "next" : "previous") chapter couldn't be loaded."
+        }
+    }
+
     private func unloadedNeighbour(of current: ReaderPageController, forward: Bool) -> String? {
         let detail = model.details[current.chapterId]
         if forward {
@@ -609,7 +618,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             isTurning = true
             Task { [weak self] in
                 guard let self else { return }
-                await self.model.load(missing, record: false)
+                await self.loadNeighbour(missing, forward: forward)
                 guard let now = self.visible, now === current, let target = self.neighbour(of: now, forward: forward) else {
                     self.isTurning = false
                     return

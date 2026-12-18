@@ -279,6 +279,7 @@ final class AppModel {
             downloads.cancelAll()
             books.removeAll()
             store.wipe()
+            downloads.reset()
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]

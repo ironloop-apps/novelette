@@ -67,6 +67,14 @@ final class DownloadQueue {
         revision += 1
     }
 
+    /// After the store was wiped (server change): forget what was downloaded.
+    func reset() {
+        cancelAll()
+        downloaded = []
+        failed = []
+        revision += 1
+    }
+
     func cancelAll() {
         queue.removeAll()
         worker?.cancel()

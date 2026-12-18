@@ -224,7 +224,12 @@ private struct BookConfirmations: ViewModifier {
             .alert("Start from the beginning?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button("Start Over", role: .destructive) {
-                    if let book = reset { Task { try? await app.api.deletePublicationProgress(book.id); changed() } }
+                    if let book = reset {
+                        // This device's own place goes too, or the book reopens there and pushes it back.
+                        app.store.remove(folder: "cache", key: "book-position:\(book.id)")
+                        if let i = app.publications.firstIndex(where: { $0.id == book.id }) { app.publications[i].totalProgression = nil }
+                        Task { try? await app.api.deletePublicationProgress(book.id); changed() }
+                    }
                 }
             } message: { Text("This clears your saved place in the book.") }
             // From a long-press menu: centred, as there is no button left to point at.
@@ -411,7 +416,8 @@ struct BookDownloadsSection: View {
             }
             ForEach(app.books.installed.sorted { $0.value.title < $1.value.title }, id: \.key) { id, summary in
                 LabeledContent(summary.title, value: ByteCountFormatter.string(fromByteCount: summary.bytes, countStyle: .file))
-                    .swipeActions {
+                    // No full swipe: a stray flick should not delete a downloaded book.
+                    .swipeActions(allowsFullSwipe: false) {
                         Button(role: .destructive) { app.books.remove(id) } label: { Label("Remove", systemImage: "trash") }
                     }
                     .accessibilityIdentifier("downloads.book.\(id)")
@@ -500,6 +506,24 @@ final class BookReaderModel {
     /// A settings or contents panel is open over the page; a tap on the page closes it.
     var panelOpen = false
     var closePanels = 0
+    /// A lookup or highlight asked for while a panel was open: shown once the panel is gone,
+    /// as a sheet cannot present over another.
+    private var pendingSelection: BookSelection?
+    private var pendingHighlight: WordbankEntry?
+
+    func lookUp(_ selection: BookSelection) {
+        if panelOpen { pendingSelection = selection; closePanels += 1 } else { self.selection = selection }
+    }
+
+    func showHighlight(_ entry: WordbankEntry) {
+        if panelOpen { pendingHighlight = entry; closePanels += 1 } else { tappedHighlight = entry }
+    }
+
+    /// Called when a panel finished dismissing.
+    func presentPending() {
+        if let s = pendingSelection { pendingSelection = nil; selection = s }
+        if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
+    }
     /// Set by the pull-down gesture; the reader dismisses itself.
     var closeRequested = false
     var offline = false
@@ -1422,7 +1446,11 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
-            .onChange(of: showSettings || showContents) { _, open in model?.panelOpen = open }
+            .onChange(of: showSettings || showContents) { _, open in
+                model?.panelOpen = open
+                // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
+                if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
+            }
             .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
             .onDisappear {
@@ -1459,10 +1487,10 @@ struct BookReaderView: View {
 
     private func sheets(_ content: some View) -> some View {
         content
-            .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 })) {
+            .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 }), onDismiss: { model?.presentPending() }) {
                 contentsPanel
             }
-            .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 })) {
+            .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
                 ReaderSettingsSheet(done: { showSettings = false })
                     .readerPanelPresentation()
             }
@@ -1706,7 +1734,7 @@ struct BookWebView: UIViewRepresentable {
             case "highlight":
                 lastHighlightTap = Date()
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
-                    model.tappedHighlight = entry
+                    model.showHighlight(entry)
                 }
             default: break
             }
@@ -1818,7 +1846,7 @@ struct BookWebView: UIViewRepresentable {
                 let selection = BookSelection(text: text, sentence: info["sentence"] as? String ?? text,
                                               before: info["before"] as? String ?? "", after: info["after"] as? String ?? "",
                                               resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0)
-                if action == "highlight" { model.saveHighlight(selection) } else { model.selection = selection }
+                if action == "highlight" { model.saveHighlight(selection) } else { model.lookUp(selection) }
                 _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")
             }
         }

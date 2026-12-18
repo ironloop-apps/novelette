@@ -38,11 +38,13 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         textView.delegate = self
         textView.textContainer.lineFragmentPadding = 0
         textView.contentInsetAdjustmentBehavior = .never
+        // A tap on the clock while the controls show would jump to the chapter's start.
+        textView.scrollsToTop = false
         textView.accessibilityIdentifier = "reader.scroll"
         textView.frame = view.bounds
         textView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(textView)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.addTarget(self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
         edgePan.edges = .left
@@ -103,6 +105,19 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         }
     }
 
+    /// The top line before a rotation or resize: by the time the new width is laid out the
+    /// text has already reflowed, and reading the top line then lands somewhere else.
+    private var sizeAnchor: Int?
+    /// The text's laid-out height, measured when it is set: contentSize can still be zero or
+    /// the last chapter's right after a jump.
+    private var measuredHeight: CGFloat = 0
+    private let tap = UITapGestureRecognizer()
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        if size.width != view.bounds.width, chapterId != nil { sizeAnchor = keptOnTopLine() ?? topCharacter() }
+        super.viewWillTransition(to: size, with: coordinator)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if view.bounds.width != laidOutWidth {
@@ -127,6 +142,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         kept = jump.offset == Int.max ? nil : jump.offset
         rerender(keepOffset: false)
         scroll(toCharacter: jump.offset)
+        if jump.hidesControls { model.chromeVisible = false }
         PerfProbe.shared.end("mode.switch")
     }
 
@@ -142,7 +158,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     private func rerender(keepOffset: Bool) {
         guard let key, let id = chapterId, let detail = model.details[id], view.bounds.width > 0 else { return }
-        let anchor = keepOffset ? (keptOnTopLine() ?? topCharacter()) : nil
+        let anchor = keepOffset ? (sizeAnchor ?? keptOnTopLine() ?? topCharacter()) : nil
+        sizeAnchor = nil
         let inset = insets()
         textView.textContainerInset = inset
         let renderer = ChapterRenderer(settings: key.settings, palette: key.palette,
@@ -150,7 +167,10 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         let text = NSMutableAttributedString(attributedString: renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail)))
         textView.attributedText = text
         textView.linkTextAttributes = [.foregroundColor: key.palette.text]
-        if let anchor { scroll(toCharacter: anchor) }
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+        measuredHeight = textView.layoutManager.usedRect(for: textView.textContainer).height + inset.top + inset.bottom
+        // Held, so repeated size steps don't each slip back to the start of the top line.
+        if let anchor { scroll(toCharacter: anchor); kept = anchor }
     }
 
     /// A theme change: new colours on the same text, so nothing reflows or scrolls.
@@ -248,12 +268,13 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     private func reportPosition(offset exact: Int? = nil) {
         guard let id = chapterId else { return }
-        let maxY = max(textView.contentSize.height - textView.bounds.height, 1)
+        let height = measuredHeight > 0 ? measuredHeight : textView.contentSize.height
+        let maxY = max(height - textView.bounds.height, 1)
         let fraction = min(max(textView.contentOffset.y / maxY, 0), 1)
         let offset = exact ?? keptOnTopLine() ?? topCharacter() ?? 0
         model.reportPosition(chapter: id, offset: offset, fraction: fraction)
         if PerfProbe.shared.enabled { describePlace(chapter: id, offset: offset) }
-        if fraction > 0.985 || textView.contentSize.height <= textView.bounds.height {
+        if height > 0, fraction > 0.985 || height <= textView.bounds.height {
             model.reachedEnd(of: id)
         }
     }
@@ -288,6 +309,11 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         anchorProbe.accessibilityLabel = ReaderGeometry.describe(chapter: id, offset: offset, in: text)
             + " || line: " + line.replacingOccurrences(of: "\n", with: " ")
         view.bringSubviewToFront(anchorProbe)
+    }
+
+    /// A tap that stops a fling only stops it; it doesn't also show or hide the controls.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !(g === tap && textView.isDecelerating)
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

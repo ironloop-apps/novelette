@@ -239,6 +239,7 @@ struct WordbankView: View {
     @Environment(AppModel.self) private var app
     @State private var kind = WordbankEntry.Kind.word
     @State private var copied = false
+    @State private var cannotOpen = false
     @State private var confirmClear = false
 
     private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
@@ -304,6 +305,9 @@ struct WordbankView: View {
                 }
             }
         }
+        .alert("Can't open the book", isPresented: $cannotOpen) { Button("OK") {} } message: {
+            Text("The book could not be reached. Try again when you are online.")
+        }
         .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
             Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
         }
@@ -313,7 +317,11 @@ struct WordbankView: View {
     private func open(_ entry: WordbankEntry) {
         guard let id = entry.publicationId, let resource = entry.resourceId else { return }
         Task {
-            guard let book = try? await app.api.publication(id) else { return }
+            // Offline, the shelf's copy of the book is enough to open it (a downloaded copy is used).
+            guard let book = (try? await app.api.publication(id)) ?? app.publications.first(where: { $0.id == id }) else {
+                cannotOpen = true
+                return
+            }
             app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
                                                         progression: entry.progression, highlight: entry.quoteHighlight))
         }

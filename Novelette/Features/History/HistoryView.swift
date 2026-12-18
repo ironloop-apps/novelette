@@ -83,7 +83,7 @@ struct HistoryView: View {
                 await load(page: 1)
             }
             .refreshable { await load(page: 1) }
-            .onChange(of: app.readerRequest) { _, now in if now == nil { Task { await load(page: 1) } } }
+            .onChange(of: app.readerRequest) { _, now in if now == nil { Task { await load(page: 1, merge: true) } } }
         }
     }
 
@@ -177,20 +177,34 @@ struct HistoryView: View {
         return date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
     }
 
-    private func apply(_ r: HistoryResponse, page: Int) {
+    /// `merge` folds a fresh first page into what is already shown (closing the reader), so
+    /// loaded pages, the scroll position and expanded days stay; otherwise page 1 replaces everything.
+    private func apply(_ r: HistoryResponse, page: Int, merge: Bool = false) {
         let items = r.items ?? []
-        groups = page == 1 ? items : groups + items.filter { n in !groups.contains { $0.id == n.id } }
-        if page == 1 { entries = [:]; for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } } }
+        if page > 1 {
+            groups += items.filter { n in !groups.contains { $0.id == n.id } }
+        } else if merge && !groups.isEmpty {
+            let fresh = Set(items.map(\.id))
+            groups = items + groups.filter { !fresh.contains($0.id) }
+            // Expanded days are refreshed in place; their old rows stay until the new ones arrive.
+            entries = entries.filter { id, _ in groups.contains { $0.id == id } }
+            for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } }
+            return
+        } else {
+            groups = items
+            entries = [:]
+            for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } }
+        }
         self.page = page
         hasMore = r.hasMore ?? false
     }
 
-    private func load(page: Int) async {
+    private func load(page: Int, merge: Bool = false) async {
         guard app.credentials.isComplete else { loaded = true; return }
         do {
             let r = try await app.api.history(page: page)
             if page == 1 { app.noteHistory(r) }
-            apply(r, page: page)
+            apply(r, page: page, merge: merge)
             error = nil
         } catch is CancellationError {
         } catch {

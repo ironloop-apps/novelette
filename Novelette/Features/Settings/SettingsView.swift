@@ -99,18 +99,30 @@ struct ConnectionSettingsView: View {
     @State private var testing = false
     @State private var showKey = false
     @State private var confirmClear = false
+    @State private var confirmServerChange = false
+    private enum Field { case url, key }
+    @FocusState private var focus: Field?
+
+    /// Saving a different server clears the downloads and caches of the current one.
+    private var changesServer: Bool {
+        !app.credentials.baseURL.isEmpty && Credentials.normalise(url) != app.credentials.baseURL
+    }
 
     var body: some View {
         Form {
             Section {
                 TextField("https://reader.example.com", text: $url)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focus, equals: .url)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .key }
                     .accessibilityIdentifier("connection.url")
                 HStack {
                     Group {
                         if showKey { TextField("API key", text: $key) } else { SecureField("API key", text: $key) }
                     }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focus, equals: .key)
                     .accessibilityIdentifier("connection.key")
                     Button { showKey.toggle() } label: { Image(systemName: showKey ? "eye.slash" : "eye") }
                         .buttonStyle(.borderless)
@@ -122,7 +134,8 @@ struct ConnectionSettingsView: View {
             }
             Section {
                 Button {
-                    Task { await test() }
+                    focus = nil
+                    if changesServer { confirmServerChange = true } else { Task { await test() } }
                 } label: {
                     HStack {
                         Text("Test & Save")
@@ -132,6 +145,12 @@ struct ConnectionSettingsView: View {
                 }
                 .disabled(url.isEmpty || key.isEmpty || testing)
                 .accessibilityIdentifier("connection.save")
+                // Anchored to its button, so on iPad it points at it.
+                .confirmationDialog("Switch to this server?", isPresented: $confirmServerChange, titleVisibility: .visible) {
+                    Button("Test & Save", role: .destructive) { Task { await test() } }
+                } message: {
+                    Text("Downloaded chapters and caches for the current server are cleared once it connects. Your words and highlights are kept.")
+                }
                 if let status {
                     Label(status, systemImage: ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(ok ? .green : .red)
@@ -139,7 +158,8 @@ struct ConnectionSettingsView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if app.credentials.isComplete {
+            // Hidden while typing, so it does not sit on the keyboard.
+            if app.credentials.isComplete && focus == nil {
                 Button("Clear Credentials", role: .destructive) { confirmClear = true }
                     .padding()
                     .accessibilityIdentifier("connection.clear")
@@ -161,6 +181,7 @@ struct ConnectionSettingsView: View {
     }
 
     private func test() async {
+        focus = nil
         testing = true
         defer { testing = false }
         let candidate = Credentials(baseURL: Credentials.normalise(url), apiKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -230,6 +251,7 @@ struct StorageSettingsView: View {
     @State private var covers: Int64 = 0
     @State private var readingCache: Int64 = 0
     @State private var confirm = false
+    @State private var confirmBooks = false
 
     var body: some View {
         Form {
@@ -263,8 +285,12 @@ struct StorageSettingsView: View {
             Section("Books") {
                 LabeledContent("Offline books", value: "\(app.books.installed.count)")
                 LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: app.books.totalBytes, countStyle: .file))
-                Button("Remove All Offline Books", role: .destructive) { app.books.removeAll() }
+                Button("Remove All Offline Books", role: .destructive) { confirmBooks = true }
                     .disabled(app.books.installed.isEmpty)
+                    // Anchored to its button, so on iPad it points at it.
+                    .confirmationDialog("Remove every offline book?", isPresented: $confirmBooks, titleVisibility: .visible) {
+                        Button("Remove All", role: .destructive) { app.books.removeAll() }
+                    }
             }
             Section {
                 LabeledContent("Cover cache", value: ByteCountFormatter.string(fromByteCount: covers, countStyle: .file))

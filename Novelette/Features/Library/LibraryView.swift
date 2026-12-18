@@ -56,15 +56,25 @@ struct LibraryView: View {
     @State private var headerHidden = false
     /// Where the shelf picker ends on screen while shown: how far it goes up to leave.
     @State private var headerBottom: CGFloat = 200
+    /// Whether the search field is active; the bars stay put while the reader is typing.
+    @State private var searchPresented = false
 
     private func scrolled(_ move: CoverGridScroll) {
-        let hide = move == .down && !selecting && query.isEmpty
+        let hide = move == .down && !selecting && query.isEmpty && !searchPresented
         // The title bar and the shelf picker slide up together on one curve (NavigationBarSlide).
         if hide != headerHidden { withAnimation(NavigationBarSlide.animation) { headerHidden = hide } }
     }
 
     private func showHeader() {
         if headerHidden { withAnimation(NavigationBarSlide.animation) { headerHidden = false } }
+    }
+
+    /// Brings the bars back with no slide, for the moment before a push, a tab change or an empty screen.
+    private func showHeaderNow() {
+        guard headerHidden else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { headerHidden = false }
     }
 
     /// Kept between launches: the Library opens on the shelf it was left on.
@@ -246,6 +256,8 @@ struct LibraryView: View {
             .onChange(of: listKey, initial: true) { _, _ in
                 PerfProbe.shared.begin("library.update")
                 novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
+                // With nothing to scroll (empty, no match, error) the bars could never come back.
+                if novels.isEmpty { showHeader() }
                 // Selected novels that a search, filter or category hid are no longer selected.
                 if !selected.isEmpty {
                     let kept = selected.intersection(Set(novels.map(\.id)))
@@ -270,7 +282,7 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             // Pinned: a collapsible search drawer above the shelf bar made pull-to-refresh
             // collapse and re-expand the whole header while the spinner ran.
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .topBar {
                 if app.credentials.isComplete {
@@ -295,9 +307,12 @@ struct LibraryView: View {
             .onChange(of: selecting) { _, _ in showHeader() }
             .sensoryFeedback(.success, trigger: bulkDone)
             .onChange(of: query) { _, _ in showHeader() }
-            .onAppear { headerHidden = false }
+            .onChange(of: searchPresented) { _, _ in showHeader() }
+            .onAppear { showHeaderNow() }
+            // Leaving the tab puts the bar back, so coming back finds it in place instead of sliding in.
+            .onDisappear { showHeaderNow() }
             // Opening something shows the bar first, so the pushed screen has its own.
-            .onChange(of: path.count) { old, new in if new > old { headerHidden = false } }
+            .onChange(of: path.count) { old, new in if new > old { showHeaderNow() } }
             .navigationDestination(for: Route.self) { route in destination(route) }
             // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
@@ -311,6 +326,7 @@ struct LibraryView: View {
                 MigrateSheet(novelId: novel.id, title: novel.title) { target in
                     migrateTarget = nil
                     Task { await app.loadLibrary() }
+                    showHeaderNow()
                     path.append(Route.novel(id: target, title: ""))
                 }
             }
@@ -326,6 +342,7 @@ struct LibraryView: View {
         }
         .onChange(of: app.openNovelFromPush) { _, id in
             guard let id else { return }
+            showHeaderNow()
             path.append(Route.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
             app.openNovelFromPush = nil
         }
@@ -375,27 +392,27 @@ struct LibraryView: View {
         if !app.libraryLoaded && app.library.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if app.library.isEmpty {
-            ContentUnavailableView {
+            refreshableState { ContentUnavailableView {
                 Label(app.libraryError == nil ? "Your library is empty" : "Couldn't load your library", systemImage: "books.vertical")
             } description: {
                 Text(app.libraryError ?? "Find something in Browse and add it to your library.")
             } actions: {
                 if app.libraryError != nil { Button("Try Again") { Task { await app.loadLibrary() } } }
-            }
+            } }
         } else if novels.isEmpty, !query.isEmpty || activeFilters > 0 || category != nil {
             // Library has novels, but the search, filters or category hide them all. (Asking for one
             // of those also keeps this from flashing before the first list is worked out.)
             if query.isEmpty {
-                ContentUnavailableView {
+                refreshableState { ContentUnavailableView {
                     Label("No Matches", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
                     Text(category != nil && activeFilters == 0 ? "No novels in this category." : "No novels match the current filters.")
                 } actions: {
                     if activeFilters > 0 { Button("Clear Filters") { clearFilters() } }
                     if category != nil { Button("Show All Novels") { category = nil } }
-                }
+                } }
             } else {
-                ContentUnavailableView.search(text: query)
+                refreshableState { ContentUnavailableView.search(text: query) }
             }
         } else {
             CoverGrid(sections: gridSections, columns: app.gridColumnCount, api: app.api,
@@ -403,6 +420,7 @@ struct LibraryView: View {
                           if selecting { toggle(id) }
                           else if let novel = app.inLibrary(id) {
                               app.prepareNovel(id)
+                              showHeaderNow()
                               path.append(Route.novel(id: id, title: novel.title))
                           }
                       },
@@ -418,6 +436,13 @@ struct LibraryView: View {
     }
 
     @AppStorage("app.color.novelTitle") private var titleHex = ""
+
+    /// An empty-state screen that still pulls to refresh, as a list would.
+    private func refreshableState<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView { content().containerRelativeFrame(.vertical) }
+            .scrollBounceBehavior(.always)
+            .refreshable { await app.loadLibrary() }
+    }
 
     private func buildGridItems() -> [CoverGridItem] {
         let downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
@@ -869,12 +894,24 @@ struct NavigationBarSlide: UIViewRepresentable {
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.wantsHidden = hidden
-        probe.sync(animated: true)
+        // A change made without animation (before a push, on leaving the tab) moves the bar the same way.
+        probe.sync(animated: !context.transaction.disablesAnimations)
     }
 
     final class Probe: UIView {
         var wantsHidden = false
         private weak var movedBar: UINavigationBar?
+        private var lastSize = CGSize.zero
+
+        /// A new size (rotation, an iPad split resize) changes what the bar's shift should be,
+        /// so the bar goes back and is moved again once its new frame is settled.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            defer { lastSize = bounds.size }
+            guard bounds.size != lastSize, movedBar != nil else { return }
+            restore()
+            DispatchQueue.main.async { [weak self] in self?.sync(animated: false) }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

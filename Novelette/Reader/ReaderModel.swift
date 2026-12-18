@@ -230,7 +230,12 @@ final class ReaderModel {
         }
     }
 
-    func close() { flushPending() }
+    func close() { closed = true; flushPending() }
+
+    /// Set once the reader closes: a chapter still loading then doesn't open behind it.
+    private var closed = false
+    /// Bumped by each open: only the latest choice opens when slow loads finish out of order.
+    private var openGeneration = 0
 
     private func flushPending() {
         savePositions()
@@ -244,8 +249,12 @@ final class ReaderModel {
     /// not on its last page where the saved position would put it.
     func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false) async {
         showChapters = false
+        openGeneration += 1
+        let generation = openGeneration
         if details[id] == nil { isLoading = true }
-        guard let detail = await load(id, record: true) else {
+        let loaded = await load(id, record: true)
+        guard generation == openGeneration, !closed else { return }
+        guard let detail = loaded else {
             isLoading = false
             notice = app.store.hasChapter(id) ? nil : "That chapter isn't available offline."
             return

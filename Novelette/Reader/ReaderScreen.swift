@@ -8,7 +8,9 @@ struct ReaderScreen: View {
     @State private var model: ReaderModel
 
     /// iPad full screen: contents and settings are popovers from their buttons.
-    private var wide: Bool { sizeClass == .regular }
+    /// iPad only: a Plus or Pro Max phone turned sideways is regular width too, and a sheet
+    /// open while it turned would have to become a popover mid-presentation.
+    private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     init(app: AppModel, request: ReaderRequest) {
         _model = State(initialValue: ReaderModel(app: app, request: request))

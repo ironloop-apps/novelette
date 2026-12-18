@@ -18,6 +18,9 @@ struct BrowseView: View {
     @State private var searchHasMore = false
     @State private var loadingMore = false
     @State private var genres: [GenreGroup] = []
+    @State private var genresError: String?
+    /// Set when the search request itself failed, so that isn't shown as "No Results".
+    @State private var searchError: String?
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
@@ -51,7 +54,7 @@ struct BrowseView: View {
             .themedBackground()
             .searchable(text: $query, prompt: "Search all sources")
             .onSubmit(of: .search) { Task { await search() } }
-            .onChange(of: query) { _, new in if new.isEmpty { searchToken += 1; searching = false; searched = false; results = []; searchHasMore = false } }
+            .onChange(of: query) { _, new in if new.isEmpty { searchToken += 1; searching = false; searched = false; results = []; searchHasMore = false; searchError = nil } }
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task { if sources.isEmpty { await loadSources() } }
         }
@@ -82,8 +85,31 @@ struct BrowseView: View {
             NavigationLink(value: Route.genre(genre)) { Text(genre.capitalized) }
                 .accessibilityIdentifier("browse.genre.\(genre)")
         }
-        .overlay { if genres.isEmpty { ProgressView() } }
-        .task { if genres.isEmpty { genres = (try? await app.api.genres()) ?? [] } }
+        .overlay {
+            if genres.isEmpty {
+                if let genresError {
+                    ContentUnavailableView {
+                        Label("Couldn't load genres", systemImage: "tag")
+                    } description: {
+                        Text(genresError)
+                    } actions: {
+                        Button("Try Again") { Task { await loadGenres() } }
+                    }
+                } else { ProgressView() }
+            }
+        }
+        .task { if genres.isEmpty { await loadGenres() } }
+    }
+
+    private func loadGenres() async {
+        genresError = nil
+        do {
+            genres = try await app.api.genres()
+            if genres.isEmpty { genresError = "No genres were returned." }
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { genresError = error.localizedDescription }
+        }
     }
 
     private var resultsView: some View {
@@ -105,12 +131,25 @@ struct BrowseView: View {
             }
             .padding()
             if searchHasMore && !results.isEmpty {
-                ProgressView().padding().task { await loadMoreResults() }
+                // Lazy, so it only runs once scrolled to; keyed to the page, so each next page is fetched in turn.
+                LazyVStack {
+                    ProgressView().padding().task(id: searchPage) { await loadMoreResults() }
+                }
             }
         }
         .overlay {
             if searching { ProgressView() }
-            else if results.isEmpty { ContentUnavailableView.search(text: submittedTerm) }
+            else if results.isEmpty {
+                if let searchError {
+                    ContentUnavailableView {
+                        Label("Couldn't Search", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(searchError)
+                    } actions: {
+                        Button("Try Again") { Task { await search() } }
+                    }
+                } else { ContentUnavailableView.search(text: submittedTerm) }
+            }
         }
     }
 
@@ -121,6 +160,8 @@ struct BrowseView: View {
         let token = searchToken
         submittedTerm = term
         searching = true
+        searchError = nil
+        failedSources = []
         do {
             let r = try await app.api.search(term)
             guard token == searchToken else { return }
@@ -131,7 +172,7 @@ struct BrowseView: View {
         } catch {
             guard token == searchToken else { return }
             results = []
-            failedSources = [error.localizedDescription]
+            searchError = error.localizedDescription
         }
         searching = false
         searched = true
@@ -143,9 +184,14 @@ struct BrowseView: View {
         defer { loadingMore = false }
         let term = submittedTerm
         let token = searchToken
-        let r = try? await app.api.search(term, page: searchPage + 1)
+        let r: SearchResponse
+        do { r = try await app.api.search(term, page: searchPage + 1) }
+        catch {
+            // Scrolled away mid-request: leave it to try again when the end is next reached.
+            if !Task.isCancelled && token == searchToken { searchHasMore = false }
+            return
+        }
         guard token == searchToken else { return }
-        guard let r else { searchHasMore = false; return }
         let new = (r.items ?? []).filter { n in !results.contains { $0.id == n.id } }
         results += new
         searchPage += 1
@@ -167,6 +213,8 @@ struct SourceListingView: View {
     @State private var hasMore = false
     @State private var loading = false
     @State private var error: String?
+    /// Bumped by every page-1 load, so an answer for a listing the reader has left is dropped.
+    @State private var loadToken = 0
 
     private var columns: [GridItem] { app.gridItems }
 
@@ -181,7 +229,8 @@ struct SourceListingView: View {
                     .buttonStyle(.plain)
                 }
                 if hasMore {
-                    ProgressView().task { await load(page: page + 1) }
+                    // Keyed to the page, so reaching the end loads the next one each time.
+                    ProgressView().task(id: page) { await load(page: page + 1) }
                 }
             }
             .padding()
@@ -205,22 +254,30 @@ struct SourceListingView: View {
         .task {
             if listing.isEmpty { listing = source.supportedListings?.first?.key ?? "latest" }
         }
-        .onChange(of: listing) { _, _ in items = []; Task { await load(page: 1) } }
+        .onChange(of: listing) { _, _ in items = []; hasMore = false; error = nil; page = 1; Task { await load(page: 1) } }
         .refreshable { await load(page: 1) }
     }
 
     private func load(page: Int) async {
-        guard !listing.isEmpty, !loading else { return }
+        guard !listing.isEmpty else { return }
+        // A next page waits for the one in flight; a first page (new listing, refresh) always goes.
+        if page > 1 && loading { return }
+        loadToken += 1
+        let token = loadToken
+        let requested = listing
         loading = true
-        defer { loading = false }
+        defer { if token == loadToken { loading = false } }
         do {
-            let r = try await app.api.listing(source: source.key, listing: listing, page: page)
+            let r = try await app.api.listing(source: source.key, listing: requested, page: page)
+            guard token == loadToken, requested == listing else { return }
             let fresh = r.items ?? []
             items = page == 1 ? fresh : items + fresh.filter { n in !items.contains { $0.id == n.id } }
             self.page = page
             hasMore = (r.hasNextPage ?? false) && !fresh.isEmpty
             error = nil
         } catch {
+            // Scrolled away mid-request, or an answer for a listing no longer shown.
+            guard !Task.isCancelled, token == loadToken else { return }
             self.error = error.localizedDescription
             hasMore = false
         }
@@ -273,7 +330,10 @@ struct NovelFeed: View {
             }
             .padding()
             if hasMore && !items.isEmpty {
-                ProgressView().padding().task { await load(page + 1) }
+                // Lazy, so it only runs once scrolled to; keyed to the page, so each next page is fetched in turn.
+                LazyVStack {
+                    ProgressView().padding().task(id: page) { await load(page + 1) }
+                }
             }
         }
         .overlay {
@@ -300,6 +360,8 @@ struct NovelFeed: View {
             error = nil
         } catch is CancellationError {
         } catch {
+            // Scrolled away mid-request: the sentinel asks again when the end is next reached.
+            guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
             hasMore = false
         }

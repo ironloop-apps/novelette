@@ -11,7 +11,8 @@ struct MigrateSheet: View {
 
     @State private var query = ""
     @State private var groups: [MigrateGroup] = []
-    @State private var searching = false
+    /// Starts true: the search runs as the sheet opens, so "no match" must not flash first.
+    @State private var searching = true
     @State private var error: String?
     @State private var target: MigrateCandidate?
     @State private var moving = false

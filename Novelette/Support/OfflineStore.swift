@@ -163,7 +163,13 @@ final class OfflineStore: @unchecked Sendable {
     func wipe() {
         indexLock.lock(); indexCache = [:]; indexLock.unlock()
         queue.sync {
-            for dir in ["cache", "chapters", "positions", "books"] {
+            // The wordbank is local-only (words and highlights), so it outlives a server change.
+            let keep = url("cache", "wordbank").lastPathComponent
+            let cache = root.appendingPathComponent("cache")
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where name != keep {
+                try? FileManager.default.removeItem(at: cache.appendingPathComponent(name))
+            }
+            for dir in ["chapters", "positions", "books"] {
                 let d = root.appendingPathComponent(dir)
                 try? FileManager.default.removeItem(at: d)
                 try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

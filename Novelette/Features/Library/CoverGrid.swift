@@ -54,6 +54,8 @@ struct CoverGrid: UIViewRepresentable {
         let view = UICollectionView(frame: .zero, collectionViewLayout: Coordinator.layout(columns: columns))
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
+        // Dragging the grid puts the keyboard away, as it does in Apple's lists.
+        view.keyboardDismissMode = .onDrag
         view.delegate = context.coordinator
         view.prefetchDataSource = context.coordinator
         let refresh = UIRefreshControl()

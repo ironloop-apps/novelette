@@ -4,6 +4,8 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppModel.self) private var app
     @State private var confirmDeleteAll = false
+    /// Size on disk, measured off the main thread whenever downloads change.
+    @State private var diskSize: Int64 = 0
 
     private struct NovelGroup: Identifiable {
         let id: String
@@ -30,7 +32,9 @@ struct DownloadsView: View {
     }
 
     var body: some View {
-        List {
+        // Worked out once per redraw, not once for every place it is read.
+        let groups = self.groups
+        return List {
             if app.downloads.pendingCount > 0 || !app.downloads.failed.isEmpty {
                 Section("Queue") {
                     if let active = app.downloads.active {
@@ -82,7 +86,7 @@ struct DownloadsView: View {
             } header: {
                 Text("Offline Chapters")
             } footer: {
-                Text(ByteCountFormatter.string(fromByteCount: app.store.downloadsSize(), countStyle: .file) + " on this device")
+                Text(ByteCountFormatter.string(fromByteCount: diskSize, countStyle: .file) + " on this device")
             }
             BookDownloadsSection()
             if !groups.isEmpty {
@@ -97,5 +101,9 @@ struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .themedBackground()
+        .task(id: app.downloads.revision) {
+            let store = app.store
+            diskSize = await Task.detached { store.downloadsSize() }.value
+        }
     }
 }
