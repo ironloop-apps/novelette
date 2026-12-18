@@ -1,10 +1,27 @@
 import SwiftUI
 
+/// A novel's page. Migrating to another source swaps this page for the new copy in place, so
+/// Back doesn't lead to the old, disabled one and the reader stays in the tab they were in.
 struct NovelDetailView: View {
+    let novelId: String
+    let initialTitle: String
+    @State private var migratedTo: String?
+
+    var body: some View {
+        let id = migratedTo ?? novelId
+        NovelDetailPage(novelId: id, initialTitle: migratedTo == nil ? initialTitle : "",
+                        migrated: { migratedTo = $0 })
+            .id(id)
+    }
+}
+
+struct NovelDetailPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     let novelId: String
     let initialTitle: String
+    /// Called with the new copy's id after a source migration.
+    var migrated: (String) -> Void = { _ in }
 
     /// The page renders from the app's cache; loading only refreshes it.
     private var entry: AppModel.NovelEntry { app.novelPages[novelId] ?? AppModel.NovelEntry() }
@@ -180,7 +197,7 @@ struct NovelDetailView: View {
             MigrateSheet(novelId: novelId, title: title) { target in
                 migrating = false
                 Task { await app.loadLibrary() }
-                app.openNovelFromPush = target
+                migrated(target)
             }
         }
         .fullScreenCover(isPresented: $showCover) { CoverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title) }
