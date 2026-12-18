@@ -969,6 +969,62 @@ final class ReaderTours: ScreenshotTests {
     /// modes, paged -> scroll -> paged -> scroll never creeps, and the page's first line is
     /// scroll's top line. A left-edge drag closes the scroll reader. Opening Aa and the mode
     /// switch are timed in the app, with the worst gap between frames.
+    /// A chapter left part way opens there again: from the chapter list and from Continue,
+    /// in the same session and after the app is closed in the background and relaunched.
+    func testChapterReopensAtPlace() {
+        for mode in ["paged", "scroll"] {
+            let suite = UUID().uuidString
+            launch(["-readerMode", mode, "-storeSuite", suite])
+            openFirstNovel()
+            wait("novel.read").tap()
+            if mode == "paged" {
+                waitForState(containing: "n-ember-c3 " + page(1))
+                for n in 2...4 { tapAt(0.9, 0.5); waitForState(containing: page(n)) }
+            } else {
+                XCTAssertTrue(wait("reader.scroll").exists)
+                for _ in 0..<3 {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+                }
+                sleep(2)
+            }
+            let left = place
+            print("restore \(mode): left at \(left.offset) '\(left.text)'")
+            XCTAssertGreaterThan(left.offset, 0, "\(mode): reading moved the place")
+            closeReader(mode)
+
+            // From the chapter list.
+            scrollTo("chapter.n-ember-c3").tap()
+            sleep(3)
+            print("restore \(mode): from list \(place.offset)")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): the chapter list opens the chapter at its place")
+            closeReader(mode)
+
+            // After the app is closed in the background, from Continue.
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+            app.terminate()
+            launch(["-readerMode", mode, "-storeSuite", suite])
+            openFirstNovel()
+            wait("novel.read").tap()
+            sleep(3)
+            print("restore \(mode): after relaunch \(place.offset)")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): after a relaunch, Continue opens at the place")
+            app.terminate()
+        }
+    }
+
+    private func closeReader(_ mode: String) {
+        if mode == "scroll" {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+            if element("reader.scroll").waitForNonExistence(timeout: 5) { return }
+        }
+        showControls()
+        wait("reader.close", 3).tap()
+        XCTAssertTrue(wait("novel.title").exists)
+    }
+
     func testReaderKeepsExactPlace() {
         launch()
         openFirstNovel()
