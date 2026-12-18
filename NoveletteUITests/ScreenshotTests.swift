@@ -1324,7 +1324,10 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertNotEqual(element("reader.progress").label, "0%", "progress should move after scrolling")
         snap("22-reader-scroll-chrome")
         wait("reader.next").tap()
-        XCTAssertTrue(app.staticTexts["Chapter 4"].waitForExistence(timeout: 5), "next chapter should load")
+        // A chapter jump hides the controls (as in paged mode), so read the chapter from the text itself.
+        let nextLoaded = expectation(for: NSPredicate(format: "value CONTAINS 'Chapter 4'"), evaluatedWith: text)
+        XCTAssertEqual(XCTWaiter.wait(for: [nextLoaded], timeout: 5), .completed,
+                       "next chapter should load, text starts with \"\(String(((text.value as? String) ?? "").prefix(40)))\"")
         sleep(1)
         snap("23-reader-scroll-next-chapter")
         // Pulling down past the top of the chapter closes the reader.
