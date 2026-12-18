@@ -920,7 +920,8 @@ struct NavigationBarSlide: UIViewRepresentable {
                 }
                 return
             }
-            let shift = -bar.frame.maxY
+            // From center and bounds: the frame already includes the transform once it is applied.
+            let shift = -(bar.center.y + bar.bounds.height / 2)
             guard movedBar == nil || bar.transform.ty != shift else { return }
             movedBar = bar
             let move = {
