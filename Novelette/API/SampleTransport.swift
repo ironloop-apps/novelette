@@ -168,7 +168,7 @@ enum Sample {
         guard large else { return books }
         return books + (3...200).map { i -> J in
             ["id": "b-\(i)", "title": "Generated Book \(i)", "author": "Writer \(i % 30)", "format": "epub",
-             "activeRevisionId": "r\(i)", "cover": "sample://b-\(i)", "source": i % 2 == 0 ? "shelf" : "kavita",
+             "activeRevisionId": "r\(i)", "cover": "sample://b-\(i)", "source": i % 2 == 0 ? "shelf" : "epub",
              "totalProgression": Double(i % 10) / 10, "lastReadAt": iso(hoursAgo: Double(i)),
              "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)]
         }
