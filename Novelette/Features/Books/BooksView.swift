@@ -373,13 +373,6 @@ struct ContentsSheet: View {
         list.flatMap { [Row(item: $0, depth: depth)] + flatten($0.children ?? [], depth: depth + 1) }
     }
 
-    /// Some books carry the printed page in their contents ("THE FACTS . 3"); the list shows the title alone.
-    static func cleanTitle(_ title: String) -> String {
-        let trimmed = title.replacingOccurrences(of: #"\s+\.\s+\d+\s*$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? title : trimmed
-    }
-
     var body: some View {
         let rows = flatten(items)
         let here = rows.first { $0.item.resourceId != nil && $0.item.resourceId == current }?.id
@@ -389,7 +382,7 @@ struct ContentsSheet: View {
                     let isHere = row.id == here
                     Button { pick(row.item) } label: {
                         HStack {
-                            Text(Self.cleanTitle(row.item.title))
+                            Text(row.item.title)
                                 .fontWeight(isHere ? .semibold : .regular)
                                 .foregroundStyle(row.item.resourceId == nil ? .secondary : .primary)
                                 .padding(.leading, CGFloat(row.depth) * 16)
