@@ -597,6 +597,8 @@ final class LibraryViewController: UIViewController {
     }
 
     private var lastFiltering: Bool?
+    /// The grid's top inset at the last change, to tell whether it was resting at the top.
+    private var lastTopInset: CGFloat?
 
     /// On iOS 26 the More button turns into a filter glyph while filters are on, as Aidoku's does.
     private func updateMoreButton() {
@@ -1231,6 +1233,16 @@ extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataS
     /// From the first drag, the search field tucks away as the covers scroll and comes back at the top.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
+    }
+
+    /// The bar grows when the search field joins it after the first layout; a grid that was at
+    /// the top stays at the top, instead of leaving its first row (the shelf picker) under the field.
+    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        let top = scrollView.adjustedContentInset.top
+        defer { lastTopInset = top }
+        guard let last = lastTopInset, top != last, !scrollView.isTracking, !scrollView.isDecelerating,
+              scrollView.contentOffset.y <= -last + 1 else { return }
+        scrollView.contentOffset.y = -top
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

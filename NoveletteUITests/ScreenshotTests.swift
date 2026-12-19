@@ -920,7 +920,9 @@ final class NovelTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page shows again")
         app.swipeUp()
         snap("11-detail-chapters")
-        app.swipeDown(); app.swipeDown()
+        // One swipe back: a swipe down with the page already at the top is the zoom's own
+        // gesture back to the Library (as in Aidoku), not a scroll.
+        app.swipeDown()
 
         wait("novel.read").tap()
         wait("reader.state")
