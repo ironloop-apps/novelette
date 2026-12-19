@@ -54,8 +54,10 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         return abs(v.x) > abs(v.y)
     }
 
+    /// Only alongside the page's own gestures (WebKit's, for a book): never alongside the
+    /// system's swipe-down that closes the reader, or a page drag would close it too.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        simultaneous
+        simultaneous && (other.view?.isDescendant(of: host) ?? false)
     }
 
     @objc private func handle(_ g: UIPanGestureRecognizer) {
