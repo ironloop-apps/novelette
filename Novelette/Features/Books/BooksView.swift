@@ -344,7 +344,7 @@ struct BookDetailView: View {
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
-        .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await reload() } } }
+        .onChange(of: app.readerClosed) { _, _ in Task { await reload() } }
         .refreshable { await reload() }
     }
 
@@ -1485,6 +1485,7 @@ struct BookReaderView: View {
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
                 model?.save()
+                app.readerClosed += 1
             }
             // Leaving the app (home, app switcher) keeps the place even if the app is then closed.
             .onChange(of: scenePhase) { _, phase in if phase != .active { model?.save() } }

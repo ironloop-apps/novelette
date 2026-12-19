@@ -84,7 +84,7 @@ struct HistoryView: View {
                 await load(page: 1)
             }
             .refreshable { await load(page: 1) }
-            .onChange(of: app.readerRequest) { _, now in if now == nil { Task { await load(page: 1, merge: true) } } }
+            .onChange(of: app.readerClosed) { _, _ in Task { await load(page: 1, merge: true) } }
         }
     }
 

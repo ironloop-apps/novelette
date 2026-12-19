@@ -38,9 +38,11 @@ struct ReaderScreen: View {
         .statusBarHidden(!controlsShown)
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
-        .task(id: [model.chromeVisible, model.showSettings, model.showChapters]) {
-            // Controls hide themselves after a while unless a panel is open; closing one starts the wait again.
-            guard model.chromeVisible, !model.showSettings, !model.showChapters, app.reader.autoHide > 0, model.current != nil else { return }
+        .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil]) {
+            // Controls hide themselves after a while unless a panel is open or a message is showing;
+            // either ending starts the wait again.
+            guard model.chromeVisible, !model.showSettings, !model.showChapters, model.notice == nil,
+                  app.reader.autoHide > 0, model.current != nil else { return }
             try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
         }
@@ -61,6 +63,7 @@ struct ReaderScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             model.close()
+            app.readerClosed += 1
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })

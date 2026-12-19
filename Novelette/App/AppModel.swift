@@ -155,6 +155,11 @@ final class AppModel {
         readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter, zoomSource: source)
     }
 
+    /// Bumped once a reader has closed and saved its place, however it closed (button or the
+    /// system's swipe down). Screens showing progress reload on this, not on the request clearing,
+    /// which a swipe down does before the reader has saved.
+    var readerClosed = 0
+
     /// Books open full screen from the root too, so the wordbank can jump into one.
     var bookRequest: BookRequest?
 
