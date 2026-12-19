@@ -580,11 +580,19 @@ final class LibraryTours: ScreenshotTests {
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
         XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker leaves with the title bar")
+        let bar = app.navigationBars.firstMatch
+        let search = app.searchFields.firstMatch
+        print("header: hidden, bar \(bar.frame) search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
+        XCTAssertLessThanOrEqual(bar.frame.maxY, 1, "the title bar leaves the screen, it is at \(bar.frame)")
+        XCTAssertFalse(search.exists && search.isHittable, "the search field leaves with the title bar")
         print("header: drag back up")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
         XCTAssertTrue(picker.waitForExistence(timeout: 3) && picker.isHittable, "the shelf picker comes back with the title bar")
+        print("header: shown, bar \(bar.frame)")
+        XCTAssertGreaterThan(bar.frame.minY, 0, "the title bar comes back")
+        XCTAssertTrue(search.isHittable, "the search field comes back")
     }
 
     /// Selecting by dragging across covers, as in Photos: a sideways drag selects every cover
