@@ -27,9 +27,6 @@ struct CoverGridSection: Hashable {
     var items: [CoverGridItem]
 }
 
-/// A scroll that a screen may answer by hiding or showing its headers.
-enum CoverGridScroll { case down, up, top }
-
 /// A cover grid the way Apple's apps build them: a UICollectionView with a diffable data
 /// source, reused cells, and covers drawn from an in-memory cache synchronously when present.
 /// SwiftUI owns the screen around it; this owns only the scrolling grid.
@@ -41,17 +38,18 @@ struct CoverGrid: UIViewRepresentable {
     var menu: (String) -> UIMenu?
     var onRefresh: () async -> Void
     var titleColor: UIColor?
-    /// Which way the reader is scrolling, for screens that tuck their headers away.
-    var onScroll: ((CoverGridScroll) -> Void)? = nil
     /// While selecting: a sideways drag across covers selects (or deselects) them, as in Photos.
     var onSetSelected: ((String, Bool) -> Void)? = nil
-    /// Whether the screen has tucked its headers away; the grid forgets its last move when they return.
-    var headerHidden = false
+    /// A row above the covers that scrolls with them (the Library's shelf picker), as Aidoku
+    /// and Apple's apps put such controls in the list rather than pinned over it.
+    var header: AnyView? = nil
+    /// The grid on show: the navigation bar's large title and search collapse as it scrolls.
+    var isTop = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UICollectionView {
-        let view = UICollectionView(frame: .zero, collectionViewLayout: Coordinator.layout(columns: columns))
+        let view = UICollectionView(frame: .zero, collectionViewLayout: Coordinator.layout(columns: columns, header: header != nil))
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         // Dragging the grid puts the keyboard away, as it does in Apple's lists.
@@ -76,12 +74,11 @@ struct CoverGrid: UIViewRepresentable {
         coordinator.parent = self
         if coordinator.columns != columns {
             coordinator.columns = columns
-            view.setCollectionViewLayout(Coordinator.layout(columns: columns), animated: false)
+            view.setCollectionViewLayout(Coordinator.layout(columns: columns, header: header != nil), animated: false)
         }
-        // Headers can come back without a scroll (Select, shelf change, search); the next
-        // scroll down must then be reported again, not swallowed as a repeat.
-        if !headerHidden { coordinator.headerShown() }
         coordinator.apply(sections, animated: false)
+        coordinator.refreshHeader(in: view)
+        if isTop { coordinator.claimTop(view) }
     }
 
     @MainActor
@@ -91,38 +88,42 @@ struct CoverGrid: UIViewRepresentable {
         private var dataSource: UICollectionViewDiffableDataSource<String, String>?
         private var items: [String: CoverGridItem] = [:]
         private var lastSections: [CoverGridSection] = []
-        private var lastY: CGFloat = 0
-        private var lastInset: CGFloat = 0
-        private var travel: CGFloat = 0
-        private var lastMove: CoverGridScroll?
 
-        /// Reports a move once a drag has gone far enough one way: down past 30 points hides
-        /// headers, up past 20 shows them, and the top always shows them.
-        func scrollViewDidScroll(_ scroll: UIScrollView) {
-            guard let report = parent.onScroll else { return }
-            let inset = scroll.adjustedContentInset.top
-            let y = scroll.contentOffset.y + inset
-            defer { lastY = y; lastInset = inset }
-            // Headers coming or going change the inset; that moves nothing the reader did.
-            guard inset == lastInset else { travel = 0; return }
-            if y <= 4 { travel = 0; send(.top, report); return }
-            // The bounce past the end isn't a change of direction.
-            let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height + inset
-            guard scroll.isTracking || scroll.isDecelerating, y < end else { return }
-            let dy = y - lastY
-            if dy != 0, (dy > 0) != (travel > 0) { travel = 0 }
-            travel += dy
-            if travel > 30 { send(.down, report) } else if travel < -20 { send(.up, report) }
+        /// Tells the navigation controller this grid is the screen's scroll view, so the large
+        /// title and the search field collapse with it as UIKit does for its own lists.
+        func claimTop(_ view: UICollectionView) {
+            DispatchQueue.main.async { [weak view] in
+                guard let view, let page = Self.page(of: view), page.contentScrollView(for: .top) !== view else { return }
+                page.setContentScrollView(view, for: .top)
+            }
         }
 
-        func headerShown() {
-            if lastMove == .down { lastMove = nil; travel = 0 }
+        /// The view controller a navigation controller holds for the screen this view is in.
+        private static func page(of view: UIView) -> UIViewController? {
+            var responder: UIResponder? = view
+            while let next = responder?.next {
+                if let vc = next as? UIViewController {
+                    var page = vc
+                    while let parent = page.parent, !(parent is UINavigationController) { page = parent }
+                    return page.parent is UINavigationController ? page : nil
+                }
+                responder = next
+            }
+            return nil
         }
 
-        private func send(_ move: CoverGridScroll, _ report: (CoverGridScroll) -> Void) {
-            guard move != lastMove else { return }
-            lastMove = move
-            report(move)
+        static let topKind = "grid.top"
+
+        /// The header row is SwiftUI; it is set again on each update so it shows current state.
+        func refreshHeader(in view: UICollectionView) {
+            for case let cell as UICollectionViewCell in view.visibleSupplementaryViews(ofKind: Self.topKind) {
+                configureHeader(cell)
+            }
+        }
+
+        private func configureHeader(_ cell: UICollectionViewCell) {
+            guard let header = parent.header else { return }
+            cell.contentConfiguration = UIHostingConfiguration { header }.margins(.all, 0)
         }
 
         init(_ parent: CoverGrid) {
@@ -130,8 +131,14 @@ struct CoverGrid: UIViewRepresentable {
             columns = parent.columns
         }
 
-        static func layout(columns: Int) -> UICollectionViewLayout {
-            UICollectionViewCompositionalLayout { _, environment in
+        static func layout(columns: Int, header: Bool) -> UICollectionViewLayout {
+            let configuration = UICollectionViewCompositionalLayoutConfiguration()
+            if header {
+                configuration.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
+                    layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)),
+                    elementKind: topKind, alignment: .top)]
+            }
+            return UICollectionViewCompositionalLayout(sectionProvider: { _, environment in
                 let spacing: CGFloat = 14
                 let inset = ShelfMetrics.margin
                 let width = (environment.container.effectiveContentSize.width - inset * 2 - spacing * CGFloat(columns - 1)) / CGFloat(columns)
@@ -149,7 +156,7 @@ struct CoverGrid: UIViewRepresentable {
                     elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
                 section.boundarySupplementaryItems = [header]
                 return section
-            }
+            }, configuration: configuration)
         }
 
         func attach(_ view: UICollectionView) {
@@ -171,8 +178,13 @@ struct CoverGrid: UIViewRepresentable {
             let source = UICollectionViewDiffableDataSource<String, String>(collectionView: view) { collectionView, indexPath, id in
                 collectionView.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
             }
-            source.supplementaryViewProvider = { collectionView, _, indexPath in
-                collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+            let top = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(elementKind: Self.topKind) { [weak self] cell, _, _ in
+                self?.configureHeader(cell)
+            }
+            source.supplementaryViewProvider = { collectionView, kind, indexPath in
+                kind == Self.topKind
+                    ? collectionView.dequeueConfiguredReusableSupplementary(using: top, for: indexPath)
+                    : collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
             }
             dataSource = source
         }

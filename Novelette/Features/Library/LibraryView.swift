@@ -52,31 +52,6 @@ struct NovelCard: View {
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @State private var path = NavigationPath()
-    /// True while the bars are tucked away during a scroll down the shelf.
-    @State private var headerHidden = false
-    /// Where the shelf picker ends on screen while shown: how far it goes up to leave.
-    @State private var headerBottom: CGFloat = 200
-    /// Whether the search field is active; the bars stay put while the reader is typing.
-    @State private var searchPresented = false
-
-    private func scrolled(_ move: CoverGridScroll) {
-        let hide = move == .down && !selecting && query.isEmpty && !searchPresented
-        // The title bar and the shelf picker slide up together on one curve (NavigationBarSlide).
-        if hide != headerHidden { withAnimation(NavigationBarSlide.animation) { headerHidden = hide } }
-    }
-
-    private func showHeader() {
-        if headerHidden { withAnimation(NavigationBarSlide.animation) { headerHidden = false } }
-    }
-
-    /// Brings the bars back with no slide, for the moment before a push, a tab change or an empty screen.
-    private func showHeaderNow() {
-        guard headerHidden else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { headerHidden = false }
-    }
-
     /// Kept between launches: the Library opens on the shelf it was left on.
     @AppStorage("library.shelf") private var shelf = Shelf.novels
     @State private var category: Int? = nil
@@ -239,7 +214,7 @@ struct LibraryView: View {
                             .accessibilityHidden(shelf != .novels)
                         BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource,
                                    reportSources: { bookSources = $0 }, open: { path.append(Route.book($0)) },
-                                   onScroll: scrolled)
+                                   header: AnyView(header), isTop: shelf == .books)
                             .opacity(shelf == .books ? 1 : 0)
                             .allowsHitTesting(shelf == .books)
                             .accessibilityHidden(shelf != .books)
@@ -256,8 +231,6 @@ struct LibraryView: View {
             .onChange(of: listKey, initial: true) { _, _ in
                 PerfProbe.shared.begin("library.update")
                 novels = PerfProbe.shared.measure("library.compute") { computeNovels() }
-                // With nothing to scroll (empty, no match, error) the bars could never come back.
-                if novels.isEmpty { showHeader() }
                 // Selected novels that a search, filter or category hid are no longer selected.
                 if !selected.isEmpty {
                     let kept = selected.intersection(Set(novels.map(\.id)))
@@ -278,41 +251,13 @@ struct LibraryView: View {
             .navigationTitle(libraryTitle)
             .toolbarTitleMenu { categoryMenu }
             .themedBackground()
-            // Inline: the large title collapsed into a blank band under the shelf header.
-            .navigationBarTitleDisplayMode(.inline)
-            // Pinned: a collapsible search drawer above the shelf bar made pull-to-refresh
-            // collapse and re-expand the whole header while the spinner ran.
-            .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            // As in Aidoku and Apple's own apps: a large title, and a search field under it that
+            // UIKit tucks away as the shelf scrolls, following the finger. The shelf picker is the
+            // grid's first row, so it scrolls with the covers. Nothing here animates by itself.
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             .toolbar { toolbar }
-            .topBar {
-                if app.credentials.isComplete {
-                    // Moved, never removed: taking it out changes the safe area, and the shelf
-                    // under it jumped by the header's height in one frame.
-                    header
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
-                            if !headerHidden { headerBottom = bottom }
-                        }
-                        .offset(y: headerHidden ? -headerBottom : 0)
-                        .opacity(headerHidden ? 0 : 1)
-                        .allowsHitTesting(!headerHidden)
-                        .accessibilityHidden(headerHidden)
-                }
-            }
-            // Scrolling down the shelf tucks the bars away (title, search, shelf picker, chips),
-            // as Safari does; scrolling back up or reaching the top brings them back. They move
-            // by transform only, with the layout left as it is, so the shelf stays still under the
-            // reader's finger while the header slides off it.
-            .background { NavigationBarSlide(hidden: headerHidden) }
-            .onChange(of: shelf) { _, _ in showHeader() }
-            .onChange(of: selecting) { _, _ in showHeader() }
             .sensoryFeedback(.success, trigger: bulkDone)
-            .onChange(of: query) { _, _ in showHeader() }
-            .onChange(of: searchPresented) { _, _ in showHeader() }
-            .onAppear { showHeaderNow() }
-            // Leaving the tab puts the bar back, so coming back finds it in place instead of sliding in.
-            .onDisappear { showHeaderNow() }
-            // Opening something shows the bar first, so the pushed screen has its own.
-            .onChange(of: path.count) { old, new in if new > old { showHeaderNow() } }
             .navigationDestination(for: Route.self) { route in destination(route) }
             // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
@@ -326,7 +271,6 @@ struct LibraryView: View {
                 MigrateSheet(novelId: novel.id, title: novel.title) { target in
                     migrateTarget = nil
                     Task { await app.loadLibrary() }
-                    showHeaderNow()
                     path.append(Route.novel(id: target, title: ""))
                 }
             }
@@ -342,7 +286,6 @@ struct LibraryView: View {
         }
         .onChange(of: app.openNovelFromPush) { _, id in
             guard let id else { return }
-            showHeaderNow()
             path.append(Route.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
             app.openNovelFromPush = nil
         }
@@ -390,7 +333,10 @@ struct LibraryView: View {
 
     @ViewBuilder private var novelGrid: some View {
         if !app.libraryLoaded && app.library.isEmpty {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                header
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else if app.library.isEmpty {
             refreshableState { ContentUnavailableView {
                 Label(app.libraryError == nil ? "Your library is empty" : "Couldn't load your library", systemImage: "books.vertical")
@@ -420,26 +366,29 @@ struct LibraryView: View {
                           if selecting { toggle(id) }
                           else if let novel = app.inLibrary(id) {
                               app.prepareNovel(id)
-                              showHeaderNow()
                               path.append(Route.novel(id: id, title: novel.title))
                           }
                       },
                       menu: { id in app.inLibrary(id).map(menu(for:)) },
                       onRefresh: { await app.loadLibrary() },
                       titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
-                      onScroll: scrolled,
                       onSetSelected: selecting ? { id, on in
                           if !on { selected.remove(id) } else if selected.count < 500 { selected.insert(id) }
                       } : nil,
-                      headerHidden: headerHidden)
+                      header: AnyView(header), isTop: shelf == .novels)
         }
     }
 
     @AppStorage("app.color.novelTitle") private var titleHex = ""
 
-    /// An empty-state screen that still pulls to refresh, as a list would.
+    /// An empty-state screen that still pulls to refresh, as a list would, with the shelf picker on top.
     private func refreshableState<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        ScrollView { content().containerRelativeFrame(.vertical) }
+        ScrollView {
+            VStack(spacing: 0) {
+                header
+                content().containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+            }
+        }
             .scrollBounceBehavior(.always)
             .refreshable { await app.loadLibrary() }
     }
@@ -872,103 +821,6 @@ private extension View {
                 .gesture(ShelfSwipe(direction: .right) { change(false) })
         } else {
             self
-        }
-    }
-}
-
-/// Slides the navigation bar (title, search) up off the screen and back, for the screen it sits
-/// in only. It moves by transform: hiding the bar for real changes the safe area, which moved
-/// everything under it in a single frame. A screen pushed on top gets the bar back in place.
-struct NavigationBarSlide: UIViewRepresentable {
-    let hidden: Bool
-
-    static let duration = 0.3
-    /// The same curve and time for SwiftUI content that moves with the bar.
-    static let animation = Animation.easeInOut(duration: duration)
-
-    func makeUIView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.isUserInteractionEnabled = false
-        return probe
-    }
-
-    func updateUIView(_ probe: Probe, context: Context) {
-        probe.wantsHidden = hidden
-        // A change made without animation (before a push, on leaving the tab) moves the bar the same way.
-        probe.sync(animated: !context.transaction.disablesAnimations)
-    }
-
-    final class Probe: UIView {
-        var wantsHidden = false
-        private weak var movedBar: UINavigationBar?
-        private var lastWidth: CGFloat = 0
-
-        /// A new width (rotation, an iPad split resize) can change the bar's height, so the
-        /// shift is worked out again once the new layout is in. Only the width: the height
-        /// changes as the bar itself moves, and putting the bar back on that held it in place.
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            defer { lastWidth = bounds.width }
-            guard bounds.width != lastWidth, lastWidth > 0, movedBar != nil else { return }
-            DispatchQueue.main.async { [weak self] in self?.sync(animated: false) }
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { restore() } else { sync(animated: false) }
-        }
-
-        /// The view controller this screen is, as the navigation controller holds it.
-        private func page() -> UIViewController? {
-            var responder: UIResponder? = self
-            while let next = responder?.next {
-                if let vc = next as? UIViewController {
-                    var page = vc
-                    while let parent = page.parent, !(parent is UINavigationController) { page = parent }
-                    return page.parent is UINavigationController ? page : nil
-                }
-                responder = next
-            }
-            return nil
-        }
-
-        private func restore() {
-            guard let bar = movedBar else { return }
-            movedBar = nil
-            bar.layer.removeAllAnimations()
-            bar.transform = .identity
-            bar.alpha = 1
-        }
-
-        func sync(animated: Bool) {
-            guard let page = page(), let nav = page.navigationController else { return }
-            let bar = nav.navigationBar
-            // Another screen on top keeps its bar where it belongs.
-            guard nav.topViewController === page, wantsHidden else {
-                if movedBar != nil {
-                    if animated && nav.topViewController === page {
-                        UIView.animate(withDuration: NavigationBarSlide.duration, delay: 0,
-                                       options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {
-                            bar.transform = .identity
-                            bar.alpha = 1
-                        }
-                        movedBar = nil
-                    } else { restore() }
-                }
-                return
-            }
-            // From center and bounds: the frame already includes the transform once it is applied.
-            let shift = -(bar.center.y + bar.bounds.height / 2)
-            guard movedBar == nil || bar.transform.ty != shift else { return }
-            movedBar = bar
-            let move = {
-                bar.transform = CGAffineTransform(translationX: 0, y: shift)
-                bar.alpha = 0
-            }
-            if animated {
-                UIView.animate(withDuration: NavigationBarSlide.duration, delay: 0,
-                               options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: move)
-            } else { move() }
         }
     }
 }

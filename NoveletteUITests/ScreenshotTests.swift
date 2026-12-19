@@ -571,35 +571,38 @@ final class LibraryTours: ScreenshotTests {
         }
     }
 
-    /// Scrolling down the shelf takes the shelf picker away with the title bar, and scrolling
-    /// back up brings both back. The recording is the check that the picker moves with the bar.
+    /// Standard behaviour, as in Aidoku and Apple's apps: as the covers scroll, UIKit collapses
+    /// the large title and tucks the search field away under the finger, and the shelf picker
+    /// scrolls off with the covers. The bar and its buttons stay. Back at the top, all is back.
     func testLibraryHeaderLeavesWithTitle() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
         sleep(2)
         let picker = element("library.shelf")
+        let search = app.searchFields.firstMatch
+        let bar = app.navigationBars.firstMatch
         XCTAssertTrue(picker.isHittable, "the shelf picker shows at the top")
+        XCTAssertTrue(search.isHittable, "the search field shows at the top")
+        let tall = bar.frame.height
+        print("header: at top, bar \(bar.frame) search \(search.frame)")
         print("header: drag down the shelf")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
-        XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker leaves with the title bar")
-        let bar = app.navigationBars.firstMatch
-        let search = app.searchFields.firstMatch
-        // Once it has left, the bar is out of the accessibility tree altogether.
-        let barFrame = bar.exists ? bar.frame : nil
-        print("header: hidden, bar \(barFrame.map { "\($0)" } ?? "gone") search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
-        XCTAssertTrue(barFrame == nil || barFrame!.maxY <= 1, "the title bar leaves the screen, it is at \(String(describing: barFrame))")
-        XCTAssertFalse(search.exists && search.isHittable, "the search field leaves with the title bar")
-        print("header: drag back up")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        print("header: scrolled, bar \(bar.exists ? "\(bar.frame)" : "gone") search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
+        XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker scrolls away with the covers")
+        XCTAssertFalse(search.exists && search.isHittable, "the search field tucks away")
+        XCTAssertTrue(bar.exists && bar.frame.height < tall, "the large title collapses and the bar stays, at \(bar.frame)")
+        XCTAssertTrue(wait("library.select").isHittable, "Select stays in the bar")
+        print("header: back to the top")
+        for _ in 0..<3 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        }
         sleep(2)
-        XCTAssertTrue(picker.waitForExistence(timeout: 3) && picker.isHittable, "the shelf picker comes back with the title bar")
-        XCTAssertTrue(bar.waitForExistence(timeout: 3), "the title bar comes back")
-        print("header: shown, bar \(bar.frame)")
-        XCTAssertGreaterThan(bar.frame.minY, 0, "the title bar comes back on screen")
-        XCTAssertTrue(search.isHittable, "the search field comes back")
+        XCTAssertTrue(picker.isHittable, "back at the top, the shelf picker shows")
+        XCTAssertTrue(search.isHittable, "back at the top, the search field shows")
+        print("header: at top again, bar \(bar.frame)")
     }
 
     /// Selecting by dragging across covers, as in Photos: a sideways drag selects every cover
@@ -657,32 +660,6 @@ final class LibraryTours: ScreenshotTests {
         let none = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
         XCTAssertTrue(none.waitForExistence(timeout: 3), "a search with no matches says so instead of a blank grid")
         snap("57-library-no-results")
-    }
-
-    /// After Select and Done bring the header back, scrolling down still hides it.
-    func testLibraryHeaderHidesAgainAfterSelect() {
-        launch(["-largeLibrary"])
-        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
-        sleep(2)
-        let picker = element("library.shelf")
-        let down = { self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-            .press(forDuration: 0.05, thenDragTo: self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5) }
-        down()
-        sleep(2)
-        XCTAssertFalse(picker.exists && picker.isHittable, "scrolling down hides the header")
-        // Up a little to get the Select button back, then Select and Done.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.5)
-        sleep(2)
-        wait("library.select").tap()
-        sleep(1)
-        wait("library.select").tap()
-        sleep(1)
-        XCTAssertTrue(picker.isHittable, "the header shows after Done")
-        print("header: drag down after Select and Done")
-        down()
-        sleep(2)
-        XCTAssertFalse(picker.exists && picker.isHittable, "scrolling down hides the header again")
     }
 
     func testLargeLibrarySwitchesShelvesQuickly() {

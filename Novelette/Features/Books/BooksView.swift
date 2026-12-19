@@ -69,8 +69,10 @@ struct BooksShelf: View {
     }
 
     var open: (Publication) -> Void = { _ in }
-    /// Which way the shelf is scrolling, so the Library can tuck its headers away.
-    var onScroll: ((CoverGridScroll) -> Void)? = nil
+    /// The Library's shelf picker, as the grid's first row.
+    var header: AnyView? = nil
+    /// Whether this shelf is the one on show (the navigation bar collapses with it).
+    var isTop = true
 
     /// Rebuilt only when what the shelf shows changes, so switching shelves costs nothing here.
     @State private var sections: [CoverGridSection] = []
@@ -97,22 +99,26 @@ struct BooksShelf: View {
         }
     }
 
+    /// The picker, then (in series view) a note on the books left out, both scrolling with the covers.
+    private var shelfHeader: AnyView? {
+        guard let header else { return nil }
+        let loose = view == .series ? looseCount : 0
+        return AnyView(VStack(alignment: .leading, spacing: 4) {
+            header
+            if loose > 0 {
+                Text("\(loose) standalone \(loose == 1 ? "book is" : "books are") not in a series. Choose All Books under View As to see \(loose == 1 ? "it" : "them").")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+        })
+    }
+
     var body: some View {
         CoverGrid(sections: sections, columns: app.gridColumnCount, api: app.api,
                   onTap: { id in if let book = books.first(where: { $0.id == id }) { open(book) } },
                   menu: { id in books.first(where: { $0.id == id }).map(menu(for:)) },
                   onRefresh: { await app.loadPublications(force: true) },
                   titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
-                  onScroll: onScroll)
-        .overlay(alignment: .top) {
-            if view == .series, looseCount > 0 {
-                let loose = looseCount
-                Text("\(loose) standalone \(loose == 1 ? "book is" : "books are") not in a series. Choose All Books under View As to see \(loose == 1 ? "it" : "them").")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .allowsHitTesting(false)
-            }
-        }
+                  header: shelfHeader, isTop: isTop)
         .overlay {
             if !loaded && books.isEmpty { ProgressView() }
             else if books.isEmpty {

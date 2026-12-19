@@ -144,21 +144,15 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
-    /// The panel's corners, set so its border can follow them.
-    static let corner: CGFloat = 28
-    @Environment(AppModel.self) private var app
-    @Environment(\.colorScheme) private var scheme
     /// The chapter's text, built only when copied (it renders the whole chapter).
     var copyText: (() -> String)? = nil
     /// As a sheet (iPhone), a Done button closes it; a popover closes on a tap outside.
     var done: (() -> Void)? = nil
 
+    /// A standard system sheet: the system's background, corners and resizing, nothing drawn on top.
     var body: some View {
-        // The panel wears the reading theme, as in Books, so it stays one colour: the
-        // system's half-height glass took the page's tint, then went white as it settled.
-        let palette = app.reader.palette(systemDark: scheme == .dark)
         NavigationStack {
-            ReaderSettingsForm(copyText: copyText, themed: true)
+            ReaderSettingsForm(copyText: copyText)
                 .toolbar {
                     if let done {
                         ToolbarItem(placement: .confirmationAction) {
@@ -167,56 +161,14 @@ struct ReaderSettingsSheet: View {
                     }
                 }
         }
-        .environment(\.colorScheme, palette.isDark ? .dark : .light)
-        // The page's own colours; a hairline border and a shadow set the panel apart from the page.
-        .presentationBackground {
-            ZStack {
-                Color(palette.background)
-                // Only on the sheet (iPhone): a popover has its own shape, arrow and shadow, and
-                // a rounded border drawn inside it missed its corners.
-                if done != nil {
-                    RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
-                        .strokeBorder(Color(palette.text).opacity(palette.isDark ? 0.22 : 0.16), lineWidth: 1)
-                }
-            }
-        }
-        .presentationCornerRadius(Self.corner)
-        .presentationDragIndicator(.visible)
-        .background(SheetShadow())
-    }
-}
-
-/// A soft shadow along the sheet's edge. A sheet over a live page has no dimming, and in
-/// the reading theme's colours it otherwise runs into the page behind it.
-struct SheetShadow: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { ShadowFinder() }
-    func updateUIView(_ view: UIView, context: Context) {}
-
-    final class ShadowFinder: UIView {
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else { return }
-            // The sheet's own view clips to its rounded corners; the shadow goes on the view holding it.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, var top = self.window?.rootViewController else { return }
-                while let next = top.presentedViewController { top = next }
-                guard let holder = top.view.superview, !holder.clipsToBounds else { return }
-                holder.layer.shadowColor = UIColor.black.cgColor
-                holder.layer.shadowOpacity = 0.22
-                holder.layer.shadowRadius = 18
-                holder.layer.shadowOffset = CGSize(width: 0, height: -2)
-            }
-        }
     }
 }
 
 extension View {
-    /// The reading settings as a panel over the page, which stays live behind it at half
-    /// height, as Books' Themes & Settings. It opens at half height and goes to full height
-    /// by dragging it up or scrolling the form, as Apple's sheets do.
+    /// The reading settings as a standard sheet: half height with the page still live behind
+    /// it, full height by dragging it up or scrolling the form.
     func readerPanelPresentation() -> some View {
         presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
     }
 }
@@ -225,8 +177,6 @@ struct ReaderSettingsForm: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     var copyText: (() -> String)? = nil
-    /// In the reader's panel: the reading theme's colours rather than the system's.
-    var themed = false
     @State private var copied = false
     @State private var confirmReset = false
 
@@ -234,11 +184,8 @@ struct ReaderSettingsForm: View {
         @Bindable var app = app
         let palette = app.reader.palette(systemDark: scheme == .dark)
         Form {
-            Group { sections(palette: palette) }
-                .listRowBackground(themed ? Color(palette.element) : nil)
+            sections(palette: palette)
         }
-        .scrollContentBackground(themed ? .hidden : .automatic)
-        .background(themed ? Color(palette.background) : nil)
         .navigationTitle("Reading")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
