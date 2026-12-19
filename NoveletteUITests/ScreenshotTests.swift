@@ -586,16 +586,19 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker leaves with the title bar")
         let bar = app.navigationBars.firstMatch
         let search = app.searchFields.firstMatch
-        print("header: hidden, bar \(bar.frame) search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
-        XCTAssertLessThanOrEqual(bar.frame.maxY, 1, "the title bar leaves the screen, it is at \(bar.frame)")
+        // Once it has left, the bar is out of the accessibility tree altogether.
+        let barFrame = bar.exists ? bar.frame : nil
+        print("header: hidden, bar \(barFrame.map { "\($0)" } ?? "gone") search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
+        XCTAssertTrue(barFrame == nil || barFrame!.maxY <= 1, "the title bar leaves the screen, it is at \(String(describing: barFrame))")
         XCTAssertFalse(search.exists && search.isHittable, "the search field leaves with the title bar")
         print("header: drag back up")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
         XCTAssertTrue(picker.waitForExistence(timeout: 3) && picker.isHittable, "the shelf picker comes back with the title bar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 3), "the title bar comes back")
         print("header: shown, bar \(bar.frame)")
-        XCTAssertGreaterThan(bar.frame.minY, 0, "the title bar comes back")
+        XCTAssertGreaterThan(bar.frame.minY, 0, "the title bar comes back on screen")
         XCTAssertTrue(search.isHittable, "the search field comes back")
     }
 
