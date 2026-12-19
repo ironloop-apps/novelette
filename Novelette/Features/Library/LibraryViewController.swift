@@ -278,7 +278,16 @@ final class LibraryViewController: UIViewController {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
         if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
+        // Until the first drag, the grid rests at the true top: the search field joins the bar
+        // after the first layout, and the grid was left with its first row under the field.
+        if !userScrolled, !collectionView.isTracking, !collectionView.isDecelerating {
+            let top = -collectionView.adjustedContentInset.top
+            if collectionView.contentOffset.y != top { collectionView.contentOffset.y = top }
+        }
     }
+
+    /// Set on the first drag; from then on the grid stays wherever the reader leaves it.
+    private var userScrolled = false
 
     private func makeLayout() -> UICollectionViewLayout {
         let configuration = makeConfiguration()
@@ -1232,6 +1241,7 @@ final class LibraryViewController: UIViewController {
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
     /// From the first drag, the search field tucks away as the covers scroll and comes back at the top.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        userScrolled = true
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
     }
 
