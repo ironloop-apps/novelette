@@ -122,6 +122,8 @@ struct CoverGrid: UIViewRepresentable {
         private func configureHeader(_ cell: UICollectionViewCell) {
             guard let header = parent.header else { return }
             cell.contentConfiguration = UIHostingConfiguration { header }.margins(.all, 0)
+            // Both shelves stay alive; only the one on show is offered to VoiceOver and the UI tests.
+            cell.accessibilityElementsHidden = !parent.isTop
         }
 
         init(_ parent: CoverGrid) {
@@ -233,7 +235,12 @@ struct CoverGrid: UIViewRepresentable {
         /// multi-select drag works (as in Photos and Files): a drag across covers selects them.
         func syncSelection(in view: UICollectionView) {
             let selecting = parent.onSetSelected != nil
-            if view.allowsMultipleSelection != selecting { view.allowsMultipleSelection = selecting }
+            if view.allowsMultipleSelection != selecting {
+                view.allowsMultipleSelection = selecting
+                // Editing turns selection off unless it is allowed during editing, too.
+                view.allowsSelectionDuringEditing = true
+                view.allowsMultipleSelectionDuringEditing = selecting
+            }
             if view.isEditing != selecting { view.isEditing = selecting }
             let shown = Set(view.indexPathsForSelectedItems ?? [])
             for path in view.indexPathsForVisibleItems + Array(shown) {
