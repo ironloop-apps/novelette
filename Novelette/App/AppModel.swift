@@ -150,15 +150,16 @@ final class AppModel {
     /// The reader is presented full screen from the root, whichever tab opened it.
     var readerRequest: ReaderRequest?
 
-    func read(novel id: String, title: String, chapter: String) {
-        readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter)
+    /// `source`: the zoom source id of the cover the reader opens from, if the opener marked one.
+    func read(novel id: String, title: String, chapter: String, from source: String? = nil) {
+        readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter, zoomSource: source)
     }
 
     /// Books open full screen from the root too, so the wordbank can jump into one.
     var bookRequest: BookRequest?
 
-    func open(book: Publication, at locator: PublicationLocator? = nil) {
-        bookRequest = BookRequest(book: book, jump: locator)
+    func open(book: Publication, at locator: PublicationLocator? = nil, from source: String? = nil) {
+        bookRequest = BookRequest(book: book, jump: locator, zoomSource: source)
     }
 
     var lockEnabled: Bool { didSet { defaults.set(lockEnabled, forKey: "lock.enabled") } }

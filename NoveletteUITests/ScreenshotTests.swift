@@ -153,8 +153,33 @@ class ScreenshotTests: XCTestCase {
     }
 
     /// Brings up the reader's controls unless they're already up (they stay a while after a panel closes).
+    /// The controls are the reader's navigation bar and bottom bar; hidden, their buttons are gone.
     func showControls() {
         if !element("reader.close").exists { tapAt(0.5, 0.3) }
+    }
+
+    /// From iOS 18 the readers open with the system zoom transition, which closes them with a
+    /// swipe down; before it only the close button does.
+    var swipeDownCloses: Bool {
+        if #available(iOS 18, *) { return true } else { return false }
+    }
+
+    /// A swipe down from the upper part of the screen, as a person closes a zoomed reader.
+    func swipeDownFromUpperScreen() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+    }
+
+    /// Waits until an element can be tapped (it exists and nothing covers it).
+    func waitHittable(_ e: XCUIElement, _ timeout: TimeInterval = 5) -> Bool {
+        let hittable = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: e)
+        return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
+    }
+
+    /// Quick Look's own close button: Done, or the xmark close button on newer iOS. The novel's
+    /// page has neither, so while Quick Look is up this is its button.
+    var quickLookClose: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Done", "Close"])).firstMatch
     }
 
     func tapAt(_ x: CGFloat, _ y: CGFloat) {
@@ -259,12 +284,20 @@ final class LibraryTours: ScreenshotTests {
                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
         snap("07-book-reader-contents-jump")
         XCTAssertTrue(wait("book.close").exists, "the controls show a close button")
-        tapAt(0.5, 0.5) // hide them; the pull is on the page
-        // A swipe down closes the book, as in Books.
+        // Hide them (unless they already went by themselves): the swipe is on the page.
+        if element("book.close").exists { tapAt(0.5, 0.5) }
+        XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 3), "a tap on the page hides the bars")
         let web = wait("book.web")
-        web.swipeDown()
-        XCTAssertTrue(web.waitForNonExistence(timeout: 5), "swiping down closes the book | app: \(perf)")
-        XCTAssertTrue(wait("bookdetail.title").exists, "swiping down closes the book")
+        if swipeDownCloses {
+            // A swipe down closes the book, as in Books: the system's zoom dismissal, back into the cover.
+            swipeDownFromUpperScreen()
+            XCTAssertTrue(web.waitForNonExistence(timeout: 5), "swiping down closes the book | app: \(perf)")
+        } else {
+            tapAt(0.5, 0.4)
+            wait("book.close").tap()
+            XCTAssertTrue(web.waitForNonExistence(timeout: 5), "the close button closes the book")
+        }
+        XCTAssertTrue(wait("bookdetail.title").exists, "closing the book returns to its page")
         print("book opened | app: \(perf)")
         app.navigationBars.buttons.firstMatch.tap()
         wait("book.b-1")
@@ -845,19 +878,20 @@ final class NovelTours: ScreenshotTests {
         openFirstNovel()
         sleep(1)
         snap("10-detail")
-        // The cover opens full screen and closes with the button, a tap, or a pull down.
+        // The cover opens full screen in Quick Look and closes with its own button or a swipe down.
         wait("novel.cover").tap()
-        wait("cover.image")
+        XCTAssertTrue(quickLookClose.waitForExistence(timeout: 8), "the cover opens in Quick Look")
+        XCTAssertFalse(element("novel.title").exists && element("novel.title").isHittable, "Quick Look covers the novel's page")
+        sleep(1)
         snap("10c-cover-preview")
-        wait("cover.close").tap()
-        XCTAssertTrue(wait("novel.title").isHittable, "the close button closes the cover")
+        quickLookClose.tap()
+        XCTAssertTrue(waitHittable(wait("novel.title")), "Quick Look's close button closes the cover")
         wait("novel.cover").tap()
-        wait("cover.image").tap()
-        XCTAssertTrue(wait("novel.title").isHittable, "a tap closes the cover")
-        wait("novel.cover").tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
-        XCTAssertTrue(wait("novel.title").isHittable, "pulling down closes the cover")
+        XCTAssertTrue(quickLookClose.waitForExistence(timeout: 8), "the cover opens in Quick Look again")
+        sleep(1)
+        swipeDownFromUpperScreen()
+        XCTAssertTrue(quickLookClose.waitForNonExistence(timeout: 5), "a swipe down closes the cover")
+        XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page shows again")
         app.swipeUp()
         snap("11-detail-chapters")
         app.swipeDown(); app.swipeDown()
@@ -901,7 +935,7 @@ final class NovelTours: ScreenshotTests {
             sleep(1)
             XCTAssertLessThan(sheetBar.frame.minY, app.frame.height * 0.2, "the settings drag up to full height, at \(sheetBar.frame)")
             snap("15b-reader-settings-full")
-            // Close the sheet from the sheet itself; with it up, the page ignores a pull down.
+            // Close the sheet from the sheet itself: a drag down on its bar.
             sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
         }
@@ -937,7 +971,7 @@ final class NovelTours: ScreenshotTests {
 
 final class ReaderTours: ScreenshotTests {
     /// A slow source: the reader closes while the chapter is still loading, by the
-    /// close button and by a pull down, without waiting for the chapter.
+    /// close button and (iOS 18+) by the system's swipe down, without waiting for the chapter.
     func testCloseWhileLoading() {
         launch(["-slowChapters"])
         openFirstNovel()
@@ -947,12 +981,13 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "the close button closes while loading | app: \(perf)")
         XCTAssertTrue(wait("novel.read").isHittable)
 
+        guard swipeDownCloses else { return }
         wait("novel.read").tap()
         XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
-        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "a pull down closes while loading | app: \(perf)")
-        XCTAssertTrue(wait("novel.read").isHittable)
+        sleep(1) // the zoom in has finished; the swipe closes the reader, not the opening
+        swipeDownFromUpperScreen()
+        XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "a swipe down closes while loading | app: \(perf)")
+        XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again")
     }
 
     /// Paged -> scroll -> paged lands on the same page, and a theme change neither moves
@@ -989,8 +1024,8 @@ final class ReaderTours: ScreenshotTests {
 
     /// Exact places, in characters: reopening a chapter brings back the same line in both
     /// modes, paged -> scroll -> paged -> scroll never creeps, and the page's first line is
-    /// scroll's top line. A left-edge drag closes the scroll reader. Opening Aa and the mode
-    /// switch are timed in the app, with the worst gap between frames.
+    /// scroll's top line. Opening Aa and the mode switch are timed in the app, with the worst
+    /// gap between frames.
     /// A chapter left part way opens there again: from the chapter list and from Continue,
     /// in the same session and after the app is closed in the background and relaunched.
     func testChapterReopensAtPlace() {
@@ -1039,11 +1074,6 @@ final class ReaderTours: ScreenshotTests {
     }
 
     private func closeReader(_ mode: String) {
-        if mode == "scroll" {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-            if element("reader.scroll").waitForNonExistence(timeout: 5) { return }
-        }
         showControls()
         wait("reader.close", 3).tap()
         // The novel page may be scrolled down to the chapter, with its title out of view.
@@ -1132,17 +1162,21 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "a tap on the page closes the settings")
         XCTAssertEqual(place.offset, moved.offset, "and doesn't move the place")
 
-        // A short left-edge drag springs back; a long one closes the reader.
+        // The bars lie over the page: hiding and showing them leaves the text where it is.
         sleep(1)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
-                   withVelocity: .slow, thenHoldForDuration: 0.4)
+        let line = place.line
+        if element("reader.close").exists { tapAt(0.5, 0.5) }
+        XCTAssertTrue(element("reader.close").waitForNonExistence(timeout: 3), "a tap hides the bars")
         sleep(1)
-        XCTAssertTrue(element("reader.scroll").exists, "a short edge drag springs back")
-        XCTAssertEqual(place.offset, moved.offset, "and leaves the place alone")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 5), "a left-edge drag closes the scroll reader | app: \(perf)")
+        XCTAssertEqual(place.offset, moved.offset, "hiding the bars leaves the place alone")
+        XCTAssertEqual(place.line, line, "hiding the bars leaves the top line alone")
+        tapAt(0.5, 0.5)
+        XCTAssertTrue(wait("reader.close", 3).exists, "a tap shows the bars")
+        sleep(1)
+        XCTAssertEqual(place.offset, moved.offset, "showing the bars leaves the place alone")
+        XCTAssertEqual(place.line, line, "showing the bars leaves the top line alone")
+        wait("reader.close").tap()
+        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 5), "the close button closes the scroll reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "the novel shows again")
     }
 
@@ -1229,19 +1263,21 @@ final class ReaderTours: ScreenshotTests {
         snap("22-reader-settings-tap-guide")
     }
 
-    /// The default slide pager: a pull down closes the reader, a swipe sideways still turns.
-    func testPagedPullToClose() {
+    /// The default slide pager: a swipe down closes the reader (the system's zoom dismissal,
+    /// iOS 18+), a swipe sideways still turns the page.
+    func testPagedSwipeDownCloses() throws {
+        try XCTSkipUnless(swipeDownCloses, "before iOS 18 the reader closes with its close button only")
         launch()
         openFirstNovel()
         wait("novel.read").tap()
         waitForState(containing: "n-ember-c3 " + page(1))
         app.swipeLeft()
         waitForState(containing: page(2))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
-        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "pulling the page down closes the reader | app: \(perf)")
+        XCTAssertTrue(element("reader.state").exists, "a sideways swipe turns the page and leaves the reader open")
+        swipeDownFromUpperScreen()
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "swiping the page down closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "the novel shows again after the reader closes")
-        print("slide pull | app: \(perf)")
+        print("slide swipe down | app: \(perf)")
     }
 
     /// Curl was never exercised: every other tour uses the default slide.
@@ -1273,12 +1309,12 @@ final class ReaderTours: ScreenshotTests {
         // And back from the bottom middle.
         tapAt(0.5, 0.88)
         waitForState(containing: page(2))
-        // Pulling the page down closes the reader, as in Books.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
-        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "pulling the page down closes the reader | app: \(perf)")
-        XCTAssertTrue(wait("novel.title").exists, "pulling the page down closes the reader")
-        print("paged pull | app: \(perf)")
+        // A swipe down closes the reader in Curl too, as in Books (the system's zoom dismissal).
+        guard swipeDownCloses else { return }
+        swipeDownFromUpperScreen()
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "swiping the page down closes the reader | app: \(perf)")
+        XCTAssertTrue(wait("novel.title").exists, "swiping the page down closes the reader")
+        print("curl swipe down | app: \(perf)")
     }
 
     /// Curl follows the finger: a slow drag held halfway keeps the page half curled (checked
@@ -1328,13 +1364,14 @@ final class ReaderTours: ScreenshotTests {
                        "next chapter should load, text starts with \"\(String(((text.value as? String) ?? "").prefix(40)))\"")
         sleep(1)
         snap("23-reader-scroll-next-chapter")
-        // Pulling down past the top of the chapter closes the reader.
-        text.swipeDown(velocity: .fast)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
-        XCTAssertTrue(text.waitForNonExistence(timeout: 5), "pulling down past the top closes the reader | app: \(perf)")
-        XCTAssertTrue(wait("novel.title").exists, "pulling down past the top closes the reader")
-        print("scroll pull | app: \(perf)")
+        // At the top of the chapter a swipe down closes the reader, as a sheet closes from its
+        // list (the system's zoom dismissal, iOS 18+).
+        // The next chapter opens at its start, so the text is already at its top.
+        guard swipeDownCloses else { return }
+        swipeDownFromUpperScreen()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5), "swiping down at the top closes the reader | app: \(perf)")
+        XCTAssertTrue(wait("novel.title").exists, "swiping down at the top closes the reader")
+        print("scroll swipe down | app: \(perf)")
     }
 }
 

@@ -17,8 +17,6 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     /// than on a page, so it is kept, not the top line's start, until the reader scrolls;
     /// otherwise every switch would creep back to an earlier line start.
     private var kept: Int?
-    /// A left-edge drag slides the reader away to close it, as going back does elsewhere.
-    private let edgePan = UIScreenEdgePanGestureRecognizer()
     /// For the UI tests: "<chapter> <offset> | text" of the top line's place, plus the line itself.
     private let anchorProbe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
 
@@ -47,28 +45,12 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         tap.addTarget(self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
-        edgePan.edges = .left
-        edgePan.delegate = self
-        edgePan.addTarget(self, action: #selector(handleEdgePan(_:)))
-        view.addGestureRecognizer(edgePan)
-        // The text doesn't scroll under a back drag; touches away from the edge are unaffected.
-        textView.panGestureRecognizer.require(toFail: edgePan)
+        // Closing is the system's: at the top of the chapter a swipe down closes the zoomed
+        // reader (iOS 18), as a sheet closes from its scroll view; or the close button.
         anchorProbe.isAccessibilityElement = true
         anchorProbe.accessibilityIdentifier = "reader.anchor"
         anchorProbe.isUserInteractionEnabled = false
         view.addSubview(anchorProbe)
-    }
-
-    @objc private func handleEdgePan(_ g: UIScreenEdgePanGestureRecognizer) {
-        switch g.state {
-        case .changed:
-            PullToClose.track(view, by: g.translation(in: view).x, axis: .horizontal)
-        case .ended, .cancelled, .failed:
-            PullToClose.release(view, velocity: g.state == .ended ? g.velocity(in: view).x : 0, axis: .horizontal) { [weak self] in
-                self?.model.closeRequested = true
-            }
-        default: break
-        }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -133,7 +115,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     }
 
     private func insets() -> UIEdgeInsets {
-        let safe = view.safeAreaInsets
+        let safe = ReaderGeometry.screenInsets(of: view)
         stableTop = ReaderGeometry.stableTop(stableTop, safe: safe.top)
         let margin = CGFloat(key?.settings.margin ?? 22)
         let width = view.bounds.width - safe.left - safe.right
@@ -241,12 +223,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         reportPosition(offset: clamped)
     }
 
-    /// How far the screen has been pulled down past the top of the chapter.
-    private var pull: CGFloat = 0
-
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !restoring else { return }
-        if trackPull(scrollView) { return }
         if scrollView.isTracking || scrollView.isDecelerating { forgetKeptIfMoved() }
         if model.chromeVisible && scrollView.isDragging { model.chromeVisible = false }
         reportPosition()
@@ -269,23 +247,6 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         // Pulling well past the end reveals the chrome with the Next button.
         let overscroll = scrollView.contentOffset.y - (scrollView.contentSize.height - scrollView.bounds.height)
         if overscroll > 60 { model.chromeVisible = true }
-        // Pulling down past the top moves the whole reader, which closes past a point, as in paged mode.
-        if pull > 0 {
-            let velocity = scrollView.panGestureRecognizer.velocity(in: view).y
-            pull = 0
-            PullToClose.release(view, velocity: velocity) { [weak self] in self?.model.closeRequested = true }
-        }
-    }
-
-    /// While dragging, motion past the top moves the screen instead of the text. True when it did.
-    private func trackPull(_ scrollView: UIScrollView) -> Bool {
-        let top = -scrollView.adjustedContentInset.top
-        let past = top - scrollView.contentOffset.y
-        guard scrollView.isTracking, past > 0 || pull > 0, !model.showSettings, !model.showChapters else { return false }
-        pull = max(0, pull + past)
-        if scrollView.contentOffset.y != top { scrollView.contentOffset.y = top }
-        PullToClose.track(view, by: pull)
-        return true
     }
 
     /// For the place checks: the kept offset, and the whole line shown at the top of the reading area.
@@ -302,13 +263,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         !(g === tap && textView.isDecelerating)
     }
 
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard g === edgePan else { return true }
-        return !model.showSettings && !model.showChapters
-    }
-
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        g !== edgePan && other !== edgePan
+        true
     }
 
     @objc private func handleTap() {

@@ -1,42 +1,19 @@
 import SwiftUI
 
-/// The controls over a page, shared by the chapter reader and the book reader so both
-/// look and behave the same: close, title, contents, settings on top; previous, progress,
-/// next along the bottom. Bars take the page colour.
-struct ReaderChrome: View {
+/// The reader's controls as standard bars, shared by the chapter reader and the book reader:
+/// close, contents, settings along the top with the title; previous, progress, next along
+/// the bottom, as in Apple Books. The system draws and animates the bars.
+struct ReaderToolbar: ToolbarContent {
     struct IDs {
         var close: String
         var contents: String
         var settings: String
         var previous: String
         var next: String
-        var progress: String
     }
 
-    let palette: ReaderPalette
-    let ids: IDs
-    /// Small line above the title: the novel or book.
-    let caption: String
-    /// The chapter or section on screen.
-    let title: String
-    var offlineNote: String?
-    var contentsLabel = "Contents"
-    var contentsDisabled = false
-    var copy: (() -> Void)?
-    let progress: String
-    /// Tapping the progress readout cycles what it shows, where there is a choice.
-    var onProgressTap: (() -> Void)?
-    let canGoPrevious: Bool
-    let canGoNext: Bool
-    let close: () -> Void
-    let contents: () -> Void
-    let settings: () -> Void
-    let previous: () -> Void
-    let next: () -> Void
     /// On iPad (regular width) the contents and settings open as popovers from their
     /// buttons, as in Apple Books; on iPhone each screen shows them as sheets instead.
-    var popovers: Popovers?
-
     struct Popovers {
         var contentsShown: Binding<Bool>
         var contents: () -> AnyView
@@ -44,271 +21,188 @@ struct ReaderChrome: View {
         var settings: () -> AnyView
     }
 
-    var body: some View {
-        if #available(iOS 26, *) { floating } else { bars }
-    }
+    let palette: ReaderPalette
+    let ids: IDs
+    var contentsLabel = "Contents"
+    var contentsDisabled = false
+    var copy: (() -> Void)?
+    /// The progress readout between previous and next (a ReaderReadout): its own view, so a
+    /// scroll frame redraws the readout rather than the whole reader screen.
+    let readout: AnyView
+    let canGoPrevious: Bool
+    let canGoNext: Bool
+    let close: () -> Void
+    let contents: () -> Void
+    let settings: () -> Void
+    let previous: () -> Void
+    let next: () -> Void
+    var popovers: Popovers?
 
-    // MARK: Buttons, shared by both looks
+    private var tint: Color { Color(palette.text) }
 
-    private var closeButton: some View {
-        Button(action: close) {
-            Image(systemName: "chevron.down").font(.headline).frame(width: 44, height: 44).contentShape(Circle())
-        }
-        .accessibilityLabel("Close")
-        .accessibilityIdentifier(ids.close)
-    }
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(caption).font(.caption).foregroundStyle(Color(palette.secondary)).lineLimit(1)
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-        }
-    }
-
-    private var contentsButton: some View {
-        Button(action: contents) {
-            Image(systemName: "list.bullet").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .disabled(contentsDisabled)
-        .accessibilityLabel(contentsLabel)
-        .accessibilityIdentifier(ids.contents)
-        .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
-            popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
-        }
-    }
-
-    @ViewBuilder private var copyButton: some View {
-        if let copy {
-            Button(action: copy) {
-                Image(systemName: "doc.on.doc").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Copy text")
-            .accessibilityIdentifier("reader.copy")
-        }
-    }
-
-    private var settingsButton: some View {
-        Button(action: settings) {
-            Image(systemName: "textformat.size").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel("Reading settings")
-        .accessibilityIdentifier(ids.settings)
-        .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-            popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
-        }
-    }
-
-    private var progressReadout: some View {
-        Group {
-            if let onProgressTap {
-                Button(action: onProgressTap) { Text(progress) }.buttonStyle(.plain)
-            } else {
-                Text(progress)
-            }
-        }
-        .font(.footnote.monospacedDigit())
-        .foregroundStyle(Color(palette.secondary))
-        .accessibilityIdentifier(ids.progress)
-    }
-
-    private var previousButton: some View {
-        Button(action: previous) {
-            Label("Previous", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .disabled(!canGoPrevious)
-        .accessibilityIdentifier(ids.previous)
-    }
-
-    private var nextButton: some View {
-        Button(action: next) {
-            Label("Next", systemImage: "chevron.right").labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .disabled(!canGoNext)
-        .accessibilityIdentifier(ids.next)
-    }
-
-    // MARK: iOS 26: floating glass, as in Books
-
-    /// The controls float over the page in glass, as in Apple Books on iOS 26: no bars,
-    /// the page runs to the edges, and the glass takes its colour from the page beneath.
-    @available(iOS 26, *)
-    private var floating: some View {
-        VStack(spacing: 0) {
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 10) {
-                    closeButton.glassEffect(.regular.interactive(), in: Circle())
-                    titleBlock
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .frame(minHeight: 44)
-                        .glassEffect(.regular, in: Capsule())
-                    Spacer(minLength: 0)
-                    HStack(spacing: 0) {
-                        contentsButton
-                        copyButton
-                        settingsButton
-                    }
-                    .padding(.horizontal, 4)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-
-            // The page shows through: drags scroll or turn it, and a tap on it hides these
-            // controls (each reader's page does that), so nothing is caught here.
-            Color.clear.allowsHitTesting(false)
-
-            VStack(spacing: 8) {
-                if let offlineNote {
-                    Label(offlineNote, systemImage: "arrow.down.circle.fill")
-                        .font(.caption).foregroundStyle(Color(palette.secondary))
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .glassEffect(.regular, in: Capsule())
-                }
-                HStack {
-                    previousButton
-                    Spacer()
-                    progressReadout
-                    Spacer()
-                    nextButton
-                }
-                .padding(.horizontal, 6)
-                .frame(maxWidth: 440)
-                .glassEffect(.regular.interactive(), in: Capsule())
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
-        }
-        .foregroundStyle(Color(palette.text))
-    }
-
-    // MARK: Before iOS 26: bars in the page colour
-
-    private var bars: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button(action: close) {
-                    Image(systemName: "chevron.down").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Close")
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            ReaderCloseButton(action: close)
+                .tint(tint)
                 .accessibilityIdentifier(ids.close)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(caption).font(.caption).foregroundStyle(Color(palette.secondary)).lineLimit(1)
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button(action: contents) {
-                    Image(systemName: "list.bullet").font(.headline).frame(width: 36, height: 36)
-                }
-                .disabled(contentsDisabled)
-                .accessibilityLabel(contentsLabel)
-                .accessibilityIdentifier(ids.contents)
-                .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
-                    popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
-                }
-                if let copy {
-                    Button(action: copy) {
-                        Image(systemName: "doc.on.doc").font(.headline).frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("Copy text")
-                    .accessibilityIdentifier("reader.copy")
-                }
-                Button(action: settings) {
-                    Image(systemName: "textformat.size").font(.headline).frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Reading settings")
-                .accessibilityIdentifier(ids.settings)
-                .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                    popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .readerBar(palette, edge: .top)
-
-            // The page shows through: drags scroll or turn it, and a tap on it hides these
-            // controls (each reader's page does that), so nothing is caught here.
-            Color.clear.allowsHitTesting(false)
-
-            VStack(spacing: 8) {
-                if let offlineNote {
-                    Label(offlineNote, systemImage: "arrow.down.circle.fill")
-                        .font(.caption).foregroundStyle(Color(palette.secondary))
-                }
-                HStack {
-                    Button(action: previous) {
-                        Label("Previous", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 44, height: 36)
-                    }
-                    .disabled(!canGoPrevious)
-                    .accessibilityIdentifier(ids.previous)
-                    Spacer()
-                    Group {
-                        if let onProgressTap {
-                            Button(action: onProgressTap) { Text(progress) }.buttonStyle(.plain)
-                        } else {
-                            Text(progress)
-                        }
-                    }
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(Color(palette.secondary))
-                    .accessibilityIdentifier(ids.progress)
-                    Spacer()
-                    Button(action: next) {
-                        Label("Next", systemImage: "chevron.right").labelStyle(.iconOnly).frame(width: 44, height: 36)
-                    }
-                    .disabled(!canGoNext)
-                    .accessibilityIdentifier(ids.next)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
-            .readerBar(palette, edge: .bottom)
         }
-        .foregroundStyle(Color(palette.text))
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button(action: contents) {
+                Label(contentsLabel, systemImage: "list.bullet")
+            }
+            .tint(tint)
+            .disabled(contentsDisabled)
+            .accessibilityIdentifier(ids.contents)
+            .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
+                popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
+            }
+            if let copy {
+                Button(action: copy) {
+                    Label("Copy Text", systemImage: "doc.on.doc")
+                }
+                .tint(tint)
+                .accessibilityIdentifier("reader.copy")
+            }
+            Button(action: settings) {
+                Label("Reading Settings", systemImage: "textformat.size")
+            }
+            .tint(tint)
+            .accessibilityIdentifier(ids.settings)
+            .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
+                popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
+            }
+        }
+        ToolbarItemGroup(placement: .bottomBar) {
+            Button(action: previous) {
+                Label("Previous", systemImage: "chevron.left")
+            }
+            .tint(tint)
+            .disabled(!canGoPrevious)
+            .accessibilityIdentifier(ids.previous)
+            Spacer()
+            readout
+            Spacer()
+            Button(action: next) {
+                Label("Next", systemImage: "chevron.right")
+            }
+            .tint(tint)
+            .disabled(!canGoNext)
+            .accessibilityIdentifier(ids.next)
+        }
     }
 }
 
-/// A thin progress line along the foot of the page while the controls are hidden.
+/// The progress readout in the bottom bar, or a short message in its place for a moment,
+/// as Mail shows its status there.
+struct ReaderReadout: View {
+    let palette: ReaderPalette
+    let text: String
+    let id: String
+    var notice: String?
+    /// Tapping the readout cycles what it shows, where there is a choice.
+    var tap: (() -> Void)?
+
+    var body: some View {
+        if let notice {
+            Text(notice)
+                .font(.footnote)
+                .foregroundStyle(Color(palette.text))
+                .lineLimit(1)
+                .accessibilityIdentifier("reader.notice")
+        } else if let tap {
+            Button(action: tap) {
+                Text(text).font(.footnote.monospacedDigit())
+            }
+            .tint(Color(palette.secondary))
+            .accessibilityIdentifier(id)
+        } else {
+            Text(text)
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(Color(palette.secondary))
+                .accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// The system close button on iOS 26; before it, the standard xmark bar button.
+struct ReaderCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            Button(role: .close, action: action)
+        } else {
+            Button(action: action) {
+                Label("Close", systemImage: "xmark")
+            }
+        }
+    }
+}
+
+/// The novel or book as the bar's title and the chapter or section under it: the system
+/// subtitle on iOS 26, a two-line title before it.
+struct ReaderTitle: ViewModifier {
+    let title: String
+    let detail: String?
+    var offline = false
+    let palette: ReaderPalette
+
+    private var subtitle: String {
+        [detail, offline ? "Downloaded copy" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .navigationTitle(title)
+                .navigationSubtitle(subtitle)
+        } else {
+            content
+                .navigationTitle(title)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 1) {
+                            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color(palette.text))
+                            if !subtitle.isEmpty {
+                                Text(subtitle).font(.caption).foregroundStyle(Color(palette.secondary))
+                            }
+                        }
+                        .lineLimit(1)
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    /// Standard bars in the page's own colours, so Sepia stays sepia and Dark stays dark,
+    /// shown and hidden with the reader's controls.
+    func readerBars(_ palette: ReaderPalette, visible: Bool) -> some View {
+        navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color(palette.background), for: .navigationBar, .bottomBar)
+            .toolbarBackground(.visible, for: .navigationBar, .bottomBar)
+            .toolbarColorScheme(palette.isDark ? .dark : .light, for: .navigationBar, .bottomBar)
+            .toolbar(visible ? .visible : .hidden, for: .navigationBar, .bottomBar)
+    }
+}
+
+/// The reading progress along the foot of the page while the controls are hidden, where
+/// the Progress bar setting is on.
 struct ReaderProgressLine: View {
     let palette: ReaderPalette
     let progress: Double
 
     var body: some View {
-        VStack {
-            Spacer()
-            GeometryReader { geo in
-                Capsule().fill(Color(palette.secondary).opacity(0.5))
-                    .frame(width: max(4, geo.size.width * progress), height: 2)
-            }
-            .frame(height: 2)
+        ProgressView(value: min(max(progress, 0), 1))
+            .progressViewStyle(.linear)
+            .tint(Color(palette.secondary))
             .padding(.horizontal, 16)
             .padding(.bottom, 4)
-        }
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// A short message over the page that clears itself.
-struct ReaderNotice: View {
-    let text: String
-    let clear: () -> Void
-
-    var body: some View {
-        VStack {
-            Spacer()
-            Text(text)
-                .font(.footnote.weight(.medium))
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .glassSurface(in: Capsule(), fallback: .thickMaterial)
-                .padding(.bottom, 90)
-        }
-        .task(id: text) {
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            clear()
-        }
-        .allowsHitTesting(false)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

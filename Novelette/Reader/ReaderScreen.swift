@@ -19,7 +19,59 @@ struct ReaderScreen: View {
     private var palette: ReaderPalette { app.reader.palette(systemDark: scheme == .dark) }
     private var key: ReaderLayoutKey { ReaderLayoutKey(settings: app.reader, palette: palette, renderVersion: model.renderVersion) }
 
+    /// The controls show while asked for, while there is no page yet (loading, an error),
+    /// and while one of their popovers is open, since the popover hangs from them.
+    private var controlsShown: Bool {
+        model.chromeVisible || model.current == nil || (wide && (model.showSettings || model.showChapters))
+    }
+
     var body: some View {
+        NavigationStack {
+            page
+                .modifier(ReaderTitle(title: model.novelTitle, detail: model.current?.title,
+                                      offline: model.offlineCopy, palette: palette))
+                .toolbar { toolbar }
+                .readerBars(palette, visible: controlsShown)
+        }
+        // The system's own animation for the bars coming and going.
+        .animation(.default, value: controlsShown)
+        .statusBarHidden(!controlsShown)
+        .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
+        .task { await model.start() }
+        .task(id: [model.chromeVisible, model.showSettings, model.showChapters]) {
+            // Controls hide themselves after a while unless a panel is open; closing one starts the wait again.
+            guard model.chromeVisible, !model.showSettings, !model.showChapters, app.reader.autoHide > 0, model.current != nil else { return }
+            try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
+            if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
+        }
+        // A message shows in the bottom bar, so the bars come up with it, and it clears itself.
+        .onChange(of: model.notice) { _, notice in if notice != nil { model.chromeVisible = true } }
+        .task(id: model.notice) {
+            guard model.notice != nil else { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if !Task.isCancelled { model.notice = nil }
+        }
+        .onChange(of: app.reader.mode) { _, mode in
+            PerfProbe.shared.begin("mode.switch")
+            FrameWatch.shared.watch("mode")
+            withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+        // Closed by the button or by the system's swipe down: either way the reader goes here.
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            model.close()
+        }
+        .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
+            ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
+                .readerPanelPresentation()
+        }
+        .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
+            ChapterListSheet(model: model)
+        }
+    }
+
+    private var page: some View {
         ZStack {
             Color(palette.background).ignoresSafeArea()
             if model.current != nil {
@@ -35,70 +87,29 @@ struct ReaderScreen: View {
                 .transition(.opacity)
                 .ignoresSafeArea()
             }
-            if model.current == nil {
-                // Nothing to pull yet: the empty screen itself closes on a pull down.
-                PullToCloseSurface { model.closeRequested = true }.ignoresSafeArea()
-            }
             if model.isLoading {
                 ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
             } else if model.current == nil, let error = model.loadError {
                 errorView(error)
             }
-            // The controls stay while one of their popovers is open, since the popover hangs from them.
-            if model.chromeVisible || model.current == nil || (wide && (model.showSettings || model.showChapters)) { chrome.transition(.opacity) }
-            else if model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar { ChapterProgressLine(model: model, palette: palette) }
-            if let notice = model.notice { ReaderNotice(text: notice) { model.notice = nil } }
-        }
-        .animation(.easeInOut(duration: 0.18), value: model.chromeVisible)
-        .statusBarHidden(!model.chromeVisible && model.current != nil)
-        .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
-        .task { await model.start() }
-        .task(id: [model.chromeVisible, model.showSettings, model.showChapters]) {
-            // Controls hide themselves after a while unless a panel is open; closing one starts the wait again.
-            guard model.chromeVisible, !model.showSettings, !model.showChapters, app.reader.autoHide > 0, model.current != nil else { return }
-            try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-            if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
-        }
-        .onChange(of: app.reader.mode) { _, mode in
-            PerfProbe.shared.begin("mode.switch")
-            FrameWatch.shared.watch("mode")
-            withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
-        }
-        .onChange(of: model.closeRequested) { _, close in
-            // The pull has already slid the reader away; remove it without a second slide.
-            guard close else { return }
-            model.close()
-            removeCoverWithoutAnimation { app.readerRequest = nil }
-        }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-            model.close()
-        }
-        .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
-            ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
-                .readerPanelPresentation()
-        }
-        .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
-            ChapterListSheet(model: model)
+            if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
+                ChapterProgressLine(model: model, palette: palette)
+            }
         }
     }
 
-    private var chrome: some View {
-        ReaderChrome(
+    private var toolbar: ReaderToolbar {
+        ReaderToolbar(
             palette: palette,
             ids: .init(close: "reader.close", contents: "reader.chapters", settings: "reader.settings",
-                       previous: "reader.prev", next: "reader.next", progress: "reader.progress"),
-            caption: model.novelTitle,
-            title: model.current?.title ?? "",
-            offlineNote: model.offlineCopy ? "Reading the downloaded copy" : nil,
+                       previous: "reader.prev", next: "reader.next"),
             contentsLabel: "Chapters",
             copy: app.reader.showCopyButton ? copyChapter : nil,
-            progress: progressText,
+            readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged)),
             canGoPrevious: model.current?.previousChapter != nil,
             canGoNext: model.current?.nextChapter != nil,
-            // Clears the request that presents the reader, the same path the pull down takes,
-            // rather than the environment's dismiss, which a close while loading sometimes missed.
+            // Clears the request that presents the reader, the same path the system's swipe down
+            // takes, rather than the environment's dismiss, which a close while loading sometimes missed.
             close: {
                 PerfProbe.shared.record("close.tap", 1)
                 model.close()
@@ -122,13 +133,6 @@ struct ReaderScreen: View {
     private func copyChapter() {
         UIPasteboard.general.string = model.plainText()
         model.notice = "Chapter text copied"
-    }
-
-    private var progressText: String {
-        if app.reader.mode == .paged {
-            return "Page \(model.pageIndex + 1) of \(max(model.pageCount, 1))"
-        }
-        return "\(Int((model.progress * 100).rounded()))%"
     }
 
     private func errorView(_ error: String) -> some View {
@@ -549,6 +553,23 @@ struct ReaderChapterList: UIViewRepresentable {
             guard let id = dataSource?.itemIdentifier(for: indexPath) else { return }
             parent.onTap(id)
         }
+    }
+}
+
+/// Reads the progress in its own body, so a scroll frame redraws the readout rather than
+/// the whole reader screen.
+private struct ChapterReadout: View {
+    let model: ReaderModel
+    let palette: ReaderPalette
+    let paged: Bool
+
+    private var text: String {
+        if paged { return "Page \(model.pageIndex + 1) of \(max(model.pageCount, 1))" }
+        return "\(Int((model.progress * 100).rounded()))%"
+    }
+
+    var body: some View {
+        ReaderReadout(palette: palette, text: text, id: "reader.progress", notice: model.notice)
     }
 }
 

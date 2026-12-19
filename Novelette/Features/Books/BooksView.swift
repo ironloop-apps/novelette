@@ -4,6 +4,8 @@ import WebKit
 struct BookRequest: Identifiable, Equatable {
     let book: Publication
     var jump: PublicationLocator?
+    /// The cover the book zooms out of (see ReaderZoom); nil where there is none to mark.
+    var zoomSource: String?
     var id: String { book.id + "|" + (jump?.resourceId ?? "") + "|" + String(jump?.progression ?? -1) }
 }
 
@@ -252,6 +254,9 @@ private struct BookConfirmations: ViewModifier {
 
 struct BookDetailView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.readerZoom) private var readerZoom
+    /// This page's cover as the book's zoom source.
+    @State private var zoomSource = UUID().uuidString
     @State var book: Publication
     @State private var navigation: [PublicationNavigationItem] = []
     @State private var showContents = false
@@ -267,6 +272,7 @@ struct BookDetailView: View {
                     Color.clear.frame(width: 112, height: 168)
                         .overlay { CoverImage(url: book.cover, title: book.title) }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .readerZoomSource(zoomSource, in: readerZoom)
                         .onTapGesture { showCover = true }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
@@ -285,7 +291,7 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 HStack(spacing: 10) {
-                    Button { app.open(book: book) } label: {
+                    Button { app.open(book: book, from: zoomSource) } label: {
                         Label(book.totalProgression == nil ? "Read" : "Continue", systemImage: "book.fill")
                             .frame(maxWidth: .infinity).padding(.vertical, 4)
                     }
@@ -335,7 +341,7 @@ struct BookDetailView: View {
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
             }
         }
-        .fullScreenCover(isPresented: $showCover) { CoverPreview(isPresented: $showCover, url: book.cover, title: book.title) }
+        .coverPreview(isPresented: $showCover, url: book.cover, title: book.title)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
         .onChange(of: app.bookRequest) { _, now in if now == nil { Task { await reload() } } }
@@ -544,8 +550,6 @@ final class BookReaderModel {
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
     }
-    /// Set by the pull-down gesture; the reader dismisses itself.
-    var closeRequested = false
     var offline = false
     /// Layout numbers from the page, exposed to UI tests.
     var debug = ""
@@ -1379,7 +1383,6 @@ enum BookHTML {
 struct BookReaderView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     let request: BookRequest
     @State private var model: BookReaderModel?
@@ -1401,7 +1404,19 @@ struct BookReaderView: View {
     }
 
     var body: some View {
-        sheets(behaviour(layers))
+        sheets(behaviour(bars))
+    }
+
+    private var bars: some View {
+        NavigationStack {
+            layers
+                .modifier(ReaderTitle(title: request.book.title, detail: model?.sectionTitle,
+                                      offline: model?.offline == true, palette: palette))
+                .toolbar { toolbar }
+                .readerBars(palette, visible: controlsShown)
+        }
+        // The system's own animation for the bars coming and going.
+        .animation(.default, value: controlsShown)
     }
 
     private var layers: some View {
@@ -1409,13 +1424,10 @@ struct BookReaderView: View {
             Color(palette.background).ignoresSafeArea()
             page
             probe
-            if controlsShown {
-                chrome.transition(.opacity)
-            } else if let model, showsProgressLine {
-                ReaderProgressLine(palette: palette, progress: model.progress)
+            if !controlsShown, let model, showsProgressLine {
+                BookProgressLine(model: model, palette: palette)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: controlsShown)
     }
 
     @ViewBuilder private var page: some View {
@@ -1424,11 +1436,7 @@ struct BookReaderView: View {
                 .ignoresSafeArea()
                 .id(html.hashValue)
         } else {
-            ZStack {
-                // Nothing to pull yet: the empty screen itself closes on a pull down.
-                PullToCloseSurface { removeCoverWithoutAnimation { app.bookRequest = nil } }.ignoresSafeArea()
-                waiting
-            }
+            waiting
         }
     }
 
@@ -1438,7 +1446,7 @@ struct BookReaderView: View {
                 Label("Couldn't open the book", systemImage: "book.closed")
             } description: { Text(error) } actions: {
                 Button("Try Again") { Task { await load() } }
-                Button("Close") { dismiss() }
+                Button("Close", action: close)
             }
         } else {
             ProgressView().tint(Color(palette.secondary)).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1473,19 +1481,21 @@ struct BookReaderView: View {
             }
             .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+            // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
                 model?.save()
             }
             // Leaving the app (home, app switcher) keeps the place even if the app is then closed.
             .onChange(of: scenePhase) { _, phase in if phase != .active { model?.save() } }
-            .onChange(of: model?.closeRequested ?? false) { _, close in
-                guard close else { return }
-                model?.save()
-                removeCoverWithoutAnimation { app.bookRequest = nil }
-            }
             .onChange(of: app.reader) { old, new in settingsChanged(old, new) }
             .onChange(of: self.scheme) { _, _ in if let model, model.html != nil { model.recolour(palette: palette) } }
+    }
+
+    /// Clears the request that presents the book, the same path the system's swipe down takes.
+    private func close() {
+        model?.save()
+        app.bookRequest = nil
     }
 
     /// Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
@@ -1537,22 +1547,18 @@ struct BookReaderView: View {
         model.render(palette: palette)
     }
 
-    private var chrome: some View {
+    private var toolbar: ReaderToolbar {
         let model = self.model
-        let ids = ReaderChrome.IDs(close: "book.close", contents: "book.contents", settings: "book.settings",
-                                   previous: "book.prev", next: "book.next", progress: "book.progress")
-        let title: String = model?.sectionTitle ?? request.book.title
-        let offline: String? = model?.offline == true ? "Reading the downloaded copy" : nil
-        let progress: String = model?.readoutText(app.reader.readout) ?? ""
+        let ids = ReaderToolbar.IDs(close: "book.close", contents: "book.contents", settings: "book.settings",
+                                    previous: "book.prev", next: "book.next")
         let noContents: Bool = model?.navigation.isEmpty ?? true
         let canPrevious: Bool = model?.canMoveSection(-1) ?? false
         let canNext: Bool = model?.canMoveSection(1) ?? false
-        return ReaderChrome(
-            palette: palette, ids: ids, caption: request.book.title, title: title,
-            offlineNote: offline, contentsDisabled: noContents,
-            progress: progress, onProgressTap: cycleReadout,
+        return ReaderToolbar(
+            palette: palette, ids: ids, contentsDisabled: noContents,
+            readout: AnyView(BookReadout(model: model, palette: palette, readout: app.reader.readout, tap: cycleReadout)),
             canGoPrevious: canPrevious, canGoNext: canNext,
-            close: { model?.save(); dismiss() },
+            close: close,
             contents: { showContents = true },
             settings: { showSettings = true },
             previous: { model?.moveSection(-1) },
@@ -1579,9 +1585,33 @@ struct BookReaderView: View {
     }
 }
 
+/// The book's readout (page, percentage or time left) in its own body, so a new position
+/// redraws the readout rather than the whole reader.
+private struct BookReadout: View {
+    let model: BookReaderModel?
+    let palette: ReaderPalette
+    let readout: ReaderSettings.Readout
+    let tap: () -> Void
+
+    var body: some View {
+        ReaderReadout(palette: palette, text: model?.readoutText(readout) ?? "", id: "book.progress", tap: tap)
+    }
+}
+
+/// Reads the progress in its own body, as the readout does.
+private struct BookProgressLine: View {
+    let model: BookReaderModel
+    let palette: ReaderPalette
+    var body: some View { ReaderProgressLine(palette: palette, progress: model.progress) }
+}
+
 /// A WKWebView whose text selection menu offers Define and Highlight.
 final class BookWKWebView: WKWebView {
     var onMenu: ((String) -> Void)?
+
+    /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
+    /// reader's bars: they come and go over the page and must not reflow the book.
+    override var safeAreaInsets: UIEdgeInsets { window?.safeAreaInsets ?? super.safeAreaInsets }
 
     override func buildMenu(with builder: UIMenuBuilder) {
         let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.onMenu?("define") }
@@ -1628,13 +1658,6 @@ struct BookWebView: UIViewRepresentable {
                 web.addGestureRecognizer(swipe)
             }
         }
-        if paged {
-            // Pulling down closes the book, as in Books.
-            let down = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pulledDown(_:)))
-            down.delegate = context.coordinator
-            context.coordinator.pullDown = down
-            web.addGestureRecognizer(down)
-        }
         if paged && settings.swipe && settings.turn == .slide {
             context.coordinator.setUpStack(on: web)
         }
@@ -1661,7 +1684,7 @@ struct BookWebView: UIViewRepresentable {
         }
         // Covered until the page is at its place: otherwise the first page shows, then jumps.
         // A cover, not alpha 0: a transparent view takes no touches, so the book couldn't be
-        // swiped closed while a part was loading.
+        // swiped closed (the system's swipe down) while a part was loading.
         context.coordinator.coverPage(web)
         coordinator.html = html
         web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
@@ -1760,13 +1783,11 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
-        /// While text is selected the page turns, pull to close and curl stay off, so dragging a handle
-        /// can't turn a page or close the book.
+        /// While text is selected the page turns and curl stay off, so dragging a handle can't turn a page.
         private func setSelection(_ on: Bool) {
             if hasSelection && !on { selectionClearedAt = Date() }
             hasSelection = on
             stack?.pan.isEnabled = !on
-            pullDown?.isEnabled = !on
             bookCurl?.setSelectionActive(on)
         }
 
@@ -1879,27 +1900,9 @@ struct BookWebView: UIViewRepresentable {
             turnPage(forward ? 1 : -1)
         }
 
-        weak var pullDown: UIPanGestureRecognizer?
-
-        @objc func pulledDown(_ g: UIPanGestureRecognizer) {
-            guard let web else { return }
-            switch g.state {
-            case .changed:
-                PullToClose.track(web, by: g.translation(in: web).y)
-            case .ended, .cancelled, .failed:
-                PullToClose.release(web, velocity: g.state == .ended ? g.velocity(in: web).y : 0) { [weak self] in
-                    self?.model.closeRequested = true
-                }
-            default: break
-            }
-        }
-
-        /// The pull only starts on a mostly downward drag, so sideways page swipes stay page turns.
+        /// With text selected only taps run (they clear the selection); swipes would turn the page.
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            if hasSelection && !(g is UITapGestureRecognizer) { return false }
-            guard g === pullDown, let pan = g as? UIPanGestureRecognizer else { return true }
-            let v = pan.velocity(in: pan.view)
-            return v.y > 0 && v.y > abs(v.x) * 1.5
+            !(hasSelection && !(g is UITapGestureRecognizer))
         }
 
         /// Turns a page: Slide and Instant are drawn by the page itself, Curl by UIKit,
@@ -1924,7 +1927,7 @@ struct BookWebView: UIViewRepresentable {
         private(set) var bookCurl: BookCurl?
 
         func setUpCurl(on web: WKWebView, gestures: Bool) {
-            let made = BookCurl(web: web, gestures: gestures, pullDown: pullDown)
+            let made = BookCurl(web: web, gestures: gestures)
             made.rightToLeft = model.app.reader.rightToLeft
             made.background = { [weak self, weak web] in
                 guard let self else { return .systemBackground }
@@ -1952,7 +1955,6 @@ struct BookWebView: UIViewRepresentable {
             made.rightToLeft = model.app.reader.rightToLeft
             // WebKit's own touch handling runs alongside, as it does for the other page gestures.
             made.simultaneous = true
-            if let pullDown { made.pan.require(toFail: pullDown) }
             made.begin = { [weak self, weak web] forward in
                 guard let self, let web else { return nil }
                 return await self.beginStackTurn(forward: forward, web: web)
@@ -2103,12 +2105,13 @@ struct BookWebView: UIViewRepresentable {
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let settings = model.app.reader
             if model.panelOpen { model.closePanels += 1; return }
-            if model.chrome { withAnimation(.easeInOut(duration: 0.2)) { model.chrome = false }; return }
+            // The bars animate themselves (the reader's .animation), as the chapter reader's do.
+            if model.chrome { model.chrome = false; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
             case .previous: model.userNavigated = true; turnPage(-1)
             case .next: model.userNavigated = true; turnPage(1)
-            case .chrome: withAnimation(.easeInOut(duration: 0.2)) { model.chrome = true }
+            case .chrome: model.chrome = true
             }
         }
 

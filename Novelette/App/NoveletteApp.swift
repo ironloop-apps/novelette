@@ -27,6 +27,8 @@ struct RootView: View {
     @AppStorage("app.accent") private var accentHex = ""
     @AppStorage("app.color.text") private var textHex = ""
     @AppStorage("app.color.textSecondary") private var subHex = ""
+    /// The readers zoom out of the cover that opened them (see ReaderZoom).
+    @Namespace private var readerZoom
 
     var body: some View {
         @Bindable var app = app
@@ -47,15 +49,20 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag("settings")
         }
+        .environment(\.readerZoom, readerZoom)
+        // Closed by its close button, or from iOS 18 by the zoom transition's own swipe down;
+        // either way the request goes back to nil and the system animates the close.
         .fullScreenCover(item: $app.readerRequest) { request in
             ReaderScreen(app: app, request: request)
                 .environment(app)
-                .pullToCloseBackground()
+                .readerZoomTransition(request.zoomSource, in: readerZoom)
         }
         .background {
             // A second full-screen presenter, on its own view so it never competes with the chapter reader's.
             Color.clear.fullScreenCover(item: $app.bookRequest) { request in
-                BookReaderView(request: request).environment(app).pullToCloseBackground()
+                BookReaderView(request: request)
+                    .environment(app)
+                    .readerZoomTransition(request.zoomSource, in: readerZoom)
             }
         }
         .overlay(alignment: .topLeading) { if app.isUITesting { PerfProbeView() } }

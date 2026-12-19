@@ -94,6 +94,12 @@ enum ReaderGeometry {
     static func stableTop(_ seen: CGFloat, safe: CGFloat) -> CGFloat { max(seen, safe, 24) }
     static func top(stableTop: CGFloat) -> CGFloat { stableTop + 56 }
 
+    /// The screen's own insets (status bar, notch, home indicator), without the reader's bars:
+    /// the page sits under the bars, which come and go and must not move the text. Before the
+    /// view is in a window there are none; laying out in the window then corrects the page.
+    @MainActor
+    static func screenInsets(of view: UIView) -> UIEdgeInsets { view.window?.safeAreaInsets ?? .zero }
+
     /// "chapter offset | text" for the UI tests' place checks.
     static func describe(chapter: String, offset: Int, in text: NSString) -> String {
         let start = max(0, min(offset, text.length))
@@ -163,38 +169,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         trailProbe.accessibilityIdentifier = "reader.trail"
         trailProbe.isUserInteractionEnabled = false
         view.addSubview(trailProbe)
+        // Closing is the system's: a swipe down on the zoomed reader (iOS 18), or the close button.
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
-        // Pulling the page down closes the reader, as in Books; sideways stays page turning.
-        dismissPan.addTarget(self, action: #selector(handleDismissPan(_:)))
-        dismissPan.delegate = self
-        view.addGestureRecognizer(dismissPan)
-    }
-
-    private let dismissPan = UIPanGestureRecognizer()
-
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard g === dismissPan else { return true }
-        // With a sheet up, a downward drag is meant for the sheet, never the book.
-        if model.showSettings || model.showChapters { return false }
-        let v = dismissPan.velocity(in: view)
-        let begins = v.y > 0 && v.y > abs(v.x) * 1.5
-        let probe = PerfProbe.shared
-        if probe.enabled { probe.record(begins ? "pull.allowed" : "pull.refused", (probe.results[begins ? "pull.allowed" : "pull.refused"] ?? 0) + 1) }
-        return begins
-    }
-
-    @objc private func handleDismissPan(_ g: UIPanGestureRecognizer) {
-        switch g.state {
-        case .changed:
-            PullToClose.track(view, by: g.translation(in: view).y)
-        case .ended, .cancelled, .failed:
-            PullToClose.release(view, velocity: g.state == .ended ? g.velocity(in: view).y : 0) { [weak self] in
-                self?.model.closeRequested = true
-            }
-        default: break
-        }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -250,7 +228,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     private var contentInsets: UIEdgeInsets {
-        let safe = view.safeAreaInsets
+        let safe = ReaderGeometry.screenInsets(of: view)
         stableTop = ReaderGeometry.stableTop(stableTop, safe: safe.top)
         let margin = CGFloat(key?.settings.margin ?? 22)
         // The text column is a fraction of the screen (narrower in landscape by default).
@@ -334,10 +312,6 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         created.didMove(toParent: self)
         // Curl adds its own tap recognisers that turn pages on edge taps; ours own taps.
         for g in created.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
-        // A downward pull is for closing: the pager's own drags wait until it's clear the pull isn't one.
-        // Without this, Curl's drag takes every touch and the pull never starts.
-        for g in created.gestureRecognizers where g is UIPanGestureRecognizer { g.require(toFail: dismissPan) }
-        for case let scroll as UIScrollView in created.view.subviews { scroll.panGestureRecognizer.require(toFail: dismissPan) }
         // In Slide the page stack does the moving; the pager's scroll view stays put.
         for case let scroll as UIScrollView in created.view.subviews { scroll.isScrollEnabled = turn != .slide }
         pager = created
@@ -353,7 +327,6 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private func setUpStack(enabled: Bool) {
         if stack == nil {
             let made = PageStack(host: view)
-            made.pan.require(toFail: dismissPan)
             made.begin = { [weak self] forward in await self?.beginStackTurn(forward: forward) }
             stack = made
         }
@@ -582,7 +555,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     // MARK: Taps
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        g !== dismissPan && other !== dismissPan
+        true
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {

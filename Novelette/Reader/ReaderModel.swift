@@ -5,6 +5,8 @@ struct ReaderRequest: Identifiable, Equatable {
     let novelId: String
     let novelTitle: String
     let chapterId: String
+    /// The cover the reader zooms out of (see ReaderZoom); nil where there is none to mark.
+    var zoomSource: String? = nil
     var id: String { novelId + "|" + chapterId }
 }
 
@@ -44,8 +46,6 @@ final class ReaderModel {
     var chromeVisible = false
     var showSettings = false
     var showChapters = false
-    /// Set by the pull-down gesture; the screen dismisses itself.
-    var closeRequested = false
     var pageIndex = 0
     var pageCount = 1
     var progress: Double = 0

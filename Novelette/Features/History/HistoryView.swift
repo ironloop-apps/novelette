@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.readerZoom) private var readerZoom
     @State private var groups: [HistoryGroup] = []
     @State private var page = 1
     @State private var hasMore = false
@@ -94,6 +95,8 @@ struct HistoryView: View {
                     Color.clear.frame(width: 40, height: 60)
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        // Resuming, or a chapter of this day, opens the reader out of this cover.
+                        .readerZoomSource(zoomSource(g), in: readerZoom)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(g.novelTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(summary(g)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -117,7 +120,7 @@ struct HistoryView: View {
             }
             if let chapter = g.lastChapterId {
                 Button {
-                    app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter)
+                    app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
                 } label: {
                     Image(systemName: "play.circle.fill").font(.title2)
                 }
@@ -136,7 +139,7 @@ struct HistoryView: View {
 
     private func entryRow(_ entry: HistoryEntry, group: HistoryGroup) -> some View {
         Button {
-            app.read(novel: entry.novelId, title: entry.novelTitle, chapter: entry.chapterId)
+            app.read(novel: entry.novelId, title: entry.novelTitle, chapter: entry.chapterId, from: zoomSource(group))
         } label: {
             HStack {
                 Text(entry.chapterTitle).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
@@ -157,6 +160,8 @@ struct HistoryView: View {
             } label: { Label("Remove", systemImage: "trash") }
         }
     }
+
+    private func zoomSource(_ g: HistoryGroup) -> String { "history." + g.id }
 
     private func loadDay(_ g: HistoryGroup) async {
         do { entries[g.id] = try await app.api.historyDay(novel: g.novelId, day: g.day) }

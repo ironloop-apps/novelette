@@ -1,4 +1,5 @@
 import SwiftUI
+import QuickLook
 
 /// A novel's page. Migrating to another source swaps this page for the new copy in place, so
 /// Back doesn't lead to the old, disabled one and the reader stays in the tab they were in.
@@ -18,6 +19,9 @@ struct NovelDetailView: View {
 struct NovelDetailPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.readerZoom) private var readerZoom
+    /// This page's cover as the reader's zoom source: Read and Continue open out of it.
+    @State private var zoomSource = UUID().uuidString
     let novelId: String
     let initialTitle: String
     /// Called with the new copy's id after a source migration.
@@ -200,7 +204,7 @@ struct NovelDetailPage: View {
                 migrated(target)
             }
         }
-        .fullScreenCover(isPresented: $showCover) { CoverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title) }
+        .coverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title)
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -331,6 +335,7 @@ struct NovelDetailPage: View {
                     .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .readerZoomSource(zoomSource, in: readerZoom)
                     .onTapGesture { showCover = true }
                     .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")
@@ -393,7 +398,7 @@ struct NovelDetailPage: View {
     private var actions: some View {
         HStack(spacing: 10) {
             Button {
-                if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id) }
+                if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id, from: zoomSource) }
             } label: {
                 Label(readLabel, systemImage: "book.fill")
                     .frame(maxWidth: wide ? nil : .infinity)
@@ -740,62 +745,54 @@ enum DescriptionText {
     }
 }
 
-/// Full-screen cover, pinch to zoom.
-struct CoverPreview: View {
+extension View {
+    /// The cover full screen in Quick Look, as Files and Messages show a picture: pinch to
+    /// zoom, swipe down or Done to close.
+    func coverPreview(isPresented: Binding<Bool>, url: String?, title: String) -> some View {
+        modifier(CoverPreview(isPresented: isPresented, url: url, title: title))
+    }
+}
+
+/// Quick Look shows files, so the cover is written to a temporary file named after the
+/// title (Quick Look's title bar shows it) when the preview opens.
+private struct CoverPreview: ViewModifier {
+    @Environment(AppModel.self) private var app
     @Binding var isPresented: Bool
     let url: String?
     let title: String
-    @State private var scale: CGFloat = 1
-    @State private var drag: CGFloat = 0
-    @State private var closing = false
+    @State private var file: URL?
 
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                // The page behind shows through as the backdrop fades, as in Photos.
-                Color.black.opacity(closing ? 0 : 1 - min(drag / 400, 0.6)).ignoresSafeArea()
-                CoverImage(url: url, title: title)
-                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .scaleEffect(scale * (1 - min(drag / 2000, 0.15)))
-                    .offset(y: drag)
-                    .padding()
-                    .accessibilityIdentifier("cover.image")
-            }
-            .contentShape(Rectangle())
-            // As in Photos: pull down or tap to close, pinch to look closer.
-            .gesture(DragGesture(minimumDistance: 10)
-                .onChanged { if !closing { drag = max(0, $0.translation.height) } }
-                .onEnded { value in
-                    if value.translation.height > 120 || value.predictedEndTranslation.height > 300 { close(height: geo.size.height) }
-                    else { withAnimation(.spring(duration: 0.3)) { drag = 0 } }
-                })
-            .simultaneousGesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) }.onEnded { _ in withAnimation { scale = 1 } })
-            .onTapGesture { close(height: geo.size.height) }
-            .overlay(alignment: .topTrailing) {
-                Button { close(height: geo.size.height) } label: {
-                    Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+    func body(content: Content) -> some View {
+        content
+            .quickLookPreview($file)
+            .onChange(of: isPresented) { _, shown in
+                guard shown else { file = nil; return }
+                let api = app.api
+                Task {
+                    let made = await Self.write(url: url, title: title, api: api)
+                    // No cover to show (none set, or it couldn't be fetched): nothing opens.
+                    if let made, isPresented { file = made } else { isPresented = false }
                 }
-                .glassButton().buttonBorderShape(.circle)
-                .padding(.horizontal, 16).padding(.top, 8)
-                .opacity(closing ? 0 : 1)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("cover.close")
             }
-        }
-        .statusBarHidden()
-        .pullToCloseBackground()
+            // Closed in Quick Look: the page's flag follows.
+            .onChange(of: file) { _, now in if now == nil { isPresented = false } }
     }
 
-    /// The cover carries on down and the backdrop fades out, then the viewer goes with no slide of its own.
-    private func close(height: CGFloat) {
-        guard !closing else { return }
-        withAnimation(.easeIn(duration: 0.22)) {
-            closing = true
-            drag = height
-        } completion: {
-            removeCoverWithoutAnimation { isPresented = false }
-        }
+    private static func write(url: String?, title: String, api: APIClient) async -> URL? {
+        guard let url, !url.isEmpty, let image = await CoverCache.shared.image(for: url, api: api) else { return nil }
+        let unsafe = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.newlines)
+        let cleaned = title.components(separatedBy: unsafe).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let name = cleaned.isEmpty ? "Cover" : String(cleaned.prefix(80))
+        return await Task.detached(priority: .userInitiated) { () -> URL? in
+            guard let data = image.jpegData(compressionQuality: 0.92) else { return nil }
+            let fm = FileManager.default
+            // One preview at a time: the last one's file goes with it.
+            let folder = fm.temporaryDirectory.appendingPathComponent("CoverPreview", isDirectory: true)
+            try? fm.removeItem(at: folder)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(name).appendingPathExtension("jpg")
+            do { try data.write(to: file, options: .atomic); return file } catch { return nil }
+        }.value
     }
 }
 

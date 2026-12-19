@@ -38,7 +38,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     private var pendingStep = 0
     private var refreshScheduled = false
 
-    init(web: WKWebView, gestures: Bool, pullDown: UIGestureRecognizer?) {
+    init(web: WKWebView, gestures: Bool) {
         self.web = web
         super.init()
         pager.isDoubleSided = false
@@ -49,7 +49,6 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         pager.view.isUserInteractionEnabled = false
         for g in pager.gestureRecognizers {
             if g is UITapGestureRecognizer || !gestures { g.isEnabled = false; continue }
-            if let pullDown { g.require(toFail: pullDown) }
             g.addTarget(self, action: #selector(dragged(_:)))
             web.addGestureRecognizer(g)
             drags.append(g)
