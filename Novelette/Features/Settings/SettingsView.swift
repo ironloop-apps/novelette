@@ -156,20 +156,18 @@ struct ConnectionSettingsView: View {
                         .foregroundStyle(ok ? .green : .red)
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            // Hidden while typing, so it does not sit on the keyboard.
-            if app.credentials.isComplete && focus == nil {
-                Button("Clear Credentials", role: .destructive) { confirmClear = true }
-                    .padding()
-                    .accessibilityIdentifier("connection.clear")
-                    // Anchored to its button, so on iPad it points at it.
-                    .confirmationDialog("Clear the server address and key?", isPresented: $confirmClear, titleVisibility: .visible) {
-                        Button("Clear Credentials", role: .destructive) {
-                            app.saveCredentials(Credentials(baseURL: "", apiKey: ""))
-                            url = ""; key = ""; status = nil
-                        }
-                    } message: { Text("Downloads and the saved Library for this server are removed from the device.") }
+            if app.credentials.isComplete {
+                Section {
+                    Button("Clear Credentials", role: .destructive) { confirmClear = true }
+                        .accessibilityIdentifier("connection.clear")
+                        // Anchored to its button, so on iPad it points at it.
+                        .confirmationDialog("Clear the server address and key?", isPresented: $confirmClear, titleVisibility: .visible) {
+                            Button("Clear Credentials", role: .destructive) {
+                                app.saveCredentials(Credentials(baseURL: "", apiKey: ""))
+                                url = ""; key = ""; status = nil
+                            }
+                        } message: { Text("Downloads and the saved Library for this server are removed from the device.") }
+                }
             }
         }
         .navigationTitle("Connection")

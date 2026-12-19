@@ -99,8 +99,6 @@ struct ReaderSettings: Codable, Equatable {
     /// Scroll mode: mark read after scrolling to the end. Paged mode: on reaching the last page.
     var markReadAtBottom = true
     var markReadOnLastPage = true
-    /// Scroll mode: swipe left or right to change chapter.
-    var swipeChapters = true
     /// Paged mode: a thin progress bar along the bottom, separate from the page number.
     var pagedProgressBar = true
     var swipe = true
@@ -137,7 +135,7 @@ struct ReaderSettings: Codable, Equatable {
         markReadOnNext = v(.markReadOnNext, d.markReadOnNext)
         // The single "mark read at end" switch from earlier builds seeds both of its successors.
         markReadAtBottom = v(.markReadAtBottom, markReadAtEnd); markReadOnLastPage = v(.markReadOnLastPage, markReadAtEnd)
-        swipeChapters = v(.swipeChapters, d.swipeChapters); pagedProgressBar = v(.pagedProgressBar, d.pagedProgressBar); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
+        pagedProgressBar = v(.pagedProgressBar, d.pagedProgressBar); swipe = v(.swipe, d.swipe); rightToLeft = v(.rightToLeft, d.rightToLeft)
         tapZones = v(.tapZones, d.tapZones); tapInversion = v(.tapInversion, d.tapInversion); pageBreak = v(.pageBreak, d.pageBreak)
         twoPages = v(.twoPages, d.twoPages); twoPagesCoverAlone = v(.twoPagesCoverAlone, d.twoPagesCoverAlone); preloadNext = v(.preloadNext, d.preloadNext)
         showCopyButton = v(.showCopyButton, d.showCopyButton); scrollProgress = v(.scrollProgress, d.scrollProgress)

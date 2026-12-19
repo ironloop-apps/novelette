@@ -25,7 +25,6 @@ struct NovelCard: View {
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay { CoverImage(url: cover, title: title, nsfw: nsfw, mode: mode) }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .coverShadow(radius: 5)
                 .overlay(alignment: .topTrailing) {
                     if let badge, badge > 0 {
                         Text(badge > 99 ? "99+" : "\(badge)")
@@ -219,13 +218,6 @@ struct LibraryView: View {
                             .allowsHitTesting(shelf == .books)
                             .accessibilityHidden(shelf != .books)
                     }
-                    // A sideways swipe moves between the shelves, in the order the picker shows them.
-                    // Always attached (adding and removing it would rebuild both shelves); ignored while selecting.
-                    .shelfSwipes { forward in
-                        guard !selecting else { return }
-                        let next: Shelf = forward ? .books : .novels
-                        if shelf != next { withAnimation(.easeInOut(duration: 0.2)) { shelf = next } }
-                    }
                 }
             }
             .onChange(of: listKey, initial: true) { _, _ in
@@ -251,10 +243,11 @@ struct LibraryView: View {
             .navigationTitle(libraryTitle)
             .toolbarTitleMenu { categoryMenu }
             .themedBackground()
-            // As in Aidoku and Apple's own apps: a large title, and a search field under it that
-            // UIKit tucks away as the shelf scrolls, following the finger. The shelf picker is the
-            // grid's first row, so it scrolls with the covers. Nothing here animates by itself.
-            .navigationBarTitleDisplayMode(.large)
+            // Standard behaviour: the search field under the title is tucked away by UIKit as the
+            // shelf scrolls, following the finger, and the shelf picker is the grid's first row, so it
+            // scrolls with the covers. Nothing here animates by itself. Inline, because the system
+            // title menu (categories) only opens from an inline title.
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             .toolbar { toolbar }
             .sensoryFeedback(.success, trigger: bulkDone)
@@ -785,42 +778,3 @@ struct CategoryPicker: View {
 
 /// One margin for everything on the shelf, matching the navigation bar's search field and buttons.
 enum ShelfMetrics { static let margin: CGFloat = 20 }
-
-
-
-/// Left and right swipes over a shelf. UIKit swipe recognisers, so they run alongside the
-/// grid's own scrolling instead of competing with it (a SwiftUI drag over the grid would).
-@available(iOS 18, *)
-private struct ShelfSwipe: UIGestureRecognizerRepresentable {
-    let direction: UISwipeGestureRecognizer.Direction
-    let action: () -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UISwipeGestureRecognizer {
-        let swipe = UISwipeGestureRecognizer()
-        swipe.direction = direction
-        swipe.delegate = context.coordinator
-        return swipe
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: UISwipeGestureRecognizer, context: Context) {
-        if recognizer.state == .ended { action() }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-    }
-}
-
-private extension View {
-    /// `change(true)` on a leftward swipe (on to the next shelf), `change(false)` on a rightward one.
-    @ViewBuilder func shelfSwipes(change: @escaping (Bool) -> Void) -> some View {
-        if #available(iOS 18, *) {
-            gesture(ShelfSwipe(direction: .left) { change(true) })
-                .gesture(ShelfSwipe(direction: .right) { change(false) })
-        } else {
-            self
-        }
-    }
-}

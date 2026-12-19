@@ -291,7 +291,6 @@ struct ReaderSettingsForm: View {
                 Section("Scrolling") {
                     Toggle("Progress bar", isOn: $app.reader.scrollProgress)
                     Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom)
-                    Toggle("Swipe to change chapter", isOn: $app.reader.swipeChapters)
                 }
             }
             Section("Behaviour") {

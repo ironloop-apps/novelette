@@ -53,14 +53,6 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         view.addGestureRecognizer(edgePan)
         // The text doesn't scroll under a back drag; touches away from the edge are unaffected.
         textView.panGestureRecognizer.require(toFail: edgePan)
-        // Swipe left for the next chapter, right for the previous one (not from the edge: that closes).
-        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
-            swipe.direction = direction
-            swipe.delegate = self
-            swipe.require(toFail: edgePan)
-            textView.addGestureRecognizer(swipe)
-        }
         anchorProbe.isAccessibilityElement = true
         anchorProbe.accessibilityIdentifier = "reader.anchor"
         anchorProbe.isUserInteractionEnabled = false
@@ -77,12 +69,6 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
             }
         default: break
         }
-    }
-
-    @objc private func handleSwipe(_ swipe: UISwipeGestureRecognizer) {
-        guard key?.settings.swipeChapters ?? true, textView.selectedRange.length == 0 else { return }
-        let forward = swipe.direction == .left
-        Task { if forward { await model.next() } else { await model.previous() } }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -317,25 +303,8 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        if let swipe = g as? UISwipeGestureRecognizer { return swipeIsIntentional(swipe) }
         guard g === edgePan else { return true }
         return !model.showSettings && !model.showChapters
-    }
-
-    /// The chapter swipes run alongside the text view's pan, so they must be told apart from
-    /// scrolling and selecting: a flick that is mostly vertical, a drag while the text is still
-    /// coasting, or a drag of a selection handle must not change chapter and lose the place.
-    private func swipeIsIntentional(_ swipe: UISwipeGestureRecognizer) -> Bool {
-        if model.showSettings || model.showChapters { return false }
-        if textView.selectedRange.length > 0 { return false }
-        if textView.isDecelerating { return false }
-        let pan = textView.panGestureRecognizer
-        // A pan that never started (a purely sideways flick) has nothing to contradict the swipe.
-        guard pan.state == .began || pan.state == .changed else { return true }
-        let move = pan.translation(in: textView)
-        let speed = pan.velocity(in: textView)
-        // Clearly horizontal in both the distance moved and the current direction.
-        return abs(move.x) > abs(move.y) * 2 && abs(speed.x) > abs(speed.y) * 2
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

@@ -38,7 +38,7 @@ struct CoverGrid: UIViewRepresentable {
     var menu: (String) -> UIMenu?
     var onRefresh: () async -> Void
     var titleColor: UIColor?
-    /// While selecting: a sideways drag across covers selects (or deselects) them, as in Photos.
+    /// Set while selecting: taps and UIKit's multi-select drag report each cover selected or not.
     var onSetSelected: ((String, Bool) -> Void)? = nil
     /// A row above the covers that scrolls with them (the Library's shelf picker), as Aidoku
     /// and Apple's apps put such controls in the list rather than pinned over it.
@@ -60,11 +60,6 @@ struct CoverGrid: UIViewRepresentable {
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.refresh(_:)), for: .valueChanged)
         view.refreshControl = refresh
         context.coordinator.attach(view)
-        let sweep = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swept(_:)))
-        sweep.delegate = context.coordinator
-        view.addGestureRecognizer(sweep)
-        // Scrolling waits only as long as it takes to see the drag isn't sideways over a cover.
-        view.panGestureRecognizer.require(toFail: sweep)
         context.coordinator.apply(sections, animated: false)
         return view
     }
@@ -77,12 +72,15 @@ struct CoverGrid: UIViewRepresentable {
             view.setCollectionViewLayout(Coordinator.layout(columns: columns, header: header != nil), animated: false)
         }
         coordinator.apply(sections, animated: false)
+        coordinator.syncSelection(in: view)
         coordinator.refreshHeader(in: view)
+        // The shelf behind the one on show stays alive but out of VoiceOver and the UI tests.
+        view.accessibilityElementsHidden = !isTop
         if isTop { coordinator.claimTop(view) }
     }
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
         var parent: CoverGrid
         var columns: Int
         private var dataSource: UICollectionViewDiffableDataSource<String, String>?
@@ -229,88 +227,44 @@ struct CoverGrid: UIViewRepresentable {
             }
         }
 
-        // MARK: Drag to select
+        // MARK: Selecting
 
-        /// Where the drag started in `order`, whether it selects or deselects, and how each
-        /// cover it has passed over was before, so leaving the range puts them back.
-        private var sweep: (start: Int, selects: Bool, before: [String: Bool])?
-        private var order: [String] = []
-        private var position: [String: Int] = [:]
-        private var point: CGPoint = .zero
-        private weak var sweepView: UICollectionView?
-        private var autoScroll: CADisplayLink?
-
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let pan = g as? UIPanGestureRecognizer, let view = pan.view as? UICollectionView,
-                  parent.onSetSelected != nil else { return false }
-            let v = pan.velocity(in: view)
-            guard abs(v.x) > abs(v.y) else { return false }
-            return view.indexPathForItem(at: pan.location(in: view)) != nil
-        }
-
-        @objc func swept(_ pan: UIPanGestureRecognizer) {
-            guard let view = pan.view as? UICollectionView else { return }
-            point = pan.location(in: view)
-            switch pan.state {
-            case .began:
-                guard let path = view.indexPathForItem(at: point), let id = dataSource?.itemIdentifier(for: path) else { return }
-                order = dataSource?.snapshot().itemIdentifiers ?? []
-                position = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-                guard let start = position[id] else { return }
-                sweep = (start, !(items[id]?.selected ?? false), [:])
-                extendSweep(in: view)
-                sweepView = view
-                autoScroll?.invalidate()
-                let link = CADisplayLink(target: self, selector: #selector(autoScrollTick))
-                link.add(to: .main, forMode: .common)
-                autoScroll = link
-            case .changed:
-                extendSweep(in: view)
-            default:
-                sweep = nil; order = []; position = [:]
-                autoScroll?.invalidate(); autoScroll = nil
+        /// While selecting, the collection view keeps the selection itself, so UIKit's own
+        /// multi-select drag works (as in Photos and Files): a drag across covers selects them.
+        func syncSelection(in view: UICollectionView) {
+            let selecting = parent.onSetSelected != nil
+            if view.allowsMultipleSelection != selecting { view.allowsMultipleSelection = selecting }
+            if view.isEditing != selecting { view.isEditing = selecting }
+            let shown = Set(view.indexPathsForSelectedItems ?? [])
+            for path in view.indexPathsForVisibleItems + Array(shown) {
+                guard let id = dataSource?.itemIdentifier(for: path) else { continue }
+                let want = selecting && (items[id]?.selected ?? false)
+                if want && !shown.contains(path) { view.selectItem(at: path, animated: false, scrollPosition: []) }
+                else if !want && shown.contains(path) { view.deselectItem(at: path, animated: false) }
             }
         }
 
-        /// Everything from the first cover to the one under the finger takes the drag's state.
-        private func extendSweep(in view: UICollectionView) {
-            guard var s = sweep, let set = parent.onSetSelected,
-                  let path = view.indexPathForItem(at: point), let id = dataSource?.itemIdentifier(for: path),
-                  let current = position[id] else { return }
-            let range = min(s.start, current)...max(s.start, current)
-            for (other, was) in s.before where !range.contains(position[other] ?? -1) {
-                if was != s.selects { set(other, was) }
-                s.before[other] = nil
-            }
-            for i in range where s.before[order[i]] == nil {
-                let was = items[order[i]]?.selected ?? false
-                s.before[order[i]] = was
-                if was != s.selects { set(order[i], s.selects) }
-            }
-            sweep = s
+        func collectionView(_ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
+            parent.onSetSelected != nil
         }
 
-        /// Holding near the top or bottom edge scrolls on, faster the closer the finger is.
-        @objc private func autoScrollTick() {
-            guard let view = sweepView, sweep != nil else { return }
-            let inset = view.adjustedContentInset, edge: CGFloat = 70
-            let y = point.y - view.contentOffset.y
-            var dy: CGFloat = 0
-            if y < inset.top + edge { dy = -(inset.top + edge - y) / 4 }
-            else if y > view.bounds.height - inset.bottom - edge { dy = (y - (view.bounds.height - inset.bottom - edge)) / 4 }
-            dy = max(-24, min(24, dy))
-            guard dy != 0 else { return }
-            let lowest = -inset.top, highest = max(lowest, view.contentSize.height + inset.bottom - view.bounds.height)
-            let next = min(max(view.contentOffset.y + dy, lowest), highest)
-            guard next != view.contentOffset.y else { return }
-            point.y += next - view.contentOffset.y
-            view.contentOffset.y = next
-            extendSweep(in: view)
+        func collectionView(_ collectionView: UICollectionView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {}
+
+        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            guard parent.onSetSelected != nil, let id = dataSource?.itemIdentifier(for: indexPath) else { return }
+            if items[id]?.selected ?? false { collectionView.selectItem(at: indexPath, animated: false, scrollPosition: []) }
         }
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+            guard let id = dataSource?.itemIdentifier(for: indexPath) else { return }
+            if let set = parent.onSetSelected { set(id, true); return }
             collectionView.deselectItem(at: indexPath, animated: false)
-            if let id = dataSource?.itemIdentifier(for: indexPath) { parent.onTap(id) }
+            parent.onTap(id)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+            guard let set = parent.onSetSelected, let id = dataSource?.itemIdentifier(for: indexPath) else { return }
+            set(id, false)
         }
 
         func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {

@@ -475,19 +475,18 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertEqual(relaunched.top, leftAgain.top, "after the app is closed in the background, the same first words")
     }
 
-    /// A sideways swipe moves between Novels and Books, and the Library reopens on the shelf it was left on.
+    /// The picker moves between Novels and Books (a sideways swipe over the grid no longer does:
+    /// that was not a system gesture), and the Library reopens on the shelf it was left on.
     func testShelfSwipeAndRestore() {
         launch()
         let cover = wait("library.novel.n-ember")
         let books = app.segmentedControls.buttons["Books"]
         cover.swipeLeft()
-        XCTAssertTrue(wait("book.b-1").exists, "a left swipe shows the Books shelf")
-        XCTAssertTrue(books.isSelected, "the picker follows the swipe")
-        wait("book.b-1").swipeRight()
-        XCTAssertTrue(wait("library.novel.n-ember").exists, "a right swipe goes back to Novels")
-        XCTAssertFalse(books.isSelected)
-        wait("library.novel.n-ember").swipeLeft()
-        XCTAssertTrue(wait("book.b-1").exists)
+        sleep(1)
+        XCTAssertTrue(cover.isHittable, "a sideways swipe over the grid stays on Novels")
+        books.tap()
+        XCTAssertTrue(wait("book.b-1").exists, "the picker shows the Books shelf")
+        XCTAssertTrue(books.isSelected)
         sleep(1)
         app.terminate()
         launch(["-keepShelf"])

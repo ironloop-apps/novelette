@@ -331,7 +331,6 @@ struct NovelDetailPage: View {
                     .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .coverShadow(radius: 10)
                     .onTapGesture { showCover = true }
                     .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")

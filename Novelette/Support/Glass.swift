@@ -33,11 +33,6 @@ extension View {
         }
     }
 
-    /// The soft lift under a cover, as in Books. One shadow, so a grid of hundreds stays cheap.
-    func coverShadow(radius: CGFloat = 6) -> some View {
-        shadow(color: .black.opacity(0.22), radius: radius, x: 0, y: radius * 0.5)
-    }
-
     /// A strip of controls pinned to the top of a scrolling screen: on iOS 26 a bar the
     /// content scrolls under with the system's soft edge; before that, the old bar material.
     @ViewBuilder
