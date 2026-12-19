@@ -1305,12 +1305,11 @@ final class ReaderTours: ScreenshotTests {
         // And back from the bottom middle.
         tapAt(0.5, 0.88)
         waitForState(containing: page(2))
-        // A swipe down closes the reader in Curl too, as in Books (the system's zoom dismissal).
-        guard swipeDownCloses else { return }
-        swipeDownFromUpperScreen()
-        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "swiping the page down closes the reader | app: \(perf)")
-        XCTAssertTrue(wait("novel.title").exists, "swiping the page down closes the reader")
-        print("curl swipe down | app: \(perf)")
+        // UIKit's curl takes every drag, so in Curl the close button closes the reader.
+        showControls()
+        wait("reader.close").tap()
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "the close button closes the reader | app: \(perf)")
+        XCTAssertTrue(wait("novel.title").exists, "the novel shows again after the reader closes")
     }
 
     /// Curl follows the finger: a slow drag held halfway keeps the page half curled (checked

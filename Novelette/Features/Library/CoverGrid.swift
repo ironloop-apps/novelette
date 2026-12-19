@@ -121,9 +121,9 @@ struct CoverGrid: UIViewRepresentable {
 
         private func configureHeader(_ cell: UICollectionViewCell) {
             guard let header = parent.header else { return }
-            cell.contentConfiguration = UIHostingConfiguration { header }.margins(.all, 0)
-            // Both shelves stay alive; only the one on show is offered to VoiceOver and the UI tests.
-            cell.accessibilityElementsHidden = !parent.isTop
+            // Both shelves stay alive; only the one on show offers its picker to VoiceOver and the UI tests.
+            let hidden = !parent.isTop
+            cell.contentConfiguration = UIHostingConfiguration { header.accessibilityHidden(hidden) }.margins(.all, 0)
         }
 
         init(_ parent: CoverGrid) {

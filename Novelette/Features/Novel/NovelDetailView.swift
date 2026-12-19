@@ -769,17 +769,25 @@ private struct CoverPreview: ViewModifier {
                 guard shown else { file = nil; return }
                 let api = app.api
                 Task {
-                    let made = await Self.write(url: url, title: title, api: api)
-                    // No cover to show (none set, or it couldn't be fetched): nothing opens.
-                    if let made, isPresented { file = made } else { isPresented = false }
+                    // No cover image (none set, or it couldn't be fetched): the drawn cover the page shows.
+                    var image: UIImage? = nil
+                    if let url, !url.isEmpty { image = await CoverCache.shared.image(for: url, api: api) }
+                    if image == nil { image = placeholder() }
+                    guard let image, let made = await Self.write(image, title: title), isPresented else { isPresented = false; return }
+                    file = made
                 }
             }
             // Closed in Quick Look: the page's flag follows.
             .onChange(of: file) { _, now in if now == nil { isPresented = false } }
     }
 
-    private static func write(url: String?, title: String, api: APIClient) async -> URL? {
-        guard let url, !url.isEmpty, let image = await CoverCache.shared.image(for: url, api: api) else { return nil }
+    @MainActor private func placeholder() -> UIImage? {
+        let renderer = ImageRenderer(content: CoverImage(url: nil, title: title).environment(app).frame(width: 400, height: 600))
+        renderer.scale = 3
+        return renderer.uiImage
+    }
+
+    private static func write(_ image: UIImage, title: String) async -> URL? {
         let unsafe = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.newlines)
         let cleaned = title.components(separatedBy: unsafe).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         let name = cleaned.isEmpty ? "Cover" : String(cleaned.prefix(80))
