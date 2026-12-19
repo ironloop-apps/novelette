@@ -915,7 +915,14 @@ final class NovelTours: ScreenshotTests {
             XCTAssertTrue(app.popovers.firstMatch.frame.minY < app.frame.height * 0.3, "the settings popover hangs from the top bar")
             dismissPopover()
         } else {
-            // iPhone: close the sheet from the sheet itself; with it up, the page ignores a pull down.
+            // iPhone: it opens at half height and drags up to full height, as Apple's sheets do.
+            XCTAssertGreaterThan(sheetBar.frame.minY, app.frame.height * 0.35, "the settings open at half height, at \(sheetBar.frame)")
+            sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
+            sleep(1)
+            XCTAssertLessThan(sheetBar.frame.minY, app.frame.height * 0.2, "the settings drag up to full height, at \(sheetBar.frame)")
+            snap("15b-reader-settings-full")
+            // Close the sheet from the sheet itself; with it up, the page ignores a pull down.
             sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.3))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
         }

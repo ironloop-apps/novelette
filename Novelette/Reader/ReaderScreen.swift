@@ -211,14 +211,13 @@ struct SheetShadow: UIViewRepresentable {
 }
 
 extension View {
-    /// The reading settings as a half-height panel over the page, which stays live behind
-    /// it, as Books' Themes & Settings: one height only, so one drag down closes it from
-    /// anywhere (with a full-height stop too, a drag from full height only got to half).
-    /// The form scrolls inside it.
+    /// The reading settings as a panel over the page, which stays live behind it at half
+    /// height, as Books' Themes & Settings. It opens at half height and goes to full height
+    /// by dragging it up or scrolling the form, as Apple's sheets do.
     func readerPanelPresentation() -> some View {
-        presentationDetents([.medium])
+        presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            .presentationContentInteraction(.scrolls)
     }
 }
 
