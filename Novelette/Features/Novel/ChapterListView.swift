@@ -391,3 +391,17 @@ struct HostedAppStyle: ViewModifier {
             .modifier(AppTextColors(main: textHex, sub: subHex))
     }
 }
+
+/// Main and sub text colours from Display & Theme; untouched when neither is set.
+struct AppTextColors: ViewModifier {
+    let main: String
+    let sub: String
+    func body(content: Content) -> some View {
+        if main.isEmpty && sub.isEmpty {
+            content
+        } else {
+            content.foregroundStyle(main.isEmpty ? Color.primary : Color(hex: main),
+                                    sub.isEmpty ? Color.secondary : Color(hex: sub))
+        }
+    }
+}

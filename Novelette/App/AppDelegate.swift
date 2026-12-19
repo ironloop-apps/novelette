@@ -2,14 +2,22 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+/// The app's entry point. The shell is UIKit, as Aidoku's is: the scene delegate (see
+/// SceneDelegate, named in Info.plist's scene manifest) puts a tab bar controller at the window's
+/// root, so every navigation controller is UIKit's own and nothing SwiftUI manages bars above it.
+///
 /// Push: the server delivers through Expo's push service, which takes an Expo token.
 /// A native app can still get one by exchanging its raw APNs token over HTTPS, so the
 /// server side needs no change. The Expo project id is device configuration (Settings →
 /// Notifications), never part of this repository.
+@main
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    weak var app: AppModel?
+    /// The one app model, made at launch (also a background launch, as the SwiftUI App made it
+    /// before) and shared by the scene's screens.
+    var app: AppModel?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        app = MainActor.assumeIsolated { AppModel() }
         UNUserNotificationCenter.current().delegate = self
         if !ProcessInfo.processInfo.arguments.contains("-uiTesting") {
             MainActor.assumeIsolated { BackgroundRefresh.register() }

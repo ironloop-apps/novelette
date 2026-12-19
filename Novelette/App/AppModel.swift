@@ -147,9 +147,9 @@ final class AppModel {
     var libraryError: String?
     var showingCachedLibrary = false
 
-    /// Bumped when the Library tab is tapped while already selected: it goes back to its root,
-    /// or to the top of the grid, as a UIKit tab bar does for its own tabs.
-    var libraryReselects = 0
+    /// The scene's phase, set by the scene delegate. Screens hosted by the UIKit shell read it here
+    /// rather than from the environment, which a hosting controller may not keep current.
+    var scenePhase: ScenePhase = .inactive
 
     /// The reader is presented full screen from the root, whichever tab opened it.
     var readerRequest: ReaderRequest?

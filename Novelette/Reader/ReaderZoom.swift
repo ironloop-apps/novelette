@@ -1,46 +1,86 @@
 import SwiftUI
+import UIKit
 
-// From iOS 18 the readers open with the system zoom transition, as Apple Books opens a
-// book: out of the cover that was tapped, and closed by swiping down, which the system
-// provides. The namespace lives at the app root, where the readers are presented; a screen
-// that opens a reader marks its cover with an id and passes that id with the request.
+// From iOS 18 the readers open with the system zoom transition, as Apple Books opens a book: out
+// of the cover that was tapped, and closed by swiping down, which the system provides. The readers
+// are presented by UIKit (see ReaderPresenter), whose zoom needs a UIView to zoom out of. The
+// Library grid's covers are UIKit cells already; a SwiftUI screen marks its cover with a small
+// UIKit view under it, registered by an id, and passes that id with the request. With no marked
+// source on screen (a context menu, a cover scrolled away) the system uses its fallback transition.
 
-private struct ReaderZoomKey: EnvironmentKey {
-    static let defaultValue: Namespace.ID? = nil
-}
+/// The marked covers on screen, by id. Held weakly: a cover that leaves the screen drops out.
+@MainActor
+final class ReaderZoomSources {
+    static let shared = ReaderZoomSources()
+    private let views = NSMapTable<NSString, UIView>.strongToWeakObjects()
 
-extension EnvironmentValues {
-    /// The app root's namespace for reader zoom sources.
-    var readerZoom: Namespace.ID? {
-        get { self[ReaderZoomKey.self] }
-        set { self[ReaderZoomKey.self] = newValue }
+    func set(_ view: UIView, for id: String) {
+        views.setObject(view, forKey: id as NSString)
+    }
+
+    func remove(_ view: UIView, for id: String) {
+        if views.object(forKey: id as NSString) === view { views.removeObject(forKey: id as NSString) }
+    }
+
+    /// The marked view for an id, if it is in a window now.
+    func view(for id: String?) -> UIView? {
+        guard let id, let view = views.object(forKey: id as NSString), view.window != nil else { return nil }
+        return view
     }
 }
 
 extension View {
     /// Marks the view a reader zooms out of, and back into when it closes.
-    @ViewBuilder
-    func readerZoomSource(_ id: String, in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 18, *) {
-            if let namespace {
-                matchedTransitionSource(id: id, in: namespace)
-            } else {
-                self
-            }
-        } else {
-            self
-        }
+    func readerZoomSource(_ id: String) -> some View {
+        background { ReaderZoomMarker(id: id).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+/// An empty UIKit view the size of the cover it sits under.
+private struct ReaderZoomMarker: UIViewRepresentable {
+    let id: String
+
+    func makeUIView(context: Context) -> MarkerView {
+        let view = MarkerView()
+        view.id = id
+        return view
     }
 
-    /// The zoom on a presented reader. With no marked source on screen (the library grid is
-    /// UIKit, a context menu has no cover) the system uses its fallback transition instead.
-    /// Before iOS 18 it is a plain full-screen cover, closed with its close button.
-    @ViewBuilder
-    func readerZoomTransition(_ source: String?, in namespace: Namespace.ID) -> some View {
-        if #available(iOS 18, *) {
-            navigationTransition(.zoom(sourceID: source ?? "reader.unmarked", in: namespace))
-        } else {
-            self
+    func updateUIView(_ view: MarkerView, context: Context) {
+        view.id = id
+    }
+
+    static func dismantleUIView(_ view: MarkerView, coordinator: ()) {
+        view.id = nil
+    }
+
+    final class MarkerView: UIView {
+        var id: String? {
+            didSet {
+                guard id != oldValue else { return }
+                if let oldValue { ReaderZoomSources.shared.remove(self, for: oldValue) }
+                register()
+            }
+        }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            register()
+        }
+
+        /// Registered whenever it is on screen, so the cover showing now wins over an older one.
+        private func register() {
+            guard let id, window != nil else { return }
+            ReaderZoomSources.shared.set(self, for: id)
         }
     }
 }

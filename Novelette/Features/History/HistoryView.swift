@@ -2,7 +2,6 @@ import SwiftUI
 
 struct HistoryView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.readerZoom) private var readerZoom
     @State private var groups: [HistoryGroup] = []
     @State private var page = 1
     @State private var hasMore = false
@@ -96,7 +95,7 @@ struct HistoryView: View {
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         // Resuming, or a chapter of this day, opens the reader out of this cover.
-                        .readerZoomSource(zoomSource(g), in: readerZoom)
+                        .readerZoomSource(zoomSource(g))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(g.novelTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(summary(g)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

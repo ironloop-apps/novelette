@@ -18,7 +18,6 @@ struct NovelDetailView: View {
 struct NovelDetailPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.readerZoom) private var readerZoom
     /// Opens genres and related novels in whichever stack this page is in (the Library's is UIKit).
     @Environment(\.router) private var router
     /// This page's cover as the reader's zoom source: Read and Continue open out of it.
@@ -323,7 +322,7 @@ struct NovelDetailPage: View {
                     .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .readerZoomSource(zoomSource, in: readerZoom)
+                    .readerZoomSource(zoomSource)
                     .onTapGesture { showCover = true }
                     .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")

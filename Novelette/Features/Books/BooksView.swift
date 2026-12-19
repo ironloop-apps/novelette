@@ -92,7 +92,6 @@ private struct BookConfirmations: ViewModifier {
 
 struct BookDetailView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.readerZoom) private var readerZoom
     /// This page's cover as the book's zoom source.
     @State private var zoomSource = UUID().uuidString
     @State var book: Publication
@@ -110,7 +109,7 @@ struct BookDetailView: View {
                     Color.clear.frame(width: 112, height: 168)
                         .overlay { CoverImage(url: book.cover, title: book.title) }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .readerZoomSource(zoomSource, in: readerZoom)
+                        .readerZoomSource(zoomSource)
                         .onTapGesture { showCover = true }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
@@ -1220,7 +1219,6 @@ enum BookHTML {
 
 struct BookReaderView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
     let request: BookRequest
     @State private var model: BookReaderModel?
@@ -1326,7 +1324,8 @@ struct BookReaderView: View {
                 app.readerClosed += 1
             }
             // Leaving the app (home, app switcher) keeps the place even if the app is then closed.
-            .onChange(of: scenePhase) { _, phase in if phase != .active { model?.save() } }
+            // The phase from the app model: the book is hosted by UIKit (see ReaderPresenter).
+            .onChange(of: app.scenePhase) { _, phase in if phase != .active { model?.save() } }
             .onChange(of: app.reader) { old, new in settingsChanged(old, new) }
             .onChange(of: self.scheme) { _, _ in if let model, model.html != nil { model.recolour(palette: palette) } }
     }

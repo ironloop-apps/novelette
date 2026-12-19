@@ -3,8 +3,8 @@ import UIKit
 
 /// Opens a Route from any screen, whichever kind of stack the screen is in. The Library tab is a
 /// UIKit navigation controller (as Aidoku's is), where SwiftUI's NavigationLink and
-/// navigationDestination do nothing; the other tabs are SwiftUI NavigationStacks. Screens ask the
-/// router, and it pushes onto the stack they are in.
+/// navigationDestination do nothing; the other tabs are SwiftUI NavigationStacks hosted as the
+/// UIKit tab bar controller's tabs. Screens ask the router, and it pushes onto the stack they are in.
 @MainActor
 @Observable
 final class Router {
@@ -19,8 +19,11 @@ final class Router {
         if let host { host.push(route) } else { path.append(route) }
     }
 
-    /// Pages in the UIKit stack can't hide the tab bar with SwiftUI's toolbar modifier.
-    func setTabBarHidden(_ hidden: Bool) { host?.setTabBarHidden(hidden) }
+    /// The tab bar is UIKit's (see RootTabBarController), so pages in either kind of stack hide it
+    /// through UIKit rather than SwiftUI's toolbar modifier.
+    func setTabBarHidden(_ hidden: Bool) {
+        if let host { host.setTabBarHidden(hidden) } else { RootTabBarController.current?.hideTabBar(hidden) }
+    }
 }
 
 /// A UIKit navigation controller that pushes routes as hosted SwiftUI pages.
@@ -102,7 +105,6 @@ private struct HidesTabBar: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .toolbar(hidden ? .hidden : .automatic, for: .tabBar)
             .onChange(of: hidden) { _, new in router?.setTabBarHidden(new) }
             .onAppear { if hidden { router?.setTabBarHidden(true) } }
             .onDisappear { if hidden { router?.setTabBarHidden(false) } }

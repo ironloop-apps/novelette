@@ -81,21 +81,22 @@ final class PerfProbe {
 /// state updated on every new stall, and each update re-rendered the screen around it: an
 /// open menu was then rebuilt in place (and UIKit searched the whole screen for focus), which
 /// made a longer stall, which updated the label again. On a slow CI machine that kept going.
-struct PerfProbeView: View {
-    var body: some View {
-        ProbeElement()
-            .frame(width: 1, height: 1)
-            // Below the status bar, where taps reach the app.
-            .padding(.top, 64)
-            .allowsHitTesting(false)
-    }
-
-    private struct ProbeElement: UIViewRepresentable {
-        func makeUIView(context: Context) -> ProbeView {
-            PerfProbe.shared.startWatchdog()
-            return ProbeView()
-        }
-        func updateUIView(_ view: ProbeView, context: Context) {}
+/// One sits on the app's root and one on each reader, which covers the root while it is open.
+enum PerfProbeView {
+    /// Adds the probe below the status bar, where taps reach the app. Only with `-uiTesting`.
+    @MainActor
+    static func install(in view: UIView) {
+        guard PerfProbe.shared.enabled else { return }
+        PerfProbe.shared.startWatchdog()
+        let probe = ProbeView()
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(probe)
+        NSLayoutConstraint.activate([
+            probe.widthAnchor.constraint(equalToConstant: 1),
+            probe.heightAnchor.constraint(equalToConstant: 1),
+            probe.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            probe.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 64),
+        ])
     }
 
     final class ProbeView: UIView {

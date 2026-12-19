@@ -136,7 +136,9 @@ final class LibraryViewController: UIViewController {
         search.searchBar.placeholder = "Search"
         navigationItem.searchController = search
         navigationItem.preferredSearchBarPlacement = .stacked
-        // Shown on first appearance, then tucked away as the covers scroll (see viewDidAppear).
+        // Shown at first, then tucked away as the covers scroll, from the first drag on (see
+        // scrollViewWillBeginDragging). Turned on at viewDidAppear, as Aidoku does, the first
+        // data load after it could leave the field tucked away before anyone had scrolled.
         navigationItem.hidesSearchBarWhenScrolling = false
 
         configureCollectionView()
@@ -296,11 +298,6 @@ final class LibraryViewController: UIViewController {
         navigationController?.setToolbarHidden(!isEditing, animated: animated)
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
-    }
-
     // MARK: Watching the app model
 
     /// UIKit doesn't redraw from @Observable state by itself before iOS 26, so the controller
@@ -323,17 +320,15 @@ final class LibraryViewController: UIViewController {
         }
     }
 
-    /// Back to the top, with the large title and the search field showing again.
-    func scrollToTop() {
-        let top = -collectionView.adjustedContentInset.top
-        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
-    }
-
     private func openRequestedNovel() {
         guard let id = app.openNovelFromPush else { return }
         app.openNovelFromPush = nil
         // A page opened over Select mode would keep its toolbar and the hidden tab bar.
         if isEditing { setEditing(false, animated: false) }
+        // The Library tab comes forward, from whichever tab was showing.
+        if let navigation, let tabs = navigation.tabBarController, tabs.selectedViewController !== navigation {
+            tabs.selectedViewController = navigation
+        }
         navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
     }
 
@@ -1040,6 +1035,17 @@ final class LibraryViewController: UIViewController {
         return cell.contentView
     }
 
+    /// A reader's zoom source (see ReaderPresenter): the novel's or book's cover, only while the
+    /// grid is on screen and the cover is in view.
+    func readerZoomSource(novel id: String) -> UIView? { visibleCover("novel:" + id) }
+    func readerZoomSource(book id: String) -> UIView? { visibleCover("book:" + id) }
+
+    private func visibleCover(_ key: String) -> UIView? {
+        guard isViewLoaded, view.window != nil, let source = zoomSource(for: key), source.window != nil else { return nil }
+        let frame = source.convert(source.bounds, to: collectionView)
+        return collectionView.bounds.intersects(frame) ? source : nil
+    }
+
     @objc private func pulledToRefresh() {
         Task {
             if shelf == .novels { await app.loadLibrary() } else { await app.loadPublications(force: true) }
@@ -1222,6 +1228,11 @@ final class LibraryViewController: UIViewController {
 // MARK: - Collection view
 
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+    /// From the first drag, the search field tucks away as the covers scroll and comes back at the top.
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? CoverCell)?.setEditing(isEditing, animated: false)
         (cell as? CoverListCell)?.setEditing(isEditing, animated: false)

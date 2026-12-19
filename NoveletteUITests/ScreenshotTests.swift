@@ -467,8 +467,9 @@ final class LibraryTours: ScreenshotTests {
             sleep(4)
         }
         func openBook() {
-            wait("library.novel.n-ember", 15)
-            // The Books shelf is laid out off screen while Novels shows, so always pick it.
+            // The relaunch (-keepShelf) opens on the Books shelf, where no novel shows: wait for
+            // the shelf picker, then pick Books (already chosen after the relaunch).
+            wait("library.shelf", 15)
             app.segmentedControls.buttons["Books"].tap()
             wait("book.b-1").tap()
             wait("bookdetail.read").tap()
@@ -1534,6 +1535,31 @@ final class AppTours: ScreenshotTests {
         snap("37-connection")
         wait("connection.save").tap()
         XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5), "connection test should succeed against the sample server")
+    }
+
+    /// The tab bar is UIKit's: tapping the tab on show goes back to its first screen, in the Library
+    /// (a UIKit stack) and in a SwiftUI tab alike, and a pushed page's title never replaces the tab's.
+    func testTabReselectGoesBack() {
+        launch()
+        openFirstNovel()
+        XCTAssertTrue(wait("novel.more").exists, "the novel page has its bar buttons")
+        tab("Library").tap()
+        XCTAssertTrue(wait("library.shelf").exists, "tapping Library again goes back to the Library")
+        XCTAssertTrue(element("novel.title").waitForNonExistence(timeout: 3), "the novel page is gone")
+
+        tab("Browse").tap()
+        wait("browse.source.lanternhall").tap()
+        XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
+        // By the tab bar's own buttons: the page's back button is also labelled Browse.
+        let bar = app.tabBars.firstMatch
+        guard bar.exists else { return } // iPad: the tabs are not a tab bar element to query
+        XCTAssertTrue(bar.buttons["Browse"].exists, "the tab keeps its own title under a pushed page")
+        bar.buttons["Browse"].tap()
+        XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForNonExistence(timeout: 3), "tapping Browse again goes back")
+        XCTAssertTrue(wait("browse.source.lanternhall").exists)
+        for name in ["Library", "Updates", "History", "Browse", "Settings"] {
+            XCTAssertTrue(bar.buttons[name].exists, "the \(name) tab keeps its title")
+        }
     }
 
     func testUnconfiguredOnboarding() {

@@ -1,0 +1,193 @@
+import SwiftUI
+import UIKit
+import Observation
+
+/// Presents the chapter reader and the book reader full screen when the app model asks for them
+/// (`readerRequest`, `bookRequest`), whichever tab or sheet asked, as Aidoku presents its reader:
+/// a UIKit full-screen presentation that from iOS 18 zooms out of the cover it was opened from
+/// and closes with the system's swipe down.
+///
+/// The request is the single source of truth. Setting it presents the reader; clearing it (the
+/// reader's close button) dismisses it; a dismissal by the system's swipe down clears it. A new
+/// request while a reader is open closes that one and opens the new one.
+@MainActor
+final class ReaderPresenter {
+    enum Kind { case chapter, book }
+
+    private let app: AppModel
+    private weak var root: UIViewController?
+    /// The Library grid's UIKit cover for a novel or book id, when the grid is on screen.
+    private let libraryCover: (Kind, String) -> UIView?
+    private var shown: [Kind: ReaderHostingController] = [:]
+    private var retries: [Kind: Int] = [:]
+
+    init(app: AppModel, root: UIViewController, libraryCover: @escaping (Kind, String) -> UIView?) {
+        self.app = app
+        self.root = root
+        self.libraryCover = libraryCover
+        track()
+        // A request made before the shell was up.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.sync(.chapter)
+                self?.sync(.book)
+            }
+        }
+    }
+
+    private func track() {
+        withObservationTracking {
+            _ = app.readerRequest
+            _ = app.bookRequest
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.sync(.chapter)
+                    self.sync(.book)
+                    self.track()
+                }
+            }
+        }
+    }
+
+    private func requestId(_ kind: Kind) -> String? {
+        switch kind {
+        case .chapter: return app.readerRequest?.id
+        case .book: return app.bookRequest?.id
+        }
+    }
+
+    /// Brings what is on screen in line with the request.
+    private func sync(_ kind: Kind) {
+        let wanted = requestId(kind)
+        // One UIKit refused to present, or one already gone: forget it.
+        if let current = shown[kind], current.presentingViewController == nil, !current.isBeingPresented, !current.isBeingDismissed {
+            shown[kind] = nil
+        }
+        if let current = shown[kind] {
+            guard current.requestId != wanted else { return }
+            // Still opening: UIKit ignores a dismissal now, so close it once it is up.
+            if current.isBeingPresented {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    MainActor.assumeIsolated { self?.sync(kind) }
+                }
+                return
+            }
+            // Closed by the request (the close button, or a new request): the system animates it,
+            // and its disappearance (see ReaderHostingController) opens any new one.
+            if !current.isBeingDismissed, let presenter = current.presentingViewController {
+                presenter.dismiss(animated: true)
+            }
+            return
+        }
+        guard wanted != nil else { return }
+        present(kind)
+    }
+
+    private func present(_ kind: Kind) {
+        guard let root else { return }
+        // Above whatever is showing (a sheet, the Library's search). While something is still
+        // coming or going, UIKit can't present: try again shortly.
+        var top = root
+        var busy = false
+        while let next = top.presentedViewController {
+            if next.isBeingDismissed || next.isBeingPresented { busy = true; break }
+            top = next
+        }
+        if busy {
+            let tries = retries[kind, default: 0]
+            guard tries < 40 else {
+                // Still blocked after four seconds: drop the request rather than open it late.
+                retries[kind] = 0
+                clear(kind)
+                return
+            }
+            retries[kind] = tries + 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                MainActor.assumeIsolated { self?.sync(kind) }
+            }
+            return
+        }
+        retries[kind] = 0
+        guard let controller = makeReader(kind) else { return }
+        shown[kind] = controller
+        top.present(controller, animated: true)
+    }
+
+    private func makeReader(_ kind: Kind) -> ReaderHostingController? {
+        let content: AnyView
+        let id: String
+        let source: String?
+        let item: String
+        switch kind {
+        case .chapter:
+            guard let request = app.readerRequest else { return nil }
+            content = AnyView(ReaderScreen(app: app, request: request).modifier(HostedAppStyle(app: app)))
+            id = request.id
+            source = request.zoomSource
+            item = request.novelId
+        case .book:
+            guard let request = app.bookRequest else { return nil }
+            content = AnyView(BookReaderView(request: request).modifier(HostedAppStyle(app: app)))
+            id = request.id
+            source = request.zoomSource
+            item = request.book.id
+        }
+        let controller = ReaderHostingController(requestId: id, rootView: content)
+        controller.modalPresentationStyle = .fullScreen
+        if #available(iOS 18.0, *) {
+            // Out of the cover that opened it: a SwiftUI screen's marked cover, else the Library
+            // grid's cell; with neither on screen the system's fallback. Asked again on closing.
+            controller.preferredTransition = .zoom { [weak self] _ in
+                ReaderZoomSources.shared.view(for: source) ?? self?.libraryCover(kind, item)
+            }
+        }
+        controller.onClosed = { [weak self, weak controller] in
+            guard let self else { return }
+            if let controller, self.shown[kind] === controller { self.shown[kind] = nil }
+            // A newer reader of this kind is already up.
+            guard self.shown[kind] == nil else { return }
+            // A swipe down closed it: clear the request, as the close button does. A different
+            // request is a new reader waiting to open.
+            if self.requestId(kind) == id { self.clear(kind) } else { self.sync(kind) }
+        }
+        return controller
+    }
+
+    private func clear(_ kind: Kind) {
+        switch kind {
+        case .chapter: app.readerRequest = nil
+        case .book: app.bookRequest = nil
+        }
+    }
+}
+
+/// A reader's hosting controller, which reports when it has gone, however it was closed.
+final class ReaderHostingController: UIHostingController<AnyView> {
+    let requestId: String
+    var onClosed: (() -> Void)?
+
+    init(requestId: String, rootView: AnyView) {
+        self.requestId = requestId
+        super.init(rootView: rootView)
+    }
+
+    @MainActor required dynamic init?(coder aDecoder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // The probe for UI tests: the full-screen reader covers the one on the app's root.
+        PerfProbeView.install(in: view)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Gone for good (not just covered by something it presented): the close button's dismiss,
+        // or the system's swipe down, which a cancelled swipe never reaches.
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        let closed = onClosed
+        onClosed = nil
+        closed?()
+    }
+}
