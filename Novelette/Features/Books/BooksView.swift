@@ -373,20 +373,42 @@ struct ContentsSheet: View {
         list.flatMap { [Row(item: $0, depth: depth)] + flatten($0.children ?? [], depth: depth + 1) }
     }
 
+    /// Some books carry the printed page in their contents ("THE FACTS . 3"); the list shows the title alone.
+    static func cleanTitle(_ title: String) -> String {
+        let trimmed = title.replacingOccurrences(of: #"\s+\.\s+\d+\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? title : trimmed
+    }
+
     var body: some View {
+        let rows = flatten(items)
+        let here = rows.first { $0.item.resourceId != nil && $0.item.resourceId == current }?.id
         NavigationStack {
-            List(flatten(items)) { row in
-                Button { pick(row.item) } label: {
-                    HStack {
-                        Text(row.item.title).foregroundStyle(.primary).padding(.leading, CGFloat(row.depth) * 16)
-                        Spacer()
-                        if row.item.resourceId != nil, row.item.resourceId == current {
-                            Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
+            ScrollViewReader { proxy in
+                List(rows) { row in
+                    let isHere = row.id == here
+                    Button { pick(row.item) } label: {
+                        HStack {
+                            Text(Self.cleanTitle(row.item.title))
+                                .fontWeight(isHere ? .semibold : .regular)
+                                .foregroundStyle(row.item.resourceId == nil ? .secondary : .primary)
+                                .padding(.leading, CGFloat(row.depth) * 16)
+                            Spacer()
+                            if isHere {
+                                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
+                            }
                         }
+                        .contentShape(Rectangle())
                     }
+                    // Plain rows as in Books: the accent colour is kept for where the reader is.
+                    .buttonStyle(.plain)
+                    .disabled(row.item.resourceId == nil)
+                    .accessibilityIdentifier("contents.\(row.item.id)")
+                    .accessibilityAddTraits(isHere ? .isSelected : [])
+                    .id(row.id)
                 }
-                .disabled(row.item.resourceId == nil)
-                .accessibilityIdentifier("contents.\(row.item.id)")
+                // Opens on the chapter being read, not the top of a long list.
+                .onAppear { if let here { proxy.scrollTo(here, anchor: .center) } }
             }
             .navigationTitle("Contents")
             .themedBackground()

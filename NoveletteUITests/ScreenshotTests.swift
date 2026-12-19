@@ -248,7 +248,11 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertNotEqual(element("book.page").label, turned, "dragging should turn the page [\(element("book.page").value ?? "")]")
         tapAt(0.5, 0.4)
         wait("book.contents").tap()
-        wait("contents.nav-0").tap()
+        wait("contents.nav-0")
+        let here = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'contents.' AND selected == true"))
+        XCTAssertEqual(here.count, 1, "contents marks the section being read")
+        snap("06c-book-contents")
+        element("contents.nav-0").tap()
         let deadline = Date().addingTimeInterval(40) // a section switch loads a new page in WebKit
         while !element("book.page").label.hasPrefix("Page 1 of") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"),
