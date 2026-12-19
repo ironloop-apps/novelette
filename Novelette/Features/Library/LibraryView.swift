@@ -213,7 +213,7 @@ struct LibraryView: View {
                             .accessibilityHidden(shelf != .novels)
                         BooksShelf(query: query, sort: bookSort, view: bookView, reversed: oldestFirst, source: bookSource,
                                    reportSources: { bookSources = $0 }, open: { path.append(Route.book($0)) },
-                                   header: AnyView(header), isTop: shelf == .books)
+                                   header: AnyView(header), headerKey: headerKey, isTop: shelf == .books)
                             .opacity(shelf == .books ? 1 : 0)
                             .allowsHitTesting(shelf == .books)
                             .accessibilityHidden(shelf != .books)
@@ -283,6 +283,9 @@ struct LibraryView: View {
             app.openNovelFromPush = nil
         }
     }
+
+    /// What the shelf picker row shows, so the grids rebuild it only when this changes.
+    private var headerKey: String { "\(shelf)|\(app.showingCachedLibrary)" }
 
     private var header: some View {
         VStack(spacing: 8) {
@@ -368,7 +371,7 @@ struct LibraryView: View {
                       onSetSelected: selecting ? { id, on in
                           if !on { selected.remove(id) } else if selected.count < 500 { selected.insert(id) }
                       } : nil,
-                      header: AnyView(header), isTop: shelf == .novels)
+                      header: AnyView(header), headerKey: headerKey, isTop: shelf == .novels)
         }
     }
 

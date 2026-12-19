@@ -176,12 +176,6 @@ class ScreenshotTests: XCTestCase {
         return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
     }
 
-    /// Quick Look's own close button: Done, or the xmark close button on newer iOS. The novel's
-    /// page has neither, so while Quick Look is up this is its button.
-    var quickLookClose: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["Done", "Close"])).firstMatch
-    }
-
     func tapAt(_ x: CGFloat, _ y: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
     }
@@ -874,19 +868,18 @@ final class NovelTours: ScreenshotTests {
         openFirstNovel()
         sleep(1)
         snap("10-detail")
-        // The cover opens full screen in Quick Look and closes with its own button or a swipe down.
+        // The cover opens in a standard sheet and closes with Close or a swipe down.
         wait("novel.cover").tap()
-        XCTAssertTrue(quickLookClose.waitForExistence(timeout: 8), "the cover opens in Quick Look")
-        XCTAssertFalse(element("novel.title").exists && element("novel.title").isHittable, "Quick Look covers the novel's page")
+        XCTAssertTrue(wait("cover.image").exists, "the cover opens on its own")
         sleep(1)
         snap("10c-cover-preview")
-        quickLookClose.tap()
-        XCTAssertTrue(waitHittable(wait("novel.title")), "Quick Look's close button closes the cover")
+        wait("cover.close").tap()
+        XCTAssertTrue(element("cover.image").waitForNonExistence(timeout: 5), "Close closes the cover")
         wait("novel.cover").tap()
-        XCTAssertTrue(quickLookClose.waitForExistence(timeout: 8), "the cover opens in Quick Look again")
+        XCTAssertTrue(wait("cover.image").exists, "the cover opens again")
         sleep(1)
         swipeDownFromUpperScreen()
-        XCTAssertTrue(quickLookClose.waitForNonExistence(timeout: 5), "a swipe down closes the cover")
+        XCTAssertTrue(element("cover.image").waitForNonExistence(timeout: 5), "a swipe down closes the cover")
         XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page shows again")
         app.swipeUp()
         snap("11-detail-chapters")

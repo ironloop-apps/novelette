@@ -43,7 +43,10 @@ struct CoverGrid: UIViewRepresentable {
     /// A row above the covers that scrolls with them (the Library's shelf picker), as Aidoku
     /// and Apple's apps put such controls in the list rather than pinned over it.
     var header: AnyView? = nil
-    /// The grid on show: the navigation bar's large title and search collapse as it scrolls.
+    /// Changes when what the header shows changes; the header row is rebuilt only then (rebuilding
+    /// it on every update re-measured it each time and kept the screen from ever settling).
+    var headerKey = ""
+    /// The grid on show: the navigation bar's search collapses as it scrolls.
     var isTop = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -73,7 +76,11 @@ struct CoverGrid: UIViewRepresentable {
         }
         coordinator.apply(sections, animated: false)
         coordinator.syncSelection(in: view)
-        coordinator.refreshHeader(in: view)
+        let headerKey = "\(isTop)|\(self.headerKey)"
+        if headerKey != coordinator.lastHeaderKey {
+            coordinator.lastHeaderKey = headerKey
+            coordinator.refreshHeader(in: view)
+        }
         // The shelf behind the one on show stays alive but out of VoiceOver and the UI tests.
         view.accessibilityElementsHidden = !isTop
         if isTop { coordinator.claimTop(view) }
@@ -111,6 +118,7 @@ struct CoverGrid: UIViewRepresentable {
         }
 
         static let topKind = "grid.top"
+        var lastHeaderKey = ""
 
         /// The header row is SwiftUI; it is set again on each update so it shows current state.
         func refreshHeader(in view: UICollectionView) {
@@ -122,8 +130,11 @@ struct CoverGrid: UIViewRepresentable {
         private func configureHeader(_ cell: UICollectionViewCell) {
             guard let header = parent.header else { return }
             // Both shelves stay alive; only the one on show offers its picker to VoiceOver and the UI tests.
+            // (Hidden keeps its height, so the grid doesn't move when the shelves swap.)
             let hidden = !parent.isTop
-            cell.contentConfiguration = UIHostingConfiguration { header.accessibilityHidden(hidden) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration {
+                if hidden { header.hidden() } else { header }
+            }.margins(.all, 0)
         }
 
         init(_ parent: CoverGrid) {

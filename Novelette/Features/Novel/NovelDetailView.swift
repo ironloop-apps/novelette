@@ -1,5 +1,4 @@
 import SwiftUI
-import QuickLook
 
 /// A novel's page. Migrating to another source swaps this page for the new copy in place, so
 /// Back doesn't lead to the old, disabled one and the reader stays in the tab they were in.
@@ -746,61 +745,26 @@ enum DescriptionText {
 }
 
 extension View {
-    /// The cover full screen in Quick Look, as Files and Messages show a picture: pinch to
-    /// zoom, swipe down or Done to close.
+    /// The cover on its own in a standard sheet: Close or a swipe down closes it.
     func coverPreview(isPresented: Binding<Bool>, url: String?, title: String) -> some View {
-        modifier(CoverPreview(isPresented: isPresented, url: url, title: title))
-    }
-}
-
-/// Quick Look shows files, so the cover is written to a temporary file named after the
-/// title (Quick Look's title bar shows it) when the preview opens.
-private struct CoverPreview: ViewModifier {
-    @Environment(AppModel.self) private var app
-    @Binding var isPresented: Bool
-    let url: String?
-    let title: String
-    @State private var file: URL?
-
-    func body(content: Content) -> some View {
-        content
-            .quickLookPreview($file)
-            .onChange(of: isPresented) { _, shown in
-                guard shown else { file = nil; return }
-                let api = app.api
-                Task {
-                    // No cover image (none set, or it couldn't be fetched): the drawn cover the page shows.
-                    var image: UIImage? = nil
-                    if let url, !url.isEmpty { image = await CoverCache.shared.image(for: url, api: api) }
-                    if image == nil { image = placeholder() }
-                    guard let image, let made = await Self.write(image, title: title), isPresented else { isPresented = false; return }
-                    file = made
-                }
+        sheet(isPresented: isPresented) {
+            NavigationStack {
+                CoverImage(url: url, title: title)
+                    .aspectRatio(2 / 3, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("cover.image")
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { isPresented.wrappedValue = false }
+                                .accessibilityIdentifier("cover.close")
+                        }
+                    }
             }
-            // Closed in Quick Look: the page's flag follows.
-            .onChange(of: file) { _, now in if now == nil { isPresented = false } }
-    }
-
-    @MainActor private func placeholder() -> UIImage? {
-        let renderer = ImageRenderer(content: CoverImage(url: nil, title: title).environment(app).frame(width: 400, height: 600))
-        renderer.scale = 3
-        return renderer.uiImage
-    }
-
-    private static func write(_ image: UIImage, title: String) async -> URL? {
-        let unsafe = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.newlines)
-        let cleaned = title.components(separatedBy: unsafe).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        let name = cleaned.isEmpty ? "Cover" : String(cleaned.prefix(80))
-        return await Task.detached(priority: .userInitiated) { () -> URL? in
-            guard let data = image.jpegData(compressionQuality: 0.92) else { return nil }
-            let fm = FileManager.default
-            // One preview at a time: the last one's file goes with it.
-            let folder = fm.temporaryDirectory.appendingPathComponent("CoverPreview", isDirectory: true)
-            try? fm.removeItem(at: folder)
-            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appendingPathComponent(name).appendingPathExtension("jpg")
-            do { try data.write(to: file, options: .atomic); return file } catch { return nil }
-        }.value
+        }
     }
 }
 

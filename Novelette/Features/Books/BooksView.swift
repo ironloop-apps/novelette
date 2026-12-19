@@ -71,8 +71,9 @@ struct BooksShelf: View {
     }
 
     var open: (Publication) -> Void = { _ in }
-    /// The Library's shelf picker, as the grid's first row.
+    /// The Library's shelf picker, as the grid's first row, and what it shows.
     var header: AnyView? = nil
+    var headerKey = ""
     /// Whether this shelf is the one on show (the navigation bar collapses with it).
     var isTop = true
 
@@ -120,7 +121,7 @@ struct BooksShelf: View {
                   menu: { id in books.first(where: { $0.id == id }).map(menu(for:)) },
                   onRefresh: { await app.loadPublications(force: true) },
                   titleColor: titleHex.isEmpty ? nil : UIColor(Color(hex: titleHex)),
-                  header: shelfHeader, isTop: isTop)
+                  header: shelfHeader, headerKey: "\(headerKey)|\(view == .series ? looseCount : 0)", isTop: isTop)
         .overlay {
             if !loaded && books.isEmpty { ProgressView() }
             else if books.isEmpty {
