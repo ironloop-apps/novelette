@@ -33,7 +33,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var app = app
         TabView(selection: $tab) {
-            LibraryView()
+            LibraryTab()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
                 .tag("library")
             UpdatesView()

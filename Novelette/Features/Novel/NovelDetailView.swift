@@ -19,6 +19,8 @@ struct NovelDetailPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.readerZoom) private var readerZoom
+    /// Opens genres and related novels in whichever stack this page is in (the Library's is UIKit).
+    @Environment(\.router) private var router
     /// This page's cover as the reader's zoom source: Read and Continue open out of it.
     @State private var zoomSource = UUID().uuidString
     let novelId: String
@@ -174,15 +176,6 @@ struct NovelDetailPage: View {
                 }
                 return UISwipeActionsConfiguration(actions: [action])
             })
-        .navigationDestination(item: $pushTarget) { target in
-            NovelDetailView(novelId: target.id, initialTitle: target.title)
-        }
-        .navigationDestination(item: $genreTarget) { target in
-            GenreView(genre: target.genre, initialSource: target.source)
-        }
-        .navigationDestination(isPresented: $showRelated) {
-            RelatedNovelsPage(title: title, linked: linked, related: related, similar: similar)
-        }
         .onChange(of: listKey, initial: true) { _, _ in
             PerfProbe.shared.begin("chapters.update")
             shownChapters = PerfProbe.shared.measure("chapters.compute") { computeShown() }
@@ -190,7 +183,7 @@ struct NovelDetailPage: View {
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
-        .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
+        .hidesTabBar(selecting)
         .toolbar {
             if selecting {
                 ToolbarItemGroup(placement: .bottomBar) { selectionBar }
@@ -250,12 +243,6 @@ struct NovelDetailPage: View {
         var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
     }
 
-    struct PushTarget: Hashable, Identifiable { let id: String; let title: String }
-    @State private var pushTarget: PushTarget?
-    struct GenreTarget: Hashable, Identifiable { let genre: String; let source: String; var id: String { source + "|" + genre } }
-    @State private var genreTarget: GenreTarget?
-    @State private var showRelated = false
-
     private var pageHeader: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -277,7 +264,9 @@ struct NovelDetailPage: View {
         let covers = (linked.map(\.cover) + related.map(\.cover) + similar.map(\.cover)).compactMap { $0 }.prefix(3)
         let count = linked.count + related.count + similar.count
         if count > 0 {
-            Button { showRelated = true } label: {
+            Button {
+                router?.push(.related(RelatedNovels(title: title, linked: linked, related: related, similar: similar)))
+            } label: {
                 HStack(spacing: 12) {
                     ZStack(alignment: .leading) {
                         ForEach(Array(covers.enumerated()), id: \.offset) { i, cover in
@@ -379,7 +368,7 @@ struct NovelDetailPage: View {
                     HStack(spacing: 6) {
                         ForEach(tags, id: \.self) { tag in
                             // A genre opens that genre in this novel's source, as the old app did.
-                            Button { genreTarget = GenreTarget(genre: tag, source: novel?.source ?? "") } label: {
+                            Button { router?.push(.genre(tag, source: novel?.source ?? "")) } label: {
                                 Text(tag).font(.caption)
                                     .padding(.horizontal, 10).padding(.vertical, 5)
                                     .background(Color(.secondarySystemFill), in: Capsule())
@@ -798,7 +787,7 @@ struct RelatedNovelsPage: View {
                 Text(heading).font(.title3.weight(.semibold))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)], alignment: .leading, spacing: 16) {
                     ForEach(items) { item in
-                        NavigationLink(value: Route.novel(id: item.id, title: item.title)) {
+                        RouteLink(.novel(id: item.id, title: item.title)) {
                             NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle)
                         }
                         .buttonStyle(.plain)

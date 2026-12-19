@@ -71,7 +71,7 @@ struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(groups) { group in
-                    NavigationLink(value: Route.novel(id: group.id, title: group.title)) {
+                    RouteLink(.novel(id: group.id, title: group.title), row: true) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(group.title).lineLimit(1)
                             Text(group.queued > 0 ? "\(group.count) downloaded · \(group.queued) queued" : "\(group.count) chapters")

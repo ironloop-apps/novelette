@@ -143,13 +143,41 @@ class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Reading"].waitForNonExistence(timeout: 3), "the reading settings close")
     }
 
-    /// Opens the menu on a navigation title (a title menu), whichever element the title shows as.
-    func openTitleMenu(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let bar = app.navigationBars.firstMatch
-        let button = bar.buttons[title], text = bar.staticTexts[title]
-        if button.waitForExistence(timeout: 3) { button.tap() }
-        else if text.exists { text.tap() }
-        else { XCTFail("no title '\(title)' to open", file: file, line: line) }
+    /// A menu item, by its identifier where the app gives one, else by its title. A submenu's
+    /// label can carry its subtitle after a comma ("Sort By, Latest Chapter").
+    func menuItem(_ id: String?, _ title: String) -> XCUIElement {
+        let predicate = id.map { NSPredicate(format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@", $0, title, title + ",") }
+            ?? NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title + ",")
+        let button = app.buttons.matching(predicate).firstMatch
+        return button.exists ? button : app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
+    /// Opens the Library's More menu (select, layout, sort, filters), as Aidoku's library has.
+    func openLibraryMore(file: StaticString = #filePath, line: UInt = #line) {
+        wait("library.more", file: file, line: line).tap()
+    }
+
+    /// Opens a submenu of the Library's More menu.
+    func openLibraryMenu(_ id: String?, _ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        openLibraryMore(file: file, line: line)
+        let item = menuItem(id, title)
+        XCTAssertTrue(item.waitForExistence(timeout: 3), "the More menu has \(title)", file: file, line: line)
+        item.tap()
+    }
+
+    /// Starts selecting novels: Select is the first item of the More menu.
+    func startSelecting(file: StaticString = #filePath, line: UInt = #line) {
+        openLibraryMore(file: file, line: line)
+        let select = menuItem("library.select", "Select")
+        XCTAssertTrue(select.waitForExistence(timeout: 3), "the More menu offers Select", file: file, line: line)
+        select.tap()
+        XCTAssertTrue(wait("library.done", file: file, line: line).exists)
+    }
+
+    /// Closes an open menu with a tap in the grid's left margin, beside it: on iOS 26 a tap on the
+    /// status bar leaves menus open.
+    func closeMenu() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.6)).tap()
     }
 
     /// Brings up the reader's controls unless they're already up (they stay a while after a panel closes).
@@ -202,31 +230,31 @@ final class LibraryTours: ScreenshotTests {
             XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the search field")
         }
 
-        // Categories are a menu on the title, as in Files and Reminders.
-        openTitleMenu("Library")
+        // Categories are a menu in the row above the covers, as in Aidoku: the category on show, with a chevron.
+        wait("library.category").tap()
         snap("02a-library-category-menu")
         app.buttons["Plan to read"].firstMatch.tap()
         XCTAssertTrue(element("library.novel.n-lamp").waitForExistence(timeout: 3), "category filter should show its novels")
         XCTAssertFalse(element("library.novel.n-ember").exists, "category filter should hide other novels")
-        XCTAssertTrue(app.navigationBars.staticTexts["Plan to read"].exists || app.navigationBars.buttons["Plan to read"].exists,
-                      "the title names the category on show")
+        XCTAssertTrue(element("library.category").label.contains("Plan to read"),
+                      "the category menu names the category on show: \(element("library.category").label)")
         snap("02-library-category")
-        openTitleMenu("Plan to read")
+        wait("library.category").tap()
         app.buttons["All Novels"].firstMatch.tap()
         XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 3))
 
         app.segmentedControls.buttons["Books"].tap()
         wait("book.b-1")
         sleep(1)
-        XCTAssertTrue(element("book.b-1").label.contains("42%"), "progress is stated under the cover: \(element("book.b-1").label)")
+        XCTAssertTrue(element("book.b-1").label.contains("42%"), "progress is read out with the cover: \(element("book.b-1").label)")
         XCTAssertTrue(element("book.b-2").label.contains("Finished"), "finished books say so: \(element("book.b-2").label)")
         snap("03-books")
-        wait("library.sort").tap()
+        openLibraryMenu("books.view", "View As")
         app.buttons["By Series"].tap()
         XCTAssertTrue(wait("books.group.The Lighthouse Years").exists, "books group by series")
         XCTAssertFalse(element("book.b-2").exists, "standalone books are not in a series shelf")
         snap("03b-books-by-series")
-        wait("library.sort").tap()
+        openLibraryMenu("books.view", "View As")
         app.buttons["All Books"].tap()
         wait("book.b-2")
         element("book.b-1").tap()
@@ -520,19 +548,22 @@ final class LibraryTours: ScreenshotTests {
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")
-        // Unread filter hides novels with nothing new.
-        wait("library.filter").tap()
+        // Unread filter hides novels with nothing new. Filters keep the menu open, as in Aidoku.
+        openLibraryMenu("library.filter", "Filter")
         app.buttons["Has Unread"].tap()
+        sleep(1)
+        snap("50a-library-filter-menu")
+        closeMenu()
         XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 3))
         XCTAssertFalse(element("library.novel.n-tide").exists, "a novel with no unread chapters should be hidden")
         sleep(1)
         snap("50-library-unread-filter")
-        wait("library.filter").tap()
+        openLibraryMore()
         app.buttons["Clear Filters"].tap()
         XCTAssertTrue(element("library.novel.n-tide").waitForExistence(timeout: 3))
 
         // Bulk selection with a server-side action.
-        wait("library.select").tap()
+        startSelecting()
         element("library.novel.n-ember").tap()
         element("library.novel.n-glass").tap()
         XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
@@ -541,7 +572,8 @@ final class LibraryTours: ScreenshotTests {
         wait("library.bulk.actions").tap()
         snap("52-library-bulk-menu")
         app.buttons["Mark Read"].tap()
-        XCTAssertTrue(element("library.select").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("library.done").waitForNonExistence(timeout: 5), "a successful bulk action ends selection")
+        XCTAssertTrue(element("library.more").waitForExistence(timeout: 3), "the More button is back")
         XCTAssertFalse(element("library.bulk.count").waitForExistence(timeout: 2), "a successful bulk action ends selection")
     }
 
@@ -564,30 +596,31 @@ final class LibraryTours: ScreenshotTests {
         snap("01r-library-refreshed")
     }
 
-    /// The Filter and Sort menus open promptly with a big library. The profile run samples the
-    /// app's threads from "SAMPLE NOW", so what the main thread does while they open is on record.
+    /// The Filter and Sort menus (in the More menu, as in Aidoku) open promptly with a big library.
+    /// The profile run samples the app's threads from "SAMPLE NOW", so what the main thread does
+    /// while they open is on record.
     func testLibraryMenusOpenQuickly() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
-        // Where the buttons are, found once: during the taps below the test makes no queries,
-        // so the sample and the recording show the app's own work, not the test tool's.
-        let spots = ["library.filter", "library.sort"].map { id -> XCUICoordinate in
-            let f = wait(id).frame
-            return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
-        }
+        // Where the button is, found once: the taps on it below make no queries, so the sample and
+        // the recording show the app's own work, not the test tool's.
+        let f = wait("library.more").frame
+        let more = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
         sleep(3)
         print("SAMPLE NOW")
         sleep(1)
         for round in 1...2 {
-            for (spot, item) in zip(spots, ["Categories", "Newest First"]) {
-                spot.tap()
+            for (menu, item) in [("Filter", "Categories"), ("Sort By", "Newest First")] {
+                more.tap()
                 sleep(2)
-                let opened = app.buttons[item].firstMatch.waitForExistence(timeout: 5)
-                print("menu round \(round) \(item): opened \(opened)")
+                let submenu = menuItem(nil, menu)
+                XCTAssertTrue(submenu.waitForExistence(timeout: 5), "the More menu opens with \(menu)")
+                submenu.tap()
+                sleep(2)
+                let opened = menuItem(nil, item).waitForExistence(timeout: 5)
+                print("menu round \(round) \(menu) > \(item): opened \(opened)")
                 XCTAssertTrue(opened, "the menu with \(item) opens")
-                // Close it with a tap in the grid's left margin, beside the menu: on iOS 26 a tap
-                // on the status bar leaves menus open.
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.6)).tap()
+                closeMenu()
                 sleep(1)
             }
         }
@@ -605,6 +638,7 @@ final class LibraryTours: ScreenshotTests {
         let bar = app.navigationBars.firstMatch
         XCTAssertTrue(picker.isHittable, "the shelf picker shows at the top")
         XCTAssertTrue(search.isHittable, "the search field shows at the top")
+        XCTAssertTrue(bar.staticTexts["Library"].exists, "the large title shows at the top")
         let tall = bar.frame.height
         print("header: at top, bar \(bar.frame) search \(search.frame)")
         print("header: drag down the shelf")
@@ -615,7 +649,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker scrolls away with the covers")
         XCTAssertFalse(search.exists && search.isHittable, "the search field tucks away")
         XCTAssertTrue(bar.exists && bar.frame.height < tall, "the large title collapses and the bar stays, at \(bar.frame)")
-        XCTAssertTrue(wait("library.select").isHittable, "Select stays in the bar")
+        XCTAssertTrue(wait("library.more").isHittable, "the More button stays in the bar")
         print("header: back to the top")
         for _ in 0..<3 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
@@ -624,6 +658,7 @@ final class LibraryTours: ScreenshotTests {
         sleep(2)
         XCTAssertTrue(picker.isHittable, "back at the top, the shelf picker shows")
         XCTAssertTrue(search.isHittable, "back at the top, the search field shows")
+        XCTAssertGreaterThanOrEqual(bar.frame.height, tall - 2, "back at the top, the large title is back, at \(bar.frame)")
         print("header: at top again, bar \(bar.frame)")
     }
 
@@ -633,7 +668,7 @@ final class LibraryTours: ScreenshotTests {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
         sleep(2)
-        wait("library.select").tap()
+        startSelecting()
         sleep(1)
         let covers = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'library.novel.'"))
         let top = covers.element(boundBy: 0).frame
@@ -655,8 +690,8 @@ final class LibraryTours: ScreenshotTests {
     func testLibrarySelectionFollowsSearchAndShelf() {
         launch()
         wait("library.novel.n-ember")
-        // The shelf first: an open search hides the Select button on iPhone, as in Apple's apps.
-        wait("library.select").tap()
+        // The shelf first: an open search hides the bar's buttons on iPhone, as in Apple's apps.
+        startSelecting()
         element("library.novel.n-ember").tap()
         XCTAssertEqual(wait("library.bulk.count").label, "1 selected")
         print("selection: switch shelf while selecting")
@@ -665,9 +700,10 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertFalse(element("library.bulk.count").exists, "leaving the novels shelf ends selection")
         XCTAssertTrue(app.tabBars.firstMatch.exists || app.buttons["Updates"].exists, "the tab bar is back")
         wait("library.shelf").buttons["Novels"].tap()
-        XCTAssertEqual(wait("library.select").label, "Select")
+        XCTAssertTrue(wait("library.more").exists, "the bar is back to its More button")
+        XCTAssertFalse(element("library.done").exists, "and no longer offers Done")
 
-        wait("library.select").tap()
+        startSelecting()
         element("library.novel.n-ember").tap()
         element("library.novel.n-glass").tap()
         XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
@@ -703,7 +739,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
         snap("68-large-library")
         // Sorting 600 novels by date.
-        wait("library.sort").tap()
+        openLibraryMenu("library.sort", "Sort By")
         app.buttons["Last Read"].tap()
         sleep(2)
         let update = appTiming("library.update") ?? 99, sortStall = appTiming("stall") ?? 99

@@ -27,7 +27,7 @@ struct BrowseView: View {
     private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             Group {
                 if searched || searching {
                     resultsView
@@ -222,7 +222,7 @@ struct SourceListingView: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 18) {
                 ForEach(items) { novel in
-                    NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) {
+                    RouteLink(.novel(id: novel.id, title: novel.title)) {
                         NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode,
                                   subtitle: app.inLibrary(novel.id) != nil ? "In library" : nil)
                     }
@@ -319,7 +319,7 @@ struct NovelFeed: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 18) {
                 ForEach(items) { novel in
-                    NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) {
+                    RouteLink(.novel(id: novel.id, title: novel.title)) {
                         NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode,
                                   subtitle: app.inLibrary(novel.id) != nil ? "In library" : novel.source)
                     }

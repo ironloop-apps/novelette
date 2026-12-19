@@ -7,7 +7,7 @@ struct UpdatesView: View {
     @State private var loaded = false
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             List {
                 ForEach(items) { novel in
                     NavigationLink(value: Route.novel(id: novel.id, title: novel.title)) {

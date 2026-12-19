@@ -1,0 +1,1396 @@
+import SwiftUI
+import UIKit
+import Observation
+
+/// The Library: both shelves in one collection view, at the root of the tab's UIKit navigation
+/// controller. Laid out as Aidoku's library is: a large title with the search field under it, a
+/// header row that scrolls with the covers, a More menu for selecting, layout, sort and filters,
+/// and editing with Select All and Done in the bar and the actions in a toolbar.
+final class LibraryViewController: UIViewController {
+    private let app: AppModel
+    private weak var navigation: LibraryNavigationController?
+    private let defaults = UserDefaults.standard
+
+    // MARK: State
+
+    /// Kept between launches: the Library opens on the shelf it was left on.
+    private var shelf: LibraryShelf { didSet { defaults.set(shelf.rawValue, forKey: Keys.shelf) } }
+    private var novelQuery: NovelShelfQuery { didSet { saveNovelQuery(old: oldValue) } }
+    private var bookQuery: BookShelfQuery { didSet { saveBookQuery(old: oldValue) } }
+    private var usesList: Bool { didSet { defaults.set(usesList, forKey: Keys.list) } }
+
+    /// The keys @AppStorage used before, so choices carry over.
+    private enum Keys {
+        static let shelf = "library.shelf", list = "library.layout.list"
+        static let sort = "library.sort.v2", oldestFirst = "library.sort.oldestFirst"
+        static let update = "library.filter.updates", status = "library.filter.status", source = "library.filter.source"
+        static let sourceExclude = "library.filter.sourceExclude", categories = "library.filter.categories"
+        static let bookSort = "books.sort", bookView = "books.view", bookSource = "books.filter.source"
+    }
+
+    private var novels: [LibraryNovel] = []
+    private var bookGroups: [BookShelfQuery.Group] = []
+    private var looseBooks = 0
+    /// What each list was last worked out from: it is worked out again only when one of these changes.
+    private var novelInputs: NovelInputs?
+    private var bookInputs: BookInputs?
+    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery }
+    private struct BookInputs: Equatable { var books: [Publication]; var query: BookShelfQuery }
+    private var downloaded: Set<String> = []
+    private var downloadRevision = -1
+    private var gridInputs: [AnyHashable] = []
+    private var appearanceKey: String?
+    private var titleColor: UIColor?
+
+    // MARK: Views
+
+    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private var dataSource: UICollectionViewDiffableDataSource<String, String>!
+    /// What the grid shows, by section; `items` by snapshot key.
+    private var sections: [CoverGridSection] = []
+    private var items: [String: CoverGridItem] = [:]
+    private weak var header: LibraryHeaderView?
+    /// Measures the header row, so the layout gives it its exact height whenever what it shows changes.
+    private let sizingHeader = LibraryHeaderView()
+    private var headerHeight: CGFloat = 0
+    private var measuredWidth: CGFloat = 0
+    private var measuredContent: LibraryHeaderView.Content?
+    private let emptyView = EmptyStateView()
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let refreshControl = UIRefreshControl()
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+
+    private lazy var moreItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), style: .plain, target: nil, action: nil)
+        item.accessibilityLabel = "More"
+        item.accessibilityIdentifier = "library.more"
+        // Built each time it opens, so it is never replaced while open.
+        item.menu = UIMenu(identifier: LibraryViewController.moreMenuID,
+                           children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.moreMenuElements() ?? []) }])
+        return item
+    }()
+    private static let moreMenuID = UIMenu.Identifier("library.more.menu")
+    private lazy var doneItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(endSelecting))
+        item.accessibilityIdentifier = "library.done"
+        return item
+    }()
+    private lazy var selectAllItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: "Select All", style: .plain, target: self, action: #selector(toggleSelectAll))
+        item.accessibilityIdentifier = "library.bulk.all"
+        return item
+    }()
+    private lazy var removeItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "trash"), style: .plain, target: self, action: #selector(removeSelected))
+        item.accessibilityLabel = "Remove from Library"
+        item.accessibilityIdentifier = "library.bulk.remove"
+        if #unavailable(iOS 26.0) { item.tintColor = .systemRed }
+        return item
+    }()
+    private let countLabel = UILabel()
+    private lazy var actionsItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), style: .plain, target: nil, action: nil)
+        item.accessibilityLabel = "Actions"
+        item.accessibilityIdentifier = "library.bulk.actions"
+        item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.bulkMenuElements() ?? []) }])
+        return item
+    }()
+
+    // MARK: Setup
+
+    init(app: AppModel, navigation: LibraryNavigationController) {
+        self.app = app
+        self.navigation = navigation
+        let d = UserDefaults.standard
+        shelf = LibraryShelf(rawValue: d.string(forKey: Keys.shelf) ?? "") ?? .novels
+        var novels = NovelShelfQuery()
+        novels.sort = NovelShelfQuery.Sort(rawValue: d.string(forKey: Keys.sort) ?? "") ?? .latest
+        novels.oldestFirst = d.bool(forKey: Keys.oldestFirst)
+        novels.update = NovelShelfQuery.UpdateFilter(rawValue: d.string(forKey: Keys.update) ?? "") ?? .all
+        novels.status = NovelShelfQuery.StatusFilter(rawValue: d.string(forKey: Keys.status) ?? "") ?? .any
+        novels.source = d.string(forKey: Keys.source) ?? ""
+        novels.sourceExclude = d.bool(forKey: Keys.sourceExclude)
+        novels.categoryFilters = NovelShelfQuery.decodeFilters(d.string(forKey: Keys.categories) ?? "{}")
+        novelQuery = novels
+        var books = BookShelfQuery()
+        books.sort = BookShelfQuery.Sort(rawValue: d.string(forKey: Keys.bookSort) ?? "") ?? .lastRead
+        books.view = BookShelfQuery.ViewAs(rawValue: d.string(forKey: Keys.bookView) ?? "") ?? .books
+        books.source = d.string(forKey: Keys.bookSource) ?? ""
+        books.reversed = novels.oldestFirst
+        bookQuery = books
+        usesList = d.bool(forKey: Keys.list)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Library"
+        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.rightBarButtonItems = [moreItem]
+
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "Search"
+        navigationItem.searchController = search
+        navigationItem.preferredSearchBarPlacement = .stacked
+        // Shown on first appearance, then tucked away as the covers scroll (see viewDidAppear).
+        navigationItem.hidesSearchBarWhenScrolling = false
+
+        configureCollectionView()
+
+        emptyView.translatesAutoresizingMaskIntoConstraints = false
+        emptyView.isHidden = true
+        view.addSubview(emptyView)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        view.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            emptyView.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            emptyView.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor, constant: 30),
+            emptyView.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 32),
+            emptyView.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32),
+            emptyView.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
+            spinner.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+        ])
+
+        countLabel.font = .preferredFont(forTextStyle: .subheadline)
+        countLabel.textColor = .secondaryLabel
+        countLabel.accessibilityIdentifier = "library.bulk.count"
+        let countItem = UIBarButtonItem(customView: countLabel)
+        if #available(iOS 26.0, *) { countItem.hidesSharedBackground = true }
+        toolbarItems = [removeItem, .flexibleSpace(), countItem, .flexibleSpace(), actionsItem]
+
+        gridInputs = currentGridInputs()
+        readAppearance()
+        appearanceWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.readAppearance() else { return }
+                self.apply(self.sections, reload: true)
+            }
+        }
+        // Larger text makes the header row taller.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: LibraryViewController, _: UITraitCollection) in
+            controller.updateHeaderHeight(force: true)
+        }
+        refresh(animated: false)
+        track()
+        // A notification tap can ask for a novel before this screen existed.
+        DispatchQueue.main.async { [weak self] in self?.openRequestedNovel() }
+        // The Books shelf shows its saved list at once and refreshes when stale.
+        Task { await app.loadPublications() }
+    }
+
+    private var appearanceWatch: NSObjectProtocol?
+
+    private func configureCollectionView() {
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .clear
+        collectionView.alwaysBounceVertical = true
+        collectionView.delaysContentTouches = false
+        // Dragging the grid puts the keyboard away, as it does in Apple's lists.
+        collectionView.keyboardDismissMode = .onDrag
+        collectionView.delegate = self
+        collectionView.prefetchDataSource = self
+        // As in Aidoku and Photos: selection is the collection view's own, so a drag across covers
+        // (one finger while selecting, two at any time) selects them.
+        collectionView.allowsMultipleSelection = true
+        collectionView.allowsSelectionDuringEditing = true
+        collectionView.allowsMultipleSelectionDuringEditing = true
+        refreshControl.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
+        collectionView.refreshControl = refreshControl
+        // First in the view, so the navigation bar follows it: the large title and search collapse with it.
+        view.addSubview(collectionView)
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        setContentScrollView(collectionView, for: .all)
+
+        let grid = UICollectionView.CellRegistration<CoverCell, String> { [weak self] cell, _, key in
+            guard let self, let item = self.items[key] else { return }
+            cell.configure(item, api: self.app.api, titleColor: self.titleColor)
+            cell.setEditing(self.isEditing, animated: false)
+        }
+        let list = UICollectionView.CellRegistration<CoverListCell, String> { [weak self] cell, _, key in
+            guard let self, let item = self.items[key] else { return }
+            cell.configure(item, api: self.app.api, titleColor: self.titleColor)
+            cell.setEditing(self.isEditing, animated: false)
+        }
+        dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, key in
+            if self?.usesList == true {
+                return collectionView.dequeueConfiguredReusableCell(using: list, for: indexPath, item: key)
+            }
+            return collectionView.dequeueConfiguredReusableCell(using: grid, for: indexPath, item: key)
+        }
+        let top = UICollectionView.SupplementaryRegistration<LibraryHeaderView>(elementKind: LibraryHeaderView.kind) { [weak self] header, _, _ in
+            guard let self else { return }
+            self.header = header
+            header.onShelf = { [weak self] shelf in self?.switchShelf(to: shelf) }
+            header.categoryItems = { [weak self] in self?.categoryMenuElements() ?? [] }
+            header.configure(self.headerContent())
+        }
+        let shelfTitle = UICollectionView.SupplementaryRegistration<ShelfTitleView>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, indexPath in
+            guard let self, self.sections.indices.contains(indexPath.section) else { return }
+            view.configure(self.sections[indexPath.section].title)
+        }
+        dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
+            if kind == LibraryHeaderView.kind {
+                return collectionView.dequeueConfiguredReusableSupplementary(using: top, for: indexPath)
+            }
+            return collectionView.dequeueConfiguredReusableSupplementary(using: shelfTitle, for: indexPath)
+        }
+    }
+
+    private func makeConfiguration() -> UICollectionViewCompositionalLayoutConfiguration {
+        let configuration = UICollectionViewCompositionalLayoutConfiguration()
+        configuration.interSectionSpacing = 6
+        configuration.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: headerHeight > 0 ? .absolute(headerHeight) : .estimated(80)),
+            elementKind: LibraryHeaderView.kind, alignment: .top)]
+        return configuration
+    }
+
+    /// The header row's height for what it shows now; the layout is told only when it changes.
+    private func updateHeaderHeight(force: Bool = false) {
+        let width = collectionView.bounds.width - collectionView.safeAreaInsets.left - collectionView.safeAreaInsets.right
+        let content = headerContent()
+        guard width > 0, force || content != measuredContent || collectionView.bounds.width != measuredWidth else { return }
+        measuredWidth = collectionView.bounds.width
+        measuredContent = content
+        sizingHeader.configure(content)
+        let height = sizingHeader.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                                                          withHorizontalFittingPriority: .required,
+                                                          verticalFittingPriority: .fittingSizeLevel).height.rounded(.up)
+        guard force || abs(height - headerHeight) > 0.5 else { return }
+        headerHeight = height
+        (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // A new width (rotation, iPad split view) can rewrap the header's note.
+        if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
+    }
+
+    private func makeLayout() -> UICollectionViewLayout {
+        let configuration = makeConfiguration()
+        return UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
+            guard let self else { return nil }
+            let titled = self.sections.indices.contains(index) && !self.sections[index].title.isEmpty
+            if self.usesList { return CoverLayout.list(environment, header: titled) }
+            let columns = CoverLayout.columns(width: environment.container.effectiveContentSize.width, density: self.app.gridDensity,
+                                              pad: self.app.isPad, custom: self.app.isPad ? self.app.customColumnsPad : self.app.customColumnsPhone)
+            return CoverLayout.grid(environment, columns: columns, header: titled)
+        }, configuration: configuration)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // A page pushed above may have shown the toolbar; here it belongs to selecting.
+        navigationController?.setToolbarHidden(!isEditing, animated: animated)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
+    }
+
+    // MARK: Watching the app model
+
+    /// UIKit doesn't redraw from @Observable state by itself before iOS 26, so the controller
+    /// watches what it shows and refreshes on the next turn of the main loop after any of it changes.
+    private func track() {
+        withObservationTracking {
+            _ = app.credentials
+            _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
+            _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush
+            _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
+            _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.modelChanged()
+                    self.track()
+                }
+            }
+        }
+    }
+
+    private func openRequestedNovel() {
+        guard let id = app.openNovelFromPush else { return }
+        app.openNovelFromPush = nil
+        navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
+    }
+
+    private func modelChanged() {
+        openRequestedNovel()
+        let inputs = currentGridInputs()
+        if inputs != gridInputs {
+            gridInputs = inputs
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
+        refresh(animated: true)
+    }
+
+    private func currentGridInputs() -> [AnyHashable] {
+        [app.gridDensity, app.customColumnsPhone, app.customColumnsPad]
+    }
+
+    /// The title colour (Display & Theme) for covers, and the page background. True if either changed.
+    @discardableResult
+    private func readAppearance() -> Bool {
+        let title = defaults.string(forKey: "app.color.novelTitle") ?? ""
+        let background = defaults.string(forKey: "app.color.background") ?? ""
+        let key = title + "|" + background
+        guard key != appearanceKey else { return false }
+        appearanceKey = key
+        titleColor = UIColor(hexString: title)
+        view.backgroundColor = UIColor(hexString: background) ?? .systemBackground
+        return true
+    }
+
+    private func saveNovelQuery(old: NovelShelfQuery) {
+        let new = novelQuery
+        if new.sort != old.sort { defaults.set(new.sort.rawValue, forKey: Keys.sort) }
+        if new.oldestFirst != old.oldestFirst { defaults.set(new.oldestFirst, forKey: Keys.oldestFirst) }
+        if new.update != old.update { defaults.set(new.update.rawValue, forKey: Keys.update) }
+        if new.status != old.status { defaults.set(new.status.rawValue, forKey: Keys.status) }
+        if new.source != old.source { defaults.set(new.source, forKey: Keys.source) }
+        if new.sourceExclude != old.sourceExclude { defaults.set(new.sourceExclude, forKey: Keys.sourceExclude) }
+        if new.categoryFilters != old.categoryFilters {
+            defaults.set(NovelShelfQuery.encodeFilters(new.categoryFilters), forKey: Keys.categories)
+        }
+    }
+
+    private func saveBookQuery(old: BookShelfQuery) {
+        let new = bookQuery
+        if new.sort != old.sort { defaults.set(new.sort.rawValue, forKey: Keys.bookSort) }
+        if new.view != old.view { defaults.set(new.view.rawValue, forKey: Keys.bookView) }
+        if new.source != old.source { defaults.set(new.source, forKey: Keys.bookSource) }
+    }
+
+    // MARK: Refreshing
+
+    /// Brings everything on screen up to date. Each list is worked out again only if its inputs changed,
+    /// and the grid applies only what differs.
+    private func refresh(animated: Bool) {
+        guard isViewLoaded else { return }
+        let configured = app.credentials.isComplete
+        collectionView.isHidden = !configured
+        if configured {
+            // A category that no longer exists (deleted, or another server's) falls back to all novels.
+            if let category = novelQuery.category, category != NovelShelfQuery.uncategorized || app.categories.isEmpty,
+               !app.categories.contains(where: { $0.id == category }) {
+                novelQuery.category = nil
+            }
+            updateNovels()
+            updateBooks()
+            apply(currentSections(), animated: animated)
+            header?.configure(headerContent())
+            updateHeaderHeight()
+        }
+        updateEmptyState()
+        updateBarItems()
+        updateMoreButton()
+        if isEditing { updateSelectionUI() }
+    }
+
+    private func updateNovels() {
+        let inputs = NovelInputs(library: app.library, query: novelQuery)
+        guard inputs != novelInputs else { return }
+        novelInputs = inputs
+        PerfProbe.shared.begin("library.update")
+        let query = novelQuery, library = app.library
+        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library) }
+        // Ends once the main thread is free again: the cost of the grid taking the change.
+        DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
+    }
+
+    private func updateBooks() {
+        let inputs = BookInputs(books: app.publications, query: bookQuery)
+        guard inputs != bookInputs else { return }
+        bookInputs = inputs
+        let shelves = bookQuery.groups(app.publications)
+        bookGroups = shelves.groups
+        looseBooks = shelves.loose
+    }
+
+    private func currentSections() -> [CoverGridSection] {
+        switch shelf {
+        case .novels:
+            if app.downloads.revision != downloadRevision {
+                downloadRevision = app.downloads.revision
+                downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
+            }
+            return [CoverGridSection(title: "", items: novels.map(novelItem))]
+        case .books:
+            let installed = app.books.installed
+            let groups = bookGroups.map { group in
+                CoverGridSection(title: group.title, items: group.books.map { bookItem($0, offline: installed[$0.id] != nil) })
+            }
+            // One section at least, so the header row shows over an empty shelf.
+            return groups.isEmpty ? [CoverGridSection(title: "", items: [])] : groups
+        }
+    }
+
+    private func novelItem(_ novel: LibraryNovel) -> CoverGridItem {
+        let blurred: Bool
+        switch novel.nsfwCoverMode {
+        case .blur: blurred = true
+        case .show: blurred = false
+        default: blurred = (novel.nsfwCover ?? false) && app.blurNsfwCovers
+        }
+        let detail = [novel.source, novel.status?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return CoverGridItem(key: "novel:" + novel.id, id: novel.id, title: novel.title, detail: detail, cover: novel.cover,
+                             blurred: blurred, badge: novel.unreadCount, offline: downloaded.contains(novel.id),
+                             accessibilityId: "library.novel.\(novel.id)")
+    }
+
+    private func bookItem(_ book: Publication, offline: Bool) -> CoverGridItem {
+        let status = book.finished == true ? "Finished" : book.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? "New"
+        let detail = [book.author, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return CoverGridItem(key: "book:" + book.id, id: book.id, title: book.title, detail: detail, status: status, cover: book.cover,
+                             offline: offline, progress: book.totalProgression.map { min(1, max(0, $0)) },
+                             finished: book.finished == true, accessibilityId: "book.\(book.id)")
+    }
+
+    /// Applies only what changed: a new order as a snapshot, changed contents as reconfigures.
+    /// `reload` redraws every cell (a layout or colour change).
+    private func apply(_ next: [CoverGridSection], animated: Bool = false, reload: Bool = false) {
+        guard let dataSource, next != sections || reload else { return }
+        let started = CFAbsoluteTimeGetCurrent()
+        var changed: [String] = []
+        var map: [String: CoverGridItem] = [:]
+        for section in next {
+            for item in section.items {
+                if let old = items[item.key], old != item { changed.append(item.key) }
+                map[item.key] = item
+            }
+        }
+        items = map
+        let structureChanged = next.map { [$0.title] + $0.items.map(\.key) } != sections.map { [$0.title] + $0.items.map(\.key) }
+        sections = next
+        var snapshot = dataSource.snapshot()
+        if structureChanged {
+            snapshot = NSDiffableDataSourceSnapshot<String, String>()
+            for (index, section) in next.enumerated() {
+                let id = "\(index)|\(section.title)"
+                snapshot.appendSections([id])
+                snapshot.appendItems(section.items.map(\.key), toSection: id)
+            }
+        }
+        if reload {
+            dataSource.applySnapshotUsingReloadData(snapshot)
+        } else {
+            let existing = Set(snapshot.itemIdentifiers)
+            let toReconfigure = changed.filter(existing.contains)
+            if !toReconfigure.isEmpty { snapshot.reconfigureItems(toReconfigure) }
+            if structureChanged || !toReconfigure.isEmpty {
+                // Covers slide to their new places on a sort, filter or search, as in Aidoku.
+                dataSource.apply(snapshot, animatingDifferences: animated && view.window != nil)
+            }
+        }
+        PerfProbe.shared.record("grid.apply", CFAbsoluteTimeGetCurrent() - started)
+    }
+
+    private func headerContent() -> LibraryHeaderView.Content {
+        let note: String? = {
+            guard shelf == .books, bookQuery.view == .series, looseBooks > 0 else { return nil }
+            return "\(looseBooks) standalone \(looseBooks == 1 ? "book is" : "books are") not in a series. "
+                + "Choose All Books under View As to see \(looseBooks == 1 ? "it" : "them")."
+        }()
+        return LibraryHeaderView.Content(shelf: shelf, category: shelf == .novels && !app.categories.isEmpty ? categoryTitle : nil,
+                                         offline: app.showingCachedLibrary, note: note)
+    }
+
+    private var categoryTitle: String {
+        guard let category = novelQuery.category else { return "All Novels" }
+        if category == NovelShelfQuery.uncategorized { return "Uncategorized" }
+        return app.categories.first { $0.id == category }?.name ?? "All Novels"
+    }
+
+    private func updateEmptyState() {
+        var spinning = false
+        defer { if spinning { spinner.startAnimating() } else { spinner.stopAnimating() } }
+        guard app.credentials.isComplete else {
+            emptyView.show(image: "server.rack", title: "Connect to your server",
+                           text: "Add the server address and API key to see your library.",
+                           actions: [.init(title: "Open Connection Settings", id: "library.connect", prominent: true) { [weak self] in
+                               self?.navigation?.push(.connection)
+                           }])
+            return
+        }
+        switch shelf {
+        case .novels:
+            let filtered = novelQuery.activeFilters > 0 || novelQuery.category != nil
+            if !app.libraryLoaded && app.library.isEmpty {
+                spinning = true
+                emptyView.hide()
+            } else if app.library.isEmpty {
+                let failed = app.libraryError != nil
+                emptyView.show(image: "books.vertical", title: failed ? "Couldn't load your library" : "Your library is empty",
+                               text: app.libraryError ?? "Find something in Browse and add it to your library.",
+                               actions: failed ? [.init(title: "Try Again") { [weak self] in Task { await self?.app.loadLibrary() } }] : [])
+            } else if novels.isEmpty && !novelQuery.text.isEmpty {
+                showNoResults(novelQuery.text)
+            } else if novels.isEmpty && filtered {
+                // The library has novels, but the filters or the category hide them all.
+                var actions: [EmptyStateView.Action] = []
+                if novelQuery.activeFilters > 0 {
+                    actions.append(.init(title: "Clear Filters") { [weak self] in self?.novelQuery.clearFilters(); self?.refresh(animated: true) })
+                }
+                if novelQuery.category != nil {
+                    actions.append(.init(title: "Show All Novels") { [weak self] in self?.selectCategory(nil) })
+                }
+                emptyView.show(image: "line.3.horizontal.decrease.circle", title: "No Matches",
+                               text: novelQuery.category != nil && novelQuery.activeFilters == 0
+                                   ? "No novels in this category." : "No novels match the current filters.",
+                               actions: actions)
+            } else {
+                emptyView.hide()
+            }
+        case .books:
+            if !app.publicationsLoaded && app.publications.isEmpty {
+                spinning = true
+                emptyView.hide()
+            } else if app.publications.isEmpty {
+                emptyView.show(image: "book.closed", title: app.publicationsError == nil ? "No books" : "Couldn't load books",
+                               text: app.publicationsError ?? "Books imported on the server appear here.", actions: [])
+            } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.text.isEmpty {
+                showNoResults(bookQuery.text)
+            } else {
+                emptyView.hide()
+            }
+        }
+    }
+
+    private func showNoResults(_ text: String) {
+        emptyView.show(image: "magnifyingglass", title: "No Results for “\(text)”",
+                       text: "Check the spelling or try a new search.", actions: [])
+    }
+
+    // MARK: Bars
+
+    private func updateBarItems() {
+        guard app.credentials.isComplete else {
+            navigationItem.leftBarButtonItem = nil
+            if navigationItem.rightBarButtonItems?.isEmpty == false { navigationItem.rightBarButtonItems = [] }
+            return
+        }
+        if isEditing {
+            if navigationItem.leftBarButtonItem !== selectAllItem { navigationItem.leftBarButtonItem = selectAllItem }
+            if navigationItem.rightBarButtonItems != [doneItem] { navigationItem.rightBarButtonItems = [doneItem] }
+        } else {
+            if navigationItem.leftBarButtonItem != nil { navigationItem.leftBarButtonItem = nil }
+            if navigationItem.rightBarButtonItems != [moreItem] { navigationItem.rightBarButtonItems = [moreItem] }
+        }
+    }
+
+    /// On iOS 26 the More button turns into a filter glyph while filters are on, as Aidoku's does.
+    private func updateMoreButton() {
+        let filtering = shelf == .novels ? novelQuery.activeFilters > 0 : !bookQuery.source.isEmpty
+        if #available(iOS 26.0, *) {
+            guard moreItem.isSelected != filtering else { return }
+            moreItem.isSelected = filtering
+            moreItem.image = filtering
+                ? UIImage(systemName: "line.3.horizontal.decrease")?.withTintColor(.white, renderingMode: .alwaysOriginal)
+                : UIImage(systemName: "ellipsis")
+        } else {
+            moreItem.image = UIImage(systemName: filtering ? "ellipsis.circle.fill" : "ellipsis.circle")
+        }
+    }
+
+    // MARK: Shelves and categories
+
+    private func switchShelf(to new: LibraryShelf) {
+        guard new != shelf else { return }
+        // Selecting belongs to the novels shelf; leaving it ends the selection.
+        if isEditing { setEditing(false, animated: true) }
+        shelf = new
+        let key = "shelf.\(new == .novels ? "novels" : "books")"
+        PerfProbe.shared.begin(key)
+        refresh(animated: false)
+        DispatchQueue.main.async { PerfProbe.shared.end(key) }
+    }
+
+    private func selectCategory(_ category: Int?) {
+        guard category != novelQuery.category else { return }
+        novelQuery.category = category
+        refresh(animated: true)
+    }
+
+    /// The header row's menu: all novels and the uncategorized ones, then each category.
+    private func categoryMenuElements() -> [UIMenuElement] {
+        let current = novelQuery.category
+        var top: [UIMenuElement] = [UIAction(title: "All Novels", image: UIImage(systemName: "books.vertical"), state: current == nil ? .on : .off) { [weak self] _ in
+            self?.selectCategory(nil)
+        }]
+        if app.library.contains(where: { ($0.categoryIds ?? []).isEmpty }) {
+            let id = NovelShelfQuery.uncategorized
+            top.append(UIAction(title: "Uncategorized", image: UIImage(systemName: "tray"), state: current == id ? .on : .off) { [weak self] _ in
+                self?.selectCategory(id)
+            })
+        }
+        let categories = app.categories.map { category in
+            UIAction(title: category.name, image: UIImage(systemName: "folder"), state: current == category.id ? .on : .off) { [weak self] _ in
+                self?.selectCategory(category.id)
+            } as UIMenuElement
+        }
+        return [UIMenu(options: .displayInline, children: top), UIMenu(title: "Categories", options: .displayInline, children: categories)]
+    }
+
+    // MARK: More menu
+
+    private func moreMenuElements() -> [UIMenuElement] {
+        var elements: [UIMenuElement] = []
+        if shelf == .novels {
+            let select = UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle"),
+                                  identifier: UIAction.Identifier("library.select")) { [weak self] _ in
+                self?.setEditing(true, animated: true)
+            }
+            elements.append(UIMenu(options: .displayInline, children: [select]))
+        }
+        elements.append(UIMenu(options: .displayInline, children: layoutElements()))
+        if shelf == .novels {
+            var children: [UIMenuElement] = [novelSortMenu(), filterMenu()]
+            if novelQuery.activeFilters > 0 {
+                children.append(UIAction(title: "Clear Filters", image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { [weak self] _ in
+                    self?.novelQuery.clearFilters()
+                    self?.refresh(animated: true)
+                })
+            }
+            elements.append(UIMenu(options: .displayInline, children: children))
+        } else {
+            elements.append(UIMenu(options: .displayInline, children: [bookSortMenu(), bookViewMenu(), bookSourceMenu()]))
+        }
+        return elements
+    }
+
+    private func layoutElements() -> [UIMenuElement] {
+        var elements: [UIMenuElement] = [
+            UIAction(title: "Grid", image: UIImage(systemName: "square.grid.2x2"), state: usesList ? .off : .on) { [weak self] _ in
+                self?.setLayout(list: false)
+            },
+            UIAction(title: "List", image: UIImage(systemName: "list.bullet"), state: usesList ? .on : .off) { [weak self] _ in
+                self?.setLayout(list: true)
+            },
+        ]
+        if !usesList {
+            let sizes = AppModel.GridDensity.allCases.map { density in
+                UIAction(title: density.rawValue, state: app.gridDensity == density ? .on : .off) { [weak self] _ in
+                    self?.app.gridDensity = density
+                } as UIMenuElement
+            }
+            elements.append(UIMenu(title: "Grid Size", subtitle: app.gridDensity.rawValue, image: UIImage(systemName: "square.grid.3x3"), children: sizes))
+        }
+        return elements
+    }
+
+    private func setLayout(list: Bool) {
+        guard list != usesList else { return }
+        usesList = list
+        collectionView.collectionViewLayout.invalidateLayout()
+        apply(sections, reload: true)
+    }
+
+    /// Newest first or oldest first, shared by both shelves.
+    private func directionElements() -> UIMenu {
+        UIMenu(options: .displayInline, children: [false, true].map { oldest in
+            UIAction(title: oldest ? "Oldest First" : "Newest First", state: novelQuery.oldestFirst == oldest ? .on : .off) { [weak self] _ in
+                self?.novelQuery.oldestFirst = oldest
+                self?.bookQuery.reversed = oldest
+                self?.refresh(animated: true)
+            } as UIMenuElement
+        })
+    }
+
+    private func novelSortMenu() -> UIMenu {
+        let methods = NovelShelfQuery.Sort.allCases.map { sort in
+            UIAction(title: sort.rawValue, state: novelQuery.sort == sort ? .on : .off) { [weak self] _ in
+                self?.novelQuery.sort = sort
+                self?.refresh(animated: true)
+            } as UIMenuElement
+        }
+        return UIMenu(title: "Sort By", subtitle: novelQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
+                      identifier: UIMenu.Identifier("library.sort"),
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements()])
+    }
+
+    /// Filters keep the menu open while they are chosen, as in Aidoku; the open menu is redrawn
+    /// after each so its checkmarks follow.
+    private func filterMenu() -> UIMenu {
+        var names: [String] = []
+        if novelQuery.update != .all { names.append(novelQuery.update.rawValue) }
+        if novelQuery.status != .any { names.append(novelQuery.status.rawValue) }
+        if !novelQuery.source.isEmpty { names.append(novelQuery.sourceExclude ? "Not \(novelQuery.source)" : novelQuery.source) }
+        if !novelQuery.categoryFilters.isEmpty { names.append("Categories") }
+        let chapters = [NovelShelfQuery.UpdateFilter.updates, .caughtUp].map { filter in
+            UIAction(title: filter.rawValue, image: UIImage(systemName: filter == .updates ? "circle.badge" : "checkmark.circle"),
+                     attributes: .keepsMenuPresented, state: novelQuery.update == filter ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.changeFilter { $0.update = $0.update == filter ? .all : filter }
+            } as UIMenuElement
+        }
+        let status = [NovelShelfQuery.StatusFilter.completed, .ongoing].map { filter in
+            UIAction(title: filter.rawValue, image: UIImage(systemName: filter == .completed ? "flag.checkered" : "clock"),
+                     attributes: .keepsMenuPresented, state: novelQuery.status == filter ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.changeFilter { $0.status = $0.status == filter ? .any : filter }
+            } as UIMenuElement
+        }
+        return UIMenu(title: "Filter", subtitle: names.isEmpty ? nil : names.joined(separator: ", "),
+                      image: UIImage(systemName: "line.3.horizontal.decrease"), identifier: UIMenu.Identifier("library.filter"),
+                      children: [UIMenu(title: "Chapters", options: .displayInline, children: chapters),
+                                 UIMenu(title: "Status", options: .displayInline, children: status),
+                                 sourceFilterMenu(), categoryFilterMenu()])
+    }
+
+    private func sourceFilterMenu() -> UIMenu {
+        let sources = Array(Set(app.library.map(\.source))).sorted()
+        let choices = [""] + sources
+        let items = choices.map { source in
+            UIAction(title: source.isEmpty ? "Any Source" : source, attributes: .keepsMenuPresented,
+                     state: novelQuery.source == source ? .on : .off) { [weak self] _ in
+                self?.changeFilter { $0.source = source; if source.isEmpty { $0.sourceExclude = false } }
+            } as UIMenuElement
+        }
+        let exclude = UIAction(title: "Exclude This Source", attributes: novelQuery.source.isEmpty ? [.disabled] : [.keepsMenuPresented],
+                               state: novelQuery.sourceExclude ? .on : .off) { [weak self] _ in
+            self?.changeFilter { $0.sourceExclude.toggle() }
+        }
+        let subtitle = novelQuery.source.isEmpty ? nil : (novelQuery.sourceExclude ? "Not \(novelQuery.source)" : novelQuery.source)
+        return UIMenu(title: "Source", subtitle: subtitle, image: UIImage(systemName: "globe"),
+                      children: [UIMenu(options: .displayInline, children: items), UIMenu(options: .displayInline, children: [exclude])])
+    }
+
+    /// Each category is in (a check), out (a dash) or either, a tap moving it along.
+    private func categoryFilterMenu() -> UIMenu {
+        let filters = novelQuery.categoryFilters
+        func state(_ id: Int) -> UIMenuElement.State { filters[id] == 1 ? .on : filters[id] == -1 ? .mixed : .off }
+        let choices = [(NovelShelfQuery.uncategorized, "Uncategorized")] + app.categories.map { ($0.id, $0.name) }
+        let items = choices.map { id, name in
+            UIAction(title: name, attributes: .keepsMenuPresented, state: state(id)) { [weak self] _ in
+                self?.changeFilter { $0.cycleCategoryFilter(id) }
+            } as UIMenuElement
+        }
+        return UIMenu(title: "Categories", subtitle: filters.isEmpty ? nil : "\(filters.count) set", image: UIImage(systemName: "folder"), children: items)
+    }
+
+    private func changeFilter(_ change: (inout NovelShelfQuery) -> Void) {
+        change(&novelQuery)
+        refresh(animated: true)
+        refreshOpenMenu()
+    }
+
+    /// Redraws the More menu while it stays open, so a filter's checkmark shows at once. Public API
+    /// only: the bar button's menu interaction is found in the navigation bar's views; if it isn't,
+    /// the menu shows the change the next time it opens.
+    private func refreshOpenMenu() {
+        guard let bar = navigationController?.navigationBar else { return }
+        var views: [UIView] = [bar]
+        while let view = views.popLast() {
+            for case let interaction as UIContextMenuInteraction in view.interactions {
+                interaction.updateVisibleMenu { [weak self] menu in
+                    guard let self else { return menu }
+                    switch menu.title {
+                    case "Filter": return self.filterMenu()
+                    case "Source": return self.sourceFilterMenu()
+                    case "Categories": return self.categoryFilterMenu()
+                    // The More menu itself, with the Filter submenu open inside it.
+                    case _ where menu.identifier == Self.moreMenuID: return menu.replacingChildren(self.moreMenuElements())
+                    default: return menu
+                    }
+                }
+            }
+            views.append(contentsOf: view.subviews)
+        }
+    }
+
+    private func bookSortMenu() -> UIMenu {
+        let methods = BookShelfQuery.Sort.allCases.map { sort in
+            UIAction(title: sort.rawValue, state: bookQuery.sort == sort ? .on : .off) { [weak self] _ in
+                self?.bookQuery.sort = sort
+                self?.refresh(animated: true)
+            } as UIMenuElement
+        }
+        return UIMenu(title: "Sort By", subtitle: bookQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
+                      identifier: UIMenu.Identifier("library.sort"),
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements()])
+    }
+
+    private func bookViewMenu() -> UIMenu {
+        let views = BookShelfQuery.ViewAs.allCases.map { view in
+            UIAction(title: view.rawValue, state: bookQuery.view == view ? .on : .off) { [weak self] _ in
+                self?.bookQuery.view = view
+                self?.refresh(animated: true)
+            } as UIMenuElement
+        }
+        return UIMenu(title: "View As", subtitle: bookQuery.view.rawValue, image: UIImage(systemName: "rectangle.stack"),
+                      identifier: UIMenu.Identifier("books.view"), children: views)
+    }
+
+    private func bookSourceMenu() -> UIMenu {
+        let choices = [""] + BookShelfQuery.sources(app.publications)
+        let items = choices.map { source in
+            UIAction(title: source.isEmpty ? "Any Source" : source, state: bookQuery.source == source ? .on : .off) { [weak self] _ in
+                self?.bookQuery.source = source
+                self?.refresh(animated: true)
+            } as UIMenuElement
+        }
+        return UIMenu(title: "Source", subtitle: bookQuery.source.isEmpty ? nil : bookQuery.source, image: UIImage(systemName: "globe"),
+                      children: items)
+    }
+
+    // MARK: Selecting
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        guard editing != isEditing else { return }
+        super.setEditing(editing, animated: animated)
+        if !editing {
+            for path in collectionView.indexPathsForSelectedItems ?? [] { collectionView.deselectItem(at: path, animated: false) }
+        }
+        collectionView.isEditing = editing
+        for cell in collectionView.visibleCells {
+            (cell as? CoverCell)?.setEditing(editing, animated: animated)
+            (cell as? CoverListCell)?.setEditing(editing, animated: animated)
+        }
+        updateBarItems()
+        updateSelectionUI()
+        // The toolbar of actions takes the tab bar's place, as in Photos and Files.
+        navigationController?.setToolbarHidden(!editing, animated: animated)
+        navigation?.setTabBarHidden(editing)
+    }
+
+    @objc private func endSelecting() { setEditing(false, animated: true) }
+
+    /// The novels selected, in grid order.
+    private var selectedNovelIds: [String] {
+        (collectionView.indexPathsForSelectedItems ?? []).sorted().compactMap { path in
+            dataSource.itemIdentifier(for: path).flatMap { items[$0]?.id }
+        }
+    }
+
+    /// Select All covers what is on show, up to the 500 the server takes at once.
+    private var selectableKeys: [String] { Array(dataSource.snapshot().itemIdentifiers.prefix(500)) }
+
+    private var allSelected: Bool {
+        let count = collectionView.indexPathsForSelectedItems?.count ?? 0
+        return count > 0 && count >= selectableKeys.count
+    }
+
+    @objc private func toggleSelectAll() {
+        let select = !allSelected
+        for path in collectionView.indexPathsForSelectedItems ?? [] { collectionView.deselectItem(at: path, animated: false) }
+        if select {
+            for key in selectableKeys {
+                if let path = dataSource.indexPath(for: key) { collectionView.selectItem(at: path, animated: false, scrollPosition: []) }
+            }
+        }
+        updateSelectionUI()
+    }
+
+    private func updateSelectionUI() {
+        let count = collectionView.indexPathsForSelectedItems?.count ?? 0
+        countLabel.text = "\(count) selected"
+        countLabel.sizeToFit()
+        removeItem.isEnabled = count > 0
+        actionsItem.isEnabled = count > 0
+        selectAllItem.title = allSelected ? "Deselect All" : "Select All"
+    }
+
+    // MARK: Bulk actions
+
+    private func bulkMenuElements() -> [UIMenuElement] {
+        let ids = selectedNovelIds
+        let chosen = Set(ids)
+        let picked = app.library.filter { chosen.contains($0.id) }
+        let mark: [UIMenuElement] = [
+            UIAction(title: "Mark Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: ids)) },
+            UIAction(title: "Mark Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: ids)) },
+        ]
+        // Each switch is offered only where it would change something.
+        var settings: [UIMenuElement] = [UIAction(title: "Edit Categories", image: UIImage(systemName: "folder")) { [weak self] _ in
+            self?.navigation?.presentSheet(CategoryPicker(target: .bulk(ids)), detents: [.medium(), .large()])
+        }]
+        if picked.contains(where: { !$0.notifyNewChapters }) {
+            settings.append(UIAction(title: "Notifications On", image: UIImage(systemName: "bell")) { [weak self] _ in
+                self?.bulk(.init(action: "notify", novelIds: ids, enabled: true))
+            })
+        }
+        if picked.contains(where: \.notifyNewChapters) {
+            settings.append(UIAction(title: "Notifications Off", image: UIImage(systemName: "bell.slash")) { [weak self] _ in
+                self?.bulk(.init(action: "notify", novelIds: ids, enabled: false))
+            })
+        }
+        if picked.contains(where: { !$0.autoDownloadNewChapters }) {
+            settings.append(UIAction(title: "Auto-Download On", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: true))
+            })
+        }
+        if picked.contains(where: \.autoDownloadNewChapters) {
+            settings.append(UIAction(title: "Auto-Download Off", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in
+                self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: false))
+            })
+        }
+        let cache = UIMenu(title: "Cache on Server", image: UIImage(systemName: "externaldrive"), children: [
+            UIAction(title: "Next 10 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 10)) },
+            UIAction(title: "Next 25 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 25)) },
+            UIAction(title: "All Unread Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "all_unread")) },
+            UIAction(title: "All Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "all")) },
+        ])
+        let refresh = UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            self?.bulk(.init(action: "refresh", novelIds: ids))
+        }
+        let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            guard let self else { return }
+            self.confirmBulkRemove(from: self.actionsItem)
+        }
+        return [UIMenu(options: .displayInline, children: mark), UIMenu(options: .displayInline, children: settings),
+                UIMenu(options: .displayInline, children: [cache, refresh, remove])]
+    }
+
+    @objc private func removeSelected() { confirmBulkRemove(from: removeItem) }
+
+    /// Asks first, in a sheet that points at the button on iPad.
+    private func confirmBulkRemove(from item: UIBarButtonItem) {
+        let ids = selectedNovelIds
+        guard !ids.isEmpty else { return }
+        let alert = UIAlertController(title: "Remove \(ids.count) \(ids.count == 1 ? "novel" : "novels") from your Library?",
+                                      message: "Reading history and device downloads are kept.", preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in self?.bulk(.init(action: "remove", novelIds: ids)) })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.popoverPresentationController?.sourceItem = item
+        presenter.present(alert, animated: true)
+    }
+
+    private func bulk(_ request: LibraryBulkRequest) {
+        Task {
+            do {
+                let result = try await app.api.bulk(request)
+                await app.loadLibrary()
+                let failed = result.failed ?? []
+                if failed.isEmpty {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    if isEditing { setEditing(false, animated: true) }
+                    if request.action == "download" || request.action == "refresh" {
+                        let count = result.applied ?? request.novelIds.count
+                        showNotice("Queued on the server for \(count) \(request.novelIds.count == 1 ? "novel" : "novels").")
+                    }
+                } else {
+                    // What failed stays selected, to try again.
+                    for path in collectionView.indexPathsForSelectedItems ?? [] { collectionView.deselectItem(at: path, animated: false) }
+                    for id in failed.map(\.novelId) {
+                        if let path = dataSource.indexPath(for: "novel:" + id) { collectionView.selectItem(at: path, animated: false, scrollPosition: []) }
+                    }
+                    updateSelectionUI()
+                    showNotice("\(failed.count) could not be updated: \(failed.first?.error ?? "")")
+                }
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: Opening
+
+    private func open(_ key: String) {
+        guard let item = items[key], let navigation else { return }
+        let page: UIViewController
+        if key.hasPrefix("novel:") {
+            app.prepareNovel(item.id)
+            page = navigation.page(for: .novel(id: item.id, title: item.title))
+        } else if let book = app.publications.first(where: { $0.id == item.id }) {
+            page = navigation.page(for: .book(book))
+        } else {
+            return
+        }
+        // The page grows out of the cover that was tapped and shrinks back into it, as in Aidoku.
+        if #available(iOS 18.0, *) {
+            page.preferredTransition = .zoom { [weak self] _ in self?.zoomSource(for: key) }
+        }
+        navigation.pushViewController(page, animated: true)
+    }
+
+    private func zoomSource(for key: String) -> UIView? {
+        guard let path = dataSource.indexPath(for: key), let cell = collectionView.cellForItem(at: path) else { return nil }
+        if let row = cell as? CoverListCell { return row.art }
+        return cell.contentView
+    }
+
+    @objc private func pulledToRefresh() {
+        Task {
+            if shelf == .novels { await app.loadLibrary() } else { await app.loadPublications(force: true) }
+            refreshControl.endRefreshing()
+        }
+    }
+
+    // MARK: Long-press menus
+
+    private func menu(for novel: LibraryNovel) -> UIMenu {
+        var top: [UIMenuElement] = []
+        if let resume = app.progress[novel.id]?.resumeChapterId {
+            top.append(UIAction(title: "Continue Reading", image: UIImage(systemName: "book")) { [weak self] _ in
+                self?.app.read(novel: novel.id, title: novel.title, chapter: resume)
+            })
+        }
+        top.append(UIMenu(title: "Mark All", image: UIImage(systemName: "checkmark.circle"), children: [
+            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: [novel.id])) },
+            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: [novel.id])) },
+        ]))
+        let count = (novel.categoryIds ?? []).count
+        let settings: [UIMenuElement] = [
+            UIAction(title: count == 0 ? "Categories" : "Categories · \(count)", image: UIImage(systemName: "folder")) { [weak self] _ in
+                self?.navigation?.presentSheet(CategoryPicker(target: .novel(novel)), detents: [.medium(), .large()])
+            },
+            UIAction(title: novel.notifyNewChapters ? "Stop Notifying on New Chapters" : "Notify on New Chapters",
+                     image: UIImage(systemName: novel.notifyNewChapters ? "bell.slash" : "bell")) { [weak self] _ in
+                guard let self else { return }
+                let on = !novel.notifyNewChapters
+                self.app.updateLibraryNovel(novel.id) { $0.notifyNewChapters = on }
+                Task { try? await self.app.api.setNotify(novel.id, on) }
+            },
+            UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
+                     image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { [weak self] _ in
+                guard let self else { return }
+                let on = !novel.autoDownloadNewChapters
+                self.app.updateLibraryNovel(novel.id) { $0.autoDownloadNewChapters = on }
+                Task { try? await self.app.api.setAutoDownload(novel.id, on) }
+            },
+        ]
+        let actions: [UIMenuElement] = [
+            UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                guard let self else { return }
+                Task {
+                    do {
+                        try await self.app.api.refreshNovel(novel.id)
+                        self.showNotice("Refresh queued for \(novel.title).")
+                    } catch { self.showNotice(error.localizedDescription) }
+                }
+            },
+            UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in self?.migrate(novel) },
+        ]
+        var downloads: [UIMenuElement] = [UIMenu(title: "Download", image: UIImage(systemName: "arrow.down.circle"), children: [
+            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, unreadOnly: false) },
+            UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { [weak self] _ in self?.download(novel, unreadOnly: true) },
+        ])]
+        if downloaded.contains(novel.id) {
+            downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.app.downloads.deleteNovel(novel.id)
+            })
+        }
+        let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.confirmRemove(novel)
+        }
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: top),
+            UIMenu(options: .displayInline, children: settings),
+            UIMenu(options: .displayInline, children: actions),
+            UIMenu(options: .displayInline, children: downloads),
+            UIMenu(options: .displayInline, children: [remove]),
+        ])
+    }
+
+    /// From a long-press menu: centred, as there is no button left to point at.
+    private func confirmRemove(_ novel: LibraryNovel) {
+        let alert = UIAlertController(title: "Remove this novel from your Library?",
+                                      message: "\(novel.title) will be removed. Reading history and device downloads are kept.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            self.app.library.removeAll { $0.id == novel.id }
+            Task { try? await self.app.api.removeFromLibrary(novel.id) }
+        })
+        presenter.present(alert, animated: true)
+    }
+
+    private func migrate(_ novel: LibraryNovel) {
+        guard let navigation else { return }
+        weak var sheet: UIViewController?
+        sheet = navigation.presentSheet(MigrateSheet(novelId: novel.id, title: novel.title) { [weak self] target in
+            sheet?.dismiss(animated: true)
+            guard let self else { return }
+            Task { await self.app.loadLibrary() }
+            self.navigation?.push(.novel(id: target, title: ""))
+        })
+    }
+
+    /// Device downloads need the chapter list, which the Library feed does not carry.
+    private func download(_ novel: LibraryNovel, unreadOnly: Bool) {
+        Task {
+            do {
+                let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
+                app.downloads.enqueue(unreadOnly ? chapters.filter { !$0.isRead } : chapters, novelTitle: novel.title)
+            } catch { showNotice(error.localizedDescription) }
+        }
+    }
+
+    private func menu(for book: Publication) -> UIMenu {
+        let read = UIAction(title: book.totalProgression == nil ? "Read" : "Continue Reading", image: UIImage(systemName: "book")) { [weak self] _ in
+            self?.app.open(book: book)
+        }
+        var state: [UIMenuElement] = []
+        if book.finished == true {
+            state.append(UIAction(title: "Undo Finished", image: UIImage(systemName: "arrow.uturn.backward"), attributes: .destructive) { [weak self] _ in
+                self?.confirm(title: "Undo finished?", message: "This removes the finish date. Your place in the book is kept.", action: "Undo Finished") {
+                    guard let self else { return }
+                    Task { try? await self.app.api.setPublicationFinished(book.id, false); await self.app.loadPublications(force: true) }
+                }
+            })
+        } else {
+            state.append(UIAction(title: "Mark as Finished", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
+                guard let self else { return }
+                Task { try? await self.app.api.setPublicationFinished(book.id, true); await self.app.loadPublications(force: true) }
+            })
+        }
+        state.append(UIAction(title: "Start From Beginning", image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { [weak self] _ in
+            self?.confirm(title: "Start from the beginning?", message: "This clears your saved place in the book.", action: "Start Over") {
+                guard let self else { return }
+                // This device's own place goes too, or the book reopens there and pushes it back.
+                self.app.store.remove(folder: "cache", key: "book-position:\(book.id)")
+                if let i = self.app.publications.firstIndex(where: { $0.id == book.id }) { self.app.publications[i].totalProgression = nil }
+                Task { try? await self.app.api.deletePublicationProgress(book.id); await self.app.loadPublications(force: true) }
+            }
+        })
+        var offline: [UIMenuElement] = []
+        if let job = app.books.jobs[book.id] {
+            offline.append(job.failed != nil
+                ? UIAction(title: "Retry Offline Download", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.app.books.download(book) }
+                : UIAction(title: "Cancel Offline Download", image: UIImage(systemName: "xmark")) { [weak self] _ in self?.app.books.cancel(book.id) })
+        } else {
+            let installed = app.books.installed[book.id]
+            if installed == nil || installed?.revisionId != book.activeRevisionId {
+                offline.append(UIAction(title: installed == nil ? "Download for Offline" : "Update Offline Copy",
+                                        image: UIImage(systemName: installed == nil ? "arrow.down.circle" : "arrow.clockwise")) { [weak self] _ in
+                    self?.app.books.download(book)
+                })
+            }
+            if installed != nil {
+                offline.append(UIAction(title: "Remove Offline Copy", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    self?.app.books.remove(book.id)
+                })
+            }
+        }
+        return UIMenu(children: [read, UIMenu(options: .displayInline, children: state), UIMenu(options: .displayInline, children: offline)])
+    }
+
+    // MARK: Alerts
+
+    /// Where alerts go: above whatever is showing (the search, a sheet).
+    private var presenter: UIViewController {
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
+    }
+
+    private func showNotice(_ text: String) {
+        let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        presenter.present(alert, animated: true)
+    }
+
+    private func confirm(title: String, message: String, action: String, perform: @escaping () -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: action, style: .destructive) { _ in perform() })
+        presenter.present(alert, animated: true)
+    }
+}
+
+// MARK: - Collection view
+
+extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? CoverCell)?.setEditing(isEditing, animated: false)
+        (cell as? CoverListCell)?.setEditing(isEditing, animated: false)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        guard isEditing else { return true }
+        if (collectionView.indexPathsForSelectedItems?.count ?? 0) >= 500 {
+            // Once, not for every cover a drag passes over.
+            let root: UIViewController = navigationController ?? self
+            if presenter === root { showNotice("The server accepts up to 500 novels in one bulk action.") }
+            return false
+        }
+        return true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let key = dataSource.itemIdentifier(for: indexPath) else { return }
+        if isEditing {
+            if let cell = collectionView.cellForItem(at: indexPath) {
+                if #available(iOS 17.5, *) { selectionFeedback.selectionChanged(at: cell.center) } else { selectionFeedback.selectionChanged() }
+            }
+            updateSelectionUI()
+            return
+        }
+        collectionView.deselectItem(at: indexPath, animated: true)
+        open(key)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        if isEditing { updateSelectionUI() }
+    }
+
+    // A two-finger drag starts selecting anywhere; while selecting, a one-finger drag across covers selects them.
+    func collectionView(_ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
+        shelf == .novels
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {
+        setEditing(true, animated: true)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+        guard !isEditing, indexPaths.count == 1, let key = dataSource.itemIdentifier(for: indexPaths[0]), let item = items[key] else { return nil }
+        let menu: UIMenu?
+        if key.hasPrefix("novel:") {
+            menu = app.inLibrary(item.id).map { self.menu(for: $0) }
+        } else {
+            menu = app.publications.first { $0.id == item.id }.map { self.menu(for: $0) }
+        }
+        guard let menu else { return nil }
+        return UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { _ in menu }
+    }
+
+    /// The lifted cover keeps its rounded corners; a list row lifts with some room around it.
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                        highlightPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        let parameters = UIPreviewParameters()
+        if cell is CoverListCell {
+            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: -8, dy: -8), cornerRadius: 12)
+        } else {
+            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 5)
+        }
+        return UITargetedPreview(view: cell.contentView, parameters: parameters)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                        dismissalPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        self.collectionView(collectionView, contextMenuConfiguration: configuration, highlightPreviewForItemAt: indexPath)
+    }
+
+    /// Warm the cover cache for rows about to scroll in, as Photos and Books do.
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        let api = app.api
+        for indexPath in indexPaths {
+            guard let key = dataSource.itemIdentifier(for: indexPath), let url = items[key]?.cover,
+                  CoverCache.shared.cached(url) == nil else { continue }
+            Task { _ = await CoverCache.shared.cover(for: url, api: api) }
+        }
+    }
+}
+
+extension LibraryViewController: UISearchResultsUpdating {
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = searchController.searchBar.text ?? ""
+        guard text != novelQuery.text || text != bookQuery.text else { return }
+        novelQuery.text = text
+        bookQuery.text = text
+        refresh(animated: true)
+    }
+}
+
+/// A message in the middle of the screen when a shelf has nothing to show, with what to do about it.
+/// It sits over the grid rather than in it, so the shelf picker above stays where it is.
+final class EmptyStateView: UIStackView {
+    struct Action {
+        let title: String
+        var id: String? = nil
+        var prominent = false
+        let perform: () -> Void
+    }
+
+    private let imageView = UIImageView()
+    private let titleLabel = UILabel()
+    private let textLabel = UILabel()
+    private let buttons = UIStackView()
+    private var shown: String?
+
+    init() {
+        super.init(frame: .zero)
+        axis = .vertical
+        alignment = .center
+        spacing = 8
+        imageView.preferredSymbolConfiguration = .init(font: .systemFont(ofSize: 44, weight: .regular))
+        imageView.tintColor = .secondaryLabel
+        titleLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
+        titleLabel.textAlignment = .center
+        textLabel.font = .preferredFont(forTextStyle: .body)
+        textLabel.adjustsFontForContentSizeCategory = true
+        textLabel.textColor = .secondaryLabel
+        textLabel.numberOfLines = 0
+        textLabel.textAlignment = .center
+        buttons.axis = .vertical
+        buttons.alignment = .center
+        buttons.spacing = 8
+        addArrangedSubview(imageView)
+        setCustomSpacing(14, after: imageView)
+        addArrangedSubview(titleLabel)
+        addArrangedSubview(textLabel)
+        setCustomSpacing(16, after: textLabel)
+        addArrangedSubview(buttons)
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    func show(image: String, title: String, text: String?, actions: [Action]) {
+        let key = ([image, title, text ?? ""] + actions.map(\.title)).joined(separator: "|")
+        isHidden = false
+        // Rebuilt only when what it says changes; the buttons' actions are kept current regardless.
+        guard key != shown else {
+            for (button, action) in zip(buttons.arrangedSubviews.compactMap { $0 as? UIButton }, actions) { setAction(action, on: button) }
+            return
+        }
+        shown = key
+        imageView.image = UIImage(systemName: image)
+        titleLabel.text = title
+        textLabel.text = text
+        textLabel.isHidden = (text ?? "").isEmpty
+        buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for action in actions {
+            let button = UIButton(configuration: Self.style(prominent: action.prominent))
+            button.configuration?.title = action.title
+            button.accessibilityIdentifier = action.id
+            setAction(action, on: button)
+            buttons.addArrangedSubview(button)
+        }
+        buttons.isHidden = actions.isEmpty
+    }
+
+    func hide() {
+        isHidden = true
+    }
+
+    /// Only the buttons take touches; elsewhere a drag reaches the grid below, to pull to refresh.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        var view = hit
+        while let current = view, current !== self {
+            if current is UIControl { return hit }
+            view = current.superview
+        }
+        return nil
+    }
+
+    private func setAction(_ action: Action, on button: UIButton) {
+        let id = UIAction.Identifier("empty.action")
+        button.removeAction(identifiedBy: id, for: .touchUpInside)
+        button.addAction(UIAction(identifier: id) { _ in action.perform() }, for: .touchUpInside)
+    }
+
+    private static func style(prominent: Bool) -> UIButton.Configuration {
+        if #available(iOS 26.0, *) { return prominent ? .prominentGlass() : .glass() }
+        return prominent ? .borderedProminent() : .borderless()
+    }
+}

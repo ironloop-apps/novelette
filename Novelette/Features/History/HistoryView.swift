@@ -23,7 +23,7 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        RoutedStack {
             List {
                 ForEach(days, id: \.0) { day, items in
                     Section(dayLabel(day)) {

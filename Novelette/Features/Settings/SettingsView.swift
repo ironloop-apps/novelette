@@ -7,7 +7,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var app = app
-        NavigationStack {
+        RoutedStack {
             Form {
                 Section {
                     NavigationLink(value: Route.connection) {

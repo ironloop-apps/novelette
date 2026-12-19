@@ -1,0 +1,103 @@
+import UIKit
+
+/// The Library grid's first row, which scrolls with the covers: the Novels and Books picker, then on
+/// the Novels shelf the category menu (as Aidoku's header row: the category on show with a small
+/// chevron, opening a menu), and any note about what the shelf leaves out.
+final class LibraryHeaderView: UICollectionReusableView {
+    static let kind = "library.header"
+
+    /// What the row shows. The library measures the row for each new content and sizes it to fit.
+    struct Content: Equatable {
+        var shelf: LibraryShelf
+        /// The category on show, or nil for no category row.
+        var category: String?
+        var offline: Bool
+        var note: String?
+    }
+
+    let shelfControl = UISegmentedControl(items: LibraryShelf.allCases.map(\.rawValue))
+    let categoryButton = UIButton(configuration: .plain())
+    private let categoryRow = UIView()
+    private let offlineLabel = UILabel()
+    private let noteLabel = UILabel()
+    private var content: Content?
+    var onShelf: ((LibraryShelf) -> Void)?
+    /// The category menu's items, built each time it opens, so its checkmarks are current and the
+    /// menu is never replaced while it is open.
+    var categoryItems: (() -> [UIMenuElement])?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        shelfControl.accessibilityIdentifier = "library.shelf"
+        shelfControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onShelf?(LibraryShelf.allCases[max(0, self.shelfControl.selectedSegmentIndex)])
+        }, for: .valueChanged)
+
+        categoryButton.configuration?.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13))
+        categoryButton.configuration?.imagePlacement = .trailing
+        categoryButton.configuration?.imagePadding = 3
+        categoryButton.configuration?.contentInsets = .zero
+        categoryButton.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            return attributes
+        }
+        categoryButton.tintColor = .label
+        categoryButton.showsMenuAsPrimaryAction = true
+        categoryButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.categoryItems?() ?? [])
+        }])
+        categoryButton.accessibilityIdentifier = "library.category"
+        categoryButton.translatesAutoresizingMaskIntoConstraints = false
+        categoryRow.addSubview(categoryButton)
+
+        offlineLabel.font = .preferredFont(forTextStyle: .caption1)
+        offlineLabel.adjustsFontForContentSizeCategory = true
+        offlineLabel.textColor = .secondaryLabel
+        offlineLabel.textAlignment = .center
+        let offline = NSMutableAttributedString(string: "")
+        offline.append(NSAttributedString(attachment: NSTextAttachment(image: UIImage(systemName: "icloud.slash")!
+            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal))))
+        offline.append(NSAttributedString(string: " Offline — showing your saved library"))
+        offlineLabel.attributedText = offline
+
+        noteLabel.font = .preferredFont(forTextStyle: .footnote)
+        noteLabel.adjustsFontForContentSizeCategory = true
+        noteLabel.textColor = .secondaryLabel
+        noteLabel.numberOfLines = 0
+
+        let stack = UIStackView(arrangedSubviews: [shelfControl, categoryRow, offlineLabel, noteLabel])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        let guide = safeAreaLayoutGuide
+        // Below required, so the stack's own zero height for a hidden row wins.
+        let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 36)
+        rowHeight.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            rowHeight,
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: ShelfMetrics.margin),
+            stack.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -ShelfMetrics.margin),
+            categoryButton.leadingAnchor.constraint(equalTo: categoryRow.leadingAnchor),
+            categoryButton.trailingAnchor.constraint(lessThanOrEqualTo: categoryRow.trailingAnchor),
+            categoryButton.centerYAnchor.constraint(equalTo: categoryRow.centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ content: Content) {
+        guard content != self.content else { return }
+        self.content = content
+        shelfControl.selectedSegmentIndex = LibraryShelf.allCases.firstIndex(of: content.shelf) ?? 0
+        categoryRow.isHidden = content.category == nil
+        categoryButton.configuration?.title = content.category
+        offlineLabel.isHidden = !content.offline
+        noteLabel.text = content.note
+        noteLabel.isHidden = content.note == nil
+    }
+}
