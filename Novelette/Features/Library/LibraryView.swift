@@ -901,15 +901,15 @@ struct NavigationBarSlide: UIViewRepresentable {
     final class Probe: UIView {
         var wantsHidden = false
         private weak var movedBar: UINavigationBar?
-        private var lastSize = CGSize.zero
+        private var lastWidth: CGFloat = 0
 
-        /// A new size (rotation, an iPad split resize) changes what the bar's shift should be,
-        /// so the bar goes back and is moved again once its new frame is settled.
+        /// A new width (rotation, an iPad split resize) can change the bar's height, so the
+        /// shift is worked out again once the new layout is in. Only the width: the height
+        /// changes as the bar itself moves, and putting the bar back on that held it in place.
         override func layoutSubviews() {
             super.layoutSubviews()
-            defer { lastSize = bounds.size }
-            guard bounds.size != lastSize, movedBar != nil else { return }
-            restore()
+            defer { lastWidth = bounds.width }
+            guard bounds.width != lastWidth, lastWidth > 0, movedBar != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.sync(animated: false) }
         }
 
