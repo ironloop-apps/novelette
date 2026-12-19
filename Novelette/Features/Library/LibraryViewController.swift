@@ -323,9 +323,17 @@ final class LibraryViewController: UIViewController {
         }
     }
 
+    /// Back to the top, with the large title and the search field showing again.
+    func scrollToTop() {
+        let top = -collectionView.adjustedContentInset.top
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
+    }
+
     private func openRequestedNovel() {
         guard let id = app.openNovelFromPush else { return }
         app.openNovelFromPush = nil
+        // A page opened over Select mode would keep its toolbar and the hidden tab bar.
+        if isEditing { setEditing(false, animated: false) }
         navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
     }
 
@@ -593,6 +601,8 @@ final class LibraryViewController: UIViewController {
         }
     }
 
+    private var lastFiltering: Bool?
+
     /// On iOS 26 the More button turns into a filter glyph while filters are on, as Aidoku's does.
     private func updateMoreButton() {
         let filtering = shelf == .novels ? novelQuery.activeFilters > 0 : !bookQuery.source.isEmpty
@@ -603,6 +613,9 @@ final class LibraryViewController: UIViewController {
                 ? UIImage(systemName: "line.3.horizontal.decrease")?.withTintColor(.white, renderingMode: .alwaysOriginal)
                 : UIImage(systemName: "ellipsis")
         } else {
+            // Only on a change: resetting it while the Filter menu is held open can close the menu.
+            guard filtering != lastFiltering else { return }
+            lastFiltering = filtering
             moreItem.image = UIImage(systemName: filtering ? "ellipsis.circle.fill" : "ellipsis.circle")
         }
     }
@@ -984,12 +997,15 @@ final class LibraryViewController: UIViewController {
                         showNotice("Queued on the server for \(count) \(request.novelIds.count == 1 ? "novel" : "novels").")
                     }
                 } else {
-                    // What failed stays selected, to try again.
-                    for path in collectionView.indexPathsForSelectedItems ?? [] { collectionView.deselectItem(at: path, animated: false) }
-                    for id in failed.map(\.novelId) {
-                        if let path = dataSource.indexPath(for: "novel:" + id) { collectionView.selectItem(at: path, animated: false, scrollPosition: []) }
+                    // What failed stays selected, to try again (only in Select mode: outside it a
+                    // selected cover would need two taps to open).
+                    if isEditing {
+                        for path in collectionView.indexPathsForSelectedItems ?? [] { collectionView.deselectItem(at: path, animated: false) }
+                        for id in failed.map(\.novelId) {
+                            if let path = dataSource.indexPath(for: "novel:" + id) { collectionView.selectItem(at: path, animated: false, scrollPosition: []) }
+                        }
+                        updateSelectionUI()
                     }
-                    updateSelectionUI()
                     showNotice("\(failed.count) could not be updated: \(failed.first?.error ?? "")")
                 }
             } catch {

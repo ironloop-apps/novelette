@@ -32,7 +32,11 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var app = app
-        TabView(selection: $tab) {
+        // Tapping the tab already on show comes through the binding with the same value.
+        TabView(selection: Binding(get: { tab }, set: { new in
+            if new == tab && new == "library" { app.libraryReselects += 1 }
+            tab = new
+        })) {
             LibraryTab()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
                 .tag("library")

@@ -12,7 +12,7 @@ struct LibraryTab: View {
     @State private var hidesTabBar = false
 
     var body: some View {
-        LibraryStack(app: app, readerZoom: readerZoom, hidesTabBar: $hidesTabBar)
+        LibraryStack(app: app, readerZoom: readerZoom, hidesTabBar: $hidesTabBar, reselects: app.libraryReselects)
             .ignoresSafeArea()
             .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
     }
@@ -22,13 +22,20 @@ private struct LibraryStack: UIViewControllerRepresentable {
     let app: AppModel
     let readerZoom: Namespace.ID?
     let hidesTabBar: Binding<Bool>
+    let reselects: Int
 
     func makeUIViewController(context: Context) -> LibraryNavigationController {
-        LibraryNavigationController(app: app, readerZoom: readerZoom, hidesTabBar: hidesTabBar)
+        let controller = LibraryNavigationController(app: app, readerZoom: readerZoom, hidesTabBar: hidesTabBar)
+        controller.reselects = reselects
+        return controller
     }
 
     func updateUIViewController(_ controller: LibraryNavigationController, context: Context) {
         controller.readerZoom = readerZoom
+        if reselects != controller.reselects {
+            controller.reselects = reselects
+            controller.tabReselected()
+        }
     }
 }
 
@@ -54,6 +61,14 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    var reselects = 0
+
+    /// The tab tapped again: back to the Library, or, already there, to the top of the grid.
+    func tabReselected() {
+        if viewControllers.count > 1 { popToRootViewController(animated: true) }
+        else { (viewControllers.first as? LibraryViewController)?.scrollToTop() }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
