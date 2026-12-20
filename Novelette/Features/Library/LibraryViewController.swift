@@ -545,7 +545,7 @@ final class LibraryViewController: UIViewController {
 
     /// Rests the grid at its true top, with the large title and the search field out, as a tap
     /// on the status bar would. Measured on the simulator: the space above the grid grows after
-    /// its first layout (174 against 132) and the grid was left 42 points down, the shelf picker
+    /// its first layout (174 against 132), leaving the grid 42 points down, the shelf picker
     /// under the bar and the search field folded away. Repeated because unfolding the search
     /// field grows that space again.
     private func settleAtTop() {
@@ -553,7 +553,12 @@ final class LibraryViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.readerScrolled, !self.collectionView.isTracking else { return }
             for _ in 0..<3 {
-                let top = -self.collectionView.adjustedContentInset.top
+                // A folded search field opens as the grid is pulled past its top by the field's
+                // height, as a pull by hand does; measured, a grid set just at its top left it folded.
+                var top = -self.collectionView.adjustedContentInset.top
+                if let field = self.navigationItem.searchController?.searchBar, field.bounds.height < 1 {
+                    top -= field.sizeThatFits(CGSize(width: self.view.bounds.width, height: .greatestFiniteMagnitude)).height
+                }
                 guard self.collectionView.contentOffset.y != top else { break }
                 self.collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
                 self.navigationController?.view.layoutIfNeeded()
