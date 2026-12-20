@@ -196,7 +196,9 @@ private final class AnimationProbe: UIView {
                 if let i = groups.firstIndex(where: { $0.0 == entry }) { groups[i].1 += 1 } else { groups.append((entry, 1)) }
             }
             let animations = found.isEmpty ? "none" : "\(found.count): " + groups.map { "\($0.0) ×\($0.1)" }.joined(separator: " | ")
-            return layoutState() + " || " + animations
+            let counts = PerfProbe.shared.counts
+            let updates = "list.apply \(counts["list.apply"] ?? 0) list.host \(counts["list.host"] ?? 0)"
+            return layoutState() + " | " + updates + " || " + animations
         }
         set {}
     }

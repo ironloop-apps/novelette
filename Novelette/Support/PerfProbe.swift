@@ -38,7 +38,11 @@ final class PerfProbe {
         return value
     }
 
+    /// How many times each timing was recorded, for telling a one-off from a loop.
+    private(set) var counts: [String: Int] = [:]
+
     func record(_ name: String, _ seconds: Double) {
+        counts[name, default: 0] += 1
         guard enabled else { return }
         results[name] = seconds
         onChange?()
