@@ -768,6 +768,7 @@ final class NovelTours: ScreenshotTests {
         executionTimeAllowance = 600
         launch()
         openFirstNovel()
+        print("animations: novel page | \(element("app.animations").label)")
         scrollTo("novel.select").tap()
         app.swipeUp()
         // Newest first, as in the old app.
@@ -779,7 +780,9 @@ final class NovelTours: ScreenshotTests {
         app.buttons["Download"].tap()
         XCTAssertFalse(app.staticTexts["2 selected"].waitForExistence(timeout: 2), "the action ends selection")
 
+        print("animations: after selection | \(element("app.animations").label)")
         wait("novel.more").tap()
+        print("animations: menu open | \(element("app.animations").label)")
         // A long menu: on iOS 27 items past its visible part appear only once scrolled to.
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
         for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {

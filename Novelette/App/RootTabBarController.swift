@@ -51,6 +51,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
+        view.addSubview(AnimationProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1)))
         var controllers: [UIViewController] = []
         for tab in Tab.allCases {
             let controller: UIViewController
@@ -142,5 +143,36 @@ final class TabHostingController: UIHostingController<AnyView> {
     override var tabBarItem: UITabBarItem! {
         get { storedTabBarItem ?? super.tabBarItem }
         set { storedTabBarItem = newValue }
+    }
+}
+
+
+/// For the UI tests: the animations still running in every window when the label is read,
+/// as "view type: keys", to find what keeps the app from settling.
+private final class AnimationProbe: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityIdentifier = "app.animations"
+        isUserInteractionEnabled = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var accessibilityLabel: String? {
+        get {
+            var found: [String] = []
+            func walk(_ layer: CALayer) {
+                if let keys = layer.animationKeys(), !keys.isEmpty {
+                    let owner = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
+                    found.append("\(owner): \(keys.joined(separator: ","))")
+                }
+                layer.sublayers?.forEach(walk)
+            }
+            for scene in UIApplication.shared.connectedScenes {
+                for window in (scene as? UIWindowScene)?.windows ?? [] { walk(window.layer) }
+            }
+            return found.isEmpty ? "none" : "\(found.count): " + found.prefix(12).joined(separator: " | ")
+        }
+        set {}
     }
 }
