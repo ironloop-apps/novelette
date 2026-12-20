@@ -281,6 +281,9 @@ struct Publication: Codable, Hashable, Identifiable {
     var seriesKey: String?
     var createdAt: String?
     var updatedAt: String?
+    /// AI-written from the description (detail endpoint only, once the server's AI has run).
+    var tags: [String]?
+    var contentNotes: [String]?
 }
 
 struct PublicationResource: Codable, Hashable {
@@ -298,6 +301,8 @@ struct PublicationReadingOrderItem: Codable, Hashable {
     var readable: Bool?
     var textOffset: Int?
     var navigationTitle: String?
+    /// Only on sections the reader has finished, once the server's AI has summarised them.
+    var recap: PublicationRecap?
 }
 
 struct PublicationContentPage: Codable {

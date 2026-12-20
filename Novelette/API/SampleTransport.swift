@@ -63,14 +63,37 @@ struct SampleTransport: Transport {
                 ["chapterId": "\(novel)-c\(i + 1)", "novelId": novel, "novelTitle": title, "source": "sample",
                  "chapterTitle": "Chapter \(i + 1)", "chapterNumber": i + 1, "readAt": Sample.iso(hoursAgo: Double(5 - i))]
             }])
+        case path == "/api/v1/admin/llm/status":
+            switch SampleAI.state {
+            case "old": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            case "off": return ok(["enabled": false, "state": "off", "counts": J(), "failures": [J]()])
+            default: return ok(["enabled": true, "state": "idle", "model": SampleAI.model, "counts": J(), "failures": [J]()])
+            }
+        case path.hasPrefix("/api/v1/publications/") && (path.hasSuffix("/previously") || path.hasSuffix("/who")):
+            switch SampleAI.state {
+            case "offline": throw URLError(.notConnectedToInternet)
+            case "error": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)!)
+            case "old": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            default: break
+            }
+            let id = String(path.split(separator: "/")[3])
+            if path.hasSuffix("/who") { return ok(SampleAI.who(book: id, upto: Int(q["upto"] ?? "") ?? 0)) }
+            return ok(SampleAI.previously(book: id, before: Int(q["before"] ?? "") ?? 1))
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/manifest"):
             let id = String(path.split(separator: "/")[3])
             let book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
-            return ok(["publication": book, "resources": [J](), "readingOrder": [J](),
+            let order: [J] = (0..<3).map { i in SampleAI.withRecap(["position": i, "linear": true, "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml"] as J], position: i) }
+            return ok(["publication": book, "resources": [J](), "readingOrder": order,
                        "navigation": (0..<3).map { i -> J in ["id": "nav-\(i)", "title": "Part \(i + 1)", "resourceId": "res-\(i)"] }])
         case path.hasPrefix("/api/v1/publications/") && path.split(separator: "/").count == 4:
             let id = String(path.split(separator: "/")[3])
-            return ok(Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0])
+            var book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
+            // The AI tags come with a book's detail only, as from the server.
+            if SampleAI.hasData, book["id"] as? String == "b-1" {
+                book["tags"] = ["Epistolary", "Literary Fiction", "Maritime", "Slow Burn", "Found Family"]
+                book["contentNotes"] = ["Grief", "Shipwreck"]
+            }
+            return ok(book)
         case path == "/api/v1/covers":
             return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/genres":
@@ -109,11 +132,11 @@ struct SampleTransport: Transport {
             let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
             return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/content"):
-            let items: [J] = (0..<3).map { i in [
+            let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
                              "contentHtml": "<h2>Part \(i + 1)</h2>" + (Sample.prose + Sample.prose + Sample.prose).map { "<p>\($0)</p>" }.joined()] as J,
-            ] }
+            ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
             return ok(["locator": ["revisionId": "r1", "resourceId": "res-1", "progression": 0.3, "totalProgression": 0.42] as J])
@@ -195,7 +218,9 @@ enum Sample {
 
     static let books: [J] = [
         ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "source": "shelf",
-         "seriesTitle": "The Lighthouse Years", "seriesIndex": 1, "description": "Letters from a keeper who never once saw the ship she was waiting for.", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
+         "seriesTitle": "The Lighthouse Years", "seriesIndex": 1, "description": "Letters from a keeper who never once saw the ship she was waiting for.", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10),
+         // `-aiGap`: last read five days ago, so opening it offers "previously on".
+         "lastReadAt": ProcessInfo.processInfo.arguments.contains("-aiGap") ? iso(hoursAgo: 120) as Any : NSNull() as Any],
         ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "source": "shelf", "totalProgression": 0.9, "finished": true, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
     ]
 
@@ -332,5 +357,75 @@ enum Sample {
             (title as NSString).draw(in: CGRect(x: 24, y: 300, width: size.width - 48, height: 140), withAttributes: attrs)
         }
         return image.pngData() ?? Data()
+    }
+}
+
+/// The server's AI book tools, faked for the tours. `-aiState` picks a state: full (default),
+/// empty (on, nothing written yet), off (turned off on the server), old (a server without
+/// them), offline (their requests fail to connect) or error (the server answers 500).
+enum SampleAI {
+    static let state: String = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-aiState"), i + 1 < args.count { return args[i + 1] }
+        return "full"
+    }()
+
+    /// Recaps and tags come with the book itself, so they show even when the AI requests fail.
+    static var hasData: Bool { ["full", "offline", "error"].contains(state) }
+
+    static let model = "qwen3:30b-a3b-instruct-2507-q4_K_M"
+
+    static let recaps: [Int: String] = [
+        0: "Wren unrolls a map of the northern quarter that is still smoking from the fire it foretold. The clerk asks her to chart the cold city, which no surviving map records, and she agrees before she has decided whether her gift is a warning or a cause.",
+        1: "Wren and the clerk walk the harbour wall to the lower town, where the bells ring at the wrong hour. The harbour master grudgingly admits he owes her a favour, and by the time the lamplighters come out the two of them have a plan with edges.",
+    ]
+
+    /// The saved place is in Part 2, so only Part 1 is finished and recapped.
+    static func withRecap(_ item: J, position: Int) -> J {
+        guard hasData, position < 1, let text = recaps[position] else { return item }
+        var item = item
+        item["recap"] = ["text": text, "model": model, "generatedAt": Sample.iso(hoursAgo: 3)] as J
+        return item
+    }
+
+    static func previously(book: String, before: Int) -> J {
+        var json: J = ["publicationId": book, "before": max(before, 0), "requestedBefore": before,
+                       "available": false, "source": "none", "text": "", "sections": [J]()]
+        guard state == "full", before > 0 else { return json }
+        let sections = (0..<min(before, 2)).map { ["position": $0, "label": "Part \($0 + 1)", "recap": recaps[$0] ?? ""] as J }
+        json["available"] = true
+        json["sections"] = sections
+        json["model"] = model
+        json["generatedAt"] = Sample.iso(hoursAgo: 3)
+        if before == 1 {
+            // A stitched paragraph exists for exactly this boundary.
+            json["source"] = "previously_on"
+            json["text"] = "Wren showed the clerk a map of the northern quarter that was still smoking from the fire it foretold. He asked her to chart the cold city, a place no surviving map records, and she said yes before deciding whether her gift is a warning or a cause."
+        } else {
+            json["source"] = "recaps"
+            json["text"] = sections.compactMap { $0["recap"] as? String }.joined(separator: "\n\n")
+        }
+        return json
+    }
+
+    static let names: [(String, String, Int, Int)] = [
+        ("Wren Halloway", "A mapmaker at Lantern Hall whose maps show places shortly before they burn.", 0, 2),
+        ("The clerk", "Brings Wren her commissions and asks her to chart the cold city.", 0, 2),
+        ("Lantern Hall", "The counting-house where Wren has inked maps for eleven years.", 0, 1),
+        ("The cold city", "A city that has never burned and that no surviving map records.", 0, 2),
+        ("The lower-town bells", "Bells nobody trusts to keep the hour, though everyone still listens.", 0, 1),
+        ("The lamplighters", "Keep a list of names nobody is allowed to read aloud.", 1, 1),
+        ("The harbour master", "Owes Wren a favour he would rather forget.", 1, 1),
+    ]
+
+    static func who(book: String, upto: Int) -> J {
+        var items: [J] = []
+        if state == "full" {
+            for (name, description, position, mentions) in names where position <= upto {
+                let first: J = ["position": position, "label": "Part \(position + 1)"]
+                items.append(["name": name, "description": description, "firstAppearance": first, "mentions": mentions])
+            }
+        }
+        return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items]
     }
 }

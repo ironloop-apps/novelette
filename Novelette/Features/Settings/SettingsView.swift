@@ -28,6 +28,8 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.display")
                     NavigationLink { CategoriesSettingsView() } label: { Label("Categories", systemImage: "folder") }
                         .accessibilityIdentifier("settings.categories")
+                    NavigationLink { BookAISettingsView() } label: { Label("AI Recaps", systemImage: "sparkles") }
+                        .accessibilityIdentifier("settings.ai")
                 }
                 Section("Words") {
                     NavigationLink { DictionariesSettingsView() } label: { Label("Dictionaries", systemImage: "character.book.closed") }

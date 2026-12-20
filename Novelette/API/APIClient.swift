@@ -283,6 +283,16 @@ final class APIClient: @unchecked Sendable {
     func savePublicationProgress(_ id: String, _ locator: PublicationLocator) async throws {
         try await raw("PUT", "/api/v1/publications/\(esc(id))/progress", body: locator)
     }
+    /// AI "previously on" for the section at `before` (the server clamps it to the saved place).
+    func publicationPreviously(_ id: String, before: Int?) async throws -> PublicationPreviously {
+        try await get("/api/v1/publications/\(esc(id))/previously", query: ["before": before.map { String($0) }])
+    }
+    /// AI "who is this" list up to and including section `upto` (clamped to the last finished one).
+    func publicationWho(_ id: String, upto: Int?) async throws -> PublicationWho {
+        try await get("/api/v1/publications/\(esc(id))/who", query: ["upto": upto.map { String($0) }])
+    }
+    /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
+    func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }
     func publicationStyles(_ id: String) async throws -> String {
         String(decoding: try await raw("GET", "/api/v1/publications/\(esc(id))/styles"), as: UTF8.self)
     }

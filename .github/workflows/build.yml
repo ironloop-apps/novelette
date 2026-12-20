@@ -93,7 +93,7 @@ jobs:
       # jobs left waiting for one are dropped after 15 minutes.
       max-parallel: 1
       matrix:
-        tours: [LibraryTours, NovelTours, ReaderTours, AppTours]
+        tours: [LibraryTours, NovelTours, ReaderTours, AppTours, BookAITours]
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
