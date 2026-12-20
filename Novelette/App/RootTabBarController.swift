@@ -171,7 +171,12 @@ private final class AnimationProbe: UIView {
             for scene in UIApplication.shared.connectedScenes {
                 for window in (scene as? UIWindowScene)?.windows ?? [] { walk(window.layer) }
             }
-            return found.isEmpty ? "none" : "\(found.count): " + found.prefix(12).joined(separator: " | ")
+            // Grouped by owner, so a sample reads "UICollectionView×3: bounds.size…".
+            var groups: [(String, Int)] = []
+            for entry in found {
+                if let i = groups.firstIndex(where: { $0.0 == entry }) { groups[i].1 += 1 } else { groups.append((entry, 1)) }
+            }
+            return found.isEmpty ? "none" : "\(found.count): " + groups.map { "\($0.0) ×\($0.1)" }.joined(separator: " | ")
         }
         set {}
     }

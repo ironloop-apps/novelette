@@ -783,6 +783,10 @@ final class NovelTours: ScreenshotTests {
         print("animations: after selection | \(element("app.animations").label)")
         wait("novel.more").tap()
         print("animations: menu open | \(element("app.animations").label)")
+        for second in [3, 8, 20] {
+            Thread.sleep(forTimeInterval: second == 3 ? 3 : (second == 8 ? 5 : 12))
+            print("animations: menu open +\(second)s | \(element("app.animations").label)")
+        }
         // A long menu: on iOS 27 items past its visible part appear only once scrolled to.
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
         for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
