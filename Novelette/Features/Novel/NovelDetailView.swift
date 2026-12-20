@@ -793,7 +793,7 @@ struct RelatedNovelsPage: View {
                 Text(heading).font(.title3.weight(.semibold))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)], alignment: .leading, spacing: 16) {
                     ForEach(items) { item in
-                        RouteLink(.novel(id: item.id, title: item.title)) {
+                        RouteLink(.novel(id: item.id, title: item.title), zoom: true) {
                             NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle)
                         }
                         .buttonStyle(.plain)

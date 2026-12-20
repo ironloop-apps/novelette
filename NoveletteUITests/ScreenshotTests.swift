@@ -1570,6 +1570,24 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5), "connection test should succeed against the sample server")
     }
 
+    /// A search result opens its page zoomed out of the cover (as Aidoku's grids do), and a swipe
+    /// down with the page at the top is the zoom's own way back to the results.
+    func testSearchResultZooms() {
+        launch()
+        tab("Browse").tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("tide\n")
+        wait("result.n-tide").tap()
+        XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page opens")
+        sleep(1)
+        snap("33b-result-zoomed-in")
+        app.swipeDown()
+        XCTAssertTrue(element("novel.title").waitForNonExistence(timeout: 5), "a swipe down zooms back to the results")
+        XCTAssertTrue(waitHittable(wait("result.n-tide")), "the results show again")
+    }
+
     /// The tab bar is UIKit's: tapping the tab on show goes back to its first screen, in the Library
     /// (a UIKit stack) and in a SwiftUI tab alike, and a pushed page's title never replaces the tab's.
     func testTabReselectGoesBack() {

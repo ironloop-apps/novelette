@@ -27,6 +27,7 @@ struct NovelCard: View {
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay { CoverImage(url: cover, title: title, nsfw: nsfw, mode: mode) }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .routeZoomSource(cornerRadius: 8)
                 .overlay(alignment: .topTrailing) {
                     if let badge, badge > 0 {
                         Text(badge > 99 ? "99+" : "\(badge)")
