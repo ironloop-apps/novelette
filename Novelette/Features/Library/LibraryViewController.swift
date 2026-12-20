@@ -135,7 +135,6 @@ final class LibraryViewController: UIViewController {
         search.obscuresBackgroundDuringPresentation = false
         search.searchBar.placeholder = "Search"
         navigationItem.searchController = search
-        navigationItem.preferredSearchBarPlacement = .stacked
         // As Aidoku: off for the first layout so the field shows, on from viewDidAppear so it tucks
         // away with the scroll. (Left off until the first drag, the pinned field overlapped the
         // grid's first row: iOS doesn't count a pinned stacked field in the grid's top inset.)
