@@ -40,8 +40,11 @@ final class BookAITours: ScreenshotTests {
             if app.popovers.firstMatch.exists { dismissPopover(); sleep(1); continue }
             let done = app.navigationBars[title].buttons["Done"]
             if done.exists && done.isHittable { done.tap(); sleep(1); continue }
-            for name in ["Cancel", "close"] where app.buttons[name].exists && app.buttons[name].isHittable {
-                app.buttons[name].tap()
+            // An active search hides the sheet's Done; its own close (×) or Cancel ends it first.
+            // The reader's close button is never the one meant here.
+            let ends = app.buttons.matching(NSPredicate(format: "label IN %@ AND identifier != 'book.close'", ["Cancel", "close", "Close"]))
+            for i in 0..<ends.count where ends.element(boundBy: i).isHittable {
+                ends.element(boundBy: i).tap()
                 break
             }
             sleep(1)
