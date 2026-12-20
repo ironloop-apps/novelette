@@ -1424,20 +1424,21 @@ struct BookReaderView: View {
     private func sheets(_ content: some View) -> some View {
         content
             .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 }), onDismiss: { model?.presentPending() }) {
-                contentsPanel
+                contentsPanel.readerPanelScheme(palette)
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
                 ReaderSettingsSheet(done: { showSettings = false })
                     .readerPanelPresentation()
+                    .readerPanelScheme(palette)
             }
             .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
-                whoPanel
+                whoPanel.readerPanelScheme(palette)
             }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
-                WordLookupSheet(selection: selection, model: model)
+                WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette)
             }
             .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
-                HighlightSheet(entry: entry) { model?.removeHighlight(entry) }
+                HighlightSheet(entry: entry) { model?.removeHighlight(entry) }.readerPanelScheme(palette)
             }
     }
 

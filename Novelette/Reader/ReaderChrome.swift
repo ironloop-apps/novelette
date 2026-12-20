@@ -65,7 +65,7 @@ struct ReaderToolbar: ToolbarContent {
             .disabled(contentsDisabled)
             .accessibilityIdentifier(ids.contents)
             .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.contents().frame(idealWidth: 420, idealHeight: 640)
+                popovers?.contents().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette)
             }
             if let copy {
                 Button(action: copy) {
@@ -80,7 +80,7 @@ struct ReaderToolbar: ToolbarContent {
             .tint(tint)
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
+                popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette)
             }
             if let more {
                 Menu {
@@ -91,7 +91,7 @@ struct ReaderToolbar: ToolbarContent {
                 .tint(tint)
                 .accessibilityIdentifier(more.id)
                 .popover(isPresented: more.popoverShown ?? .constant(false), arrowEdge: .top) {
-                    more.popover().frame(idealWidth: 420, idealHeight: 640)
+                    more.popover().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette)
                 }
             }
         }
@@ -199,6 +199,13 @@ struct ReaderTitle: ViewModifier {
 }
 
 extension View {
+    /// A panel the reader presents (popover or sheet) in the page's light or dark. Presented
+    /// panels take the window's style, which is the app's (often dark), not the page's
+    /// (sepia reads light), since the readers are hosted by UIKit.
+    func readerPanelScheme(_ palette: ReaderPalette) -> some View {
+        preferredColorScheme(palette.isDark ? .dark : .light)
+    }
+
     /// Standard bars in the page's own colours, so Sepia stays sepia and Dark stays dark,
     /// shown and hidden with the reader's controls.
     func readerBars(_ palette: ReaderPalette, visible: Bool) -> some View {

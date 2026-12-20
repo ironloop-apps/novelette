@@ -68,9 +68,10 @@ struct ReaderScreen: View {
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
                 .readerPanelPresentation()
+                .readerPanelScheme(palette)
         }
         .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
-            ChapterListSheet(model: model)
+            ChapterListSheet(model: model).readerPanelScheme(palette)
         }
     }
 
