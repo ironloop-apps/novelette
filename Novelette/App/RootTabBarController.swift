@@ -87,8 +87,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     func hideTabBar(_ hidden: Bool) {
         if #available(iOS 18.0, *) {
             guard isTabBarHidden != hidden else { return }
-            // As Aidoku: the property inside a plain animation. setTabBarHidden(_:animated:) left an
-            // animation the UI tests never saw finish, so every later step waited a minute.
+            // As Aidoku: the property inside a plain animation.
             UIView.animate(withDuration: CATransaction.animationDuration()) { self.isTabBarHidden = hidden }
         } else {
             tabBar.isHidden = hidden

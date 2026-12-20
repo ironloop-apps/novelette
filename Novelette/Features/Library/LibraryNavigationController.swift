@@ -68,6 +68,27 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
     }
 
     func setTabBarHidden(_ hidden: Bool) {
-        (tabBarController as? RootTabBarController)?.hideTabBar(hidden)
+        let tabs = tabBarController as? RootTabBarController
+        // The Library shows its own selection toolbar.
+        guard !(topViewController is LibraryViewController) else { tabs?.hideTabBar(hidden); return }
+        // A pushed page selecting (the novel page's chapters), as Aidoku's novel page does it: the
+        // toolbar comes up as the tab bar goes, and on the way back fades before it's hidden. UIKit
+        // alone decides the toolbar here; with SwiftUI deciding it too, the page's size flipped
+        // back and forth and the chapter list animated without end (measured on the simulator).
+        if hidden {
+            UIView.animate(withDuration: 0.3) {
+                self.isToolbarHidden = false
+                self.toolbar.alpha = 1
+                tabs?.hideTabBar(true)
+            }
+        } else {
+            UIView.animate(withDuration: 0.3) {
+                self.toolbar.alpha = 0
+                tabs?.hideTabBar(false)
+            } completion: { _ in
+                self.isToolbarHidden = true
+                self.toolbar.alpha = 1
+            }
+        }
     }
 }
