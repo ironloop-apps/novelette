@@ -584,7 +584,8 @@ final class LibraryViewController: UIViewController {
                 + "Choose All Books under View As to see \(looseBooks == 1 ? "it" : "them")."
         }()
         return LibraryHeaderView.Content(shelf: shelf, category: shelf == .novels && !app.categories.isEmpty ? categoryTitle : nil,
-                                         offline: app.showingCachedLibrary, note: note)
+                                         // Only once a fetch has failed: while the first fetch runs, the saved copy is just a head start.
+                                         offline: app.showingCachedLibrary && app.libraryError != nil, note: note)
     }
 
     private var categoryTitle: String {
