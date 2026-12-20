@@ -566,6 +566,11 @@ struct NovelDetailPage: View {
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // The title is in the header right under the bar: the bar keeps it only for the back
+        // button's history menu and shows none, as Aidoku's manga page does.
+        ToolbarItem(placement: .principal) {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             if selecting {
                 Button("Done") { withAnimation { selecting = false; selected = [] } }
