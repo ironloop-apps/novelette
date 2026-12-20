@@ -136,9 +136,9 @@ final class LibraryViewController: UIViewController {
         search.searchBar.placeholder = "Search"
         navigationItem.searchController = search
         navigationItem.preferredSearchBarPlacement = .stacked
-        // Shown at first, then tucked away as the covers scroll, from the first drag on (see
-        // scrollViewWillBeginDragging). Turned on at viewDidAppear, as Aidoku does, the first
-        // data load after it could leave the field tucked away before anyone had scrolled.
+        // As Aidoku: off for the first layout so the field shows, on from viewDidAppear so it tucks
+        // away with the scroll. (Left off until the first drag, the pinned field overlapped the
+        // grid's first row: iOS doesn't count a pinned stacked field in the grid's top inset.)
         navigationItem.hidesSearchBarWhenScrolling = false
 
         configureCollectionView()
@@ -305,6 +305,11 @@ final class LibraryViewController: UIViewController {
         super.viewWillAppear(animated)
         // A page pushed above may have shown the toolbar; here it belongs to selecting.
         navigationController?.setToolbarHidden(!isEditing, animated: animated)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
     }
 
     // MARK: Watching the app model
@@ -1242,7 +1247,6 @@ extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataS
     /// From the first drag, the search field tucks away as the covers scroll and comes back at the top.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         userScrolled = true
-        if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
     }
 
     /// The bar grows when the search field joins it after the first layout; a grid that was at
