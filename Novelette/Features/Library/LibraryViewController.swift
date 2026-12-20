@@ -330,6 +330,7 @@ final class LibraryViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
+        settleAtTop()
         updateMetricsProbe()
     }
 
@@ -536,6 +537,29 @@ final class LibraryViewController: UIViewController {
             }
         }
         PerfProbe.shared.record("grid.apply", CFAbsoluteTimeGetCurrent() - started)
+        if !next.isEmpty { settleAtTop() }
+    }
+
+    /// Set by the first drag: after it the grid stays wherever the reader leaves it.
+    private var readerScrolled = false
+
+    /// Rests the grid at its true top, with the large title and the search field out, as a tap
+    /// on the status bar would. Measured on the simulator: the space above the grid grows after
+    /// its first layout (174 against 132) and the grid was left 42 points down, the shelf picker
+    /// under the bar and the search field folded away. Repeated because unfolding the search
+    /// field grows that space again.
+    private func settleAtTop() {
+        guard !readerScrolled, view.window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.readerScrolled, !self.collectionView.isTracking else { return }
+            for _ in 0..<3 {
+                let top = -self.collectionView.adjustedContentInset.top
+                guard self.collectionView.contentOffset.y != top else { break }
+                self.collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
+                self.navigationController?.view.layoutIfNeeded()
+            }
+            self.updateMetricsProbe()
+        }
     }
 
     private func headerContent() -> LibraryHeaderView.Content {
@@ -1264,6 +1288,8 @@ final class LibraryViewController: UIViewController {
 
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
     func scrollViewDidScroll(_ scrollView: UIScrollView) { updateMetricsProbe() }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { readerScrolled = true }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? CoverCell)?.setEditing(isEditing, animated: false)
