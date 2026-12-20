@@ -1488,7 +1488,10 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(wait("storage.clearReadingCache").exists)
         snap("70-storage")
         app.navigationBars.buttons.firstMatch.tap()
-        scrollTo("settings.connection", up: true).tap()
+        // Back to the top of Settings: scrolling up until the row counts as hittable could leave it
+        // under the title bar, where the tap lands on the bar.
+        for _ in 0..<3 { app.swipeDown() }
+        wait("settings.connection").tap()
         wait("connection.showKey").tap()
         XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
         XCTAssertTrue(wait("connection.clear").exists)

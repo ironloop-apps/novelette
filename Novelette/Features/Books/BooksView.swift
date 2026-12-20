@@ -96,6 +96,8 @@ struct BookDetailView: View {
     @State private var zoomSource = UUID().uuidString
     @State var book: Publication
     @State private var navigation: [PublicationNavigationItem] = []
+    /// The spine, for the AI recaps of finished sections in Go To.
+    @State private var readingOrder: [PublicationReadingOrderItem] = []
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
@@ -142,6 +144,10 @@ struct BookDetailView: View {
                     .accessibilityIdentifier("bookdetail.goto")
                 }
                 .listRowSeparator(.hidden)
+                if app.ai.enabled, !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
+                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: app.ai.model)
+                        .listRowSeparator(.hidden)
+                }
             }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
@@ -172,7 +178,7 @@ struct BookDetailView: View {
             }
         }
         .sheet(isPresented: $showContents) {
-            ContentsSheet(items: navigation) { item in
+            ContentsSheet(items: navigation, order: app.ai.enabled ? readingOrder : []) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
@@ -181,7 +187,9 @@ struct BookDetailView: View {
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
-        .onChange(of: app.readerClosed) { _, _ in Task { await reload() } }
+        // The detail carries what the shelf's list leaves out (the AI tags).
+        .task { await reload(); await app.ai.refreshStatus() }
+        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation() } }
         .refreshable { await reload() }
     }
 
@@ -205,7 +213,10 @@ struct BookDetailView: View {
 
     private func loadNavigation() async {
         if let nav = app.books.package(book.id)?.navigation, !nav.isEmpty { navigation = nav }
-        if let manifest = try? await app.api.publicationManifest(book.id) { navigation = manifest.navigation ?? navigation }
+        if let manifest = try? await app.api.publicationManifest(book.id) {
+            navigation = manifest.navigation ?? navigation
+            readingOrder = manifest.readingOrder ?? []
+        }
     }
 }
 
@@ -213,7 +224,12 @@ struct ContentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let items: [PublicationNavigationItem]
     var current: String? = nil
+    /// The spine with any AI recaps of finished sections, shown under their rows.
+    var order: [PublicationReadingOrderItem] = []
+    /// Recaps only of sections before this spine position (the reader's place).
+    var recapsBefore: Int? = nil
     let pick: (PublicationNavigationItem) -> Void
+    @State private var openRecaps: Set<String> = []
 
     private struct Row: Identifiable { let item: PublicationNavigationItem; let depth: Int; var id: String { item.id } }
 
@@ -224,28 +240,39 @@ struct ContentsSheet: View {
     var body: some View {
         let rows = flatten(items)
         let here = rows.first { $0.item.resourceId != nil && $0.item.resourceId == current }?.id
+        let recaps: [String: [SectionRecap]] = order.isEmpty ? [:]
+            : RecapLogic.recapsByRow(rows: rows.map { (id: $0.id, resourceId: $0.item.resourceId) }, order: order, before: recapsBefore)
         NavigationStack {
             ScrollViewReader { proxy in
                 List(rows) { row in
                     let isHere = row.id == here
-                    Button { pick(row.item) } label: {
-                        HStack {
-                            Text(row.item.title)
-                                .fontWeight(isHere ? .semibold : .regular)
-                                .foregroundStyle(row.item.resourceId == nil ? .secondary : .primary)
-                                .padding(.leading, CGFloat(row.depth) * 16)
-                            Spacer()
-                            if isHere {
-                                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button { pick(row.item) } label: {
+                            HStack {
+                                Text(row.item.title)
+                                    .fontWeight(isHere ? .semibold : .regular)
+                                    .foregroundStyle(row.item.resourceId == nil ? .secondary : .primary)
+                                    .padding(.leading, CGFloat(row.depth) * 16)
+                                Spacer()
+                                if isHere {
+                                    Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color.accentColor)
+                                }
                             }
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        // Plain rows as in Books: the accent colour is kept for where the reader is.
+                        .buttonStyle(.plain)
+                        .disabled(row.item.resourceId == nil)
+                        .accessibilityIdentifier("contents.\(row.item.id)")
+                        .accessibilityAddTraits(isHere ? .isSelected : [])
+                        // A finished section's AI recap, folded away until asked for.
+                        if let sectionRecaps = recaps[row.id] {
+                            RecapDisclosure(id: row.item.id, recaps: sectionRecaps, open: Binding(
+                                get: { openRecaps.contains(row.id) },
+                                set: { if $0 { openRecaps.insert(row.id) } else { openRecaps.remove(row.id) } }))
+                                .padding(.leading, CGFloat(row.depth) * 16)
+                        }
                     }
-                    // Plain rows as in Books: the accent colour is kept for where the reader is.
-                    .buttonStyle(.plain)
-                    .disabled(row.item.resourceId == nil)
-                    .accessibilityIdentifier("contents.\(row.item.id)")
-                    .accessibilityAddTraits(isHere ? .isSelected : [])
                     .id(row.id)
                 }
                 // Opens on the chapter being read, not the top of a long list.
@@ -412,6 +439,35 @@ final class BookReaderModel {
     init(book: Publication, app: AppModel) { self.book = book; self.app = app }
 
     var currentResource: String? { locator?.resourceId }
+
+    /// The book's AI tools (Previously On, Who's Who), set when the reader opens.
+    var ai: BookAISession?
+
+    /// The spine position of the section on screen: the place the AI tools are asked about.
+    var currentPosition: Int? { currentIndex.map { items[$0].position } }
+
+    /// The spine with any recaps, for the contents.
+    var readingOrder: [PublicationReadingOrderItem] { items }
+
+    /// Where the page is, to tell when the reader has moved on.
+    var placeKey: String { "\(currentResource ?? "")|\(page ?? -1)" }
+
+    /// The contents' name for a spine position: its own entry, or the entry it falls under.
+    func sectionLabel(position: Int) -> String? {
+        guard let i = items.firstIndex(where: { $0.position == position }) else { return nil }
+        var titles: [String: String] = [:]
+        func collect(_ list: [PublicationNavigationItem]) {
+            for item in list {
+                if let resource = item.resourceId, titles[resource] == nil { titles[resource] = item.title }
+                collect(item.children ?? [])
+            }
+        }
+        collect(navigation)
+        for j in stride(from: i, through: 0, by: -1) {
+            if let title = titles[items[j].resource.id] { return title }
+        }
+        return nil
+    }
 
     /// The contents entry for the section on screen, for the title in the controls.
     var sectionTitle: String? {
@@ -1224,6 +1280,7 @@ struct BookReaderView: View {
     @State private var model: BookReaderModel?
     @State private var showContents = false
     @State private var showSettings = false
+    @State private var showWho = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1232,7 +1289,7 @@ struct BookReaderView: View {
 
     private var controlsShown: Bool {
         // The controls stay while one of their popovers is open, since the popover hangs from them.
-        (model?.chrome ?? true) || model?.html == nil || (wide && (showSettings || showContents))
+        (model?.chrome ?? true) || model?.html == nil || (wide && (showSettings || showContents || showWho))
     }
 
     private var showsProgressLine: Bool {
@@ -1262,6 +1319,10 @@ struct BookReaderView: View {
             probe
             if !controlsShown, let model, showsProgressLine {
                 BookProgressLine(model: model, palette: palette)
+            }
+            if let ai = model?.ai, let card = ai.card {
+                PreviouslyCard(previously: card, attribution: ai.service.attribution) { _ = ai.dismissCard() }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
@@ -1310,12 +1371,19 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
-            .onChange(of: showSettings || showContents) { _, open in
+            .onChange(of: showSettings || showContents || showWho) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
             }
-            .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false }
+            .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false; showWho = false }
+            // The AI tools follow the reader's section; reading on puts the Previously card away.
+            .onChange(of: model?.currentPosition) { _, position in
+                if let model { model.ai?.moved(to: position, revision: model.revision) }
+            }
+            .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
+            .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
+            .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
@@ -1340,7 +1408,7 @@ struct BookReaderView: View {
     private func autoHide() async {
         guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-        if !Task.isCancelled, !showSettings, !showContents { model.chrome = false }
+        if !Task.isCancelled, !showSettings, !showContents, !showWho { model.chrome = false }
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1362,6 +1430,9 @@ struct BookReaderView: View {
                 ReaderSettingsSheet(done: { showSettings = false })
                     .readerPanelPresentation()
             }
+            .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
+                whoPanel
+            }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model)
             }
@@ -1373,9 +1444,17 @@ struct BookReaderView: View {
     private func load() async {
         // Timings for the UI tours: where the wait before the first page goes.
         PerfProbe.shared.begin("book.open"); PerfProbe.shared.begin("book.data")
+        // When the book was last read, here or on another device, before this visit saves anything.
+        let lastRead = RecapLogic.latest([app.store.read(PublicationLocator.self, key: "book-position:\(request.book.id)")?.updatedAt,
+                                          request.book.lastReadAt])
         let m = BookReaderModel(book: request.book, app: app)
+        let ai = BookAISession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
+        m.ai = ai
         model = m
         await m.load(palette: palette, jump: request.jump)
+        ai.opened(position: m.currentPosition, revision: m.revision,
+                  returning: RecapLogic.shouldOfferPreviously(lastRead: lastRead, jumped: request.jump != nil),
+                  stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
     }
 
     /// Settings changes rebuild the page and return to the same place.
@@ -1405,11 +1484,29 @@ struct BookReaderView: View {
                 contentsShown: $showContents,
                 contents: { AnyView(contentsPanel.environment(app)) },
                 settingsShown: $showSettings,
-                settings: { AnyView(ReaderSettingsSheet().environment(app)) }) : nil)
+                settings: { AnyView(ReaderSettingsSheet().environment(app)) }) : nil,
+            more: aiMenu)
+    }
+
+    /// The book's AI tools, in a More menu after the settings, when the server writes them.
+    private var aiMenu: ReaderToolbar.More? {
+        guard let model, let ai = model.ai, ai.offered else { return nil }
+        return ReaderToolbar.More(
+            id: "book.more",
+            items: { AnyView(BookAIMenuItems(session: ai, previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true })) },
+            popoverShown: wide ? $showWho : nil,
+            popover: { AnyView(whoPanel.environment(app)) })
+    }
+
+    @ViewBuilder private var whoPanel: some View {
+        if let model, let ai = model.ai, let who = ai.who {
+            WhoIsWhoView(who: who, attribution: ai.service.attribution) { model.sectionLabel(position: $0) }
+        }
     }
 
     private var contentsPanel: some View {
-        ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource) { item in
+        ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource,
+                      order: app.ai.enabled ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
             showContents = false
             if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
         }
@@ -1577,6 +1674,8 @@ struct BookWebView: UIViewRepresentable {
                 let size = scroll.contentSize
                 let bounds = scroll.bounds.size
                 MainActor.assumeIsolated {
+                    // Scrolling on is reading on: the Previously card goes.
+                    if scroll.isTracking { self?.model.ai?.dismissCard() }
                     guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking else { return }
                     if self.model.app.reader.mode != .paged {
                         if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
@@ -1943,6 +2042,8 @@ struct BookWebView: UIViewRepresentable {
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let settings = model.app.reader
             if model.panelOpen { model.closePanels += 1; return }
+            // A tap on the page puts the Previously card away, as a tap outside a popover does.
+            if model.ai?.dismissCard() == true { return }
             // The bars animate themselves (the reader's .animation), as the chapter reader's do.
             if model.chrome { model.chrome = false; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
