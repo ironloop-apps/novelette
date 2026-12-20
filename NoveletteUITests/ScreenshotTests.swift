@@ -816,7 +816,7 @@ final class NovelTours: ScreenshotTests {
         // novel menu opened with the system adding empty animations to the chapter list without
         // end (its frame and our updates unchanged), so the UI tests could never read the menu;
         // on the recording the menu is fine.
-        scrollTo("novel.select", up: true).tap()
+        scrollTo("novel.select").tap()
         app.swipeUp()
         // Newest first, as in the old app.
         wait("chapter.n-ember-c18").tap()
