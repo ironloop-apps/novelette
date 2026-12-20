@@ -12,6 +12,8 @@ final class AppModel {
     let books: BookPackages
     let dictionaries: DictionaryStore
     let wordbank: Wordbank
+    /// The server's AI book tools (recaps, Previously On, Who's Who) and their switches.
+    let ai: BookAIService
     let isUITesting: Bool
     let push: PushManager
     /// Set by a notification tap; the root switches to Library and opens the novel.
@@ -268,6 +270,7 @@ final class AppModel {
         self.books = books
         self.dictionaries = dictionaries
         self.wordbank = Wordbank(store: store)
+        self.ai = BookAIService(api: api, store: store, defaults: defaults)
         push.app = self
         if !testing { wordbank.importLegacyIfPresent() }
     }
@@ -289,6 +292,7 @@ final class AppModel {
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
+            ai.reset()
             CoverCache.shared.clear()
         }
     }

@@ -21,6 +21,15 @@ struct ReaderToolbar: ToolbarContent {
         var settings: () -> AnyView
     }
 
+    /// More tools in a menu after the settings button (the book's AI tools), with a popover
+    /// that hangs from it on iPad.
+    struct More {
+        var id: String
+        var items: () -> AnyView
+        var popoverShown: Binding<Bool>?
+        var popover: () -> AnyView = { AnyView(EmptyView()) }
+    }
+
     let palette: ReaderPalette
     let ids: IDs
     var contentsLabel = "Contents"
@@ -37,6 +46,7 @@ struct ReaderToolbar: ToolbarContent {
     let previous: () -> Void
     let next: () -> Void
     var popovers: Popovers?
+    var more: More?
 
     private var tint: Color { Color(palette.text) }
 
@@ -71,6 +81,18 @@ struct ReaderToolbar: ToolbarContent {
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
                 popovers?.settings().frame(idealWidth: 400, idealHeight: 700)
+            }
+            if let more {
+                Menu {
+                    more.items()
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .tint(tint)
+                .accessibilityIdentifier(more.id)
+                .popover(isPresented: more.popoverShown ?? .constant(false), arrowEdge: .top) {
+                    more.popover().frame(idealWidth: 420, idealHeight: 640)
+                }
             }
         }
         ToolbarItemGroup(placement: .bottomBar) {

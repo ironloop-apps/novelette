@@ -99,6 +99,7 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/dd $ONLY -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
             $([ "${{ inputs.repeat }}" -gt 1 ] && echo "-test-iterations ${{ inputs.repeat }} -run-tests-until-failure") \
+            -resultBundlePath build/Test.xcresult \
             > build/test.log 2>&1
           status=$?
           kill $WATCH 2>/dev/null
@@ -130,6 +131,11 @@ jobs:
           grep -E "round |filter |sort:|scroll:|opened|Test Case" build/test.log || true
           exit $status
 
+      # The tours' screenshots, so a run on an iPad can be reviewed frame by frame.
+      - name: Export screenshots
+        if: ${{ always() && inputs.video }}
+        run: scripts/export-shots.sh build/Test.xcresult build/shots
+
       - name: Summarise main thread
         if: ${{ always() && !inputs.video }}
         timeout-minutes: 15
@@ -154,4 +160,5 @@ jobs:
             build/top-*
             build/test-sample.txt
             build/sample.log
+            build/shots
           retention-days: 7
