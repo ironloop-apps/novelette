@@ -204,6 +204,7 @@ enum ShelfLayout {
     static func shelfHeight(pad: Bool) -> CGFloat { titleRow + coverWidth(pad: pad) * 1.5 + 8 + textBlock }
 
     /// The whole block's height: the Get row and each shelf that has books, or 0 for none.
+    @MainActor
     static func height(_ shelves: BookShelves, pad: Bool) -> CGFloat {
         var parts: [CGFloat] = []
         if shelves.active != nil { parts.append(activeRow) }
