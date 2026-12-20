@@ -13,6 +13,8 @@ final class LibraryHeaderView: UICollectionReusableView {
         var category: String?
         var offline: Bool
         var note: String?
+        /// Room for the AI shelves under the row (0 for none); the shelves are SwiftUI, sized ahead.
+        var shelves: CGFloat = 0
     }
 
     let shelfControl = UISegmentedControl(items: LibraryShelf.allCases.map(\.rawValue))
@@ -20,6 +22,9 @@ final class LibraryHeaderView: UICollectionReusableView {
     private let categoryRow = UIView()
     private let offlineLabel = UILabel()
     private let noteLabel = UILabel()
+    /// Full width, unlike the row above: shelves scroll from edge to edge.
+    private let shelvesSlot = UIView()
+    private var shelvesHeight: NSLayoutConstraint?
     private var content: Content?
     var onShelf: ((LibraryShelf) -> Void)?
     /// The category menu's items, built each time it opens, so its checkmarks are current and the
@@ -76,10 +81,18 @@ final class LibraryHeaderView: UICollectionReusableView {
         // Below required, so the stack's own zero height for a hidden row wins.
         let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 36)
         rowHeight.priority = .defaultHigh
+        shelvesSlot.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(shelvesSlot)
+        let slotHeight = shelvesSlot.heightAnchor.constraint(equalToConstant: 0)
+        shelvesHeight = slotHeight
         NSLayoutConstraint.activate([
             rowHeight,
+            slotHeight,
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            shelvesSlot.topAnchor.constraint(equalTo: stack.bottomAnchor),
+            shelvesSlot.leadingAnchor.constraint(equalTo: leadingAnchor),
+            shelvesSlot.trailingAnchor.constraint(equalTo: trailingAnchor),
+            shelvesSlot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             stack.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: ShelfMetrics.margin),
             stack.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -ShelfMetrics.margin),
             categoryButton.leadingAnchor.constraint(equalTo: categoryRow.leadingAnchor),
@@ -99,5 +112,21 @@ final class LibraryHeaderView: UICollectionReusableView {
         offlineLabel.isHidden = !content.offline
         noteLabel.text = content.note
         noteLabel.isHidden = content.note == nil
+        shelvesHeight?.constant = content.shelves
+        shelvesSlot.isHidden = content.shelves == 0
+    }
+
+    /// Puts the hosted shelves into this row (the one view moves between reused header rows).
+    func attachShelves(_ shelves: UIView) {
+        guard shelves.superview !== shelvesSlot else { return }
+        shelves.removeFromSuperview()
+        shelves.translatesAutoresizingMaskIntoConstraints = false
+        shelvesSlot.addSubview(shelves)
+        NSLayoutConstraint.activate([
+            shelves.topAnchor.constraint(equalTo: shelvesSlot.topAnchor),
+            shelves.bottomAnchor.constraint(equalTo: shelvesSlot.bottomAnchor),
+            shelves.leadingAnchor.constraint(equalTo: shelvesSlot.leadingAnchor),
+            shelves.trailingAnchor.constraint(equalTo: shelvesSlot.trailingAnchor),
+        ])
     }
 }

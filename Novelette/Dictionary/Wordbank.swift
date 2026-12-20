@@ -26,6 +26,8 @@ struct WordbankEntry: Codable, Hashable, Identifiable {
 final class Wordbank {
     private let store: OfflineStore
     private(set) var entries: [WordbankEntry] = []
+    /// Told after every change, with the ids removed, so the server's copy follows.
+    @ObservationIgnored var onEdit: ((_ deleted: [UUID]) -> Void)?
 
     init(store: OfflineStore) {
         self.store = store
@@ -46,16 +48,20 @@ final class Wordbank {
     func add(_ entry: WordbankEntry) {
         entries.insert(entry, at: 0)
         save()
+        onEdit?([])
     }
 
     func delete(_ id: UUID) {
         entries.removeAll { $0.id == id }
         save()
+        onEdit?([id])
     }
 
     func clear(kind: WordbankEntry.Kind) {
+        let gone = entries.filter { $0.kind == kind }.map(\.id)
         entries.removeAll { $0.kind == kind }
         save()
+        onEdit?(gone)
     }
 
     private func save() { store.write(entries, key: "wordbank") }

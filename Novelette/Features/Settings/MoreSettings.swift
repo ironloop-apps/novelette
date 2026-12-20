@@ -251,22 +251,12 @@ struct WordbankView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(list) { entry in
-                Button { open(entry) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(kind == .word ? entry.word : "“\(entry.word)”")
-                                .font(kind == .word ? .headline : .body).foregroundStyle(.primary)
-                                .lineLimit(kind == .word ? 1 : 4)
-                            if let lemma = entry.lemma, lemma.lowercased() != entry.word.lowercased() {
-                                Text(lemma).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        if kind == .word, !entry.sentence.isEmpty, entry.sentence.caseInsensitiveCompare(entry.word) != .orderedSame {
-                            Text(entry.sentence).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                        }
-                        if let title = entry.publicationTitle {
-                            Text(title).font(.caption2).foregroundStyle(.tertiary)
-                        }
+                Group {
+                    // A word opens its page (with its AI explanation); a highlight jumps back into the book.
+                    if kind == .word {
+                        NavigationLink { WordDetailView(entry: entry) } label: { row(entry) }
+                    } else {
+                        Button { open(entry) } label: { row(entry) }
                     }
                 }
                 .swipeActions {
@@ -275,6 +265,7 @@ struct WordbankView: View {
                 .accessibilityIdentifier("wordbank.entry.\(entry.word)")
             }
         }
+        .task { if kind == .word { await app.wordbankSync.sync() } }
         .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)
@@ -311,6 +302,36 @@ struct WordbankView: View {
         .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
             Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
         }
+    }
+
+    /// An entry's row: the word (or the quote), then its AI meaning when one is written, else its sentence.
+    private func row(_ entry: WordbankEntry) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(kind == .word ? entry.word : "“\(entry.word)”")
+                    .font(kind == .word ? .headline : .body).foregroundStyle(.primary)
+                    .lineLimit(kind == .word ? 1 : 4)
+                if let lemma = entry.lemma, lemma.lowercased() != entry.word.lowercased() {
+                    Text(lemma).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if kind == .word, let meaning = meaning(entry) {
+                Text(WordDetailView.markdown(meaning)).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
+            }
+            if kind == .word, !entry.sentence.isEmpty, entry.sentence.caseInsensitiveCompare(entry.word) != .orderedSame {
+                Text(entry.sentence).font(.footnote).foregroundStyle(.secondary).lineLimit(meaning(entry) == nil ? 3 : 2)
+            }
+            if let title = entry.publicationTitle {
+                Text(title).font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    /// The word's AI meaning in its sentence, once written.
+    private func meaning(_ entry: WordbankEntry) -> String? {
+        guard case .ready(let e) = app.wordbankSync.display(entry.id) else { return nil }
+        let text = e.meaning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
     }
 
     /// Jumps back into the book at the place the entry was saved.

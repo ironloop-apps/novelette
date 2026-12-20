@@ -1,0 +1,178 @@
+import XCTest
+@testable import Novelette
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+final class BookExtrasTests: XCTestCase {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    // MARK: Series
+
+    func testSeriesStates() throws {
+        let pending = try decode(SeriesRecap.self, """
+        {"publicationId":"b3","series":{"key":"hc:1","title":"The Lighthouse Years","volume":3},"available":true,
+         "items":[{"publicationId":"b1","title":"One","volume":1,"coverage":"full","status":"pending"},
+                  {"publicationId":"b2","title":"Two","volume":2,"coverage":"read-so-far","status":"pending"}],
+         "storySoFar":null}
+        """)
+        XCTAssertEqual(SeriesLogic.state(pending), .pending)
+        XCTAssertEqual(SeriesLogic.placement(pending), "Book 3 of The Lighthouse Years")
+        XCTAssertEqual(SeriesLogic.covered(pending), "Books 1–2")
+        XCTAssertTrue(pending.items?[1].partial == true)
+
+        var ready = pending
+        ready.items?[0].status = "ready"
+        ready.items?[0].recap = "It began with a letter."
+        XCTAssertEqual(SeriesLogic.state(ready), .ready)
+
+        var story = pending
+        story.storySoFar = SeriesRecap.StorySoFar(text: "So far…", model: "qwen3:8b")
+        XCTAssertEqual(SeriesLogic.state(story), .ready)
+
+        // A ready flag with no text is still nothing to show.
+        var blank = pending
+        blank.items?[0].status = "ready"
+        XCTAssertEqual(SeriesLogic.state(blank), .pending)
+
+        let first = try decode(SeriesRecap.self, #"{"publicationId":"b1","series":{"title":"S","volume":1},"available":false,"items":[],"storySoFar":null}"#)
+        XCTAssertEqual(SeriesLogic.state(first), .none, "the first book has nothing before it")
+        let standalone = try decode(SeriesRecap.self, #"{"publicationId":"b9","series":null,"available":false,"items":[]}"#)
+        XCTAssertEqual(SeriesLogic.state(standalone), .none)
+        XCTAssertNil(SeriesLogic.placement(standalone))
+        XCTAssertEqual(SeriesLogic.volumeLabel(2.5), "2.5")
+        XCTAssertEqual(SeriesLogic.covered(try decode(SeriesRecap.self, #"{"available":true,"items":[{"title":"A","volume":1}]}"#)), "Book 1")
+    }
+
+    func testSeriesOfferRules() throws {
+        let ready = try decode(SeriesRecap.self, #"{"available":true,"items":[{"title":"A","volume":1,"status":"ready","recap":"x"}]}"#)
+        XCTAssertTrue(SeriesLogic.shouldOffer(ready, neverRead: true, returning: false, previouslyHasContent: false))
+        XCTAssertTrue(SeriesLogic.shouldOffer(ready, neverRead: false, returning: true, previouslyHasContent: false))
+        XCTAssertFalse(SeriesLogic.shouldOffer(ready, neverRead: false, returning: false, previouslyHasContent: false), "mid-book, no break: nothing")
+        XCTAssertFalse(SeriesLogic.shouldOffer(ready, neverRead: false, returning: true, previouslyHasContent: true), "this book's own recap wins")
+        XCTAssertFalse(SeriesLogic.shouldOffer(nil, neverRead: true, returning: false, previouslyHasContent: false))
+    }
+
+    // MARK: Word bank
+
+    private func word(_ id: String, _ w: String, _ sentence: String = "A sentence.") -> SyncWord {
+        SyncWord(id: id, word: w, sentence: sentence)
+    }
+
+    func testOnlyNewAndEditedWordsGoUp() {
+        var state = WordbankSyncState()
+        let words = [word("1", "susurrus"), word("2", "petrichor")]
+        XCTAssertEqual(WordbankSyncLogic.uploads(words, state: state).flatMap { $0 }.map(\.id), ["1", "2"])
+        WordbankSyncLogic.markSent(words, in: &state)
+        XCTAssertTrue(WordbankSyncLogic.uploads(words, state: state).isEmpty, "nothing changed, nothing sent")
+        let edited = [word("1", "susurrus", "A different sentence."), word("2", "petrichor")]
+        XCTAssertEqual(WordbankSyncLogic.uploads(edited, state: state).flatMap { $0 }.map(\.id), ["1"])
+
+        let many = (0..<450).map { word("w\($0)", "w") }
+        XCTAssertEqual(WordbankSyncLogic.uploads(many, state: WordbankSyncState()).map(\.count), [200, 200, 50])
+    }
+
+    func testDeletesAndMerge() throws {
+        var state = WordbankSyncState()
+        WordbankSyncLogic.markSent([word("1", "a"), word("2", "b")], in: &state)
+        WordbankSyncLogic.deleted("1", in: &state)
+        WordbankSyncLogic.deleted("9", in: &state)
+        XCTAssertEqual(state.pendingDeletes, ["1"], "only words the server had are deleted there")
+
+        let page = try decode(RecommendationList<RemoteWord>.self, """
+        {"items":[{"id":"2","word":"b","status":"ready","updatedAt":"2026-12-20T10:00:00.123456789Z",
+                   "enrichment":{"meaning":"m","sense":"s","example":"e","hook":"h","model":"qwen3:8b"}},
+                  {"id":"1","word":"a","status":"ready","updatedAt":"2026-12-20T11:00:00Z","enrichment":{"meaning":"gone"}},
+                  {"id":"3","word":"c","status":"pending","updatedAt":"2026-12-20T09:00:00Z"}]}
+        """)
+        WordbankSyncLogic.merge(page.items ?? [], into: &state, known: ["2", "3"])
+        XCTAssertNil(state.remote["1"], "a word deleted here is not brought back")
+        XCTAssertEqual(state.since, "2026-12-20T11:00:00Z", "the next fetch starts after the newest answer")
+        if case .ready(let e) = WordbankSyncLogic.display("2", state: state) { XCTAssertEqual(e.hook, "h") } else { XCTFail("2 is ready") }
+        XCTAssertEqual(WordbankSyncLogic.display("3", state: state), .pending)
+        XCTAssertEqual(WordbankSyncLogic.display("4", state: state), .notSynced)
+
+        // An older answer never replaces a newer one.
+        let stale = RemoteWord(id: "2", word: "b", status: "pending", updatedAt: "2026-12-19T00:00:00Z")
+        WordbankSyncLogic.merge([stale], into: &state, known: ["2"])
+        XCTAssertEqual(state.remote["2"]?.status, "ready")
+        XCTAssertEqual(state.since, "2026-12-20T11:00:00Z")
+
+        var failed = state
+        failed.remote["3"]?.status = "failed"
+        XCTAssertEqual(WordbankSyncLogic.display("3", state: failed), .failed)
+    }
+
+    // MARK: Shelves
+
+    func testShelves() throws {
+        let recs = try decode(RecommendationList<BookRecommendation>.self, """
+        {"generatedAt":"2026-12-20T18:36:58Z","items":[
+          {"publicationId":"p2","rank":2,"reason":"b"},{"publicationId":"p1","rank":1,"reason":"gothic horror with folklore"},
+          {"publicationId":"gone","rank":3}]}
+        """)
+        let next = ShelfLogic.next(recs.items ?? [], dismissed: [], inLibrary: ["p1", "p2"])
+        XCTAssertEqual(next.map(\.publicationId), ["p1", "p2"], "ranked, and only books still in the library")
+        XCTAssertEqual(ShelfLogic.next(recs.items ?? [], dismissed: ["p1"], inLibrary: ["p1", "p2"]).map(\.publicationId), ["p2"])
+
+        let discover = try decode(RecommendationList<DiscoverBook>.self, """
+        {"items":[{"hardcoverId":377309,"title":"Hound","author":"A","year":1901,"cover":"https://img.example.invalid/c.jpg",
+                   "rating":4.12758945386064,"tags":["Mystery"],"source":"want-to-read","rank":1,"reason":"admired classic mystery"},
+                  {"hardcoverId":5,"title":"B","source":"want-to-read","rank":2}]}
+        """)
+        let items = ShelfLogic.discover(discover.items ?? [], dismissed: [])
+        XCTAssertEqual(ShelfLogic.discoverSubtitle(items[0]), "Admired classic mystery")
+        XCTAssertEqual(ShelfLogic.discoverSubtitle(items[1]), "On your Want to Read list")
+        XCTAssertEqual(ShelfLogic.rating(items[0].rating), "4.1")
+        XCTAssertNil(ShelfLogic.rating(0))
+        XCTAssertEqual(ShelfLogic.discover(items, dismissed: [377309]).map(\.hardcoverId), [5])
+    }
+
+    // MARK: Get it
+
+    func testGetRequestStates() throws {
+        let choose = try decode(GetRequest.self, """
+        {"id":"g1","title":"Hyperion","author":"Dan Simmons","status":"choose","pick":null,
+         "candidates":[{"id":"c1","title":"Hyperion [MOBI]","format":"mobi","seeders":900},
+                       {"id":"c2","title":"Hyperion","format":"epub","size":"7.0 MiB","seeders":12,"language":"ENG","freeleech":true,"vip":true},
+                       {"id":"c3","title":"Hyperion (2)","format":"EPUB","seeders":40}],
+         "createdAt":"2026-12-20T18:22:25Z"}
+        """)
+        XCTAssertEqual(GetLogic.phase(choose), .choose)
+        XCTAssertTrue(GetLogic.open(choose))
+        XCTAssertFalse(GetLogic.inFlight(choose))
+        XCTAssertTrue(GetLogic.cancellable(choose))
+        XCTAssertEqual(GetLogic.sorted(choose.candidates ?? []).map(\.id), ["c3", "c2", "c1"], "EPUB first, then seeders")
+        XCTAssertEqual(GetLogic.facts(choose.candidates![1]), "EPUB · 7.0 MiB · ENG")
+
+        var sent = choose
+        sent.status = "sent"
+        XCTAssertTrue(GetLogic.inFlight(sent))
+        XCTAssertTrue(GetLogic.indeterminate(sent), "no percentage exists for a seedbox download")
+        XCTAssertFalse(GetLogic.cancellable(sent), "a grabbed release can't be called off")
+        XCTAssertNotNil(GetLogic.explanation(sent))
+
+        var failed = choose
+        failed.status = "failed"
+        failed.error = "search failed: Process exited with status 2: not an allowed action"
+        XCTAssertEqual(GetLogic.explanation(failed), "Search failed")
+        XCTAssertFalse(GetLogic.open(failed))
+
+        var done = choose
+        done.status = "available"
+        done.publicationId = "p9"
+        XCTAssertEqual(GetLogic.headline(done), "In your library")
+        XCTAssertFalse(GetLogic.inFlight(done))
+        for s in ["searching", "adding", "ingesting"] {
+            var r = choose
+            r.status = s
+            XCTAssertTrue(GetLogic.inFlight(r), s)
+        }
+        var odd = choose
+        odd.status = "paused"
+        XCTAssertEqual(GetLogic.phase(odd), .unknown)
+        XCTAssertEqual(GetLogic.headline(odd), "Paused")
+    }
+}

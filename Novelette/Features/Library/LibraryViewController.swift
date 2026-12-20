@@ -183,9 +183,33 @@ final class LibraryViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in self?.openRequestedNovel() }
         // The Books shelf shows its saved list at once and refreshes when stale.
         Task { await app.loadPublications() }
+        Task { await app.shelves.load() }
     }
 
     private var appearanceWatch: NSObjectProtocol?
+
+    /// The AI shelves above the Books grid ("Next from Your Library", "You Might Like"), hosted
+    /// once and moved into whichever header row is on screen.
+    private lazy var shelvesHost: UIHostingController<AnyView> = {
+        let host = UIHostingController(rootView: AnyView(BookShelvesView(openBook: { [weak self] book in self?.openBookPage(book) })
+            .environment(app)))
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        addChild(host)
+        host.didMove(toParent: self)
+        return host
+    }()
+
+    /// The shelves' height in the header row: only on the Books shelf, and not while searching or filtering.
+    private func shelvesHeight() -> CGFloat {
+        guard shelf == .books, app.ai.enabled, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
+        return ShelfLayout.height(app.shelves, pad: app.isPad)
+    }
+
+    private func openBookPage(_ book: Publication) {
+        guard let navigation else { return }
+        navigation.pushViewController(navigation.page(for: .book(book)), animated: true)
+    }
 
     private func configureCollectionView() {
         collectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -234,6 +258,7 @@ final class LibraryViewController: UIViewController {
             self.header = header
             header.onShelf = { [weak self] shelf in self?.switchShelf(to: shelf) }
             header.categoryItems = { [weak self] in self?.categoryMenuElements() ?? [] }
+            header.attachShelves(self.shelvesHost.view)
             header.configure(self.headerContent())
         }
         let shelfTitle = UICollectionView.SupplementaryRegistration<ShelfTitleView>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, indexPath in
@@ -345,6 +370,7 @@ final class LibraryViewController: UIViewController {
             _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
+            _ = app.shelves.revision; _ = app.ai.enabled
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -584,7 +610,7 @@ final class LibraryViewController: UIViewController {
                 + "Choose All Books under View As to see \(looseBooks == 1 ? "it" : "them")."
         }()
         return LibraryHeaderView.Content(shelf: shelf, category: shelf == .novels && !app.categories.isEmpty ? categoryTitle : nil,
-                                         offline: app.showingCachedLibrary, note: note)
+                                         offline: app.showingCachedLibrary, note: note, shelves: shelvesHeight())
     }
 
     private var categoryTitle: String {
@@ -1122,7 +1148,10 @@ final class LibraryViewController: UIViewController {
 
     @objc private func pulledToRefresh() {
         Task {
-            if shelf == .novels { await app.loadLibrary() } else { await app.loadPublications(force: true) }
+            if shelf == .novels { await app.loadLibrary() } else {
+                await app.loadPublications(force: true)
+                await app.shelves.load(force: true)
+            }
             refreshControl.endRefreshing()
         }
     }
