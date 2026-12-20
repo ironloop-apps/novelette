@@ -277,6 +277,36 @@ final class LibraryViewController: UIViewController {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
         if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
+        updateMetricsProbe()
+    }
+
+    /// For the UI tests: where the grid, the bar and the search field are, read as one label.
+    private let metricsProbe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+    private func updateMetricsProbe() {
+        if metricsProbe.superview == nil {
+            metricsProbe.isAccessibilityElement = true
+            metricsProbe.accessibilityIdentifier = "library.metrics"
+            metricsProbe.isUserInteractionEnabled = false
+            view.addSubview(metricsProbe)
+        }
+        let bar = navigationController?.navigationBar
+        let field = navigationItem.searchController?.searchBar
+        let header = collectionView.visibleSupplementaryViews(ofKind: LibraryHeaderView.kind).first
+            ?? collectionView.subviews.first { $0 is LibraryHeaderView }
+        func r(_ v: CGFloat) -> String { String(format: "%.0f", v) }
+        func f(_ rect: CGRect?) -> String { rect.map { "\(r($0.minY))+\(r($0.height))" } ?? "-" }
+        metricsProbe.accessibilityLabel = [
+            "offset \(r(collectionView.contentOffset.y))",
+            "adjTop \(r(collectionView.adjustedContentInset.top))",
+            "inset \(r(collectionView.contentInset.top))",
+            "safe \(r(view.safeAreaInsets.top))",
+            "bar \(f(bar.map { $0.convert($0.bounds, to: view) }))",
+            "field \(f(field.map { $0.convert($0.bounds, to: view) })) hidden \(field?.isHidden ?? true) alpha \(r((field?.alpha ?? 0) * 100))",
+            "hides \(navigationItem.hidesSearchBarWhenScrolling)",
+            "placement \(navigationItem.searchBarPlacement.rawValue)",
+            "header \(f(header.map { $0.convert($0.bounds, to: view) }))",
+        ].joined(separator: " | ")
     }
 
     private func makeLayout() -> UICollectionViewLayout {
@@ -300,6 +330,7 @@ final class LibraryViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
+        updateMetricsProbe()
     }
 
     // MARK: Watching the app model
@@ -1232,6 +1263,8 @@ final class LibraryViewController: UIViewController {
 // MARK: - Collection view
 
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateMetricsProbe() }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? CoverCell)?.setEditing(isEditing, animated: false)
         (cell as? CoverListCell)?.setEditing(isEditing, animated: false)

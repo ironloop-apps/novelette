@@ -633,8 +633,11 @@ final class LibraryTours: ScreenshotTests {
     func testLibraryHeaderLeavesWithTitle() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        print("metrics: first covers | \(element("library.metrics").label)")
         sleep(2)
+        print("metrics: settled | \(element("library.metrics").label)")
         let picker = element("library.shelf")
+        print("metrics: picker \(picker.frame) hittable \(picker.isHittable)")
         let search = app.searchFields.firstMatch
         let bar = app.navigationBars.firstMatch
         XCTAssertTrue(picker.isHittable, "the shelf picker shows at the top")
@@ -646,6 +649,7 @@ final class LibraryTours: ScreenshotTests {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
+        print("metrics: scrolled | \(element("library.metrics").label)")
         print("header: scrolled, bar \(bar.exists ? "\(bar.frame)" : "gone") search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
         XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker scrolls away with the covers")
         XCTAssertFalse(search.exists && search.isHittable, "the search field tucks away")
@@ -660,6 +664,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(picker.isHittable, "back at the top, the shelf picker shows")
         XCTAssertTrue(search.isHittable, "back at the top, the search field shows")
         XCTAssertGreaterThanOrEqual(bar.frame.height, tall - 2, "back at the top, the large title is back, at \(bar.frame)")
+        print("metrics: top again | \(element("library.metrics").label)")
         print("header: at top again, bar \(bar.frame)")
     }
 
