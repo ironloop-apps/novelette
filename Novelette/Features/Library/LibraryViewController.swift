@@ -542,6 +542,8 @@ final class LibraryViewController: UIViewController {
 
     /// Set by the first drag: after it the grid stays wherever the reader leaves it.
     private var readerScrolled = false
+    /// The search field's height when fully out, as seen; what a part-folded field lacks.
+    private var openFieldHeight: CGFloat = 0
 
     /// Rests the grid at its true top, with the large title and the search field out, as a tap
     /// on the status bar would. Measured on the simulator: the space above the grid grows after
@@ -555,9 +557,15 @@ final class LibraryViewController: UIViewController {
             for _ in 0..<3 {
                 // A folded search field opens as the grid is pulled past its top by the field's
                 // height, as a pull by hand does; measured, a grid set just at its top left it folded.
+                // Whatever part of it is still folded: on a phone it opened half folded, which a
+                // check for a fully folded field missed.
                 var top = -self.collectionView.adjustedContentInset.top
-                if let field = self.navigationItem.searchController?.searchBar, field.bounds.height < 1 {
-                    top -= field.sizeThatFits(CGSize(width: self.view.bounds.width, height: .greatestFiniteMagnitude)).height
+                if let field = self.navigationItem.searchController?.searchBar {
+                    self.openFieldHeight = max(self.openFieldHeight, field.bounds.height)
+                    let full = self.openFieldHeight > 20 ? self.openFieldHeight
+                        : field.sizeThatFits(CGSize(width: self.view.bounds.width, height: .greatestFiniteMagnitude)).height
+                    let folded = full - field.bounds.height
+                    if folded > 4 { top -= folded }
                 }
                 guard self.collectionView.contentOffset.y != top else { break }
                 self.collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
