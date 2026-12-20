@@ -278,16 +278,7 @@ final class LibraryViewController: UIViewController {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
         if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
-        // Until the first drag, the grid rests at the true top: the search field joins the bar
-        // after the first layout, and the grid was left with its first row under the field.
-        if !userScrolled, !collectionView.isTracking, !collectionView.isDecelerating {
-            let top = -collectionView.adjustedContentInset.top
-            if collectionView.contentOffset.y != top { collectionView.contentOffset.y = top }
-        }
     }
-
-    /// Set on the first drag; from then on the grid stays wherever the reader leaves it.
-    private var userScrolled = false
 
     private func makeLayout() -> UICollectionViewLayout {
         let configuration = makeConfiguration()
@@ -611,8 +602,6 @@ final class LibraryViewController: UIViewController {
     }
 
     private var lastFiltering: Bool?
-    /// The grid's top inset at the last change, to tell whether it was resting at the top.
-    private var lastTopInset: CGFloat?
 
     /// On iOS 26 the More button turns into a filter glyph while filters are on, as Aidoku's does.
     private func updateMoreButton() {
@@ -1244,21 +1233,6 @@ final class LibraryViewController: UIViewController {
 // MARK: - Collection view
 
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
-    /// From the first drag, the search field tucks away as the covers scroll and comes back at the top.
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        userScrolled = true
-    }
-
-    /// The bar grows when the search field joins it after the first layout; a grid that was at
-    /// the top stays at the top, instead of leaving its first row (the shelf picker) under the field.
-    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
-        let top = scrollView.adjustedContentInset.top
-        defer { lastTopInset = top }
-        guard let last = lastTopInset, top != last, !scrollView.isTracking, !scrollView.isDecelerating,
-              scrollView.contentOffset.y <= -last + 1 else { return }
-        scrollView.contentOffset.y = -top
-    }
-
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? CoverCell)?.setEditing(isEditing, animated: false)
         (cell as? CoverListCell)?.setEditing(isEditing, animated: false)
