@@ -406,8 +406,8 @@ struct DiscoverBookSheet: View {
             List {
                 Section { header.listRowBackground(Color.clear) }
                 if let request {
-                    GetProgressSection(request: request, choose: { confirm = $0 }, retry: { Task { await search() } },
-                                       open: openArrived, picking: picking)
+                    GetProgressSection(request: request, chosen: $confirm, download: { c in Task { await pick(c) } },
+                                       retry: { Task { await search() } }, open: openArrived, picking: picking)
                 }
                 if let reason = book.reason, !reason.isEmpty {
                     Section {
@@ -445,14 +445,6 @@ struct DiscoverBookSheet: View {
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityIdentifier("getsheet.more")
                 }
-            }
-            // Fetching is the one thing that downloads: it always asks first.
-            .alert("Download via your seedbox?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                   presenting: confirm) { candidate in
-                Button("Download") { Task { await pick(candidate) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { candidate in
-                Text("“\(candidate.title)” (\(GetLogic.facts(candidate))) goes to your seedbox, then into Books.")
             }
         }
         .presentationDetents([.large])
@@ -530,7 +522,9 @@ struct DiscoverBookSheet: View {
 struct GetProgressSection: View {
     @Environment(AppModel.self) private var app
     let request: GetRequest
-    let choose: (GetCandidate) -> Void
+    /// The copy tapped and waiting for Download; nil before a tap and after Cancel.
+    @Binding var chosen: GetCandidate?
+    let download: (GetCandidate) -> Void
     let retry: () -> Void
     let open: () -> Void
     var picking = false
@@ -568,34 +562,72 @@ struct GetProgressSection: View {
         if phase == .choose {
             Section {
                 ForEach(GetLogic.sorted(request.candidates ?? [])) { candidate in
-                    Button { choose(candidate) } label: { CandidateRow(candidate: candidate) }
-                        .buttonStyle(.plain)
-                        .disabled(picking)
-                        .accessibilityIdentifier("get.candidate.\(candidate.id)")
-                        .id("copy.\(candidate.id)")
+                    Button { withAnimation { chosen = chosen?.id == candidate.id ? nil : candidate } } label: {
+                        CandidateRow(candidate: candidate, selected: chosen?.id == candidate.id)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(picking)
+                    .accessibilityIdentifier("get.candidate.\(candidate.id)")
+                    .id("copy.\(candidate.id)")
+                    // Fetching is the one thing that downloads: a second, explicit tap, as the App Store's
+                    // Get asks again before installing. Inline, not an alert: this sheet hangs off the
+                    // Library header's hosting view, from which a further presentation did not appear.
+                    if chosen?.id == candidate.id {
+                        confirmRow(candidate)
+                    }
                 }
             } header: {
                 Text("Choose a Copy")
             } footer: {
-                Text("EPUBs first. Nothing downloads until you choose one.")
+                Text("EPUBs first. Nothing downloads until you tap Download.")
             }
         }
     }
 }
 
+extension GetProgressSection {
+    fileprivate func confirmRow(_ candidate: GetCandidate) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Goes to your seedbox, then into Books.").font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                Button("Cancel", role: .cancel) { withAnimation { chosen = nil } }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("get.confirm.cancel")
+                Spacer()
+                Button {
+                    download(candidate)
+                } label: {
+                    Text("Download").frame(minWidth: 110)
+                }
+                .glassProminentButton()
+                .disabled(picking)
+                .accessibilityIdentifier("get.download")
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 struct CandidateRow: View {
     let candidate: GetCandidate
+    var selected = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(candidate.title).font(.subheadline).lineLimit(3)
-            HStack(spacing: 6) {
-                Text(GetLogic.facts(candidate)).font(.caption).foregroundStyle(.secondary)
-                if let seeders = candidate.seeders {
-                    Text("\(seeders) seeders").font(.caption).foregroundStyle(seeders > 0 ? Color.secondary : Color.orange)
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(candidate.title).font(.subheadline).lineLimit(3)
+                HStack(spacing: 6) {
+                    Text(GetLogic.facts(candidate)).font(.caption).foregroundStyle(.secondary)
+                    if let seeders = candidate.seeders {
+                        Text("\(seeders) seeders").font(.caption).foregroundStyle(seeders > 0 ? Color.secondary : Color.orange)
+                    }
+                    if candidate.freeleech == true { badge("Freeleech", .green) }
+                    if candidate.vip == true { badge("VIP", .yellow) }
                 }
-                if candidate.freeleech == true { badge("Freeleech", .green) }
-                if candidate.vip == true { badge("VIP", .yellow) }
+            }
+            Spacer(minLength: 0)
+            if selected {
+                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
             }
         }
         .padding(.vertical, 3)
@@ -622,7 +654,9 @@ struct GetStatusSheet: View {
         let current = app.shelves.active ?? request
         NavigationStack {
             List {
-                GetProgressSection(request: current, choose: { confirm = $0 }, retry: {}, open: { open(current) }, picking: picking)
+                GetProgressSection(request: current, chosen: $confirm,
+                                   download: { c in Task { picking = true; error = await app.shelves.pick(c); picking = false } },
+                                   retry: {}, open: { open(current) }, picking: picking)
                 if let error { Section { Text(error.message).foregroundStyle(.orange) } }
             }
             .navigationTitle(current.title)
@@ -636,15 +670,6 @@ struct GetStatusSheet: View {
                     }
                     .accessibilityIdentifier("getstatus.done")
                 }
-            }
-            .alert("Download via your seedbox?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                   presenting: confirm) { candidate in
-                Button("Download") {
-                    Task { picking = true; error = await app.shelves.pick(candidate); picking = false }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { candidate in
-                Text("“\(candidate.title)” (\(GetLogic.facts(candidate))) goes to your seedbox, then into Books.")
             }
         }
         .onAppear { app.shelves.watching = true }

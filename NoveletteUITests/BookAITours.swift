@@ -372,8 +372,9 @@ final class BookAITours: ScreenshotTests {
         sleep(1)
         snap("x-14-get-candidates")
         epub.tap()
-        let download = app.buttons["Download"]
-        XCTAssertTrue(download.waitForExistence(timeout: 3), "picking a copy asks first")
+        // Nothing downloads on the first tap: the copy's row asks, inline, for a second one.
+        let download = wait("get.download", 3)
+        XCTAssertTrue(download.exists, "picking a copy asks first")
         snap("x-15-get-confirm")
         download.tap()
         waitForStatus("Downloading on your seedbox")
