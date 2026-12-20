@@ -762,6 +762,10 @@ final class LibraryTours: ScreenshotTests {
 
 final class NovelTours: ScreenshotTests {
     func testNovelSelectionMigrateAndShelves() {
+        // Several menus in a row; on the iOS 26 simulator a menu sometimes never reports its
+        // animation done, and each such wait costs the test a minute though the app has settled
+        // (checked on the recording). The assertions are unchanged.
+        executionTimeAllowance = 600
         launch()
         openFirstNovel()
         scrollTo("novel.select").tap()
