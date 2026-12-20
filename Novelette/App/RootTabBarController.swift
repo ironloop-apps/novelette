@@ -157,6 +157,26 @@ private final class AnimationProbe: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The page on show: toolbar, tab bar, safe area and the first list's frame.
+    private func layoutState() -> String {
+        guard let tabs = window?.rootViewController as? UITabBarController else { return "no tabs" }
+        func r(_ v: CGFloat) -> String { String(format: "%.0f", v) }
+        func f(_ rect: CGRect) -> String { "\(r(rect.minY))+\(r(rect.height))" }
+        var parts = ["tabBar hidden \(tabs.tabBar.isHidden) \(f(tabs.tabBar.frame))"]
+        if #available(iOS 18.0, *) { parts.append("isTabBarHidden \(tabs.isTabBarHidden)") }
+        if let nav = tabs.selectedViewController as? UINavigationController, let top = nav.topViewController {
+            parts.append("toolbar hidden \(nav.isToolbarHidden) alpha \(r(nav.toolbar.alpha * 100)) \(f(nav.toolbar.frame))")
+            parts.append("page \(type(of: top)) safe bottom \(r(top.view.safeAreaInsets.bottom)) frame \(f(top.view.frame))")
+            func firstList(_ v: UIView) -> UICollectionView? {
+                if let c = v as? UICollectionView { return c }
+                for sub in v.subviews { if let c = firstList(sub) { return c } }
+                return nil
+            }
+            if let list = firstList(top.view) { parts.append("list \(f(list.convert(list.bounds, to: top.view)))") }
+        }
+        return parts.joined(separator: " | ")
+    }
+
     override var accessibilityLabel: String? {
         get {
             var found: [String] = []
@@ -175,7 +195,8 @@ private final class AnimationProbe: UIView {
             for entry in found {
                 if let i = groups.firstIndex(where: { $0.0 == entry }) { groups[i].1 += 1 } else { groups.append((entry, 1)) }
             }
-            return found.isEmpty ? "none" : "\(found.count): " + groups.map { "\($0.0) ×\($0.1)" }.joined(separator: " | ")
+            let animations = found.isEmpty ? "none" : "\(found.count): " + groups.map { "\($0.0) ×\($0.1)" }.joined(separator: " | ")
+            return layoutState() + " || " + animations
         }
         set {}
     }
