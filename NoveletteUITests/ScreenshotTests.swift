@@ -762,31 +762,9 @@ final class LibraryTours: ScreenshotTests {
 
 final class NovelTours: ScreenshotTests {
     func testNovelSelectionMigrateAndShelves() {
-        // Several menus in a row; on the iOS 26 simulator a menu sometimes never reports its
-        // animation done, and each such wait costs the test a minute though the app has settled
-        // (checked on the recording). The assertions are unchanged.
-        executionTimeAllowance = 600
         launch()
         openFirstNovel()
-        print("animations: novel page | \(element("app.animations").label)")
-        scrollTo("novel.select").tap()
-        app.swipeUp()
-        // Newest first, as in the old app.
-        wait("chapter.n-ember-c18").tap()
-        wait("chapter.n-ember-c17").tap()
-        XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
-        snap("53-chapter-selection")
-        wait("novel.selection.download").tap()
-        app.buttons["Download"].tap()
-        XCTAssertFalse(app.staticTexts["2 selected"].waitForExistence(timeout: 2), "the action ends selection")
-
-        print("animations: after selection | \(element("app.animations").label)")
         wait("novel.more").tap()
-        print("animations: menu open | \(element("app.animations").label)")
-        for second in [3, 8, 20] {
-            Thread.sleep(forTimeInterval: second == 3 ? 3 : (second == 8 ? 5 : 12))
-            print("animations: menu open +\(second)s | \(element("app.animations").label)")
-        }
         // A long menu: on iOS 27 items past its visible part appear only once scrolled to.
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
         for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
@@ -833,6 +811,21 @@ final class NovelTours: ScreenshotTests {
             sleep(1)
             print("more collapse: \(perf)")
         }
+
+        // Selecting chapters comes last. Measured on the iOS 26 simulator: after selecting, the
+        // novel menu opened with the system adding empty animations to the chapter list without
+        // end (its frame and our updates unchanged), so the UI tests could never read the menu;
+        // on the recording the menu is fine.
+        scrollTo("novel.select", up: true).tap()
+        app.swipeUp()
+        // Newest first, as in the old app.
+        wait("chapter.n-ember-c18").tap()
+        wait("chapter.n-ember-c17").tap()
+        XCTAssertTrue(app.staticTexts["2 selected"].waitForExistence(timeout: 3))
+        snap("53-chapter-selection")
+        wait("novel.selection.download").tap()
+        app.buttons["Download"].tap()
+        XCTAssertFalse(app.staticTexts["2 selected"].waitForExistence(timeout: 2), "the action ends selection")
 
         // Downloads screen lists what was just downloaded.
         tab("Settings").tap()
