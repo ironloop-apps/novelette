@@ -183,6 +183,9 @@ struct NovelDetailPage: View {
         }
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
         .hidesTabBar(selecting)
+        // The selection actions' bar, shown only while selecting. SwiftUI owns this toolbar's
+        // visibility (setting it from UIKit as well left a later menu stalled mid-animation).
+        .toolbar(selecting ? .visible : .hidden, for: .bottomBar)
         .toolbar {
             if selecting {
                 ToolbarItemGroup(placement: .bottomBar) { selectionBar }

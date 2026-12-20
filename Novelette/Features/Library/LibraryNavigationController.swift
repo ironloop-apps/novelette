@@ -69,9 +69,5 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
 
     func setTabBarHidden(_ hidden: Bool) {
         (tabBarController as? RootTabBarController)?.hideTabBar(hidden)
-        // A pushed SwiftUI page's bottom-bar items (the novel page's selection actions) show in
-        // this controller's toolbar, which stays hidden unless the page asks for it, as Aidoku's
-        // novel page does. The Library itself shows and hides the toolbar on its own.
-        if !(topViewController is LibraryViewController) { setToolbarHidden(!hidden, animated: true) }
     }
 }
