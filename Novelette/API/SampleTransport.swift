@@ -19,7 +19,10 @@ struct SampleTransport: Transport {
             return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         let empty = (Data(), HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)!)
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        // -slowNetwork: answers take as long as a real server's, so the saved library shows first
+        // and the server's copy replaces it a moment later, as on a phone.
+        let slow = ProcessInfo.processInfo.arguments.contains("-slowNetwork")
+        try? await Task.sleep(nanoseconds: slow ? 2_000_000_000 : 60_000_000)
 
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]

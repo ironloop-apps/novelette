@@ -630,6 +630,25 @@ final class LibraryTours: ScreenshotTests {
     /// Standard behaviour, as in Aidoku and Apple's apps: as the covers scroll, UIKit collapses
     /// the large title and tucks the search field away under the finger, and the shelf picker
     /// scrolls off with the covers. The bar and its buttons stay. Back at the top, all is back.
+    /// The Library as a phone opens it: the saved library first, the server's a moment later.
+    /// Nothing is touched; the search field and the shelf picker must stay out the whole time.
+    func testLibraryHeaderHoldsWhileLoading() {
+        launch(["-largeLibrary"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(3) // the library is saved on the device now
+        app.terminate()
+        launch(["-largeLibrary", "-slowNetwork"])
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        let start = Date()
+        while Date().timeIntervalSince(start) < 8 {
+            print("metrics: loading +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is still out after the server's library arrives")
+        XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is still out after the server's library arrives")
+        snap("01b-library-after-load")
+    }
+
     func testLibraryHeaderLeavesWithTitle() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
