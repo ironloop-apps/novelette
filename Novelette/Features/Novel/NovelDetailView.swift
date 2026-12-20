@@ -511,22 +511,29 @@ struct NovelDetailPage: View {
             Spacer()
             Text("\(selected.count) selected").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-            Menu {
-                Button { setRead(picked, read: true); markDone += 1; endSelection() } label: { Label("Mark Read", systemImage: "checkmark.circle") }
-                Button { setRead(picked, read: false); markDone += 1; endSelection() } label: { Label("Mark Unread", systemImage: "circle") }
-            } label: { Image(systemName: "checkmark.circle") }
-            .disabled(selected.isEmpty)
-            .accessibilityIdentifier("novel.selection.mark")
-            Menu {
-                Button { app.downloads.enqueue(picked, novelTitle: title); endSelection() } label: { Label("Download", systemImage: "arrow.down.circle") }
-                Button(role: .destructive) { app.downloads.delete(picked); endSelection() } label: { Label("Delete Downloads", systemImage: "trash") }
-                Button { serverCache(picked); endSelection() } label: { Label("Cache on Server", systemImage: "externaldrive.badge.plus") }
-                Button(role: .destructive) { clearServerCache(picked); endSelection() } label: { Label("Clear Server Cache", systemImage: "externaldrive.badge.minus") }
-            } label: { Image(systemName: "arrow.down.circle") }
-            .disabled(selected.isEmpty)
-            .accessibilityIdentifier("novel.selection.download")
+            // Action sheets rather than menus: in the UIKit toolbar a SwiftUI menu's opening
+            // animation stalled half way and never finished (seen on the simulator).
+            Button { markChoice = true } label: { Image(systemName: "checkmark.circle") }
+                .disabled(selected.isEmpty)
+                .accessibilityIdentifier("novel.selection.mark")
+                .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $markChoice) {
+                    Button("Mark Read") { setRead(picked, read: true); markDone += 1; endSelection() }
+                    Button("Mark Unread") { setRead(picked, read: false); markDone += 1; endSelection() }
+                }
+            Button { downloadChoice = true } label: { Image(systemName: "arrow.down.circle") }
+                .disabled(selected.isEmpty)
+                .accessibilityIdentifier("novel.selection.download")
+                .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $downloadChoice) {
+                    Button("Download") { app.downloads.enqueue(picked, novelTitle: title); endSelection() }
+                    Button("Delete Downloads", role: .destructive) { app.downloads.delete(picked); endSelection() }
+                    Button("Cache on Server") { serverCache(picked); endSelection() }
+                    Button("Clear Server Cache", role: .destructive) { clearServerCache(picked); endSelection() }
+                }
         }
     }
+
+    @State private var markChoice = false
+    @State private var downloadChoice = false
 
     private func endSelection() { withAnimation { selecting = false; selected = [] } }
 
