@@ -1468,6 +1468,8 @@ final class AppTours: ScreenshotTests {
         snap("61-dictionaries")
         let field = wait("dictionaries.lookup")
         field.tap()
+        // A simulator tap now and then lands before the field takes focus: tap again rather than type into nothing.
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true { sleep(1); field.tap() }
         field.typeText("burning\n")
         XCTAssertEqual(wait("lookup.word").label, "burn", "Morphy should find the base form")
         XCTAssertTrue(app.staticTexts["/ˈbɝnɪŋ/"].exists, "the pronunciation of the word as read")

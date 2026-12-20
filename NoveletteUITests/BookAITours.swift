@@ -5,8 +5,7 @@ import XCTest
 /// where there is nothing to show (nothing written yet, server unreachable, feature off).
 final class BookAITours: ScreenshotTests {
     private func openBookPage() {
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         wait("book.b-1").tap()
         wait("bookdetail.title")
         sleep(1) // the detail (with its tags) arrives after the page
@@ -219,9 +218,14 @@ final class BookAITours: ScreenshotTests {
 
     // MARK: Series, word explanations, shelves and Get it
 
-    private func openBook(_ id: String) {
-        wait("library.novel.n-ember")
+    /// The Library reopens on the shelf it was left on (Novels or Books): waits for the switch, not a tile.
+    private func showBooksShelf() {
+        wait("library.shelf", 10)
         app.segmentedControls.buttons["Books"].tap()
+    }
+
+    private func openBook(_ id: String) {
+        showBooksShelf()
         // Below the shelves on a phone: scrolled to.
         scrollTo("book.\(id)").tap()
         wait("bookdetail.title")
@@ -272,8 +276,7 @@ final class BookAITours: ScreenshotTests {
     /// Nothing written yet: the story row says so and can't be opened, and empty shelves are hidden.
     func testStorySoFarPendingAndNoShelves() {
         launch(["-aiBooks", "-aiState", "empty"])
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         wait("book.b-1")
         sleep(2)
         XCTAssertFalse(element("shelf.next").exists, "an empty shelf is hidden")
@@ -345,8 +348,7 @@ final class BookAITours: ScreenshotTests {
     /// The shelves above the Books grid, "Not Interested", and Get it from search to the book arriving.
     func testShelvesAndGetIt() {
         launch(["-aiBooks"])
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         XCTAssertTrue(wait("shelf.next", 10).exists, "Next from Your Library shows")
         XCTAssertTrue(wait("shelf.discover").exists, "You Might Like shows")
         XCTAssertTrue(element("shelf.next.b-3").label.contains("The Lighthouse Years"), "each pick says why: \(element("shelf.next.b-3").label)")
@@ -391,8 +393,7 @@ final class BookAITours: ScreenshotTests {
     /// Get it when nothing is found, and when the server refuses another search.
     func testGetItUnhappy() {
         launch(["-aiBooks", "-getState", "notfound"])
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         wait("shelf.discover.102", 10).tap()
         wait("getsheet.get").tap()
         waitForStatus("No copies found")
@@ -402,8 +403,7 @@ final class BookAITours: ScreenshotTests {
         app.terminate()
 
         launch(["-aiBooks", "-getState", "ratelimit"])
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         wait("shelf.discover.103", 10).tap()
         wait("getsheet.get").tap()
         XCTAssertTrue(wait("getsheet.error").label.contains("Too many searches"), "the limit is explained")

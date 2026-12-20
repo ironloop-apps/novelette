@@ -17,8 +17,9 @@ final class BookShelves {
     private(set) var active: GetRequest?
     /// Bumped whenever what the shelves show changes, for the Library header to resize.
     private(set) var revision = 0
-    @ObservationIgnored private var dismissedBooks: Set<String>
-    @ObservationIgnored private var dismissedDiscover: Set<Int>
+    // Observed: the shelves filter on them, so "Not Interested" takes a pick off straight away.
+    private var dismissedBooks: Set<String>
+    private var dismissedDiscover: Set<Int>
     @ObservationIgnored private var loadedAt: Date?
     @ObservationIgnored private var poller: Task<Void, Never>?
     /// The Get sheet is open: its status is checked often; otherwise now and then.
@@ -401,6 +402,7 @@ struct DiscoverBookSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 Section { header.listRowBackground(Color.clear) }
                 if let request {
@@ -422,6 +424,12 @@ struct DiscoverBookSheet: View {
                 if let url = book.url.flatMap(URL.init(string:)) {
                     Section { Link(destination: url) { Label("View on Hardcover", systemImage: "safari") } }
                 }
+            }
+            // The copies arrive below the book: brought into view, as the App Store scrolls to what a tap started.
+            .onChange(of: request.map { GetLogic.phase($0) == .choose } ?? false) { _, choosing in
+                guard choosing, let anchor = request.flatMap(GetProgressSection.firstCopyAnchor) else { return }
+                withAnimation { proxy.scrollTo(anchor, anchor: .center) }
+            }
             }
             .navigationTitle(book.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -526,6 +534,10 @@ struct GetProgressSection: View {
     let retry: () -> Void
     let open: () -> Void
     var picking = false
+    /// The row to scroll to when the copies arrive: the first one listed.
+    static func firstCopyAnchor(_ request: GetRequest) -> String? {
+        GetLogic.sorted(request.candidates ?? []).first.map { "copy.\($0.id)" }
+    }
 
     var body: some View {
         let phase = GetLogic.phase(request)
@@ -560,6 +572,7 @@ struct GetProgressSection: View {
                         .buttonStyle(.plain)
                         .disabled(picking)
                         .accessibilityIdentifier("get.candidate.\(candidate.id)")
+                        .id("copy.\(candidate.id)")
                 }
             } header: {
                 Text("Choose a Copy")
