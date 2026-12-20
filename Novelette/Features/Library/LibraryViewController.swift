@@ -562,8 +562,10 @@ final class LibraryViewController: UIViewController {
                 var top = -self.collectionView.adjustedContentInset.top
                 if let field = self.navigationItem.searchController?.searchBar {
                     self.openFieldHeight = max(self.openFieldHeight, field.bounds.height)
-                    let full = self.openFieldHeight > 20 ? self.openFieldHeight
-                        : field.sizeThatFits(CGSize(width: self.view.bounds.width, height: .greatestFiniteMagnitude)).height
+                    // The larger of the tallest seen and the field's own size: at first launch the
+                    // tallest seen may be the half-folded one.
+                    let full = max(self.openFieldHeight,
+                                   field.sizeThatFits(CGSize(width: self.view.bounds.width, height: .greatestFiniteMagnitude)).height)
                     let folded = full - field.bounds.height
                     if folded > 4 { top -= folded }
                 }
