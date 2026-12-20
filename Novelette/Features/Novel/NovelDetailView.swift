@@ -50,6 +50,7 @@ struct NovelDetailPage: View {
     @State private var selected: Set<String> = []
     @State private var migrating = false
     @State private var showCover = false
+    @Namespace private var coverZoom
     @State private var linked: [LinkedNovel] = []
     @State private var related: [NovelSummary] = []
     @State private var similar: [NovelSummary] = []
@@ -144,7 +145,7 @@ struct NovelDetailPage: View {
                 if selecting {
                     if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
                 } else {
-                    app.read(novel: novelId, title: title, chapter: id)
+                    app.read(novel: novelId, title: title, chapter: id, from: ReaderZoomSources.chapter(id))
                 }
             },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
@@ -195,7 +196,7 @@ struct NovelDetailPage: View {
                 migrated(target)
             }
         }
-        .coverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title)
+        .coverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title, zoom: coverZoom)
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -323,6 +324,7 @@ struct NovelDetailPage: View {
                     .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .readerZoomSource(zoomSource)
+                    .coverZoomSource(coverZoom)
                     .onTapGesture { showCover = true }
                     .accessibilityIdentifier("novel.cover")
                     .accessibilityLabel("View cover image")
@@ -740,25 +742,62 @@ enum DescriptionText {
 }
 
 extension View {
-    /// The cover on its own in a standard sheet: Close or a swipe down closes it.
-    func coverPreview(isPresented: Binding<Bool>, url: String?, title: String) -> some View {
-        sheet(isPresented: isPresented) {
-            NavigationStack {
-                CoverImage(url: url, title: title)
-                    .aspectRatio(2 / 3, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("cover.image")
-                    .navigationTitle(title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { isPresented.wrappedValue = false }
-                                .accessibilityIdentifier("cover.close")
-                        }
-                    }
+    /// The cover on its own, full screen and zoomed out of the page's cover (marked with
+    /// `coverZoomSource` in the same namespace), as Aidoku shows it: Close or a swipe down closes it.
+    /// Before iOS 18, which has no zoom, a standard sheet.
+    func coverPreview(isPresented: Binding<Bool>, url: String?, title: String, zoom: Namespace.ID) -> some View {
+        modifier(CoverPreview(isPresented: isPresented, url: url, title: title, zoom: zoom))
+    }
+
+    /// The cover the preview zooms out of.
+    func coverZoomSource(_ zoom: Namespace.ID) -> some View { modifier(CoverZoomSource(zoom: zoom)) }
+}
+
+private struct CoverZoomSource: ViewModifier {
+    let zoom: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.matchedTransitionSource(id: "cover", in: zoom)
+        } else {
+            content
+        }
+    }
+}
+
+private struct CoverPreview: ViewModifier {
+    @Binding var isPresented: Bool
+    let url: String?
+    let title: String
+    let zoom: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.fullScreenCover(isPresented: $isPresented) {
+                page.navigationTransition(.zoom(sourceID: "cover", in: zoom))
             }
+        } else {
+            content.sheet(isPresented: $isPresented) { page }
+        }
+    }
+
+    private var page: some View {
+        NavigationStack {
+            CoverImage(url: url, title: title)
+                .aspectRatio(2 / 3, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("cover.image")
+                .background(Color(uiColor: .systemBackground))
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        ReaderCloseButton { isPresented = false }
+                            .accessibilityIdentifier("cover.close")
+                    }
+                }
         }
     }
 }

@@ -101,6 +101,7 @@ struct BookDetailView: View {
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
+    @Namespace private var coverZoom
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
 
@@ -112,6 +113,7 @@ struct BookDetailView: View {
                         .overlay { CoverImage(url: book.cover, title: book.title) }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .readerZoomSource(zoomSource)
+                        .coverZoomSource(coverZoom)
                         .onTapGesture { showCover = true }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(book.title).font(.title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
@@ -184,7 +186,7 @@ struct BookDetailView: View {
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
             }
         }
-        .coverPreview(isPresented: $showCover, url: book.cover, title: book.title)
+        .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await reload() } }
         .task { await loadNavigation() }
         // The detail carries what the shelf's list leaves out (the AI tags).

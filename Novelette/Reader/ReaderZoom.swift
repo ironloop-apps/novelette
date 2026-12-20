@@ -22,9 +22,24 @@ final class ReaderZoomSources {
         if views.object(forKey: id as NSString) === view { views.removeObject(forKey: id as NSString) }
     }
 
+    /// The zoom source id of a chapter row in a novel's chapter list.
+    nonisolated static func chapter(_ id: String) -> String { "chapter." + id }
+
+    /// Sources found when asked, for lists whose cells are reused: the row showing that item now.
+    private var finders: [String: () -> UIView?] = [:]
+
+    func setFinder(for id: String, _ find: @escaping () -> UIView?) {
+        finders[id] = find
+    }
+
     /// The marked view for an id, if it is in a window now.
     func view(for id: String?) -> UIView? {
-        guard let id, let view = views.object(forKey: id as NSString), view.window != nil else { return nil }
+        guard let id else { return nil }
+        if let find = finders[id] {
+            guard let view = find(), view.window != nil else { return nil }
+            return view
+        }
+        guard let view = views.object(forKey: id as NSString), view.window != nil else { return nil }
         return view
     }
 }

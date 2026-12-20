@@ -343,7 +343,14 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             collectionView.deselectItem(at: indexPath, animated: true)
-            if let id = dataSource?.itemIdentifier(for: indexPath), states[id] != nil { parent.onTap(id) }
+            guard let id = dataSource?.itemIdentifier(for: indexPath), states[id] != nil else { return }
+            // The reader zooms out of this row, as Aidoku's does, and back into whichever cell
+            // shows this chapter when it closes (cells are reused).
+            ReaderZoomSources.shared.setFinder(for: ReaderZoomSources.chapter(id)) { [weak collectionView, weak dataSource = self.dataSource] in
+                guard let collectionView, let path = dataSource?.indexPath(for: id) else { return nil }
+                return collectionView.cellForItem(at: path)
+            }
+            parent.onTap(id)
         }
 
         func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
