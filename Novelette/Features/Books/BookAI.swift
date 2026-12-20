@@ -126,6 +126,12 @@ final class BookAISession {
     func moved(to position: Int?, revision: String) {
         guard let position, service.enabled else { return }
         guard position != self.position || revision != self.revision else { return }
+        // Back to an earlier section: what was fetched for the later place could spoil it, so
+        // it goes now rather than when the new answer lands.
+        if revision != self.revision || position < (self.position ?? .max) {
+            previously = nil
+            who = nil
+        }
         self.position = position
         self.revision = revision
         task?.cancel()
@@ -203,6 +209,15 @@ final class BookAISession {
         catch { return nil }
     }
 
+    /// A request that failed (server down, no network) is tried again, as when the reader
+    /// brings up the controls, so the menu is current by the time it's opened.
+    func retryIfFailed() {
+        guard previouslyError != nil || whoError != nil, !loading, let position else { return }
+        task?.cancel()
+        let revision = self.revision
+        task = Task { [weak self] in await self?.fetch(position: position, revision: revision) }
+    }
+
     /// From the reader's menu. `place`: where the page is, so turning it closes the card.
     func showCard(place: String) {
         guard let previously, RecapLogic.hasContent(previously) else { return }
@@ -237,18 +252,20 @@ struct PreviouslyCard: View {
     @State private var drag: CGFloat = 0
     /// The page area's height; long recaps scroll inside the card past a share of it.
     @State private var height: CGFloat = 600
+    /// The recap's own height; the text area takes that, up to its share of the page.
+    @State private var textHeight: CGFloat?
 
     var body: some View {
         // A spacer above the card, not a geometry reader: touches outside the card reach the page.
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            card(textHeight: max(120, height * 0.42))
+            card(cap: max(120, height * 0.42))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
 
-    private func card(textHeight: CGFloat) -> some View {
+    private func card(cap: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
                 Label("Previously", systemImage: "clock.arrow.circlepath")
@@ -265,11 +282,12 @@ struct PreviouslyCard: View {
                 .accessibilityIdentifier("previously.close")
             }
             // Short recaps sit in the card as they are; long ones scroll inside it.
-            ViewThatFits(in: .vertical) {
+            ScrollView {
                 paragraphs
-                ScrollView { paragraphs }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { self.textHeight = $0 }
             }
-            .frame(maxHeight: textHeight)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(self.textHeight ?? cap, cap))
             Text(attribution)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -353,14 +371,16 @@ struct WhoIsWhoView: View {
         let shown = RecapLogic.filter(who.items ?? [], query: query)
         NavigationStack {
             List {
+                if !shown.isEmpty {
                 Section {
                     ForEach(shown, id: \.name) { item in row(item) }
                 } header: {
-                    Text(attribution).textCase(nil)
+                    Text(attribution).font(.footnote).textCase(nil)
                 } footer: {
                     if query.isEmpty {
                         Text("Only names from the sections you've finished. AI can make mistakes.")
                     }
+                }
                 }
             }
             .accessibilityIdentifier("who.list")
@@ -490,7 +510,7 @@ struct BookTagsRow: View {
             }
             Text(RecapLogic.modelName(model).map { "Tagged by AI · \($0)" } ?? "Tagged by AI")
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -502,15 +522,9 @@ struct BookAISettingsView: View {
 
     var body: some View {
         @Bindable var ai = app.ai
+        let unavailable = ai.server == .off || ai.server == .unsupported
         Form {
-            Section {
-                Toggle("Recaps and Who's Who", isOn: $ai.enabled)
-                    .accessibilityIdentifier("ai.enabled")
-                Toggle("Previously On After a Break", isOn: $ai.previouslyOnReturn)
-                    .disabled(!ai.enabled)
-            } footer: {
-                Text("Written on your server by \(RecapLogic.modelName(ai.model) ?? "a local model") from the parts of a book you've finished, so they never give away what comes next. After two days away, a book opens with a short Previously On. AI summaries can be wrong.")
-            }
+            // What the server can do first: when it has no AI, the switches below do nothing.
             Section {
                 LabeledContent("Server", value: serverText(ai.server))
                     .accessibilityIdentifier("ai.server")
@@ -518,6 +532,15 @@ struct BookAISettingsView: View {
                 if ai.server == .off { Text("AI recaps are turned off on the server.") }
                 else if ai.server == .unsupported { Text("This server doesn't write AI recaps.") }
             }
+            Section {
+                Toggle("Recaps, Who's Who and Tags", isOn: $ai.enabled)
+                    .accessibilityIdentifier("ai.enabled")
+                Toggle("Previously On After a Break", isOn: $ai.previouslyOnReturn)
+                    .disabled(!ai.enabled)
+            } footer: {
+                Text("Written on your server by \(RecapLogic.modelName(ai.model) ?? "a local model") from the parts of a book you've finished, so they never give away what comes next. After two days away, a book opens with a short Previously On. AI summaries can be wrong.")
+            }
+            .disabled(unavailable)
         }
         .navigationTitle("AI Recaps")
         .navigationBarTitleDisplayMode(.inline)

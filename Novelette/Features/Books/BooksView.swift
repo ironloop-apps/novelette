@@ -1547,6 +1547,7 @@ struct BookReaderView: View {
                 if let model { model.ai?.moved(to: position, revision: model.revision) }
             }
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
+            .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
             // Closed by the button or by the system's swipe down: either way the place is kept here.

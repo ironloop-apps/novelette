@@ -81,6 +81,8 @@ final class BookAITours: ScreenshotTests {
         let card = wait("previously.card", 15)
         XCTAssertTrue(element("previously.text").label.contains("cold city"), "the card shows the stitched paragraph")
         XCTAssertTrue(element("previously.model").label.contains("Qwen3 30B"), "the card names the model: \(element("previously.model").label)")
+        // A short recap makes a short card: it hugs its text instead of filling its maximum.
+        XCTAssertLessThan(card.frame.height, app.frame.height * 0.4, "the card is \(card.frame.height) of \(app.frame.height) tall")
         sleep(1)
         snap("ai-03-previously-on-return")
         // One tap on the page puts it away, and does only that.
@@ -171,7 +173,7 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(who.waitForExistence(timeout: 3))
         XCTAssertFalse(who.isEnabled, "Who's Who waits for names")
         XCTAssertFalse(menuItem("Previously On").isEnabled, "Previously On waits for recaps")
-        XCTAssertTrue(anyText(containing: "after the next AI run").exists, "the menu says when they will come")
+        XCTAssertTrue(anyText(containing: "After the next AI run").exists, "the menu says when they will come")
         sleep(1)
         snap("ai-11-menu-nothing-yet")
     }

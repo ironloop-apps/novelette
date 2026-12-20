@@ -84,8 +84,9 @@ enum AIEntryState: Equatable {
         switch self {
         case .ready: return nil
         case .loading: return "Loading…"
-        case .notYet: return names ? "Names appear after the next AI run" : "Recaps appear after the next AI run"
-        case .nothingRead: return "Available once you finish a section"
+        // One short line each: a menu is narrow, and a second line pushes the entries apart.
+        case .notYet: return "After the next AI run"
+        case .nothingRead: return "Finish a section first"
         // A failed request can be this device offline or the server down; either way it's out of reach.
         case .offline: return "Can't reach the server"
         case .failed: return "Couldn't load right now"
