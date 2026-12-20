@@ -136,6 +136,12 @@ final class ReaderPresenter {
         }
         let controller = ReaderHostingController(requestId: id, rootView: content)
         controller.modalPresentationStyle = .fullScreen
+        // Sepia and Light read light, Dark and Black dark, System follows the app.
+        controller.style = { [weak app = self.app] in
+            guard let app, app.reader.theme != .system else { return .unspecified }
+            return app.reader.palette(systemDark: false).isDark ? .dark : .light
+        }
+        controller.followStyle()
         if #available(iOS 18.0, *) {
             // Out of the cover that opened it: a SwiftUI screen's marked cover, else the Library
             // grid's cell; with neither on screen the system's fallback. Asked again on closing.
@@ -167,6 +173,20 @@ final class ReaderPresenter {
 final class ReaderHostingController: UIHostingController<AnyView> {
     let requestId: String
     var onClosed: (() -> Void)?
+    /// Light or dark from the reader's theme. Hosted by UIKit, the screen's own
+    /// `.preferredColorScheme` no longer reaches what it presents, so popovers, sheets, the
+    /// card over the page and the keyboard went dark over a sepia page in a dark app.
+    var style: (() -> UIUserInterfaceStyle)?
+
+    /// Applies the style, and again whenever the reader's theme changes.
+    func followStyle() {
+        guard let style else { return }
+        withObservationTracking {
+            overrideUserInterfaceStyle = style()
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.followStyle() } }
+        }
+    }
 
     init(requestId: String, rootView: AnyView) {
         self.requestId = requestId
