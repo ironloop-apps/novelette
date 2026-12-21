@@ -554,6 +554,16 @@ final class LibraryTours: ScreenshotTests {
         wait("library.novel.n-ember")
         wait("library.shelf").buttons["Books"].tap()
         XCTAssertTrue(wait("shelf.continue.b-1").exists, "Continue Reading leads the Books shelf")
+        // Back and forth: the header changes height with each switch.
+        for name in ["Novels", "Books"] {
+            sleep(1)
+            print("metrics: before \(name) | \(element("library.metrics").label)")
+            wait("library.shelf").buttons[name].tap()
+            for i in 0..<3 {
+                print("metrics: \(name) +\(i) | \(element("library.metrics").label)")
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
         sleep(3) // the shelf and the books are saved on the device now
         app.terminate()
         launch(["-keepShelf", "-slowNetwork", "-aiBooks"])
