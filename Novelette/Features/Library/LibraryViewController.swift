@@ -585,6 +585,14 @@ final class LibraryViewController: UIViewController {
     /// Applies only what changed: a new order as a snapshot, changed contents as reconfigures.
     /// `reload` redraws every cell (a layout or colour change).
     private func apply(_ next: [CoverGridSection], animated: Bool = false, reload: Bool = false) {
+        // Each item once: the data source stops the app on a repeated one (a server listing a book
+        // twice, or in two series). The first place it appears is kept.
+        var seen = Set<String>()
+        let next = next.map { section in
+            var section = section
+            section.items = section.items.filter { seen.insert($0.key).inserted }
+            return section
+        }
         guard let dataSource, next != sections || reload else { return }
         let started = CFAbsoluteTimeGetCurrent()
         var changed: [String] = []
