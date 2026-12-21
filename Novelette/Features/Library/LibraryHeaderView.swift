@@ -103,6 +103,50 @@ final class LibraryHeaderView: UICollectionReusableView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // The picker's selection placed, not slid. The iOS 26 control animates its selection pill to a
+    // selection set in code even inside performWithoutAnimation, and again as it is first laid out
+    // in the window: a launch on Books showed the pill gliding over from Novels, its edge cut off
+    // by the track (recorded frame by frame, Build 74). For a moment after a selection set in code
+    // or a first appearance, any animation in the control is dropped each frame, so it shows at
+    // its end at once. A tap is left alone.
+    private var placeUntil: CFTimeInterval = 0
+    private var placeLink: CADisplayLink?
+
+    private func placeSelection() {
+        placeUntil = CACurrentMediaTime() + 0.6
+        dropControlAnimations()
+        guard placeLink == nil, window != nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(placeTick))
+        link.add(to: .main, forMode: .common)
+        placeLink = link
+    }
+
+    @objc private func placeTick() {
+        dropControlAnimations()
+        if CACurrentMediaTime() > placeUntil || window == nil {
+            placeLink?.invalidate()
+            placeLink = nil
+        }
+    }
+
+    private func dropControlAnimations() {
+        func drop(_ layer: CALayer) {
+            layer.removeAllAnimations()
+            layer.sublayers?.forEach(drop)
+        }
+        drop(shelfControl.layer)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { placeSelection() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if CACurrentMediaTime() < placeUntil { dropControlAnimations() }
+    }
+
     func configure(_ content: Content) {
         guard content != self.content else { return }
         self.content = content
@@ -115,6 +159,7 @@ final class LibraryHeaderView: UICollectionReusableView {
                 shelfControl.selectedSegmentIndex = index
                 shelfControl.layoutIfNeeded()
             }
+            placeSelection()
         }
         categoryRow.isHidden = content.category == nil
         categoryButton.configuration?.title = content.category

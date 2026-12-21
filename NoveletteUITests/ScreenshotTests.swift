@@ -576,6 +576,27 @@ final class LibraryTours: ScreenshotTests {
         snap("02c-books-reopened")
         XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out on Books")
         XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is out on Books")
+
+        // Away to another tab and back, untouched and after a small drag: the search field stays
+        // out (on a phone it came back folded).
+        for round in ["untouched", "dragged"] {
+            if round == "dragged" {
+                let grid = app.collectionViews.firstMatch
+                grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    .press(forDuration: 0.1, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)))
+                sleep(1)
+            }
+            print("metrics: before tab \(round) | \(element("library.metrics").label)")
+            tab("Browse").tap()
+            sleep(1)
+            tab("Library").tap()
+            for i in 0..<3 {
+                print("metrics: tab \(round) +\(i) | \(element("library.metrics").label)")
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            snap("02d-library-tab-return-\(round)")
+            XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out after a tab switch (\(round))")
+        }
     }
 
     func testLibraryBulkAndFilters() {
