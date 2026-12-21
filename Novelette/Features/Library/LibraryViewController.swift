@@ -298,7 +298,7 @@ final class LibraryViewController: UIViewController {
         (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
         // A header that grows or shrinks under a grid at its top (the Books shelves arriving
         // after launch, 79 to 887 points) left the grid part way down or the search field folded.
-        settleAtTop()
+        holdAtTop()
     }
 
     override func viewDidLayoutSubviews() {
@@ -358,7 +358,7 @@ final class LibraryViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
-        settleAtTop()
+        holdAtTop()
         updateMetricsProbe()
     }
 
@@ -581,10 +581,23 @@ final class LibraryViewController: UIViewController {
     /// its first layout (174 against 132), leaving the grid 42 points down, the shelf picker
     /// under the bar and the search field folded away. Repeated because unfolding the search
     /// field grows that space again.
+    /// Until then, any move UIKit makes to the grid is answered by settling it at its top again.
+    private var settleUntil: Date?
+    private var settleQueued = false
+
+    /// Keeps the grid at its top for a moment, through UIKit's later layout passes.
+    private func holdAtTop(force: Bool = false) {
+        guard force || !readerScrolled else { return }
+        settleUntil = Date().addingTimeInterval(0.8)
+        settleAtTop(force: force)
+    }
+
     private func settleAtTop(force: Bool = false) {
-        guard force || !readerScrolled, view.window != nil else { return }
+        guard force || !readerScrolled, view.window != nil else { settleQueued = false; return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, force || !self.readerScrolled, !self.collectionView.isTracking else { return }
+            guard let self else { return }
+            defer { self.settleQueued = false }
+            guard force || !self.readerScrolled, !self.collectionView.isTracking else { return }
             for _ in 0..<3 {
                 // A folded search field opens as the grid is pulled past its top by the field's
                 // height, as a pull by hand does; measured, a grid set just at its top left it folded.
@@ -732,7 +745,7 @@ final class LibraryViewController: UIViewController {
         PerfProbe.shared.begin(key)
         refresh(animated: false)
         // The other shelf opens at its top, with the title, search field and picker out.
-        settleAtTop(force: true)
+        holdAtTop(force: true)
         DispatchQueue.main.async { PerfProbe.shared.end(key) }
     }
 
@@ -1339,9 +1352,20 @@ final class LibraryViewController: UIViewController {
 // MARK: - Collection view
 
 extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateMetricsProbe() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateMetricsProbe()
+        // UIKit moves the grid again on a later layout pass after a header or shelf change
+        // (measured: Books -> Novels left the search field folded after the settle had run).
+        if let until = settleUntil, Date() < until, !scrollView.isTracking, !settleQueued {
+            settleQueued = true
+            settleAtTop(force: true)
+        }
+    }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { readerScrolled = true }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        readerScrolled = true
+        settleUntil = nil
+    }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? CoverCell)?.setEditing(isEditing, animated: false)
