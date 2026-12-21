@@ -434,15 +434,6 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(wait("discover.row.104").exists, "the rest of the pool follows")
         sleep(1)
         snap("x-19-discover-all")
-        let search = app.searchFields["Title or Author"]
-        XCTAssertTrue(search.waitForExistence(timeout: 3), "the page has a search field")
-        search.tap()
-        search.typeText("Lune")
-        XCTAssertTrue(wait("discover.row.105").exists, "search finds a book by its author")
-        XCTAssertFalse(element("discover.row.101").exists, "and narrows the list")
-        snap("x-19b-discover-search")
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "close", "Close"])).firstMatch.tap()
-        XCTAssertTrue(wait("discover.row.101").exists, "ending the search shows everything again")
         wait("discover.filter").tap()
         let byAuthor = app.buttons["More by Authors You Like"]
         XCTAssertTrue(byAuthor.waitForExistence(timeout: 3), "the filter offers the pool's sources")
@@ -453,6 +444,19 @@ final class BookAITours: ScreenshotTests {
         snap("x-21-discover-filtered")
         element("discover.row.104").tap()
         XCTAssertTrue(wait("getsheet.get").exists, "a book opens its sheet")
+        wait("getsheet.done").tap()
+        XCTAssertTrue(element("getsheet.get").waitForNonExistence(timeout: 3))
+        // Last: on the simulator, ending a search (its × button) left the app never idle for the
+        // test runner, though nothing on screen moved.
+        wait("discover.filter").tap()
+        app.buttons["All Sources"].tap()
+        let search = app.searchFields["Title or Author"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3), "the page has a search field")
+        search.tap()
+        search.typeText("Lune")
+        XCTAssertTrue(wait("discover.row.105").exists, "search finds a book by its author")
+        XCTAssertFalse(element("discover.row.101").exists, "and narrows the list")
+        snap("x-19b-discover-search")
     }
 
     /// Get it when nothing is found, and when the server refuses another search.
