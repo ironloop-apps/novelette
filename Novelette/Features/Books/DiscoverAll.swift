@@ -4,15 +4,25 @@ import SwiftUI
 /// everything else the server found on Hardcover for this reader (Want to Read, books like ones
 /// they loved, their authors, series, genres), filtered by where a book came from or by a tag, and
 /// searchable. A book opens its sheet (Get, the synopsis, why it was suggested).
+/// The page's search text, typed into UIKit's search field: the page is pushed on the Library's
+/// UIKit stack, where SwiftUI's searchable shows no field.
+@MainActor
+@Observable
+final class DiscoverSearch: NSObject, UISearchResultsUpdating {
+    var text = ""
+    func updateSearchResults(for searchController: UISearchController) { text = searchController.searchBar.text ?? "" }
+}
+
 struct DiscoverAllView: View {
     @Environment(AppModel.self) private var app
+    let search: DiscoverSearch
     let open: (DiscoverBook) -> Void
     @State private var pool: [DiscoverBook] = []
     @State private var loaded = false
     @State private var failed = false
     @State private var source: String?
     @State private var tag: String?
-    @State private var query = ""
+    private var query: String { search.text }
 
     private var filtering: Bool { source != nil || tag != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -56,7 +66,6 @@ struct DiscoverAllView: View {
                                        description: Text("Pull to try again."))
             }
         }
-        .searchable(text: $query, prompt: "Title or Author")
         .navigationTitle("You Might Like")
         .navigationBarTitleDisplayMode(.inline)
         .themedBackground()

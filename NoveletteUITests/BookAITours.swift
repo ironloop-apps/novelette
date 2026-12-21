@@ -434,6 +434,15 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(wait("discover.row.104").exists, "the rest of the pool follows")
         sleep(1)
         snap("x-19-discover-all")
+        let search = app.searchFields["Title or Author"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3), "the page has a search field")
+        search.tap()
+        search.typeText("Lune")
+        XCTAssertTrue(wait("discover.row.105").exists, "search finds a book by its author")
+        XCTAssertFalse(element("discover.row.101").exists, "and narrows the list")
+        snap("x-19b-discover-search")
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "close", "Close"])).firstMatch.tap()
+        XCTAssertTrue(wait("discover.row.101").exists, "ending the search shows everything again")
         wait("discover.filter").tap()
         let byAuthor = app.buttons["More by Authors You Like"]
         XCTAssertTrue(byAuthor.waitForExistence(timeout: 3), "the filter offers the pool's sources")

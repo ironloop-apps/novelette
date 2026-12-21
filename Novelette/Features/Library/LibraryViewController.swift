@@ -212,10 +212,18 @@ final class LibraryViewController: UIViewController {
 
     private func openDiscoverAll() {
         guard let navigation else { return }
-        let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(open: { [weak navigation] book in
+        let search = DiscoverSearch()
+        let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(search: search, open: { [weak navigation] book in
             navigation?.presentSheet(DiscoverBookSheet(book: book))
         })))
         page.navigationItem.largeTitleDisplayMode = .never
+        let field = UISearchController(searchResultsController: nil)
+        field.searchResultsUpdater = search
+        field.obscuresBackgroundDuringPresentation = false
+        field.searchBar.placeholder = "Title or Author"
+        page.navigationItem.searchController = field
+        // The search controller holds its updater weakly; the page's view holds `search`.
+
         navigation.pushViewController(page, animated: true)
     }
 
