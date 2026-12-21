@@ -1462,10 +1462,10 @@ struct BookReaderView: View {
                     .readerPanelScheme(palette)
             }
             .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
-                whoPanel.readerPanelScheme(palette)
+                whoPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: $showStory, onDismiss: { model?.presentPending() }) {
-                if let series = model?.ai?.series { SeriesStoryView(recap: series).environment(app).readerPanelScheme(palette) }
+                if let series = model?.ai?.series { SeriesStoryView(recap: series).environment(app).readerPanelScheme(palette).readerSheetSurface(palette) }
             }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette)

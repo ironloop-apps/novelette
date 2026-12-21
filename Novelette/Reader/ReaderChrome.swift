@@ -206,6 +206,15 @@ extension View {
         preferredColorScheme(palette.isDark ? .dark : .light)
     }
 
+    /// A reader sheet's surface in the page's colour at every height. Left to the system, a
+    /// half-height sheet is glass tinted by the page and a full-height one opaque white, so
+    /// pulling Who's Who up over sepia swapped one for the other mid-drag (seen on a phone).
+    func readerSheetSurface(_ palette: ReaderPalette) -> some View {
+        scrollContentBackground(.hidden)
+            .background(Color(palette.background).ignoresSafeArea())
+            .presentationBackground(Color(palette.background))
+    }
+
     /// Standard bars in the page's own colours, so Sepia stays sepia and Dark stays dark,
     /// shown and hidden with the reader's controls.
     func readerBars(_ palette: ReaderPalette, visible: Bool) -> some View {

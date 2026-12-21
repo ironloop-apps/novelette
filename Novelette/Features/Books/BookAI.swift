@@ -436,7 +436,6 @@ struct WhoIsWhoView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Names")
             .navigationTitle("Who's Who")
             .modifier(Subtitle(text: label(who.upto).map { "Up to \($0)" }))
-            .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

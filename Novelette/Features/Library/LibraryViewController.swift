@@ -296,6 +296,9 @@ final class LibraryViewController: UIViewController {
         guard force || abs(height - headerHeight) > 0.5 else { return }
         headerHeight = height
         (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
+        // A header that grows or shrinks under a grid at its top (the Books shelves arriving
+        // after launch, 79 to 887 points) left the grid part way down or the search field folded.
+        settleAtTop()
     }
 
     override func viewDidLayoutSubviews() {
@@ -578,10 +581,10 @@ final class LibraryViewController: UIViewController {
     /// its first layout (174 against 132), leaving the grid 42 points down, the shelf picker
     /// under the bar and the search field folded away. Repeated because unfolding the search
     /// field grows that space again.
-    private func settleAtTop() {
-        guard !readerScrolled, view.window != nil else { return }
+    private func settleAtTop(force: Bool = false) {
+        guard force || !readerScrolled, view.window != nil else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.readerScrolled, !self.collectionView.isTracking else { return }
+            guard let self, force || !self.readerScrolled, !self.collectionView.isTracking else { return }
             for _ in 0..<3 {
                 // A folded search field opens as the grid is pulled past its top by the field's
                 // height, as a pull by hand does; measured, a grid set just at its top left it folded.
@@ -728,6 +731,8 @@ final class LibraryViewController: UIViewController {
         let key = "shelf.\(new == .novels ? "novels" : "books")"
         PerfProbe.shared.begin(key)
         refresh(animated: false)
+        // The other shelf opens at its top, with the title, search field and picker out.
+        settleAtTop(force: true)
         DispatchQueue.main.async { PerfProbe.shared.end(key) }
     }
 
