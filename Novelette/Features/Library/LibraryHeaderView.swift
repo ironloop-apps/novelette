@@ -106,7 +106,16 @@ final class LibraryHeaderView: UICollectionReusableView {
     func configure(_ content: Content) {
         guard content != self.content else { return }
         self.content = content
-        shelfControl.selectedSegmentIndex = LibraryShelf.allCases.firstIndex(of: content.shelf) ?? 0
+        let index = LibraryShelf.allCases.firstIndex(of: content.shelf) ?? 0
+        if shelfControl.selectedSegmentIndex != index {
+            // Set from the saved shelf, not a tap (a tap has already moved it): placed at once. The
+            // iOS 26 control slides even for a selection set in code, so a launch on Books slid
+            // across from Novels as if dragged (seen on a phone).
+            UIView.performWithoutAnimation {
+                shelfControl.selectedSegmentIndex = index
+                shelfControl.layoutIfNeeded()
+            }
+        }
         categoryRow.isHidden = content.category == nil
         categoryButton.configuration?.title = content.category
         offlineLabel.isHidden = !content.offline
