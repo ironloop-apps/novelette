@@ -305,19 +305,25 @@ struct BookShelvesView: View {
     private func shelf<Content: View>(_ title: String, byAI: Bool, model: String?, id: String, seeAll: (() -> Void)? = nil,
                                       @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .lastTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.title3.weight(.bold))
-                    if byAI {
-                        Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                // As Books' Home shelves: See All opens the whole list.
+            VStack(alignment: .leading, spacing: 1) {
+                // As Books' Home shelves: the title itself, with a chevron, opens the whole list.
                 if let seeAll {
-                    Button("See All", action: seeAll).font(.subheadline)
-                        .accessibilityIdentifier("\(id).all")
+                    Button(action: seeAll) {
+                        HStack(spacing: 4) {
+                            Text(title).font(.title3.weight(.bold))
+                            Image(systemName: "chevron.forward").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(title), See All")
+                    .accessibilityIdentifier("\(id).all")
+                } else {
+                    Text(title).font(.title3.weight(.bold))
+                }
+                if byAI {
+                    Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(height: ShelfLayout.titleRow - 8, alignment: .bottomLeading)
