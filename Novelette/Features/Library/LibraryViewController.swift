@@ -336,8 +336,9 @@ final class LibraryViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        holdAtTop()
-        settleNow()
+        PickerTrace.shared.onDone = { [weak self] in self?.updateMetricsProbe() }
+        holdAtTop(force: leftAtTop)
+        settleNow(force: leftAtTop)
     }
 
     /// For the UI tests: where the grid, the bar and the search field are, read as one label.
@@ -366,7 +367,7 @@ final class LibraryViewController: UIViewController {
             "hides \(navigationItem.hidesSearchBarWhenScrolling)",
             "placement \(navigationItem.searchBarPlacement.rawValue)",
             "header \(f(header.map { $0.convert($0.bounds, to: view) }))",
-        ].joined(separator: " | ")
+        ].joined(separator: " | ") + (PickerTrace.shared.text.isEmpty ? "" : " | picker " + PickerTrace.shared.text)
     }
 
     private func makeLayout() -> UICollectionViewLayout {
@@ -381,6 +382,18 @@ final class LibraryViewController: UIViewController {
         }, configuration: configuration)
     }
 
+    /// Whether the grid was at its top, search field out, when another tab or page covered it.
+    /// UIKit folds the field on the way back once the grid has been dragged at all (measured: a
+    /// drag that left the grid at its top, then Browse and back, came back with the field folded);
+    /// a grid left at its top comes back to its top, one left further down stays where it was.
+    private var leftAtTop = false
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        let fieldOut = (navigationItem.searchController?.searchBar.bounds.height ?? 0) > 4
+        leftAtTop = fieldOut && collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 1
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // A page pushed above may have shown the toolbar; here it belongs to selecting.
@@ -390,7 +403,7 @@ final class LibraryViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !navigationItem.hidesSearchBarWhenScrolling { navigationItem.hidesSearchBarWhenScrolling = true }
-        holdAtTop()
+        holdAtTop(force: leftAtTop)
         updateMetricsProbe()
     }
 

@@ -566,7 +566,7 @@ final class LibraryTours: ScreenshotTests {
         }
         sleep(3) // the shelf and the books are saved on the device now
         app.terminate()
-        launch(["-keepShelf", "-slowNetwork", "-aiBooks"])
+        launch(["-keepShelf", "-slowNetwork", "-aiBooks", "-pickerTrace"])
         XCTAssertTrue(wait("library.shelf", 15).buttons["Books"].isSelected, "the Library reopens on Books")
         let start = Date()
         while Date().timeIntervalSince(start) < 6 {

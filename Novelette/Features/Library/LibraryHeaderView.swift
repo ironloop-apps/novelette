@@ -103,48 +103,29 @@ final class LibraryHeaderView: UICollectionReusableView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // The picker's selection placed, not slid. The iOS 26 control animates its selection pill to a
-    // selection set in code even inside performWithoutAnimation, and again as it is first laid out
-    // in the window: a launch on Books showed the pill gliding over from Novels, its edge cut off
-    // by the track (recorded frame by frame, Build 74). For a moment after a selection set in code
-    // or a first appearance, any animation in the control is dropped each frame, so it shows at
-    // its end at once. A tap is left alone.
-    private var placeUntil: CFTimeInterval = 0
-    private var placeLink: CADisplayLink?
+    // The picker's selection placed, not slid. The iOS 26 control animates its pill to a selection
+    // set in code even inside performWithoutAnimation, and dropping the control's layer animations
+    // did not stop it (recorded frame by frame: the pill still glided in from the left at launch).
+    // The pill was first laid out while the header had no width yet, then followed it to the real
+    // one; so the header is laid out at its real width before the selection is set, and the control
+    // is laid out again without animation whenever its width changes.
+    private var controlWidth: CGFloat = 0
 
-    private func placeSelection() {
-        placeUntil = CACurrentMediaTime() + 0.6
-        dropControlAnimations()
-        guard placeLink == nil, window != nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(placeTick))
-        link.add(to: .main, forMode: .common)
-        placeLink = link
-    }
-
-    @objc private func placeTick() {
-        dropControlAnimations()
-        if CACurrentMediaTime() > placeUntil || window == nil {
-            placeLink?.invalidate()
-            placeLink = nil
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if shelfControl.bounds.width != controlWidth {
+            controlWidth = shelfControl.bounds.width
+            UIView.performWithoutAnimation {
+                shelfControl.setNeedsLayout()
+                shelfControl.layoutIfNeeded()
+            }
         }
-    }
-
-    private func dropControlAnimations() {
-        func drop(_ layer: CALayer) {
-            layer.removeAllAnimations()
-            layer.sublayers?.forEach(drop)
-        }
-        drop(shelfControl.layer)
+        PickerTrace.shared.note(self, "layout")
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { placeSelection() }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if CACurrentMediaTime() < placeUntil { dropControlAnimations() }
+        if window != nil { PickerTrace.shared.start(self) }
     }
 
     func configure(_ content: Content) {
@@ -155,11 +136,12 @@ final class LibraryHeaderView: UICollectionReusableView {
             // Set from the saved shelf, not a tap (a tap has already moved it): placed at once. The
             // iOS 26 control slides even for a selection set in code, so a launch on Books slid
             // across from Novels as if dragged (seen on a phone).
+            PickerTrace.shared.note(self, "configure")
             UIView.performWithoutAnimation {
+                if bounds.width > 0 { layoutIfNeeded() }
                 shelfControl.selectedSegmentIndex = index
                 shelfControl.layoutIfNeeded()
             }
-            placeSelection()
         }
         categoryRow.isHidden = content.category == nil
         categoryButton.configuration?.title = content.category
@@ -197,5 +179,53 @@ final class LibraryHeaderView: UICollectionReusableView {
             shelves.leadingAnchor.constraint(equalTo: shelvesSlot.leadingAnchor),
             shelves.trailingAnchor.constraint(equalTo: shelvesSlot.trailingAnchor),
         ])
+    }
+}
+
+/// With -pickerTrace (tours only): the picker's parts, frame by frame for a moment after it first
+/// shows, read by a tour through the Library's metrics probe.
+@MainActor final class PickerTrace: NSObject {
+    static let shared = PickerTrace()
+    private let enabled = ProcessInfo.processInfo.arguments.contains("-pickerTrace")
+    private(set) var text = ""
+    private var last = ""
+    private var link: CADisplayLink?
+    private var until: CFTimeInterval = 0
+    private var started: CFTimeInterval = 0
+    private weak var header: LibraryHeaderView?
+    /// Shows the text (the Library's metrics probe) once the frames are in.
+    var onDone: (() -> Void)?
+
+    func start(_ header: LibraryHeaderView) {
+        guard enabled, link == nil, text.count < 4000 else { return }
+        self.header = header
+        if started == 0 { started = CACurrentMediaTime() }
+        until = CACurrentMediaTime() + 1.5
+        note(header, "window")
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() {
+        if let header { note(header, "f") }
+        if CACurrentMediaTime() > until || header == nil { link?.invalidate(); link = nil; onDone?() }
+    }
+
+    func note(_ header: LibraryHeaderView, _ event: String) {
+        guard enabled, text.count < 4000, header.window != nil || event == "configure" else { return }
+        if started == 0 { started = CACurrentMediaTime() }
+        let control = header.shelfControl
+        func r(_ v: CGFloat) -> String { String(format: "%.0f", v) }
+        let parts = control.subviews.map { view -> String in
+            let name = String(describing: type(of: view)).replacingOccurrences(of: "UISegment", with: "")
+            let shown = view.layer.presentation()?.frame ?? view.frame
+            let anims = view.layer.animationKeys()?.count ?? 0
+            return "\(name.prefix(14))@\(r(view.frame.minX)),\(r(view.frame.width))~\(r(shown.minX))a\(anims)"
+        }.joined(separator: " ")
+        let line = "w\(r(header.bounds.width)) cw\(r(control.bounds.width)) s\(control.selectedSegmentIndex) win\(header.window != nil ? 1 : 0) \(parts)"
+        guard line != last else { return }
+        last = line
+        text += "[\(Int((CACurrentMediaTime() - started) * 1000))ms \(event)] \(line) "
     }
 }
