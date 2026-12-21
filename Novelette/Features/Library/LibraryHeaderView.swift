@@ -31,8 +31,14 @@ final class LibraryHeaderView: UICollectionReusableView {
     /// menu is never replaced while it is open.
     var categoryItems: (() -> [UIMenuElement])?
 
+    /// The shelf a new header starts on. UIKit puts a new header in the window before its
+    /// registration configures it (traced at launch), so a header made with no selection showed
+    /// none for a frame and then slid its pill over to Books; made with it, there is nothing to slide.
+    static var startingShelf: LibraryShelf = .novels
+
     override init(frame: CGRect) {
         super.init(frame: frame)
+        shelfControl.selectedSegmentIndex = LibraryShelf.allCases.firstIndex(of: Self.startingShelf) ?? 0
         shelfControl.accessibilityIdentifier = "library.shelf"
         shelfControl.addAction(UIAction { [weak self] _ in
             guard let self else { return }

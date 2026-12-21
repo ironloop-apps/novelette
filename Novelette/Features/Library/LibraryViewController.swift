@@ -14,7 +14,12 @@ final class LibraryViewController: UIViewController {
     // MARK: State
 
     /// Kept between launches: the Library opens on the shelf it was left on.
-    private var shelf: LibraryShelf { didSet { defaults.set(shelf.rawValue, forKey: Keys.shelf) } }
+    private var shelf: LibraryShelf {
+        didSet {
+            defaults.set(shelf.rawValue, forKey: Keys.shelf)
+            LibraryHeaderView.startingShelf = shelf
+        }
+    }
     private var novelQuery: NovelShelfQuery { didSet { saveNovelQuery(old: oldValue) } }
     private var bookQuery: BookShelfQuery { didSet { saveBookQuery(old: oldValue) } }
     private var usesList: Bool { didSet { defaults.set(usesList, forKey: Keys.list) } }
@@ -103,6 +108,7 @@ final class LibraryViewController: UIViewController {
         self.navigation = navigation
         let d = UserDefaults.standard
         shelf = LibraryShelf(rawValue: d.string(forKey: Keys.shelf) ?? "") ?? .novels
+        LibraryHeaderView.startingShelf = shelf
         var novels = NovelShelfQuery()
         novels.sort = NovelShelfQuery.Sort(rawValue: d.string(forKey: Keys.sort) ?? "") ?? .latest
         novels.oldestFirst = d.bool(forKey: Keys.oldestFirst)
