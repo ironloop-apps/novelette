@@ -388,8 +388,16 @@ final class BookAITours: ScreenshotTests {
 
         element("shelf.discover.101").tap()
         wait("getsheet.get")
+        XCTAssertTrue(element("getsheet.synopsis").exists, "the book's sheet shows its synopsis")
         sleep(1)
         snap("x-13-get-sheet")
+        // Cancel while choosing a copy: the sheet stays the book's (a phone showed it turn blank grey).
+        wait("getsheet.get").tap()
+        wait("get.candidate.c3", 10)
+        wait("get.cancel").tap()
+        XCTAssertTrue(waitHittable(wait("getsheet.get")), "after Cancel the sheet offers Get again")
+        XCTAssertTrue(element("getsheet.synopsis").exists, "and still shows the book")
+        snap("x-13b-get-cancelled")
         wait("getsheet.get").tap()
         let epub = wait("get.candidate.c3", 10)
         let mobi = wait("get.candidate.c1")

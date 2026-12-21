@@ -191,7 +191,10 @@ final class LibraryViewController: UIViewController {
     /// The AI shelves above the Books grid ("Next from Your Library", "You Might Like"), hosted
     /// once and moved into whichever header row is on screen.
     private lazy var shelvesHost: UIHostingController<AnyView> = {
-        let host = UIHostingController(rootView: AnyView(BookShelvesView(openBook: { [weak self] book in self?.openBookPage(book) })
+        let host = UIHostingController(rootView: AnyView(BookShelvesView(
+            openBook: { [weak self] book in self?.openBookPage(book) },
+            openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
+            openActive: { [weak self] in self?.navigation?.presentSheet(ActiveGetSheet()) })
             .environment(app)))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []

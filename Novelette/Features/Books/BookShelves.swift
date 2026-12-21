@@ -226,8 +226,11 @@ enum ShelfLayout {
 struct BookShelvesView: View {
     @Environment(AppModel.self) private var app
     let openBook: (Publication) -> Void
-    @State private var getting: DiscoverBook?
-    @State private var showActive = false
+    /// The book's sheet and the request's status are presented by the Library screen, not from
+    /// these shelves: their hosting view moves between header rows whenever the header changes
+    /// height, and a sheet presented from it went blank grey (Cancel on Choose a Copy did it).
+    let openDiscover: (DiscoverBook) -> Void
+    let openActive: () -> Void
 
     var body: some View {
         let shelves = app.shelves
@@ -251,7 +254,7 @@ struct BookShelvesView: View {
                 }
             }
             if ai, let active = shelves.active {
-                ActiveGetRow(request: active) { showActive = true }
+                ActiveGetRow(request: active) { openActive() }
                     .frame(height: ShelfLayout.activeRow)
                     .padding(.horizontal, ShelfMetrics.margin)
             }
@@ -279,9 +282,9 @@ struct BookShelvesView: View {
                     ForEach(shelves.discoverShown, id: \.hardcoverId) { book in
                         ShelfCover(title: book.title, author: book.author, cover: book.cover,
                                    subtitle: ShelfLogic.discoverSubtitle(book), pad: pad)
-                            .onTapGesture { getting = book }
+                            .onTapGesture { openDiscover(book) }
                             .contextMenu {
-                                Button { getting = book } label: { Label("Get", systemImage: "arrow.down.circle") }
+                                Button { openDiscover(book) } label: { Label("Get", systemImage: "arrow.down.circle") }
                                 Button { withAnimation { shelves.dismiss(discover: book.hardcoverId) } } label: {
                                     Label("Not Interested", systemImage: "hand.thumbsdown")
                                 }
@@ -294,15 +297,7 @@ struct BookShelvesView: View {
         .padding(.top, 12)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .sheet(item: Binding(get: { getting.map(GettingItem.init) }, set: { getting = $0?.book })) { item in
-            DiscoverBookSheet(book: item.book).environment(app)
-        }
-        .sheet(isPresented: $showActive) {
-            if let active = app.shelves.active { GetStatusSheet(request: active).environment(app) }
-        }
     }
-
-    private struct GettingItem: Identifiable { let book: DiscoverBook; var id: Int { book.hardcoverId } }
 
     /// A titled shelf scrolling sideways, as Books' Home shelves do, labelled as the AI's picks.
     private func shelf<Content: View>(_ title: String, byAI: Bool, model: String?, id: String, @ViewBuilder content: () -> Content) -> some View {
@@ -416,6 +411,7 @@ struct DiscoverBookSheet: View {
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
     @State private var picking = false
+    @State private var synopsisOpen = false
 
     /// The request for this book, once Get has been tapped.
     private var request: GetRequest? {
@@ -432,6 +428,15 @@ struct DiscoverBookSheet: View {
                 if let request {
                     GetProgressSection(request: request, chosen: $confirm, download: { c in Task { await pick(c) } },
                                        retry: { Task { await search() } }, open: openArrived, picking: picking)
+                }
+                if let synopsis = book.description?.trimmingCharacters(in: .whitespacesAndNewlines), !synopsis.isEmpty {
+                    // The book's own blurb, five lines with More, as the App Store shows a description.
+                    Section("About This Book") {
+                        NovelDescription(text: AttributedString(synopsis), expanded: synopsisOpen) {
+                            withAnimation { synopsisOpen.toggle() }
+                        }
+                        .accessibilityIdentifier("getsheet.synopsis")
+                    }
                 }
                 if let reason = book.reason, !reason.isEmpty {
                     Section {
@@ -666,6 +671,21 @@ struct CandidateRow: View {
 }
 
 /// The request on its own, from the row above the shelves.
+/// The open request's status, following it as it changes (presented by UIKit, which does not
+/// rebuild its content as a SwiftUI sheet would); closes itself once nothing is open.
+struct ActiveGetSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let active = app.shelves.active {
+            GetStatusSheet(request: active)
+        } else {
+            Color.clear.onAppear { dismiss() }
+        }
+    }
+}
+
 struct GetStatusSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss

@@ -576,7 +576,8 @@ enum SampleExtras {
         return [
             ["hardcoverId": 101, "slug": "the-glass-lantern", "url": "https://hardcover.app/books/the-glass-lantern", "title": "The Glass Lantern",
              "author": "Ilse Marrow", "year": 2019, "cover": "sample://d-101", "rating": 4.21, "tags": ["Fantasy", "Slow Burn", "Maritime"],
-             "source": "want-to-read", "rank": 1, "reason": "on your Want to Read list, and the same patient seaside mood", "model": model],
+             "source": "want-to-read", "rank": 1, "reason": "on your Want to Read list, and the same patient seaside mood", "model": model,
+             "description": "A lamp that shows the drowned. A keeper who will not look. On a coast where every ship is someone's last, Mara Fenn tends the one light the harbour fears, until a stranger asks her to lend it out for a single night."],
             ["hardcoverId": 102, "title": "Harbour of Small Hours", "author": "Corin Vale", "year": 2021, "cover": "sample://d-102", "rating": 3.94,
              "tags": ["Literary Fiction"], "source": "similar", "rank": 2, "reason": "similar to The Patient Orchard, which you rated highly", "model": model],
             ["hardcoverId": 103, "title": "The Cartographer's Daughter", "author": "Juno Abara", "year": 2016, "cover": "sample://d-103",

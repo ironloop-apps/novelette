@@ -217,6 +217,8 @@ struct DiscoverBook: Codable, Hashable {
     var reason: String?
     var model: String?
     var generatedAt: String?
+    /// Hardcover's synopsis.
+    var description: String?
 }
 
 struct RecommendationList<T: Codable & Hashable>: Codable, Hashable {
