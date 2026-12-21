@@ -98,6 +98,9 @@ struct BookDetailView: View {
     @State private var navigation: [PublicationNavigationItem] = []
     /// The spine, for the AI recaps of finished sections in Go To.
     @State private var readingOrder: [PublicationReadingOrderItem] = []
+    /// A later volume's story so far (the earlier books' recaps), if this book continues a series.
+    @State private var series: SeriesRecap?
+    @State private var showStory = false
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
@@ -151,6 +154,12 @@ struct BookDetailView: View {
                         .listRowSeparator(.hidden)
                 }
             }
+            // Before the description: on a later volume, catching up comes before reading about it.
+            if app.ai.enabled, let series, SeriesLogic.state(series) != .none {
+                Section {
+                    StorySoFarRow(recap: series) { showStory = true }
+                }
+            }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
                     VStack(alignment: .leading, spacing: 4) {
@@ -191,6 +200,10 @@ struct BookDetailView: View {
         .task { await loadNavigation() }
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task { await reload(); await app.ai.refreshStatus() }
+        .task { await loadSeries() }
+        .sheet(isPresented: $showStory) {
+            if let series { SeriesStoryView(recap: series).environment(app) }
+        }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation() } }
         .refreshable { await reload() }
     }
@@ -211,6 +224,16 @@ struct BookDetailView: View {
 
     private func reload() async {
         if let fresh = try? await app.api.publication(book.id) { book = fresh }
+    }
+
+    /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
+    private func loadSeries() async {
+        guard app.ai.enabled else { return }
+        if series == nil { series = app.store.read(SeriesRecap.self, key: "series:\(book.id)") }
+        if let fresh = try? await app.api.seriesRecap(book.id) {
+            series = fresh
+            app.store.write(fresh, key: "series:\(book.id)")
+        }
     }
 
     private func loadNavigation() async {
@@ -1283,6 +1306,7 @@ struct BookReaderView: View {
     @State private var showContents = false
     @State private var showSettings = false
     @State private var showWho = false
+    @State private var showStory = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1324,6 +1348,10 @@ struct BookReaderView: View {
             }
             if let ai = model?.ai, let card = ai.card {
                 PreviouslyCard(previously: card, attribution: ai.service.attribution) { _ = ai.dismissCard() }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let ai = model?.ai, let offer = ai.seriesOffer {
+                SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showStory = true },
+                                close: { _ = ai.dismissCard() })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -1373,7 +1401,7 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
-            .onChange(of: showSettings || showContents || showWho) { _, open in
+            .onChange(of: showSettings || showContents || showWho || showStory) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
@@ -1410,7 +1438,7 @@ struct BookReaderView: View {
     private func autoHide() async {
         guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-        if !Task.isCancelled, !showSettings, !showContents, !showWho { model.chrome = false }
+        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory { model.chrome = false }
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1436,6 +1464,9 @@ struct BookReaderView: View {
             .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
                 whoPanel.readerPanelScheme(palette)
             }
+            .sheet(isPresented: $showStory, onDismiss: { model?.presentPending() }) {
+                if let series = model?.ai?.series { SeriesStoryView(recap: series).environment(app).readerPanelScheme(palette) }
+            }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette)
             }
@@ -1457,6 +1488,7 @@ struct BookReaderView: View {
         await m.load(palette: palette, jump: request.jump)
         ai.opened(position: m.currentPosition, revision: m.revision,
                   returning: RecapLogic.shouldOfferPreviously(lastRead: lastRead, jumped: request.jump != nil),
+                  neverRead: lastRead == nil && request.jump == nil,
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
     }
 
@@ -1496,7 +1528,8 @@ struct BookReaderView: View {
         guard let model, let ai = model.ai, ai.offered else { return nil }
         return ReaderToolbar.More(
             id: "book.more",
-            items: { AnyView(BookAIMenuItems(session: ai, previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true })) },
+            items: { AnyView(BookAIMenuItems(session: ai, previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
+                                             story: { showStory = true })) },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
     }

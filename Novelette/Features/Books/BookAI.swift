@@ -93,11 +93,19 @@ final class BookAISession {
     private(set) var loading = false
     /// The "previously on" card over the page.
     private(set) var card: PublicationPreviously? = nil
+    /// The earlier volumes' recaps when this book continues a series; nil for none or not yet known.
+    private(set) var series: SeriesRecap? = nil
+    /// The offer of the story so far over the page (a later volume with nothing of its own to recap).
+    private(set) var seriesOffer: SeriesRecap? = nil
+    /// Opened for the first time: the offer speaks of starting, not of returning.
+    private(set) var neverRead = false
 
     @ObservationIgnored private var position: Int?
     @ObservationIgnored private var revision = ""
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var offerOnReturn = false
+    @ObservationIgnored private var offerSeries = false
+    @ObservationIgnored private var seriesFetched = false
     @ObservationIgnored private var stillAtStart: () -> Bool = { false }
     /// Where the page was when the card was asked for from the menu; moving on closes it.
     @ObservationIgnored private var cardPlace: String?
@@ -116,8 +124,11 @@ final class BookAISession {
 
     /// The book is open at `position`. After a break (`returning`), "previously on" shows by
     /// itself once the answer is in, unless the reader has already turned a page.
-    func opened(position: Int?, revision: String, returning: Bool, stillAtStart: @escaping () -> Bool) {
+    func opened(position: Int?, revision: String, returning: Bool, neverRead: Bool = false, stillAtStart: @escaping () -> Bool) {
         offerOnReturn = returning && service.previouslyOnReturn
+        // A later volume opened for the first time, or after a break, may offer the story so far.
+        offerSeries = (returning || neverRead) && service.previouslyOnReturn
+        self.neverRead = neverRead
         self.stillAtStart = stillAtStart
         moved(to: position, revision: revision)
     }
@@ -153,7 +164,22 @@ final class BookAISession {
         async let p = Self.attempt { try await api.publicationPreviously(id, before: position) }
         async let w = Self.attempt { try await api.publicationWho(id, upto: position - 1) }
         let (previouslyResult, whoResult) = await (p, w)
+        // Once per opening: the earlier volumes don't change with the place in this one.
+        var seriesResult: Result<SeriesRecap, APIError>? = nil
+        if !seriesFetched { seriesResult = await Self.attempt { try await api.seriesRecap(id) } }
         guard !Task.isCancelled, self.position == position else { return }
+
+        switch seriesResult {
+        case .success(let value)?:
+            seriesFetched = true
+            series = value
+            store.write(value, key: "series:\(id)")
+        case .failure?:
+            // Offline, the last answer: it only covers books before this one, so it can't spoil.
+            if series == nil { series = store.read(SeriesRecap.self, key: "series:\(id)") }
+        case nil:
+            break
+        }
 
         switch previouslyResult {
         case .success(let value)?:
@@ -200,7 +226,18 @@ final class BookAISession {
                 withAnimation(.snappy) { card = previously }
             }
         }
+        if offerSeries {
+            offerSeries = false
+            if stillAtStart(), card == nil,
+               SeriesLogic.shouldOffer(series, neverRead: neverRead, returning: !neverRead, previouslyHasContent: RecapLogic.hasContent(previously)) {
+                cardPlace = nil
+                withAnimation(.snappy) { seriesOffer = series }
+            }
+        }
     }
+
+    /// The reader's menu entry for the story so far, or nil when this book has no earlier volume.
+    var seriesState: SeriesState { SeriesLogic.state(series) }
 
     /// nil when the request was cancelled (a newer place took over).
     nonisolated private static func attempt<T>(_ operation: @escaping @Sendable () async throws -> T) async -> Result<T, APIError>? {
@@ -228,15 +265,15 @@ final class BookAISession {
     /// Closes the card; false when there was none (the tap then does what it normally does).
     @discardableResult
     func dismissCard() -> Bool {
-        guard card != nil else { return false }
+        guard card != nil || seriesOffer != nil else { return false }
         cardPlace = nil
-        withAnimation(.snappy) { card = nil }
+        withAnimation(.snappy) { card = nil; seriesOffer = nil }
         return true
     }
 
     /// The page moved: a card opened from the menu goes once the reader reads on.
     func pageChanged(to place: String) {
-        guard card != nil, let cardPlace, place != cardPlace else { return }
+        guard card != nil || seriesOffer != nil, let cardPlace, place != cardPlace else { return }
         dismissCard()
     }
 }
@@ -339,11 +376,20 @@ struct BookAIMenuItems: View {
     let session: BookAISession
     let previously: () -> Void
     let who: () -> Void
+    var story: () -> Void = {}
 
     var body: some View {
         Section(session.service.attribution) {
             entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
+            // Only for a later volume of a series; never anything about this book itself.
+            if session.seriesState != .none {
+                Button(action: story) {
+                    Label("Story So Far", systemImage: "books.vertical")
+                    if session.seriesState == .pending { Text("Being written…") }
+                }
+                .disabled(session.seriesState != .ready)
+            }
         }
     }
 

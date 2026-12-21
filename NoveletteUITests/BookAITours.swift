@@ -5,8 +5,7 @@ import XCTest
 /// where there is nothing to show (nothing written yet, server unreachable, feature off).
 final class BookAITours: ScreenshotTests {
     private func openBookPage() {
-        wait("library.novel.n-ember")
-        app.segmentedControls.buttons["Books"].tap()
+        showBooksShelf()
         wait("book.b-1").tap()
         wait("bookdetail.title")
         sleep(1) // the detail (with its tags) arrives after the page
@@ -215,5 +214,201 @@ final class BookAITours: ScreenshotTests {
                       "settings say the server has it off")
         sleep(1)
         snap("ai-14-settings-feature-off")
+    }
+
+    // MARK: Series, word explanations, shelves and Get it
+
+    /// The Library reopens on the shelf it was left on (Novels or Books): waits for the switch, not a tile.
+    private func showBooksShelf() {
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+    }
+
+    private func openBook(_ id: String) {
+        showBooksShelf()
+        // Below the shelves on a phone: scrolled to.
+        scrollTo("book.\(id)").tap()
+        wait("bookdetail.title")
+        sleep(1)
+    }
+
+    /// A series' second book: the story so far on its page, in its own sheet book by book, offered
+    /// when the book is opened for the first time, and in the reader's menu.
+    func testStorySoFar() {
+        launch(["-aiBooks"])
+        openBook("b-3")
+        let row = wait("bookdetail.story")
+        XCTAssertTrue(row.label.contains("Summarized by AI"), "the row says it is AI-written: \(row.label)")
+        snap("x-01-book-page-story-row")
+        row.tap()
+        XCTAssertTrue(wait("story.text").label.contains("Gull Rock"), "the combined story so far shows first")
+        sleep(1)
+        snap("x-02-story-so-far")
+        wait("story.volume.b-1").tap()
+        XCTAssertTrue(wait("story.volume.text").label.contains("Who's who"), "each earlier book has its own recap")
+        sleep(1)
+        snap("x-03-earlier-book-recap")
+        app.navigationBars.buttons.firstMatch.tap()
+        closePanel("story.done", title: "The Story So Far")
+        // The first book of the series has nothing before it.
+        app.navigationBars.buttons.firstMatch.tap()
+        openBook("b-1")
+        XCTAssertFalse(element("bookdetail.story").exists, "the first book has no story so far")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        openBook("b-3")
+        openReader()
+        let offer = wait("seriesoffer.card", 15)
+        sleep(1)
+        snap("x-04-series-offer-on-open")
+        wait("seriesoffer.read").tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 3), "the offer goes once taken up")
+        XCTAssertTrue(wait("story.text").exists, "the offer opens the story so far")
+        closePanel("story.done", title: "The Story So Far")
+        showBookControls()
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("Story So Far").waitForExistence(timeout: 3), "the reader's menu has the story so far")
+        XCTAssertTrue(menuItem("Story So Far").isEnabled)
+        sleep(1)
+        snap("x-05-reader-menu-story")
+    }
+
+    /// Nothing written yet: the story row says so and can't be opened, and empty shelves are hidden.
+    func testStorySoFarPendingAndNoShelves() {
+        launch(["-aiBooks", "-aiState", "empty"])
+        showBooksShelf()
+        wait("book.b-1")
+        sleep(2)
+        XCTAssertFalse(element("shelf.next").exists, "an empty shelf is hidden")
+        XCTAssertFalse(element("shelf.discover").exists)
+        snap("x-06-books-no-shelves")
+        openBook("b-3")
+        let row = wait("bookdetail.story")
+        XCTAssertTrue(row.label.contains("Being written"), "the row says the recap is coming: \(row.label)")
+        XCTAssertFalse(row.isEnabled, "nothing to open yet")
+        snap("x-07-story-row-pending")
+    }
+
+    private func saveWordFromDictionary() {
+        tab("Settings").tap()
+        scrollTo("settings.dictionaries").tap()
+        wait("dictionaries.install.sample-en").tap()
+        XCTAssertTrue(wait("dictionaries.installed.sample-en", 10).exists, "the dictionary installs")
+        let field = wait("dictionaries.lookup")
+        field.tap()
+        field.typeText("burning\n")
+        wait("lookup.save").tap()
+        app.navigationBars.buttons["Done"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        scrollTo("settings.wordbank").tap()
+    }
+
+    /// A saved word goes to the server and comes back explained; the explanation shows on its page.
+    func testWordExplanation() {
+        launch()
+        saveWordFromDictionary()
+        let entry = wait("wordbank.entry.burning")
+        // The meaning arrives under the word once the server has explained it.
+        let deadline = Date().addingTimeInterval(15)
+        while !entry.label.contains("on fire") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertTrue(entry.label.contains("on fire"), "the list shows the AI meaning: \(entry.label)")
+        snap("x-08-wordbank-with-meaning")
+        entry.tap()
+        XCTAssertTrue(wait("word.meaning").label.contains("on fire"))
+        XCTAssertTrue(element("word.hook").exists, "the memory hook shows")
+        XCTAssertTrue(anyText(containing: "Explained by AI").exists, "the explanation says it is AI-written")
+        sleep(1)
+        snap("x-09-word-detail")
+    }
+
+    /// Not explained yet: the word's page says it's coming, without empty fields.
+    func testWordExplanationPending() {
+        launch(["-aiState", "empty"])
+        saveWordFromDictionary()
+        wait("wordbank.entry.burning").tap()
+        XCTAssertTrue(wait("word.pending", 15).exists, "a word not yet explained says so")
+        XCTAssertFalse(element("word.meaning").exists)
+        sleep(1)
+        snap("x-10-word-detail-pending")
+    }
+
+    /// Waits until the Get status reads `text`.
+    @discardableResult
+    private func waitForStatus(_ text: String, _ timeout: TimeInterval = 10) -> Bool {
+        let status = element("get.status")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if status.exists && status.label == text { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTFail("the Get status never read \(text): \(status.exists ? status.label : "none")")
+        return false
+    }
+
+    /// The shelves above the Books grid, "Not Interested", and Get it from search to the book arriving.
+    func testShelvesAndGetIt() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        XCTAssertTrue(wait("shelf.next", 10).exists, "Next from Your Library shows")
+        XCTAssertTrue(wait("shelf.discover").exists, "You Might Like shows")
+        XCTAssertTrue(element("shelf.next.b-3").label.contains("The Lighthouse Years"), "each pick says why: \(element("shelf.next.b-3").label)")
+        sleep(2)
+        snap("x-11-books-shelves")
+        element("shelf.next.b-5").press(forDuration: 1.2)
+        let notInterested = app.buttons["Not Interested"]
+        XCTAssertTrue(notInterested.waitForExistence(timeout: 3), "a pick can be turned down")
+        snap("x-12-shelf-context-menu")
+        notInterested.tap()
+        XCTAssertTrue(element("shelf.next.b-5").waitForNonExistence(timeout: 3), "a turned-down pick leaves the shelf")
+
+        element("shelf.discover.101").tap()
+        wait("getsheet.get")
+        sleep(1)
+        snap("x-13-get-sheet")
+        wait("getsheet.get").tap()
+        let epub = wait("get.candidate.c3", 10)
+        let mobi = wait("get.candidate.c1")
+        XCTAssertLessThan(epub.frame.minY, mobi.frame.minY, "EPUB copies come before other formats")
+        sleep(1)
+        snap("x-14-get-candidates")
+        epub.tap()
+        // Nothing downloads on the first tap: the copy's row asks, inline, for a second one.
+        let download = wait("get.download", 3)
+        XCTAssertTrue(download.exists, "picking a copy asks first")
+        snap("x-15-get-confirm")
+        download.tap()
+        waitForStatus("Downloading on your seedbox")
+        sleep(1)
+        snap("x-16-get-sent")
+        closePanel("getsheet.done", title: "The Glass Lantern")
+        let active = wait("get.active")
+        snap("x-17-books-active-get")
+        active.tap()
+        waitForStatus("In your library", 45)
+        sleep(1)
+        snap("x-18-get-available")
+        wait("get.open").tap()
+        XCTAssertTrue(wait("book.page", 40).exists, "Read Now opens the book")
+    }
+
+    /// Get it when nothing is found, and when the server refuses another search.
+    func testGetItUnhappy() {
+        launch(["-aiBooks", "-getState", "notfound"])
+        showBooksShelf()
+        wait("shelf.discover.102", 10).tap()
+        wait("getsheet.get").tap()
+        waitForStatus("No copies found")
+        XCTAssertTrue(wait("get.retry").exists, "a way to try again")
+        sleep(1)
+        snap("x-19-get-not-found")
+        app.terminate()
+
+        launch(["-aiBooks", "-getState", "ratelimit"])
+        showBooksShelf()
+        wait("shelf.discover.103", 10).tap()
+        wait("getsheet.get").tap()
+        XCTAssertTrue(wait("getsheet.error").label.contains("Too many searches"), "the limit is explained")
+        sleep(1)
+        snap("x-20-get-rate-limited")
     }
 }

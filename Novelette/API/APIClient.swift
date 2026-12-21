@@ -293,6 +293,43 @@ final class APIClient: @unchecked Sendable {
     }
     /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
     func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }
+    /// The earlier volumes' recaps and the combined story so far (never this book's own).
+    func seriesRecap(_ id: String) async throws -> SeriesRecap { try await get("/api/v1/publications/\(esc(id))/series-recap") }
+
+    // Word bank sync and AI enrichment
+    func syncWords(_ words: [SyncWord]) async throws { try await raw("POST", "/api/v1/wordbank/words", body: ["words": words]) }
+    func syncedWords(since: String?, limit: Int = 500) async throws -> [RemoteWord] {
+        try await get("/api/v1/wordbank/words", query: ["since": since, "limit": String(limit)], as: RecommendationList<RemoteWord>.self).items ?? []
+    }
+    func deleteSyncedWord(_ id: String) async throws { try await raw("DELETE", "/api/v1/wordbank/words/\(esc(id))") }
+
+    // Shelves
+    func nextBooks() async throws -> [BookRecommendation] {
+        try await get("/api/v1/recommendations/books", as: RecommendationList<BookRecommendation>.self).items ?? []
+    }
+    func discoverBooks() async throws -> [DiscoverBook] {
+        try await get("/api/v1/recommendations/discover", as: RecommendationList<DiscoverBook>.self).items ?? []
+    }
+    func dismissRecommendation(publicationId: String) async throws {
+        try await raw("POST", "/api/v1/recommendations/dismiss", body: ["publicationId": publicationId])
+    }
+    func dismissRecommendation(hardcoverId: Int) async throws {
+        try await raw("POST", "/api/v1/recommendations/dismiss", body: ["hardcoverId": hardcoverId])
+    }
+
+    // Get it: search, then the reader picks one copy; nothing is fetched without a pick.
+    func getSearch(title: String, author: String?, hardcoverId: Int?) async throws -> GetRequest {
+        try await send("POST", "/api/v1/get/search", body: GetSearchBody(title: title, author: author, hardcoverId: hardcoverId))
+    }
+    func getRequests(activeOnly: Bool) async throws -> [GetRequest] {
+        try await get("/api/v1/get", query: ["active": activeOnly ? "1" : nil], as: Items<GetRequest>.self).items ?? []
+    }
+    func getRequest(_ id: String) async throws -> GetRequest { try await get("/api/v1/get/\(esc(id))") }
+    func getPick(_ id: String, candidate: String) async throws -> GetRequest {
+        try await send("POST", "/api/v1/get/\(esc(id))/pick", body: ["candidateId": candidate])
+    }
+    func getCancel(_ id: String) async throws { try await raw("DELETE", "/api/v1/get/\(esc(id))") }
+
     func publicationStyles(_ id: String) async throws -> String {
         String(decoding: try await raw("GET", "/api/v1/publications/\(esc(id))/styles"), as: UTF8.self)
     }
@@ -312,6 +349,8 @@ final class APIClient: @unchecked Sendable {
 }
 
 struct ServerDownload: Encodable { var mode: String; var chapterIds: [String] }
+
+struct GetSearchBody: Encodable { var title: String; var author: String?; var hardcoverId: Int? }
 
 struct AnyEncodable: Encodable {
     let value: Encodable

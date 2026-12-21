@@ -1,0 +1,373 @@
+import Foundation
+
+// The server's second set of AI book tools (WNA): a series' "story so far", word-bank
+// enrichment, the two recommendation shelves, and "Get it" for a book not in the library.
+// Wire shapes first, then the app's rules for them, kept here so they are unit tested.
+
+// MARK: Series "story so far"
+
+/// GET /publications/{id}/series-recap. Only ever the EARLIER volumes, never the book itself.
+struct SeriesRecap: Codable, Hashable {
+    struct Series: Codable, Hashable {
+        var key: String?
+        var title: String
+        var volume: Double?
+    }
+
+    struct Volume: Codable, Hashable {
+        var publicationId: String?
+        var title: String
+        var author: String?
+        var volume: Double?
+        /// "full" or "read-so-far" (the reader stopped partway, so only that much is told).
+        var coverage: String?
+        /// "ready" or "pending".
+        var status: String?
+        var recap: String?
+        var model: String?
+        var generatedAt: String?
+
+        var isReady: Bool { status == "ready" && !(recap ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var partial: Bool { coverage == "read-so-far" }
+    }
+
+    struct StorySoFar: Codable, Hashable {
+        var text: String
+        var model: String?
+        var generatedAt: String?
+    }
+
+    var publicationId: String?
+    var series: Series?
+    var available: Bool
+    var items: [Volume]?
+    var storySoFar: StorySoFar?
+}
+
+enum SeriesState: Equatable {
+    /// Not a later volume, or no earlier volume in the library: show nothing.
+    case none
+    /// Earlier volumes exist but nothing has been written yet.
+    case pending
+    case ready
+}
+
+enum SeriesLogic {
+    static func state(_ r: SeriesRecap?) -> SeriesState {
+        guard let r, r.available, !(r.items ?? []).isEmpty else { return .none }
+        if hasStory(r) || (r.items ?? []).contains(where: \.isReady) { return .ready }
+        return .pending
+    }
+
+    static func hasStory(_ r: SeriesRecap) -> Bool {
+        !(r.storySoFar?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// "1", "2.5": volumes are whole for nearly every series.
+    static func volumeLabel(_ v: Double?) -> String? {
+        guard let v else { return nil }
+        return v == v.rounded() ? String(Int(v)) : String(format: "%g", v)
+    }
+
+    /// "Book 2 of The Lighthouse Years".
+    static func placement(_ r: SeriesRecap) -> String? {
+        guard let series = r.series else { return nil }
+        if let n = volumeLabel(series.volume) { return "Book \(n) of \(series.title)" }
+        return series.title
+    }
+
+    /// "Books 1–2" / "Book 1": the earlier volumes the recap covers.
+    static func covered(_ r: SeriesRecap) -> String? {
+        let numbers = (r.items ?? []).compactMap { volumeLabel($0.volume) }
+        guard let first = numbers.first, let last = numbers.last else { return nil }
+        return numbers.count == 1 ? "Book \(first)" : "Books \(first)–\(last)"
+    }
+
+    /// On opening a book: offer the story so far when this book has nothing of its own to recap
+    /// yet (never read, or "previously on" has nothing) and the earlier books have something.
+    static func shouldOffer(_ r: SeriesRecap?, neverRead: Bool, returning: Bool, previouslyHasContent: Bool) -> Bool {
+        guard state(r) == .ready, !previouslyHasContent else { return false }
+        return neverRead || returning
+    }
+}
+
+// MARK: Word bank
+
+/// One word sent to the server (POST /wordbank/words). Passages are never sent.
+struct SyncWord: Codable, Hashable {
+    var id: String
+    var kind: String = "word"
+    var word: String
+    var lemma: String?
+    var sentence: String
+    var publicationId: String?
+    var resourceId: String?
+    var progression: Double?
+    var createdAt: String?
+}
+
+struct WordEnrichment: Codable, Hashable {
+    var meaning: String?
+    var sense: String?
+    var example: String?
+    var hook: String?
+    var model: String?
+    var generatedAt: String?
+
+    var isEmpty: Bool { [meaning, sense, example, hook].allSatisfy { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+}
+
+/// A synced word as the server has it (GET /wordbank/words).
+struct RemoteWord: Codable, Hashable {
+    var id: String
+    var word: String?
+    var status: String?
+    var updatedAt: String?
+    var enrichment: WordEnrichment?
+}
+
+/// What this device knows about syncing: what was last sent for each word (so only new and
+/// edited words go up), deletions still to send, and each word's enrichment.
+struct WordbankSyncState: Codable, Equatable {
+    var sent: [String: String] = [:]
+    var pendingDeletes: [String] = []
+    var remote: [String: RemoteWord] = [:]
+    var since: String?
+}
+
+enum WordbankSyncLogic {
+    static let batch = 200
+
+    /// What identifies a word's content: a change to any of these is an edit to send again.
+    static func fingerprint(_ w: SyncWord) -> String {
+        [w.word, w.lemma ?? "", w.sentence].joined(separator: "\u{1F}")
+    }
+
+    /// Words new or changed since they were last sent, in batches the server accepts.
+    static func uploads(_ words: [SyncWord], state: WordbankSyncState) -> [[SyncWord]] {
+        let due = words.filter { state.sent[$0.id] != fingerprint($0) }
+        return stride(from: 0, to: due.count, by: batch).map { Array(due[$0..<min($0 + batch, due.count)]) }
+    }
+
+    static func markSent(_ words: [SyncWord], in state: inout WordbankSyncState) {
+        for w in words { state.sent[w.id] = fingerprint(w) }
+    }
+
+    /// A word deleted here: its sync record goes, and the server is told if it ever had it.
+    static func deleted(_ id: String, in state: inout WordbankSyncState) {
+        if state.sent.removeValue(forKey: id) != nil, !state.pendingDeletes.contains(id) { state.pendingDeletes.append(id) }
+        state.remote.removeValue(forKey: id)
+    }
+
+    /// Folds a page of server answers in. A word deleted here meanwhile stays gone, and the
+    /// next fetch asks only for what changed after the newest answer seen.
+    static func merge(_ items: [RemoteWord], into state: inout WordbankSyncState, known: Set<String>) {
+        for item in items where known.contains(item.id) {
+            if let old = state.remote[item.id], let a = RecapLogic.date(old.updatedAt), let b = RecapLogic.date(item.updatedAt), a > b { continue }
+            state.remote[item.id] = item
+        }
+        let newest = items.compactMap { RecapLogic.date($0.updatedAt) }.max()
+        if let newest, newest > (RecapLogic.date(state.since) ?? .distantPast) {
+            state.since = items.first { RecapLogic.date($0.updatedAt) == newest }?.updatedAt
+        }
+    }
+
+    enum Display: Equatable { case ready(WordEnrichment), pending, failed, notSynced }
+
+    static func display(_ id: String, state: WordbankSyncState) -> Display {
+        guard let remote = state.remote[id] else { return state.sent[id] == nil ? .notSynced : .pending }
+        switch remote.status {
+        case "ready":
+            if let e = remote.enrichment, !e.isEmpty { return .ready(e) }
+            return .pending
+        case "failed": return .failed
+        default: return .pending
+        }
+    }
+}
+
+// MARK: Shelves
+
+/// GET /recommendations/books: a library book to read next.
+struct BookRecommendation: Codable, Hashable {
+    var publicationId: String
+    var rank: Int?
+    var reason: String?
+    var model: String?
+    var generatedAt: String?
+    var title: String?
+    var author: String?
+    var cover: String?
+}
+
+/// GET /recommendations/discover: a book not in the library, from Hardcover.
+struct DiscoverBook: Codable, Hashable {
+    var hardcoverId: Int
+    var slug: String?
+    var url: String?
+    var title: String
+    var author: String?
+    var year: Int?
+    var cover: String?
+    var rating: Double?
+    var tags: [String]?
+    /// "want-to-read" or "similar".
+    var source: String?
+    var rank: Int?
+    var reason: String?
+    var model: String?
+    var generatedAt: String?
+}
+
+struct RecommendationList<T: Codable & Hashable>: Codable, Hashable {
+    var generatedAt: String?
+    var items: [T]?
+}
+
+enum ShelfLogic {
+    /// "4.1 ★" style rating: one decimal, nothing for a missing or zero rating.
+    static func rating(_ r: Double?) -> String? {
+        guard let r, r > 0 else { return nil }
+        return String(format: "%.1f", r)
+    }
+
+    /// Library suggestions without the ones the reader has turned down or already started reading.
+    static func next(_ items: [BookRecommendation], dismissed: Set<String>, inLibrary: Set<String>) -> [BookRecommendation] {
+        items.filter { !dismissed.contains($0.publicationId) && inLibrary.contains($0.publicationId) }
+            .sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }
+    }
+
+    static func discover(_ items: [DiscoverBook], dismissed: Set<Int>) -> [DiscoverBook] {
+        items.filter { !dismissed.contains($0.hardcoverId) }.sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }
+    }
+
+    /// "On your Want to Read list" or the AI's reason.
+    static func discoverSubtitle(_ b: DiscoverBook) -> String? {
+        if let reason = b.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty { return reason.capitalizedFirst }
+        return b.source == "want-to-read" ? "On your Want to Read list" : nil
+    }
+}
+
+extension String {
+    /// The AI's reasons come in lower case ("gothic horror with…"); a subtitle starts with a capital.
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+// MARK: Get it
+
+struct GetCandidate: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var author: String?
+    var format: String?
+    var size: String?
+    var sizeBytes: Int?
+    var seeders: Int?
+    var leechers: Int?
+    var freeleech: Bool?
+    var vip: Bool?
+    var language: String?
+    var added: String?
+}
+
+struct GetRequest: Codable, Hashable, Identifiable {
+    struct Pick: Codable, Hashable { var candidateId: String?; var title: String? }
+    var id: String
+    var title: String
+    var author: String?
+    var hardcoverId: Int?
+    var status: String
+    var candidates: [GetCandidate]?
+    var pick: Pick?
+    var detail: String?
+    var error: String?
+    var publicationId: String?
+    var createdAt: String?
+    var updatedAt: String?
+}
+
+enum GetLogic {
+    enum Phase: Equatable {
+        case searching, choose, notFound, adding, sent, ingesting, available, failed, timeout, cancelled, unknown
+    }
+
+    static func phase(_ r: GetRequest) -> Phase {
+        switch r.status {
+        case "searching": return .searching
+        case "choose": return .choose
+        case "not_found": return .notFound
+        case "adding": return .adding
+        case "sent": return .sent
+        case "ingesting": return .ingesting
+        case "available": return .available
+        case "failed": return .failed
+        case "timeout": return .timeout
+        case "cancelled": return .cancelled
+        default: return .unknown
+        }
+    }
+
+    /// Still moving on the server: worth showing in the Books shelf and polling.
+    static func inFlight(_ r: GetRequest) -> Bool {
+        [.searching, .adding, .sent, .ingesting].contains(phase(r))
+    }
+
+    /// Waiting on the reader (a pick) or the server; either way not finished.
+    static func open(_ r: GetRequest) -> Bool { inFlight(r) || phase(r) == .choose }
+
+    /// The server has no download percentage (the client isn't visible to it): a spinner, not a bar.
+    static func indeterminate(_ r: GetRequest) -> Bool { inFlight(r) }
+
+    /// Only a request nothing was sent for can be called off.
+    static func cancellable(_ r: GetRequest) -> Bool { [.searching, .choose, .notFound].contains(phase(r)) }
+
+    static func headline(_ r: GetRequest) -> String {
+        switch phase(r) {
+        case .searching: return "Searching…"
+        case .choose: return "Choose a copy"
+        case .notFound: return "No copies found"
+        case .adding: return "Sending to your seedbox…"
+        case .sent: return "Downloading on your seedbox"
+        case .ingesting: return "Adding to your library"
+        case .available: return "In your library"
+        case .failed: return "Couldn't get it"
+        case .timeout: return "Didn't arrive in time"
+        case .cancelled: return "Cancelled"
+        case .unknown: return r.status.capitalizedFirst
+        }
+    }
+
+    /// One short line under the headline; the server's error for failures.
+    static func explanation(_ r: GetRequest) -> String? {
+        switch phase(r) {
+        case .sent: return "This can take a while. You can leave this screen; the book appears in Books when it's ready."
+        case .ingesting: return "The download finished; it's being added to Books."
+        case .notFound: return "Nothing matched this title. Search again later, or add the book on the server."
+        case .timeout: return "The download didn't reach the library within six hours. Check the seedbox."
+        case .failed: return r.error.map(cleanError) ?? r.detail
+        default: return nil
+        }
+    }
+
+    /// Server errors carry internals ("Process exited with status 2: …"); keep the first clause.
+    static func cleanError(_ e: String) -> String {
+        let first = e.split(separator: ":").first.map(String.init) ?? e
+        return first.trimmingCharacters(in: .whitespaces).capitalizedFirst
+    }
+
+    /// EPUBs first (the reader opens them), then the best seeded.
+    static func sorted(_ candidates: [GetCandidate]) -> [GetCandidate] {
+        candidates.enumerated().sorted { a, b in
+            let ea = a.element.format?.lowercased() == "epub", eb = b.element.format?.lowercased() == "epub"
+            if ea != eb { return ea }
+            let sa = a.element.seeders ?? 0, sb = b.element.seeders ?? 0
+            if sa != sb { return sa > sb }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// "EPUB · 7.0 MiB · ENG": the facts that decide a pick, in one line.
+    static func facts(_ c: GetCandidate) -> String {
+        [c.format?.uppercased(), c.size, c.language].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}

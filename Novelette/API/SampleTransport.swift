@@ -34,6 +34,23 @@ struct SampleTransport: Transport {
                 return ok(["id": 9, "name": body["name"] ?? "New", "position": 3, "novelCount": 0, "createdAt": Sample.iso(hoursAgo: 0)])
             case path == "/api/v1/admin/history" && method == "DELETE":
                 return ok(["removed": 3])
+            case path.hasPrefix("/api/v1/wordbank/words"):
+                if method == "DELETE" { SampleExtras.forget(String(path.split(separator: "/").last ?? "")); return ok(["ok": true]) }
+                SampleExtras.store(words: body["words"] as? [J] ?? [])
+                return ok(["accepted": (body["words"] as? [J])?.count ?? 0, "queued": 0])
+            case path == "/api/v1/recommendations/dismiss":
+                return ok(["ok": true])
+            case path == "/api/v1/get/search":
+                switch SampleExtras.getState {
+                case "offline": throw URLError(.notConnectedToInternet)
+                case "ratelimit": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: nil)!)
+                default: return ok(SampleExtras.search(body))
+                }
+            case path.hasPrefix("/api/v1/get/") && path.hasSuffix("/pick"):
+                return ok(SampleExtras.pick(String(path.split(separator: "/")[3]), candidate: body["candidateId"] as? String ?? ""))
+            case path.hasPrefix("/api/v1/get/") && method == "DELETE":
+                SampleExtras.cancel(String(path.split(separator: "/")[3]))
+                return ok(["ok": true])
             default:
                 return empty
             }
@@ -66,6 +83,19 @@ struct SampleTransport: Transport {
                 ["chapterId": "\(novel)-c\(i + 1)", "novelId": novel, "novelTitle": title, "source": "sample",
                  "chapterTitle": "Chapter \(i + 1)", "chapterNumber": i + 1, "readAt": Sample.iso(hoursAgo: Double(5 - i))]
             }])
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/series-recap"):
+            return ok(SampleExtras.seriesRecap(String(path.split(separator: "/")[3])))
+        case path == "/api/v1/wordbank/words":
+            return ok(["items": SampleExtras.words()])
+        case path == "/api/v1/recommendations/books":
+            return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.nextBooks()])
+        case path == "/api/v1/recommendations/discover":
+            return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.discover()])
+        case path == "/api/v1/get":
+            return ok(["items": SampleExtras.requests()])
+        case path.hasPrefix("/api/v1/get/"):
+            guard let r = SampleExtras.request(String(path.split(separator: "/")[3])) else { break }
+            return ok(r)
         case path == "/api/v1/admin/llm/status":
             switch SampleAI.state {
             case "old": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
@@ -90,6 +120,7 @@ struct SampleTransport: Transport {
                        "navigation": (0..<3).map { i -> J in ["id": "nav-\(i)", "title": "Part \(i + 1)", "resourceId": "res-\(i)"] }])
         case path.hasPrefix("/api/v1/publications/") && path.split(separator: "/").count == 4:
             let id = String(path.split(separator: "/")[3])
+            if id == SampleExtras.arrivedId { return ok(SampleExtras.arrivedBook) }
             var book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
             // The AI tags come with a book's detail only, as from the server.
             if SampleAI.hasData, book["id"] as? String == "b-1" {
@@ -219,7 +250,10 @@ enum Sample {
         ["id": 3, "name": "Favourites", "position": 2, "novelCount": 1],
     ]
 
-    static let books: [J] = [
+    /// The extra books (a series' second volume, two unread ones) come only with `-aiBooks`.
+    static let books: [J] = baseBooks + (ProcessInfo.processInfo.arguments.contains("-aiBooks") ? SampleExtras.extraBooks : [])
+
+    private static let baseBooks: [J] = [
         ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "source": "shelf",
          "seriesTitle": "The Lighthouse Years", "seriesIndex": 1, "description": "Letters from a keeper who never once saw the ship she was waiting for.", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10),
          // `-aiGap`: last read five days ago, so opening it offers "previously on".
@@ -342,7 +376,8 @@ enum Sample {
     static func coverPNG(for url: String) -> Data {
         let id = url.replacingOccurrences(of: "sample://", with: "")
         let hue = byId[id]?.hue ?? 0.45
-        let title = byId[id]?.title ?? (id == "b-1" ? "Notes from a Lighthouse" : id == "b-2" ? "The Patient Orchard" : id)
+        let title = byId[id]?.title ?? (id == "b-1" ? "Notes from a Lighthouse" : id == "b-2" ? "The Patient Orchard" : nil)
+            ?? SampleExtras.coverTitles[id] ?? id
         // Real covers are large; the big sample uses real-world sizes so decoding cost shows up.
         let size = large ? CGSize(width: 900, height: 1350) : CGSize(width: 300, height: 450)
         let image = UIGraphicsImageRenderer(size: size).image { ctx in
@@ -394,7 +429,8 @@ enum SampleAI {
     static func previously(book: String, before: Int) -> J {
         var json: J = ["publicationId": book, "before": max(before, 0), "requestedBefore": before,
                        "available": false, "source": "none", "text": "", "sections": [J]()]
-        guard state == "full", before > 0 else { return json }
+        // b-3 (with `-aiBooks`) has never been read: nothing of its own to recap.
+        guard state == "full", before > 0, book != "b-3" else { return json }
         let sections = (0..<min(before, 2)).map { ["position": $0, "label": "Part \($0 + 1)", "recap": recaps[$0] ?? ""] as J }
         json["available"] = true
         json["sections"] = sections
@@ -423,12 +459,195 @@ enum SampleAI {
 
     static func who(book: String, upto: Int) -> J {
         var items: [J] = []
-        if state == "full" {
+        if state == "full", book != "b-3" {
             for (name, description, position, mentions) in names where position <= upto {
                 let first: J = ["position": position, "label": "Part \(position + 1)"]
                 items.append(["name": name, "description": description, "firstAppearance": first, "mentions": mentions])
             }
         }
         return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items]
+    }
+}
+
+/// The second set of AI tools, faked for the tours: a series' story so far, word explanations, the
+/// two recommendation shelves and "Get it". `-aiBooks` adds the books they need; `-aiState empty`
+/// makes everything "not written yet"; `-getState notfound|ratelimit|offline` breaks Get it.
+enum SampleExtras {
+    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("-aiBooks") }
+    static let getState: String = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-getState"), i + 1 < args.count { return args[i + 1] }
+        return "ok"
+    }()
+
+    static let extraBooks: [J] = [
+        ["id": "b-3", "title": "Letters to the Keeper", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r3", "source": "shelf",
+         "seriesTitle": "The Lighthouse Years", "seriesIndex": 2, "description": "The second winter at the light, and a reply at last.",
+         "cover": "sample://b-3", "createdAt": Sample.iso(hoursAgo: 40), "updatedAt": Sample.iso(hoursAgo: 40)],
+        ["id": "b-4", "title": "The Salt Archive", "author": "Mira Okafor", "format": "epub", "activeRevisionId": "r4", "source": "shelf",
+         "description": "A records clerk finds a drowned town's ledgers in a tide cave.", "cover": "sample://b-4",
+         "createdAt": Sample.iso(hoursAgo: 300), "updatedAt": Sample.iso(hoursAgo: 300)],
+        ["id": "b-5", "title": "A Map of Quiet Hours", "author": "Tomas Reyes", "format": "epub", "activeRevisionId": "r5", "source": "epub",
+         "cover": "sample://b-5", "createdAt": Sample.iso(hoursAgo: 500), "updatedAt": Sample.iso(hoursAgo: 500)],
+    ]
+
+    static let model = SampleAI.model
+
+    static let coverTitles = ["b-3": "Letters to the Keeper", "b-4": "The Salt Archive", "b-5": "A Map of Quiet Hours",
+                              "d-101": "The Glass Lantern", "d-102": "Harbour of Small Hours", "d-103": "The Cartographer's Daughter"]
+
+    // MARK: Series
+
+    static func seriesRecap(_ id: String) -> J {
+        guard enabled, id == "b-3" else {
+            let series: Any = id == "b-1" ? ["key": "s1", "title": "The Lighthouse Years", "volume": 1] as J : NSNull()
+            return ["publicationId": id, "series": series,
+                    "available": false, "items": [J](), "storySoFar": NSNull()]
+        }
+        let ready = SampleAI.state == "full"
+        var first: J = ["publicationId": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "volume": 1,
+                        "coverage": "read-so-far", "status": ready ? "ready" : "pending"]
+        if ready {
+            first["recap"] = "Maren takes the keeper's post at Gull Rock and starts writing letters to a ship that was promised and never seen. The supply boat's skipper warns her the light has outlasted three keepers.\n\nThrough the first winter she keeps the lamp, mends the lens and argues with the gulls, and her letters grow from reports into a diary of everything she is not saying aloud.\n\nWho's who: Maren Holt, the keeper; Tobias Crane, the supply boat's skipper; the Harbour Board, who sent her."
+            first["model"] = model
+            first["generatedAt"] = Sample.iso(hoursAgo: 8)
+        }
+        let story: Any = ready ? ["text": "Maren Holt has kept the Gull Rock light through one hard winter, writing letters to a ship she was promised would come. Tobias Crane brings her supplies and the town's gossip; the Harbour Board sends nothing but instructions. By the time you stopped, she had begun to suspect the ship was never sent at all.", "model": model, "generatedAt": Sample.iso(hoursAgo: 8)] as J : NSNull()
+        return ["publicationId": id, "series": ["key": "s1", "title": "The Lighthouse Years", "volume": 2] as J, "available": true,
+                "items": [first], "storySoFar": story]
+    }
+
+    // MARK: Word bank
+
+    private static let lock = NSLock()
+    private static var saved: [String: J] = [:]
+    private static var gets: [String: J] = [:]
+    private static var pickedAt: [String: Date] = [:]
+
+    static func store(words: [J]) {
+        lock.lock(); defer { lock.unlock() }
+        for w in words { if let id = w["id"] as? String { saved[id] = w } }
+    }
+
+    static func forget(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        saved[id] = nil
+    }
+
+    static func words() -> [J] {
+        lock.lock(); defer { lock.unlock() }
+        return saved.values.map { w in
+            var item = w
+            item["updatedAt"] = Sample.iso(hoursAgo: 0.01)
+            switch SampleAI.state {
+            case "empty": item["status"] = "pending"
+            case "error": item["status"] = "failed"
+            default:
+                item["status"] = "ready"
+                let word = (w["word"] as? String ?? "").lowercased()
+                item["enrichment"] = [
+                    "meaning": word.hasPrefix("burn") ? "Here it means the map's streets are on fire as she draws them, not burnt long ago." : "Used here in its everyday sense.",
+                    "sense": word.hasPrefix("burn") ? "verb: to be on fire; to give off flames and heat" : "a common word",
+                    "example": "The last lamp was still *burning* when the boat came in.",
+                    "hook": "Think of a candle: a flame that is **burning** is happening now.",
+                    "model": model, "generatedAt": Sample.iso(hoursAgo: 0.01),
+                ] as J
+            }
+            return item
+        }
+    }
+
+    // MARK: Shelves
+
+    static func nextBooks() -> [J] {
+        guard enabled, SampleAI.state == "full" else { return [] }
+        return [
+            ["publicationId": "b-3", "rank": 1, "reason": "the next book in The Lighthouse Years, picking up the following winter", "model": model,
+             "title": "Letters to the Keeper", "author": "Ada Fenwick", "cover": "sample://b-3"],
+            ["publicationId": "b-4", "rank": 2, "reason": "quiet literary mystery with a patient, coastal mood like Notes from a Lighthouse", "model": model,
+             "title": "The Salt Archive", "author": "Mira Okafor", "cover": "sample://b-4"],
+            ["publicationId": "b-5", "rank": 3, "reason": "short, gentle chapters for an evening", "model": model,
+             "title": "A Map of Quiet Hours", "author": "Tomas Reyes", "cover": "sample://b-5"],
+        ]
+    }
+
+    static func discover() -> [J] {
+        guard enabled, SampleAI.state == "full" else { return [] }
+        return [
+            ["hardcoverId": 101, "slug": "the-glass-lantern", "url": "https://hardcover.app/books/the-glass-lantern", "title": "The Glass Lantern",
+             "author": "Ilse Marrow", "year": 2019, "cover": "sample://d-101", "rating": 4.21, "tags": ["Fantasy", "Slow Burn", "Maritime"],
+             "source": "want-to-read", "rank": 1, "reason": "on your Want to Read list, and the same patient seaside mood", "model": model],
+            ["hardcoverId": 102, "title": "Harbour of Small Hours", "author": "Corin Vale", "year": 2021, "cover": "sample://d-102", "rating": 3.94,
+             "tags": ["Literary Fiction"], "source": "similar", "rank": 2, "reason": "similar to The Patient Orchard, which you rated highly", "model": model],
+            ["hardcoverId": 103, "title": "The Cartographer's Daughter", "author": "Juno Abara", "year": 2016, "cover": "sample://d-103",
+             "rating": 4.05, "source": "similar", "rank": 3, "reason": "maps, secrets and a quiet coastal town", "model": model],
+        ]
+    }
+
+    // MARK: Get it
+
+    static let arrivedId = "b-6"
+    static let arrivedBook: J = ["id": arrivedId, "title": "The Glass Lantern", "author": "Ilse Marrow", "format": "epub", "activeRevisionId": "r6",
+                                 "source": "epub", "cover": "sample://d-101", "createdAt": Sample.iso(hoursAgo: 0), "updatedAt": Sample.iso(hoursAgo: 0)]
+
+    static func search(_ body: J) -> J {
+        lock.lock(); defer { lock.unlock() }
+        let id = "g\(gets.count + 1)"
+        let title = body["title"] as? String ?? ""
+        var r: J = ["id": id, "title": title, "author": body["author"] ?? "", "hardcoverId": body["hardcoverId"] ?? NSNull(),
+                    "pick": NSNull(), "createdAt": Sample.iso(hoursAgo: 0), "updatedAt": Sample.iso(hoursAgo: 0)]
+        if getState == "notfound" {
+            r["status"] = "not_found"
+            r["candidates"] = [J]()
+        } else {
+            r["status"] = "choose"
+            r["detail"] = "pick one to send it to the download client"
+            r["candidates"] = [
+                ["id": "c1", "title": "\(title) [MOBI]", "author": body["author"] ?? "", "format": "mobi", "size": "2.1 MiB", "seeders": 310, "leechers": 1, "language": "ENG"],
+                ["id": "c2", "title": "\(title) (Illustrated Edition) [EPUB] [VIP]", "author": body["author"] ?? "", "format": "epub", "size": "7.0 MiB",
+                 "seeders": 85, "leechers": 0, "freeleech": true, "vip": true, "language": "ENG"],
+                ["id": "c3", "title": "\(title) [EPUB]", "author": body["author"] ?? "", "format": "epub", "size": "1.4 MiB", "seeders": 120, "leechers": 2, "language": "ENG"],
+                ["id": "c4", "title": "\(title) — Audiobook [M4B]", "author": body["author"] ?? "", "format": "m4b", "size": "412 MiB", "seeders": 0, "leechers": 0, "language": "ENG"],
+            ] as [J]
+        }
+        gets[id] = r
+        return r
+    }
+
+    static func pick(_ id: String, candidate: String) -> J {
+        lock.lock(); defer { lock.unlock() }
+        guard var r = gets[id] else { return [:] }
+        let picked = (r["candidates"] as? [J])?.first { $0["id"] as? String == candidate }
+        r["status"] = "sent"
+        r["pick"] = ["candidateId": candidate, "title": picked?["title"] ?? ""] as J
+        gets[id] = r
+        pickedAt[id] = Date()
+        return current(r)
+    }
+
+    static func cancel(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        gets[id] = nil
+    }
+
+    /// A picked request moves on by itself: sent, then ingesting, then in the library.
+    private static func current(_ r: J) -> J {
+        guard let id = r["id"] as? String, let at = pickedAt[id] else { return r }
+        var r = r
+        let elapsed = Date().timeIntervalSince(at)
+        if elapsed > 20 { r["status"] = "available"; r["publicationId"] = arrivedId }
+        else if elapsed > 10 { r["status"] = "ingesting" }
+        r["updatedAt"] = Sample.iso(hoursAgo: 0)
+        return r
+    }
+
+    static func request(_ id: String) -> J? {
+        lock.lock(); defer { lock.unlock() }
+        return gets[id].map(current)
+    }
+
+    static func requests() -> [J] {
+        lock.lock(); defer { lock.unlock() }
+        return gets.values.map(current)
     }
 }

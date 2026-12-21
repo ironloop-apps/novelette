@@ -57,7 +57,7 @@ jobs:
           xcodebuild build-for-testing -configuration Release \
             -project Novelette.xcodeproj -scheme NoveletteUITours \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build/dd > build/build.log 2>&1 || { tail -n 40 build/build.log; exit 1; }
+            -derivedDataPath build/dd > build/build.log 2>&1 || { grep -E "error:" build/build.log | sed 's#^/Users/runner/work/[^ ]*/##' | sort -u | head -n 60; tail -n 20 build/build.log; exit 1; }
 
       - name: Run tours on video
         if: inputs.video

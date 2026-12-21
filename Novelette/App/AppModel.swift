@@ -14,6 +14,10 @@ final class AppModel {
     let wordbank: Wordbank
     /// The server's AI book tools (recaps, Previously On, Who's Who) and their switches.
     let ai: BookAIService
+    /// Saved words go to the server for AI explanations, which are kept here.
+    let wordbankSync: WordbankSync
+    /// The Books shelf's recommendation shelves and "Get it" requests.
+    let shelves: BookShelves
     let isUITesting: Bool
     let push: PushManager
     /// Set by a notification tap; the root switches to Library and opens the novel.
@@ -134,6 +138,8 @@ final class AppModel {
 
     /// Called when the app returns to the foreground.
     func refreshIfStale() async {
+        // Back in the app: words saved elsewhere go up, explanations written meanwhile come down.
+        Task { await wordbankSync.sync() }
         if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
         if let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadPublications(force: true) }
     }
@@ -275,7 +281,12 @@ final class AppModel {
         self.dictionaries = dictionaries
         self.wordbank = Wordbank(store: store)
         self.ai = BookAIService(api: api, store: store, defaults: defaults)
+        self.wordbankSync = WordbankSync(api: api, store: store)
+        self.shelves = BookShelves(api: api, store: store)
         push.app = self
+        wordbankSync.wordbank = wordbank
+        wordbank.onEdit = { [weak wordbankSync] deleted in wordbankSync?.edited(deleted: deleted) }
+        shelves.app = self
         if !testing { wordbank.importLegacyIfPresent() }
     }
 
@@ -297,6 +308,8 @@ final class AppModel {
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
             ai.reset()
+            wordbankSync.reset()
+            shelves.reset()
             CoverCache.shared.clear()
         }
     }
@@ -314,6 +327,7 @@ final class AppModel {
 
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
+        Task { await wordbankSync.sync() }
         async let updates = try? fetchUpdates()
         async let history = try? api.history(page: 1)
         if let u = await updates { updatesFeed = u }
