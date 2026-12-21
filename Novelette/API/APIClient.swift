@@ -310,6 +310,10 @@ final class APIClient: @unchecked Sendable {
     func discoverBooks() async throws -> [DiscoverBook] {
         try await get("/api/v1/recommendations/discover", as: RecommendationList<DiscoverBook>.self).items ?? []
     }
+    /// The whole You Might Like pool (not only the AI's picks), for its See All page.
+    func catalogBooks(limit: Int = 200) async throws -> [DiscoverBook] {
+        try await get("/api/v1/catalog/books", query: ["limit": String(limit)], as: RecommendationList<DiscoverBook>.self).items ?? []
+    }
     func dismissRecommendation(publicationId: String) async throws {
         try await raw("POST", "/api/v1/recommendations/dismiss", body: ["publicationId": publicationId])
     }

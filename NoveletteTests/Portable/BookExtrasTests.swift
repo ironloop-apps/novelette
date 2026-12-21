@@ -193,4 +193,22 @@ final class BookExtrasTests: XCTestCase {
         XCTAssertEqual(ShelfLogic.progressLabel(book("tiny", 0.001, read: nil)), "1% read", "a started book never shows 0%")
         XCTAssertNil(ShelfLogic.progressLabel(books[0]))
     }
+
+    func testDiscoverFilters() {
+        func b(_ id: Int, _ title: String, _ source: String, _ tags: [String], author: String? = nil) -> DiscoverBook {
+            DiscoverBook(hardcoverId: id, title: title, author: author, tags: tags, source: source)
+        }
+        let pool = [
+            b(1, "Glass Lantern", "want-to-read", ["Fantasy", "Slow Burn"], author: "Ilse Marrow"),
+            b(2, "Harbour", "similar", ["fantasy", "Literary"]),
+            b(3, "Cartographer", "similar", ["Literary"]),
+            b(4, "Ashes", "genre-new", ["Horror"]),
+        ]
+        XCTAssertEqual(DiscoverFilter.apply(pool, source: "similar", tag: nil, query: "").map(\.hardcoverId), [2, 3])
+        XCTAssertEqual(DiscoverFilter.apply(pool, source: nil, tag: "FANTASY", query: "").map(\.hardcoverId), [1, 2],
+                       "tags match whatever their case")
+        XCTAssertEqual(DiscoverFilter.apply(pool, source: nil, tag: nil, query: "marrow").map(\.hardcoverId), [1], "search covers the author")
+        XCTAssertEqual(DiscoverFilter.topTags(pool), ["Fantasy", "Literary"], "shared tags only, the most common first")
+        XCTAssertEqual(DiscoverFilter.sources(pool), [.wantToRead, .similar, .genreNew])
+    }
 }

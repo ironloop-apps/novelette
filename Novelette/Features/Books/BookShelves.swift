@@ -231,6 +231,8 @@ struct BookShelvesView: View {
     /// height, and a sheet presented from it went blank grey (Cancel on Choose a Copy did it).
     let openDiscover: (DiscoverBook) -> Void
     let openActive: () -> Void
+    /// You Might Like in full, with its filters (See All).
+    let openDiscoverAll: () -> Void
 
     var body: some View {
         let shelves = app.shelves
@@ -278,7 +280,7 @@ struct BookShelvesView: View {
                 }
             }
             if ai, !shelves.discoverShown.isEmpty {
-                shelf("You Might Like", byAI: true, model: shelves.discoverShown.first?.model, id: "shelf.discover") {
+                shelf("You Might Like", byAI: true, model: shelves.discoverShown.first?.model, id: "shelf.discover", seeAll: openDiscoverAll) {
                     ForEach(shelves.discoverShown, id: \.hardcoverId) { book in
                         ShelfCover(title: book.title, author: book.author, cover: book.cover,
                                    subtitle: ShelfLogic.discoverSubtitle(book), pad: pad)
@@ -300,13 +302,22 @@ struct BookShelvesView: View {
     }
 
     /// A titled shelf scrolling sideways, as Books' Home shelves do, labelled as the AI's picks.
-    private func shelf<Content: View>(_ title: String, byAI: Bool, model: String?, id: String, @ViewBuilder content: () -> Content) -> some View {
+    private func shelf<Content: View>(_ title: String, byAI: Bool, model: String?, id: String, seeAll: (() -> Void)? = nil,
+                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.weight(.bold))
-                if byAI {
-                    Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
-                        .font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.title3.weight(.bold))
+                    if byAI {
+                        Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                // As Books' Home shelves: See All opens the whole list.
+                if let seeAll {
+                    Button("See All", action: seeAll).font(.subheadline)
+                        .accessibilityIdentifier("\(id).all")
                 }
             }
             .frame(height: ShelfLayout.titleRow - 8, alignment: .bottomLeading)

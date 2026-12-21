@@ -424,6 +424,28 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(wait("book.page", 40).exists, "Read Now opens the book")
     }
 
+    /// See All on You Might Like: the picks, then the rest of the pool; filtered by source, and a
+    /// book opens its sheet.
+    func testDiscoverSeeAll() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        wait("shelf.discover.all", 10).tap()
+        XCTAssertTrue(wait("discover.row.101").exists, "the AI's picks lead")
+        XCTAssertTrue(wait("discover.row.104").exists, "the rest of the pool follows")
+        sleep(1)
+        snap("x-19-discover-all")
+        wait("discover.filter").tap()
+        let byAuthor = app.buttons["More by Authors You Like"]
+        XCTAssertTrue(byAuthor.waitForExistence(timeout: 3), "the filter offers the pool's sources")
+        snap("x-20-discover-filter")
+        byAuthor.tap()
+        XCTAssertTrue(element("discover.row.101").waitForNonExistence(timeout: 3), "a source filter narrows the list")
+        XCTAssertTrue(element("discover.row.104").exists)
+        snap("x-21-discover-filtered")
+        element("discover.row.104").tap()
+        XCTAssertTrue(wait("getsheet.get").exists, "a book opens its sheet")
+    }
+
     /// Get it when nothing is found, and when the server refuses another search.
     func testGetItUnhappy() {
         launch(["-aiBooks", "-getState", "notfound"])

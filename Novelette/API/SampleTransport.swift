@@ -91,6 +91,9 @@ struct SampleTransport: Transport {
             return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.nextBooks()])
         case path == "/api/v1/recommendations/discover":
             return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.discover()])
+        case path == "/api/v1/catalog/books":
+            let items = SampleExtras.catalog()
+            return ok(["items": items, "total": items.count])
         case path == "/api/v1/get":
             return ok(["items": SampleExtras.requests()])
         case path.hasPrefix("/api/v1/get/"):
@@ -583,6 +586,20 @@ enum SampleExtras {
             ["hardcoverId": 103, "title": "The Cartographer's Daughter", "author": "Juno Abara", "year": 2016, "cover": "sample://d-103",
              "rating": 4.05, "source": "similar", "rank": 3, "reason": "maps, secrets and a quiet coastal town", "model": model],
         ]
+    }
+
+    /// The whole pool: the picks plus books found by author, series and genre.
+    static func catalog() -> [J] {
+        guard enabled, SampleAI.state == "full" else { return [] }
+        let more: [J] = [
+            ["hardcoverId": 104, "title": "Salt and Signal", "author": "Ilse Marrow", "year": 2022, "cover": "sample://d-104", "rating": 4.1,
+             "tags": ["Fantasy", "Maritime"], "source": "author", "vibe": "Storm-lit and tender: a radio operator hears a ship that sank a century ago."],
+            ["hardcoverId": 105, "title": "The Ninth Bell", "author": "Petra Lune", "year": 2025, "cover": "sample://d-105", "rating": 3.8,
+             "tags": ["Horror", "Slow Burn"], "source": "genre-new", "vibe": "A quiet dread that tightens chapter by chapter."],
+            ["hardcoverId": 106, "title": "Orchard Year", "author": "Corin Vale", "year": 2018, "cover": "sample://d-106", "rating": 4.3,
+             "tags": ["Literary Fiction", "Slow Burn"], "source": "genre-popular"],
+        ]
+        return discover().map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + more
     }
 
     // MARK: Get it

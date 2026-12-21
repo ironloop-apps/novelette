@@ -194,7 +194,8 @@ final class LibraryViewController: UIViewController {
         let host = UIHostingController(rootView: AnyView(BookShelvesView(
             openBook: { [weak self] book in self?.openBookPage(book) },
             openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
-            openActive: { [weak self] in self?.navigation?.presentSheet(ActiveGetSheet()) })
+            openActive: { [weak self] in self?.navigation?.presentSheet(ActiveGetSheet()) },
+            openDiscoverAll: { [weak self] in self?.openDiscoverAll() })
             .environment(app)))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
@@ -207,6 +208,15 @@ final class LibraryViewController: UIViewController {
     private func shelvesHeight() -> CGFloat {
         guard shelf == .books, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
         return ShelfLayout.height(app.shelves, ai: app.ai.enabled, pad: app.isPad)
+    }
+
+    private func openDiscoverAll() {
+        guard let navigation else { return }
+        let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(open: { [weak navigation] book in
+            navigation?.presentSheet(DiscoverBookSheet(book: book))
+        })))
+        page.navigationItem.largeTitleDisplayMode = .never
+        navigation.pushViewController(page, animated: true)
     }
 
     private func openBookPage(_ book: Publication) {

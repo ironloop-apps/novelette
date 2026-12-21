@@ -219,6 +219,64 @@ struct DiscoverBook: Codable, Hashable {
     var generatedAt: String?
     /// Hardcover's synopsis.
     var description: String?
+    /// From the server's AI pass over the synopsis: content notes and a two-sentence feel.
+    var contentNotes: [String]?
+    var vibe: String?
+}
+
+/// Where a pool book came from, as the server names it, with the label the app shows.
+enum DiscoverSource: String, CaseIterable, Identifiable {
+    case wantToRead = "want-to-read", series, similar, author, genrePopular = "genre-popular", genreNew = "genre-new"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .wantToRead: return "On Your Want to Read"
+        case .series: return "Next in Your Series"
+        case .similar: return "Like Books You Loved"
+        case .author: return "More by Authors You Like"
+        case .genrePopular: return "Popular in Your Genres"
+        case .genreNew: return "New in Your Genres"
+        }
+    }
+}
+
+/// The You Might Like page's filters over the whole pool.
+enum DiscoverFilter {
+    /// Books from one source (nil: all), with a tag (case-insensitive, nil: any), matching a
+    /// search over title and author; in the pool's own order.
+    static func apply(_ books: [DiscoverBook], source: String?, tag: String?, query: String) -> [DiscoverBook] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return books.filter { b in
+            if let source, b.source != source { return false }
+            if let tag, !(b.tags ?? []).contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return false }
+            if !q.isEmpty {
+                let hay = [b.title, b.author ?? ""]
+                if !hay.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return false }
+            }
+            return true
+        }
+    }
+
+    /// The tags worth offering as filters: the most common first (ties by name), at most `limit`,
+    /// only tags at least two books share.
+    static func topTags(_ books: [DiscoverBook], limit: Int = 12) -> [String] {
+        var counts: [String: (name: String, n: Int)] = [:]
+        for b in books {
+            for t in Set((b.tags ?? []).map { $0.trimmingCharacters(in: .whitespaces) }) where !t.isEmpty {
+                let k = t.lowercased()
+                counts[k] = (counts[k]?.name ?? t, (counts[k]?.n ?? 0) + 1)
+            }
+        }
+        return counts.values.filter { $0.n >= 2 }
+            .sorted { $0.n != $1.n ? $0.n > $1.n : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .prefix(limit).map(\.name)
+    }
+
+    /// The sources present in the pool, in the menu's order.
+    static func sources(_ books: [DiscoverBook]) -> [DiscoverSource] {
+        let present = Set(books.compactMap(\.source))
+        return DiscoverSource.allCases.filter { present.contains($0.rawValue) }
+    }
 }
 
 struct RecommendationList<T: Codable & Hashable>: Codable, Hashable {
