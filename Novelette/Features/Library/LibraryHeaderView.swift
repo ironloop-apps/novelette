@@ -114,10 +114,25 @@ final class LibraryHeaderView: UICollectionReusableView {
         noteLabel.isHidden = content.note == nil
         shelvesHeight?.constant = content.shelves
         shelvesSlot.isHidden = content.shelves == 0
+        placeShelves()
     }
+
+    /// The hosted shelves, in the slot only while it has room: left in a slot of no height (the
+    /// Novels shelf), their sideways rows were laid out over and over and the app hung.
+    private weak var shelves: UIView?
 
     /// Puts the hosted shelves into this row (the one view moves between reused header rows).
     func attachShelves(_ shelves: UIView) {
+        self.shelves = shelves
+        placeShelves()
+    }
+
+    private func placeShelves() {
+        guard let shelves else { return }
+        guard (content?.shelves ?? 0) > 0 else {
+            if shelves.superview === shelvesSlot { shelves.removeFromSuperview() }
+            return
+        }
         guard shelves.superview !== shelvesSlot else { return }
         shelves.removeFromSuperview()
         shelves.translatesAutoresizingMaskIntoConstraints = false
