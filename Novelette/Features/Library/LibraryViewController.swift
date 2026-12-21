@@ -222,6 +222,8 @@ final class LibraryViewController: UIViewController {
         field.obscuresBackgroundDuringPresentation = false
         field.searchBar.placeholder = "Title or Author"
         page.navigationItem.searchController = field
+        // Shown from the start, as in Apple's list pages; hidden until pulled, it went unseen.
+        page.navigationItem.hidesSearchBarWhenScrolling = false
         // The search controller holds its updater weakly; the page's view holds `search`.
 
         navigation.pushViewController(page, animated: true)
