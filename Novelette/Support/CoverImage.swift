@@ -140,6 +140,9 @@ struct CoverImage: View {
         .task(id: url) {
             guard let url, !url.isEmpty else { failed = true; return }
             if let hit = CoverCache.shared.cached(url) { if image !== hit { image = hit }; return }
+            // A view handed another cover keeps the old picture until the new one loads (a
+            // different book's cover flashed first): the placeholder shows meanwhile.
+            if image != nil { image = nil }
             let loaded = await CoverCache.shared.cover(for: url, api: app.api)
             withAnimation(.easeOut(duration: 0.15)) { image = loaded }
             failed = loaded == nil
