@@ -175,4 +175,22 @@ final class BookExtrasTests: XCTestCase {
         XCTAssertEqual(GetLogic.phase(odd), .unknown)
         XCTAssertEqual(GetLogic.headline(odd), "Paused")
     }
+
+    func testContinueReadingShelf() {
+        func book(_ id: String, _ progress: Double?, read: String?, finished: Bool? = nil) -> Publication {
+            Publication(id: id, title: id, activeRevisionId: "r", totalProgression: progress, lastReadAt: read, finished: finished)
+        }
+        let books = [
+            book("new", nil, read: nil),
+            book("old", 0.3, read: "2026-12-01T10:00:00Z"),
+            book("recent", 0.6, read: "2026-12-20T10:00:00Z"),
+            book("done", 1, read: "2026-12-21T10:00:00Z", finished: true),
+            book("unknown", 0.1, read: nil),
+        ]
+        XCTAssertEqual(ShelfLogic.reading(books).map(\.id), ["recent", "old", "unknown"],
+                       "started, unfinished books, the last one read first")
+        XCTAssertEqual(ShelfLogic.progressLabel(books[2]), "60% read")
+        XCTAssertEqual(ShelfLogic.progressLabel(book("tiny", 0.001, read: nil)), "1% read", "a started book never shows 0%")
+        XCTAssertNil(ShelfLogic.progressLabel(books[0]))
+    }
 }

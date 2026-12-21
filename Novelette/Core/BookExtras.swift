@@ -237,6 +237,21 @@ enum ShelfLogic {
             .sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }
     }
 
+    /// Started and not finished, the last one read first (ISO times sort as text; unknown last).
+    static func reading(_ books: [Publication], limit: Int = 20) -> [Publication] {
+        let started = books.filter { ($0.totalProgression ?? 0) > 0 && $0.finished != true }
+        return Array(started.sorted { ($0.lastReadAt ?? "") > ($1.lastReadAt ?? "") }.prefix(limit))
+    }
+
+    /// "42% read" under a Continue cover.
+    static func progressLabel(_ book: Publication) -> String? {
+        guard let p = book.totalProgression, p > 0 else { return nil }
+        return "\(max(1, Int((p * 100).rounded())))% read"
+    }
+
+    /// The reader's zoom source id for a Continue cover.
+    static func continueZoomSource(_ id: String) -> String { "continue." + id }
+
     static func discover(_ items: [DiscoverBook], dismissed: Set<Int>) -> [DiscoverBook] {
         items.filter { !dismissed.contains($0.hardcoverId) }.sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }
     }

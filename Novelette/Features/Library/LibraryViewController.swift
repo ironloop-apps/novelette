@@ -202,8 +202,8 @@ final class LibraryViewController: UIViewController {
 
     /// The shelves' height in the header row: only on the Books shelf, and not while searching or filtering.
     private func shelvesHeight() -> CGFloat {
-        guard shelf == .books, app.ai.enabled, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
-        return ShelfLayout.height(app.shelves, pad: app.isPad)
+        guard shelf == .books, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
+        return ShelfLayout.height(app.shelves, ai: app.ai.enabled, pad: app.isPad)
     }
 
     private func openBookPage(_ book: Publication) {
@@ -457,9 +457,11 @@ final class LibraryViewController: UIViewController {
             }
             updateNovels()
             updateBooks()
-            apply(currentSections(), animated: animated)
+            // The header first: sized after the grid, a shelf switch drew the new covers under the
+            // old header's height and then moved them all down to the new one (seen as a flash).
             header?.configure(headerContent())
             updateHeaderHeight()
+            apply(currentSections(), animated: animated)
         }
         updateEmptyState()
         updateBarItems()

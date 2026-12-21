@@ -48,6 +48,9 @@ final class BookShelves {
     }
     var discoverShown: [DiscoverBook] { ShelfLogic.discover(discover, dismissed: dismissedDiscover) }
     var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && active == nil }
+    /// The books being read, the last one read first: the shelf's first row, as Apple Books'
+    /// Home opens on Continue. Not the AI's: shown with the AI tools off too.
+    var continueShown: [Publication] { ShelfLogic.reading(app?.publications ?? []) }
 
     func book(_ id: String) -> Publication? { app?.publications.first { $0.id == id } }
 
@@ -204,13 +207,15 @@ enum ShelfLayout {
 
     static func shelfHeight(pad: Bool) -> CGFloat { titleRow + coverWidth(pad: pad) * 1.5 + 8 + textBlock }
 
-    /// The whole block's height: the Get row and each shelf that has books, or 0 for none.
+    /// The whole block's height: Continue, then (with the AI tools on) the Get row and each AI
+    /// shelf that has books, or 0 for none.
     @MainActor
-    static func height(_ shelves: BookShelves, pad: Bool) -> CGFloat {
+    static func height(_ shelves: BookShelves, ai: Bool, pad: Bool) -> CGFloat {
         var parts: [CGFloat] = []
-        if shelves.active != nil { parts.append(activeRow) }
-        if !shelves.nextShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
-        if !shelves.discoverShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
+        if !shelves.continueShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
+        if ai, shelves.active != nil { parts.append(activeRow) }
+        if ai, !shelves.nextShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
+        if ai, !shelves.discoverShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
         guard !parts.isEmpty else { return 0 }
         return parts.reduce(0, +) + gap * CGFloat(parts.count - 1) + 12 + 14
     }
@@ -227,14 +232,31 @@ struct BookShelvesView: View {
     var body: some View {
         let shelves = app.shelves
         let pad = app.isPad
+        let ai = app.ai.enabled
         VStack(alignment: .leading, spacing: ShelfLayout.gap) {
-            if let active = shelves.active {
+            if !shelves.continueShown.isEmpty {
+                shelf("Continue Reading", byAI: false, model: nil, id: "shelf.continue") {
+                    ForEach(shelves.continueShown, id: \.id) { book in
+                        ShelfCover(title: book.title, author: book.author, cover: book.cover,
+                                   subtitle: ShelfLogic.progressLabel(book), pad: pad)
+                            .readerZoomSource(ShelfLogic.continueZoomSource(book.id))
+                            // Straight back into the book, as Books' Continue does; its page from the menu.
+                            .onTapGesture { app.open(book: book, from: ShelfLogic.continueZoomSource(book.id)) }
+                            .contextMenu {
+                                Button { app.open(book: book) } label: { Label("Continue Reading", systemImage: "book") }
+                                Button { openBook(book) } label: { Label("Book Details", systemImage: "info.circle") }
+                            }
+                            .accessibilityIdentifier("shelf.continue.\(book.id)")
+                    }
+                }
+            }
+            if ai, let active = shelves.active {
                 ActiveGetRow(request: active) { showActive = true }
                     .frame(height: ShelfLayout.activeRow)
                     .padding(.horizontal, ShelfMetrics.margin)
             }
-            if !shelves.nextShown.isEmpty {
-                shelf("Next from Your Library", model: shelves.nextShown.first?.model, id: "shelf.next") {
+            if ai, !shelves.nextShown.isEmpty {
+                shelf("Next from Your Library", byAI: true, model: shelves.nextShown.first?.model, id: "shelf.next") {
                     ForEach(shelves.nextShown, id: \.publicationId) { rec in
                         let book = shelves.book(rec.publicationId)
                         ShelfCover(title: book?.title ?? rec.title ?? "", author: book?.author ?? rec.author,
@@ -252,8 +274,8 @@ struct BookShelvesView: View {
                     }
                 }
             }
-            if !shelves.discoverShown.isEmpty {
-                shelf("You Might Like", model: shelves.discoverShown.first?.model, id: "shelf.discover") {
+            if ai, !shelves.discoverShown.isEmpty {
+                shelf("You Might Like", byAI: true, model: shelves.discoverShown.first?.model, id: "shelf.discover") {
                     ForEach(shelves.discoverShown, id: \.hardcoverId) { book in
                         ShelfCover(title: book.title, author: book.author, cover: book.cover,
                                    subtitle: ShelfLogic.discoverSubtitle(book), pad: pad)
@@ -283,12 +305,14 @@ struct BookShelvesView: View {
     private struct GettingItem: Identifiable { let book: DiscoverBook; var id: Int { book.hardcoverId } }
 
     /// A titled shelf scrolling sideways, as Books' Home shelves do, labelled as the AI's picks.
-    private func shelf<Content: View>(_ title: String, model: String?, id: String, @ViewBuilder content: () -> Content) -> some View {
+    private func shelf<Content: View>(_ title: String, byAI: Bool, model: String?, id: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.title3.weight(.bold))
-                Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
-                    .font(.caption).foregroundStyle(.secondary)
+                if byAI {
+                    Text(RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .frame(height: ShelfLayout.titleRow - 8, alignment: .bottomLeading)
             .padding(.horizontal, ShelfMetrics.margin)

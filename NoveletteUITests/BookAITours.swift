@@ -117,6 +117,31 @@ final class BookAITours: ScreenshotTests {
         closePanel("who.list", title: "Who's Who")
     }
 
+    /// Who's Who over a sepia page in a dark app, pulled from half to full height: recorded to
+    /// see the move (a phone showed it jumping and changing colour at full height).
+    func testWhosWhoFullHeightInSepia() {
+        launch(["-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        if element("previously.card").waitForExistence(timeout: 5) { tapAt(0.5, 0.3); sleep(1) }
+        showBookControls()
+        wait("book.more").tap()
+        menuItem("Who's Who").tap()
+        let list = wait("who.list")
+        sleep(2)
+        print("who: half \(list.frame)")
+        snap("ai-08-whos-who-half")
+        let grabber = app.navigationBars["Who's Who"]
+        grabber.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
+        sleep(2)
+        print("who: full \(list.frame)")
+        snap("ai-09-whos-who-full")
+        grabber.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        sleep(2)
+        print("who: back to half \(list.frame)")
+        snap("ai-10-whos-who-half-again")
+    }
+
     /// Previously On from the menu at any time (turning the page puts it away), recaps in the
     /// reader's contents, and the AI settings.
     func testMenuRecapsAndSettings() {
