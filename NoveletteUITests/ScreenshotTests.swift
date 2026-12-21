@@ -546,6 +546,27 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(wait("library.shelf").buttons["Books"].isSelected)
     }
 
+    /// Reopened on Books, the shelf rests at its top (title, search, picker out), as Novels does,
+    /// also while the server's answer is still on its way.
+    func testBooksShelfOpensAtTop() {
+        launch()
+        wait("library.novel.n-ember")
+        wait("library.shelf").buttons["Books"].tap()
+        XCTAssertTrue(wait("book.b-1").exists)
+        sleep(3) // the shelf and the books are saved on the device now
+        app.terminate()
+        launch(["-keepShelf", "-slowNetwork"])
+        XCTAssertTrue(wait("book.b-1", 15).exists, "the Library reopens on Books")
+        let start = Date()
+        while Date().timeIntervalSince(start) < 6 {
+            print("metrics: books +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")
+            Thread.sleep(forTimeInterval: 1)
+        }
+        snap("02c-books-reopened")
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out on Books")
+        XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is out on Books")
+    }
+
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")
