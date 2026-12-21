@@ -549,14 +549,15 @@ final class LibraryTours: ScreenshotTests {
     /// Reopened on Books, the shelf rests at its top (title, search, picker out), as Novels does,
     /// also while the server's answer is still on its way.
     func testBooksShelfOpensAtTop() {
-        launch()
+        // With the AI shelves too, which the header grows to fit once they arrive.
+        launch(["-aiBooks"])
         wait("library.novel.n-ember")
         wait("library.shelf").buttons["Books"].tap()
-        XCTAssertTrue(wait("book.b-1").exists)
+        XCTAssertTrue(wait("shelf.continue.b-1").exists, "Continue Reading leads the Books shelf")
         sleep(3) // the shelf and the books are saved on the device now
         app.terminate()
-        launch(["-keepShelf", "-slowNetwork"])
-        XCTAssertTrue(wait("book.b-1", 15).exists, "the Library reopens on Books")
+        launch(["-keepShelf", "-slowNetwork", "-aiBooks"])
+        XCTAssertTrue(wait("library.shelf", 15).buttons["Books"].isSelected, "the Library reopens on Books")
         let start = Date()
         while Date().timeIntervalSince(start) < 6 {
             print("metrics: books +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")

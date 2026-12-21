@@ -132,11 +132,11 @@ final class BookAITours: ScreenshotTests {
         print("who: half \(list.frame)")
         snap("ai-08-whos-who-half")
         let grabber = app.navigationBars["Who's Who"]
-        grabber.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
+        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
         sleep(2)
         print("who: full \(list.frame)")
         snap("ai-09-whos-who-full")
-        grabber.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
         sleep(2)
         print("who: back to half \(list.frame)")
         snap("ai-10-whos-who-half-again")
