@@ -308,7 +308,16 @@ final class LibraryViewController: UIViewController {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
         if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
+        // Corrected in the layout pass itself, before the frame is drawn: settled a turn of the
+        // run loop later, the first frames at launch showed the grid off its top (seen on a phone).
+        if holding { settleNow() }
         updateMetricsProbe()
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        holdAtTop()
+        settleNow()
     }
 
     /// For the UI tests: where the grid, the bar and the search field are, read as one label.
@@ -586,21 +595,37 @@ final class LibraryViewController: UIViewController {
     /// field grows that space again.
     /// Until then, any move UIKit makes to the grid is answered by settling it at its top again.
     private var settleUntil: Date?
-    private var settleQueued = false
+    private var settling = false
+    private var holdForced = false
+
+    private var holding: Bool {
+        guard let settleUntil, Date() < settleUntil else { return false }
+        return (holdForced || !readerScrolled) && !collectionView.isTracking
+    }
 
     /// Keeps the grid at its top for a moment, through UIKit's later layout passes.
     private func holdAtTop(force: Bool = false) {
         guard force || !readerScrolled else { return }
         settleUntil = Date().addingTimeInterval(0.8)
+        holdForced = force
+        settleNow(force: force)
         settleAtTop(force: force)
     }
 
+    /// Settles now and once more after this turn of the run loop.
     private func settleAtTop(force: Bool = false) {
-        guard force || !readerScrolled, view.window != nil else { settleQueued = false; return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            defer { self.settleQueued = false }
-            guard force || !self.readerScrolled, !self.collectionView.isTracking else { return }
+        guard force || !readerScrolled else { return }
+        settleNow(force: force)
+        DispatchQueue.main.async { [weak self] in self?.settleNow(force: force) }
+    }
+
+    /// Puts the grid at its top in this pass (no frame drawn in between). Not re-entered: the
+    /// layout it forces runs viewDidLayoutSubviews and scrollViewDidScroll again.
+    private func settleNow(force: Bool = false) {
+        guard !settling, force || !readerScrolled, view.window != nil, !collectionView.isTracking else { return }
+        settling = true
+        defer { settling = false }
+        do {
             for _ in 0..<3 {
                 // A folded search field opens as the grid is pulled past its top by the field's
                 // height, as a pull by hand does; measured, a grid set just at its top left it folded.
@@ -1359,10 +1384,7 @@ extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataS
         updateMetricsProbe()
         // UIKit moves the grid again on a later layout pass after a header or shelf change
         // (measured: Books -> Novels left the search field folded after the settle had run).
-        if let until = settleUntil, Date() < until, !scrollView.isTracking, !settleQueued {
-            settleQueued = true
-            settleAtTop(force: true)
-        }
+        if holding { settleNow(force: true) }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
