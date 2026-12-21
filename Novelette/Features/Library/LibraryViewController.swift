@@ -202,7 +202,12 @@ final class LibraryViewController: UIViewController {
             openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
             openActive: { [weak self] in self?.navigation?.presentSheet(ActiveGetSheet()) },
             openDiscoverAll: { [weak self] in self?.openDiscoverAll() })
-            .environment(app)))
+            .environment(app)
+            // Pinned to the top of the header's slot. The shelves redraw as soon as they change
+            // (the saved Continue Reading row arriving at launch) and the slot follows a few
+            // frames later; centred, the taller shelves spilled up over the title and search field
+            // in the meantime (recorded: seven frames on a cold start on Books).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         addChild(host)

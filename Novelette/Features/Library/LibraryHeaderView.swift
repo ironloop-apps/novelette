@@ -88,6 +88,8 @@ final class LibraryHeaderView: UICollectionReusableView {
         let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 36)
         rowHeight.priority = .defaultHigh
         shelvesSlot.translatesAutoresizingMaskIntoConstraints = false
+        // Nothing drawn outside it while its height catches up with the shelves.
+        shelvesSlot.clipsToBounds = true
         addSubview(shelvesSlot)
         let slotHeight = shelvesSlot.heightAnchor.constraint(equalToConstant: 0)
         shelvesHeight = slotHeight
