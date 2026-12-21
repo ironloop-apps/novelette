@@ -702,6 +702,40 @@ final class LibraryTours: ScreenshotTests {
         snap("01b-library-after-load")
     }
 
+    /// Away to the Home Screen and back, on each shelf, with a library the size of a real one: the
+    /// Library comes back as it was left, at its top (a phone showed the grid at some other offset
+    /// for a moment on opening the app).
+    func testLibraryResumesInPlace() {
+        // One store for both launches, so the second opens on the library the first saved.
+        let store = ["-storeSuite", "resume-\(UUID().uuidString.prefix(8))"]
+        launch(["-largeLibrary", "-aiBooks"] + store)
+        XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
+        sleep(3)
+        for shelf in ["Novels", "Books"] {
+            wait("library.shelf").buttons[shelf].tap()
+            sleep(3)
+            print("metrics: before home \(shelf) | \(element("library.metrics").label)")
+            XCUIDevice.shared.press(.home)
+            sleep(4)
+            app.activate()
+            for i in 0..<5 {
+                print("metrics: resumed \(shelf) +\(i) | \(element("library.metrics").label)")
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            snap("02e-library-resumed-\(shelf)")
+            XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out after coming back (\(shelf))")
+        }
+        // Then a cold start on Books with the saved library, the server slow.
+        sleep(2)
+        app.terminate()
+        launch(["-largeLibrary", "-aiBooks", "-keepShelf", "-slowNetwork"] + store)
+        XCTAssertTrue(wait("library.shelf", 15).exists)
+        for i in 0..<6 {
+            print("metrics: cold books +\(i) | \(element("library.metrics").label)")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
+
     func testLibraryHeaderLeavesWithTitle() {
         launch(["-largeLibrary"])
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 15))
