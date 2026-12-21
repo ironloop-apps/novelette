@@ -227,8 +227,9 @@ enum Sample {
     static var allBooks: [J] {
         guard large else { return books }
         // Skipping the ids the small sample already has (with -aiBooks, b-3 and b-4).
-        let taken = Set(books.compactMap { $0["id"] as? String })
-        return books + (3...200).filter { !taken.contains("b-\($0)") }.map { i -> J in
+        let taken: Set<String> = Set(books.compactMap { $0["id"] as? String })
+        let numbers: [Int] = (3...200).filter { !taken.contains("b-\($0)") }
+        return books + numbers.map { i -> J in
             ["id": "b-\(i)", "title": "Generated Book \(i)", "author": "Writer \(i % 30)", "format": "epub",
              "activeRevisionId": "r\(i)", "cover": "sample://b-\(i)", "source": i % 2 == 0 ? "shelf" : "epub",
              "totalProgression": Double(i % 10) / 10, "lastReadAt": iso(hoursAgo: Double(i)),
