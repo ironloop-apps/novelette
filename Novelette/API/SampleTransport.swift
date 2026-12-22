@@ -26,6 +26,11 @@ struct SampleTransport: Transport {
         // and the server's copy replaces it a moment later, as on a phone.
         let slow = ProcessInfo.processInfo.arguments.contains("-slowNetwork")
         try? await Task.sleep(nanoseconds: slow ? 2_000_000_000 : 60_000_000)
+        // -slowShelves: the AI shelves come well after the books, and the open request later still.
+        if ProcessInfo.processInfo.arguments.contains("-slowShelves"), method == "GET" {
+            if path.hasPrefix("/api/v1/recommendations/") { try? await Task.sleep(nanoseconds: 20_000_000_000) }
+            if path == "/api/v1/get" { try? await Task.sleep(nanoseconds: 8_000_000_000) }
+        }
 
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]

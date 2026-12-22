@@ -615,10 +615,13 @@ private struct ChapterReadout: View {
                 .accessibilityValue(text)
                 .accessibilityIdentifier("reader.scrubber")
                 Text(text)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Color(palette.secondary))
+                    // The page's own text colour: over text scrolling behind the glass, the
+                    // secondary one could not be read.
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color(palette.text))
                     .accessibilityIdentifier("reader.progress")
             }
+            .padding(.horizontal, 8) // the knob clear of the glass's rounded ends
             .frame(width: barWidth)
             .sensoryFeedback(.selection, trigger: page) { _, _ in paged && held != nil }
             .onDisappear { model.isScrubbing = false }

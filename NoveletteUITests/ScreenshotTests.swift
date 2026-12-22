@@ -619,6 +619,31 @@ final class LibraryTours: ScreenshotTests {
         }
     }
 
+    /// The AI shelves arrive long after the books: Continue Reading stays where it is, and the
+    /// row grows with them rather than after the next server call.
+    func testBooksShelfStaysPutAsShelvesArrive() {
+        launch(["-aiBooks", "-slowShelves"])
+        wait("library.shelf", 15).buttons["Books"].tap()
+        wait("shelf.continue.b-1", 15)
+        XCTAssertFalse(element("shelf.next").exists, "the shelves have not arrived yet")
+        var before: [CGFloat] = [], after: [CGFloat] = []
+        let start = Date()
+        while Date().timeIntervalSince(start) < 45, after.count < 8 {
+            let arrived = element("shelf.next").exists
+            let first = element("shelf.continue.b-1")
+            XCTAssertTrue(first.exists, "Continue Reading stays on screen")
+            guard first.exists else { break }
+            let gap = first.frame.minY - element("library.shelf").frame.maxY
+            if arrived { after.append(gap) } else { before.append(gap) }
+        }
+        print("metrics: gap before \(before) after \(after)")
+        snap("02f-books-shelves-arrived")
+        XCTAssertFalse(before.isEmpty, "seen before the shelves came")
+        XCTAssertFalse(after.isEmpty, "seen after the shelves came")
+        let all = before + after
+        XCTAssertLessThan((all.max() ?? 0) - (all.min() ?? 0), 3, "Continue Reading moved as the shelves arrived")
+    }
+
     func testLibraryBulkAndFilters() {
         launch()
         wait("library.novel.n-ember")
@@ -1721,6 +1746,12 @@ final class AppTours: ScreenshotTests {
         sleep(1)
         snap("34b-source-search")
 
+        // iPad hides the tab bar while a search is open: end it first.
+        if !tab("Settings").exists {
+            let field = app.searchFields.firstMatch
+            field.buttons.firstMatch.tap()
+            if !tab("Settings").waitForExistence(timeout: 3) { app.navigationBars["Lantern Hall"].buttons.firstMatch.tap() }
+        }
         tab("Settings").tap()
         wait("settings.connection")
         snap("35-settings")
