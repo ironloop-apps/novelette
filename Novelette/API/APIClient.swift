@@ -291,10 +291,28 @@ final class APIClient: @unchecked Sendable {
     func publicationWho(_ id: String, upto: Int?) async throws -> PublicationWho {
         try await get("/api/v1/publications/\(esc(id))/who", query: ["upto": upto.map { String($0) }])
     }
+    /// Character relationships up to the last finished section.
+    func publicationRelations(_ id: String) async throws -> PublicationRelations {
+        try await get("/api/v1/publications/\(esc(id))/relations")
+    }
     /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
     func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }
     /// The earlier volumes' recaps and the combined story so far (never this book's own).
     func seriesRecap(_ id: String) async throws -> SeriesRecap { try await get("/api/v1/publications/\(esc(id))/series-recap") }
+
+    // Find, Mood, Wrapped
+    func find(publicationId: String, query: String, limit: Int = 20) async throws -> BookFindResponse {
+        try await get("/api/v1/publications/\(esc(publicationId))/find", query: ["q": query, "limit": String(limit)])
+    }
+    func findAll(query: String, limit: Int = 30) async throws -> BookFindResponse {
+        try await get("/api/v1/find", query: ["q": query, "limit": String(limit)])
+    }
+    func pickByMood(mood: String, limit: Int = 8) async throws -> MoodPickResponse {
+        try await get("/api/v1/pick", query: ["mood": mood, "limit": String(limit)])
+    }
+    func wrapped(year: Int, month: String? = nil) async throws -> WrappedResponse {
+        try await get("/api/v1/wrapped", query: ["year": String(year), "month": month, "scope": "books"])
+    }
 
     // Ask the Book and Explain
     func ask(publicationId: String, question: String) async throws -> BookAnswer {

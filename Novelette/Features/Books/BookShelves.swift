@@ -15,6 +15,10 @@ final class BookShelves {
     private(set) var discover: [DiscoverBook] = []
     /// The newest "Get it" request still open (searching, waiting for a pick, or on its way), or just finished.
     private(set) var active: GetRequest?
+    /// Pick by Mood state, kept here so closing and reopening the sheet preserves the mood and polling.
+    let mood: MoodPickSession
+    /// Search Inside Books state across the library.
+    let find: BookFindSession
     /// Bumped whenever what the shelves show changes, for the Library header to resize.
     private(set) var revision = 0
     // Observed: the shelves filter on them, so "Not Interested" takes a pick off straight away.
@@ -35,6 +39,8 @@ final class BookShelves {
     init(api: APIClient, store: OfflineStore) {
         self.api = api
         self.store = store
+        self.mood = MoodPickSession(api: api)
+        self.find = BookFindSession(publicationId: nil, api: api)
         let saved = store.read(Saved.self, key: "shelves")
         next = saved?.next ?? []
         discover = saved?.discover ?? []
@@ -47,7 +53,8 @@ final class BookShelves {
         ShelfLogic.next(next, dismissed: dismissedBooks, inLibrary: Set(app?.publications.map(\.id) ?? []))
     }
     var discoverShown: [DiscoverBook] { ShelfLogic.discover(discover, dismissed: dismissedDiscover) }
-    var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && active == nil }
+    var hasBooks: Bool { !(app?.publications.isEmpty ?? true) }
+    var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && active == nil && !hasBooks }
     /// The books being read, the last one read first: the shelf's first row, as Apple Books'
     /// Home opens on Continue. Not the AI's: shown with the AI tools off too.
     var continueShown: [Publication] { ShelfLogic.reading(app?.publications ?? []) }
@@ -191,6 +198,8 @@ final class BookShelves {
         dismissedBooks = []; dismissedDiscover = []
         loadedAt = nil
         poller?.cancel()
+        mood.reset()
+        find.clear()
         revision += 1
     }
 }
@@ -204,16 +213,18 @@ enum ShelfLayout {
     static let textBlock: CGFloat = 62
     static let gap: CGFloat = 22
     static let activeRow: CGFloat = 76
+    static let toolsRow: CGFloat = 40
 
     static func shelfHeight(pad: Bool) -> CGFloat { titleRow + coverWidth(pad: pad) * 1.5 + 8 + textBlock }
 
-    /// The whole block's height: Continue, then (with the AI tools on) the Get row and each AI
-    /// shelf that has books, or 0 for none.
+    /// The whole block's height: Continue, then (with the AI tools on) the Get row, the discovery
+    /// tools row (when there are books), and each AI shelf that has books, or 0 for none.
     @MainActor
     static func height(_ shelves: BookShelves, ai: Bool, pad: Bool) -> CGFloat {
         var parts: [CGFloat] = []
         if !shelves.continueShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
         if ai, shelves.active != nil { parts.append(activeRow) }
+        if ai, shelves.hasBooks { parts.append(toolsRow) }
         if ai, !shelves.nextShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
         if ai, !shelves.discoverShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
         guard !parts.isEmpty else { return 0 }
@@ -233,6 +244,12 @@ struct BookShelvesView: View {
     let openActive: () -> Void
     /// You Might Like in full, with its filters (See All).
     let openDiscoverAll: () -> Void
+
+    private enum Tool: String, Identifiable {
+        case mood, search, year
+        var id: String { rawValue }
+    }
+    @State private var fallbackTool: Tool?
 
     var body: some View {
         let shelves = app.shelves
@@ -259,6 +276,9 @@ struct BookShelvesView: View {
                 ActiveGetRow(request: active) { openActive() }
                     .frame(height: ShelfLayout.activeRow)
                     .padding(.horizontal, ShelfMetrics.margin)
+            }
+            if ai, shelves.hasBooks {
+                toolsRow
             }
             if ai, !shelves.nextShown.isEmpty {
                 shelf("Next from Your Library", byAI: true, model: shelves.nextShown.first?.model, id: "shelf.next") {
@@ -299,6 +319,83 @@ struct BookShelvesView: View {
         .padding(.top, 12)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .sheet(item: $fallbackTool) { tool in
+            switch tool {
+            case .mood:
+                MoodPickSheet(openBook: openBook)
+            case .search:
+                BookFindView(session: app.shelves.find) { result in
+                    openFindResult(result)
+                }
+            case .year:
+                YearInBooksSheet(openBook: openBook)
+            }
+        }
+    }
+
+    private var toolsRow: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                toolButton("Pick by Mood", icon: "wand.and.stars", id: "shelf.tools.mood") {
+                    presentTool(.mood)
+                }
+                toolButton("Search Inside Books", icon: "text.magnifyingglass", id: "shelf.tools.search") {
+                    presentTool(.search)
+                }
+                toolButton("Year in Books", icon: "calendar", id: "shelf.tools.year") {
+                    presentTool(.year)
+                }
+            }
+            .padding(.horizontal, ShelfMetrics.margin)
+        }
+        .scrollIndicators(.hidden)
+        // The Library header gives the shelves a fixed height and clips: text may not outgrow it.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .frame(height: ShelfLayout.toolsRow)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shelf.tools")
+    }
+
+    private func toolButton(_ title: String, icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .glassSurface(in: Capsule(), interactive: true)
+        .accessibilityIdentifier(id)
+    }
+
+    private func presentTool(_ tool: Tool) {
+        if let nav = RootTabBarController.current?.library {
+            switch tool {
+            case .mood:
+                nav.presentSheet(MoodPickSheet(openBook: openBook), detents: [.large()])
+            case .search:
+                nav.presentSheet(BookFindView(session: app.shelves.find) { result in
+                    openFindResult(result)
+                }, detents: [.large()])
+            case .year:
+                nav.presentSheet(YearInBooksSheet(openBook: openBook), detents: [.large()])
+            }
+        } else {
+            fallbackTool = tool
+        }
+    }
+
+    private func openFindResult(_ result: BookFindResult) {
+        guard let id = result.publicationId else { return }
+        if let book = app.publications.first(where: { $0.id == id }) {
+            app.open(book: book, at: result.locator)
+            return
+        }
+        Task {
+            guard let book = try? await app.api.publication(id) else { return }
+            app.open(book: book, at: result.locator)
+        }
     }
 
     /// A titled shelf scrolling sideways, as Books' Home shelves do, labelled as the AI's picks.

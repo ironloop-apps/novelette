@@ -476,6 +476,8 @@ final class BookReaderModel {
     var ai: BookAISession?
     /// The book's Ask & Explain session, set when the reader opens.
     var ask: BookAskSession?
+    /// Find in Book session, kept while the book stays open.
+    var find: BookFindSession?
     var offerExplain: Bool { (ai?.offered ?? false) && !(ask?.featureDisabled ?? false) }
     func notePageTurn() { ask?.notePageTurn() }
 
@@ -1320,6 +1322,7 @@ struct BookReaderView: View {
     @State private var showWho = false
     @State private var showStory = false
     @State private var showAsk = false
+    @State private var showFind = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1433,7 +1436,7 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
-            .onChange(of: showSettings || showContents || showWho || showStory || showAsk) { _, open in
+            .onChange(of: showSettings || showContents || showWho || showStory || showAsk || showFind) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
@@ -1471,7 +1474,7 @@ struct BookReaderView: View {
     private func autoHide() async {
         guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory, !showAsk, model.explainSelection == nil { model.chrome = false }
+        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory, !showAsk, !showFind, model.explainSelection == nil { model.chrome = false }
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1509,6 +1512,15 @@ struct BookReaderView: View {
                     .readerSheetSurface(palette)
                 }
             }
+            .sheet(isPresented: $showFind, onDismiss: { model?.presentPending() }) {
+                if let find = model?.find {
+                    BookFindView(session: find, sectionLabel: { model?.sectionLabel(position: $0) }) { result in
+                        jumpTo(locator: result.locator, position: result.position)
+                    }
+                    .readerPanelScheme(palette)
+                    .readerSheetSurface(palette)
+                }
+            }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
                     ExplainSheet(selection: selection, session: ask)
@@ -1535,6 +1547,7 @@ struct BookReaderView: View {
         let ask = BookAskSession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
         m.ai = ai
         m.ask = ask
+        m.find = BookFindSession(publicationId: request.book.id, api: app.api)
         model = m
         await m.load(palette: palette, jump: request.jump)
         ai.opened(position: m.currentPosition, revision: m.revision,
@@ -1592,6 +1605,7 @@ struct BookReaderView: View {
             id: "book.more",
             items: { AnyView(BookAIMenuItems(session: ai, ask: askOffered ? { showAsk = true } : nil,
                                              newAnswer: model.ask?.hasNewAnswer ?? false,
+                                             find: { showFind = true },
                                              previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
                                              story: { showStory = true })) },
             popoverShown: wide ? $showWho : nil,
@@ -1599,14 +1613,18 @@ struct BookReaderView: View {
     }
 
     private func jumpToCitation(_ citation: BookAnswer.Citation) {
+        jumpTo(locator: citation.locator, position: citation.position)
+    }
+
+    private func jumpTo(locator: PublicationLocator?, position: Int?) {
         guard let model, let ask = model.ask else { return }
-        let resource = citation.locator?.resourceId
-            ?? citation.position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
+        let resource = locator?.resourceId
+            ?? position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
         guard let resource else { return }
         ask.saveReturnPlace(model.locator)
         model.userNavigated = true
-        model.go(to: resource, fragment: citation.locator?.fragment,
-                 progression: citation.locator?.progression ?? 0, quote: citation.locator?.highlight)
+        model.go(to: resource, fragment: locator?.fragment,
+                 progression: locator?.progression ?? 0, quote: locator?.highlight)
     }
 
     private func returnFromCitation() {
@@ -1618,7 +1636,7 @@ struct BookReaderView: View {
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let who = ai.who {
-            WhoIsWhoView(who: who, attribution: ai.service.attribution) { model.sectionLabel(position: $0) }
+            WhoIsWhoView(who: who, attribution: ai.service.attribution, ai: ai) { model.sectionLabel(position: $0) }
         }
     }
 

@@ -123,7 +123,7 @@ struct SampleTransport: Transport {
             case "off": return ok(["enabled": false, "state": "off", "counts": J(), "failures": [J]()])
             default: return ok(["enabled": true, "state": "idle", "model": SampleAI.model, "counts": J(), "failures": [J]()])
             }
-        case path.hasPrefix("/api/v1/publications/") && (path.hasSuffix("/previously") || path.hasSuffix("/who")):
+        case path.hasPrefix("/api/v1/publications/") && (path.hasSuffix("/previously") || path.hasSuffix("/who") || path.hasSuffix("/relations")):
             switch SampleAI.state {
             case "offline": throw URLError(.notConnectedToInternet)
             case "error": return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)!)
@@ -132,7 +132,19 @@ struct SampleTransport: Transport {
             }
             let id = String(path.split(separator: "/")[3])
             if path.hasSuffix("/who") { return ok(SampleAI.who(book: id, upto: Int(q["upto"] ?? "") ?? 0)) }
+            if path.hasSuffix("/relations") { return ok(SampleDiscovery.relations(book: id)) }
             return ok(SampleAI.previously(book: id, before: Int(q["before"] ?? "") ?? 1))
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/find"):
+            if SampleDiscovery.findState == "offline" { throw URLError(.notConnectedToInternet) }
+            return ok(SampleDiscovery.find(book: String(path.split(separator: "/")[3]), query: q["q"] ?? ""))
+        case path == "/api/v1/find":
+            if SampleDiscovery.findState == "offline" { throw URLError(.notConnectedToInternet) }
+            return ok(SampleDiscovery.find(book: nil, query: q["q"] ?? ""))
+        case path == "/api/v1/pick":
+            return ok(SampleDiscovery.pick(mood: q["mood"] ?? ""))
+        case path == "/api/v1/wrapped":
+            let year = Int(q["year"] ?? "") ?? Calendar.current.component(.year, from: Date())
+            return ok(SampleDiscovery.wrapped(year: year))
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/manifest"):
             let id = String(path.split(separator: "/")[3])
             let book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
@@ -975,5 +987,322 @@ enum SampleAsk {
         }
         explainsById[id] = record
         return (200, record.json)
+    }
+}
+
+/// Fakes for the four AI discovery endpoints: Find in Book / Search Inside Books,
+/// Character Connections, Pick by Mood, and Year in Books.
+enum SampleDiscovery {
+    private static func arg(_ flag: String, default value: String) -> String {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: flag), i + 1 < args.count { return args[i + 1] }
+        return value
+    }
+
+    static var findState: String { arg("-findState", default: "default") }
+    static var pickState: String { arg("-pickState", default: "default") }
+    static var wrappedState: String { arg("-wrappedState", default: "default") }
+
+    private static let lock = NSLock()
+    private static var pickPolls: [String: Int] = [:]
+
+    // MARK: Find
+
+    static func find(book: String?, query: String) -> J {
+        let index: J = findState == "building"
+            ? ["indexed": 1, "total": 3]
+            : ["indexed": 3, "total": 3]
+
+        if findState == "none" {
+            return [
+                "query": query,
+                "mode": "semantic",
+                "booksSearched": book == nil ? 2 : 1,
+                "results": [J](),
+                "index": index,
+            ]
+        }
+
+        let b1Results: [J] = [
+            [
+                "publicationId": "b-1",
+                "title": "Notes from a Lighthouse",
+                "position": 0,
+                "sectionLabel": "Part 1",
+                "snippet": "The map was still warm when Wren unrolled it across the counting-house table, and the ink of the northern quarter had not yet stopped smoking.",
+                "sentence": "The map was still warm when Wren unrolled it across the counting-house table, and the ink of the northern quarter had not yet stopped smoking.",
+                "score": 0.94,
+                "match": "semantic",
+                "locator": [
+                    "revisionId": "r1",
+                    "resourceId": "res-0",
+                    "href": "ch0.xhtml",
+                    "position": 0,
+                    "progression": 0.05,
+                    "totalProgression": 0.02,
+                    "highlight": "The map was still warm when Wren unrolled it",
+                ] as J,
+            ] as J,
+            [
+                "publicationId": "b-1",
+                "title": "Notes from a Lighthouse",
+                "position": 1,
+                "sectionLabel": "Part 2",
+                "snippet": "…They walked the length of the harbour wall without speaking. Gulls wheeled overhead, complaining about everything…",
+                "sentence": "They walked the length of the harbour wall without speaking.",
+                "score": 0.87,
+                "match": "semantic",
+                "locator": [
+                    "revisionId": "r1",
+                    "resourceId": "res-1",
+                    "href": "ch1.xhtml",
+                    "position": 1,
+                    "progression": 0.28,
+                    "totalProgression": 0.42,
+                    "highlight": "They walked the length of the harbour wall",
+                ] as J,
+            ] as J,
+        ]
+
+        if let book {
+            let filtered = book == "b-1" ? b1Results : []
+            return [
+                "query": query,
+                "mode": "semantic",
+                "booksSearched": 1,
+                "results": filtered,
+                "index": index,
+            ]
+        }
+
+        let b2Results: [J] = [
+            [
+                "publicationId": "b-2",
+                "title": "The Patient Orchard",
+                "position": 0,
+                "sectionLabel": "Part 1",
+                "snippet": "In the grey light the pruned orchard trees looked like maps drawn in charcoal against the frost.",
+                "sentence": "In the grey light the pruned orchard trees looked like maps drawn in charcoal against the frost.",
+                "score": 0.82,
+                "match": "semantic",
+                "locator": [
+                    "revisionId": "r2",
+                    "resourceId": "res-0",
+                    "href": "ch0.xhtml",
+                    "position": 0,
+                    "progression": 0.14,
+                    "totalProgression": 0.10,
+                    "highlight": "the pruned orchard trees looked like maps drawn in charcoal",
+                ] as J,
+            ] as J,
+        ]
+
+        return [
+            "query": query,
+            "mode": "semantic",
+            "booksSearched": 2,
+            "results": b1Results + b2Results,
+            "index": index,
+        ]
+    }
+
+    // MARK: Relations
+
+    static func relations(book: String) -> J {
+        guard SampleAI.state == "full", book == "b-1" else {
+            return ["publicationId": book, "upto": 0, "requestedUpto": 0, "nodes": [J](), "edges": [J]()]
+        }
+        let part1: J = ["position": 0, "label": "Part 1"]
+        let nodes: [J] = [
+            ["name": "Wren Halloway", "description": "A mapmaker at Lantern Hall.", "firstAppearance": part1],
+            ["name": "The clerk", "description": "Brings Wren her commissions.", "firstAppearance": part1],
+            ["name": "Lantern Hall", "description": "The counting-house.", "firstAppearance": part1],
+            ["name": "The cold city", "description": "A city on no surviving chart.", "firstAppearance": part1],
+            ["name": "The lower-town bells", "description": "Bells nobody trusts to keep the hour.", "firstAppearance": part1],
+        ]
+        let edges: [J] = [
+            ["a": "Wren Halloway", "b": "The clerk", "kind": "works-for", "label": "inked commissions", "directed": true, "since": part1],
+            ["a": "Wren Halloway", "b": "The clerk", "kind": "ally", "label": "quiet partnership", "directed": false, "since": part1],
+            ["a": "Wren Halloway", "b": "Lantern Hall", "kind": "works-for", "label": "eleven years", "directed": true, "since": part1],
+            ["a": "The clerk", "b": "Lantern Hall", "kind": "works-for", "label": "counting-house clerk", "directed": true, "since": part1],
+            ["a": "Wren Halloway", "b": "The cold city", "kind": "other", "label": "charted from smoke", "directed": false, "since": part1],
+        ]
+        return [
+            "publicationId": book,
+            "upto": 0,
+            "requestedUpto": 0,
+            "nodes": nodes,
+            "edges": edges,
+        ]
+    }
+
+    // MARK: Pick by Mood
+
+    static func pick(mood: String) -> J {
+        lock.lock()
+        let count = pickPolls[mood, default: 0] + 1
+        pickPolls[mood] = count
+        lock.unlock()
+
+        let quickItems: [J] = [
+            [
+                "publicationId": "b-1",
+                "title": "Notes from a Lighthouse",
+                "author": "Ada Fenwick",
+                "cover": "sample://b-1",
+                "lengthChars": 280_000,
+                "estHours": 3.4,
+                "reason": "short coastal letters matching the mood",
+            ],
+            [
+                "publicationId": "b-2",
+                "title": "The Patient Orchard",
+                "author": "Lio Brandt",
+                "cover": "sample://b-2",
+                "lengthChars": 240_000,
+                "estHours": 2.9,
+                "reason": "quiet seasonal pace in your library",
+            ],
+        ]
+
+        let realItems: [J] = [
+            [
+                "publicationId": "b-2",
+                "title": "The Patient Orchard",
+                "author": "Lio Brandt",
+                "cover": "sample://b-2",
+                "lengthChars": 240_000,
+                "estHours": 3.0,
+                "reason": "unhurried chapters set in a winter orchard, tailored to “\(mood)”",
+            ],
+            [
+                "publicationId": "b-1",
+                "title": "Notes from a Lighthouse",
+                "author": "Ada Fenwick",
+                "cover": "sample://b-1",
+                "lengthChars": 280_000,
+                "estHours": 3.4,
+                "reason": "intimate epistolary mystery with quiet maritime tension",
+            ],
+        ]
+
+        switch pickState {
+        case "limited":
+            return [
+                "mood": mood,
+                "items": [J](),
+                "pending": false,
+                "limited": true,
+                "error": "Too many picks this hour. Try again later.",
+            ]
+        case "fallback":
+            return [
+                "mood": mood,
+                "items": quickItems,
+                "pending": false,
+                "fallback": true,
+            ]
+        case "slow":
+            return [
+                "mood": mood,
+                "items": quickItems,
+                "pending": true,
+                "model": SampleAI.model,
+            ]
+        default:
+            if count == 1 {
+                return [
+                    "mood": mood,
+                    "items": quickItems,
+                    "pending": true,
+                    "model": SampleAI.model,
+                ]
+            }
+            return [
+                "mood": mood,
+                "items": realItems,
+                "pending": false,
+                "model": SampleAI.model,
+            ]
+        }
+    }
+
+    // MARK: Wrapped (Year in Books)
+
+    static func wrapped(year: Int) -> J {
+        let currentYear = Calendar.current.component(.year, from: Date())
+        if wrappedState == "empty" || year > currentYear || year <= currentYear - 2 {
+            return [
+                "period": ["key": "\(year)", "kind": "year", "from": "\(year)-01-01", "to": "\(year)-12-31"] as J,
+                "booksFinished": [J](),
+            ]
+        }
+
+        if year == currentYear - 1 {
+            let b2: J = [
+                "publicationId": "b-2",
+                "title": "The Patient Orchard",
+                "author": "Lio Brandt",
+                "cover": "sample://b-2",
+                "startedAt": "\(year)-10-01T10:00:00Z",
+                "finishedAt": "\(year)-10-12T20:00:00Z",
+                "rating": 4.5,
+                "pages": 312,
+                "chars": 490_000,
+            ]
+            return [
+                "period": ["key": "\(year)", "kind": "year", "from": "\(year)-01-01", "to": "\(year)-12-31"] as J,
+                "booksFinished": [b2],
+                "pagesOrChars": ["chars": 490_000, "pages": 312, "pagesEstimated": true] as J,
+                "hoursRead": 9.0,
+                "readingDays": 14,
+                "topAuthors": [["name": "Lio Brandt", "count": 1] as J],
+                "longestBook": b2,
+                "summary": ["status": "done", "text": "A quieter year of reading, anchored by The Patient Orchard."] as J,
+            ]
+        }
+
+        let b1: J = [
+            "publicationId": "b-1",
+            "title": "Notes from a Lighthouse",
+            "author": "Ada Fenwick",
+            "cover": "sample://b-1",
+            "startedAt": "\(year)-08-10T09:00:00Z",
+            "finishedAt": "\(year)-08-22T18:00:00Z",
+            "rating": 5.0,
+            "pages": 428,
+            "chars": 680_000,
+        ]
+        let b2: J = [
+            "publicationId": "b-2",
+            "title": "The Patient Orchard",
+            "author": "Lio Brandt",
+            "cover": "sample://b-2",
+            "startedAt": "\(year)-03-02T10:00:00Z",
+            "finishedAt": "\(year)-03-05T21:00:00Z",
+            "rating": 4.5,
+            "pages": 312,
+            "chars": 560_000,
+        ]
+        let summary: J = wrappedState == "pending"
+            ? ["status": "pending"]
+            : ["status": "done", "text": "You spent \(year) with quiet coastal stories and patient mysteries, reading across thirty-four days and finishing two memorable books."]
+
+        return [
+            "period": ["key": "\(year)", "kind": "year", "from": "\(year)-01-01", "to": "\(year)-12-31"] as J,
+            "booksFinished": [b1, b2],
+            "booksStarted": [b1, b2],
+            "pagesOrChars": ["chars": 1_240_000, "pages": 740, "pagesEstimated": false] as J,
+            "hoursRead": 18.5,
+            "readingDays": 34,
+            "longestStreak": ["days": 9, "from": "\(year)-08-10", "to": "\(year)-08-18"] as J,
+            "busiestMonth": ["month": "\(year)-08", "readingDays": 15, "booksFinished": 1] as J,
+            "topGenres": [["name": "Literary Fiction", "count": 2] as J, ["name": "Maritime", "count": 1] as J],
+            "topAuthors": [["name": "Ada Fenwick", "count": 1] as J, ["name": "Lio Brandt", "count": 1] as J],
+            "longestBook": b1,
+            "fastestFinish": b2,
+            "topRated": [b1, b2],
+            "summary": summary,
+        ]
     }
 }

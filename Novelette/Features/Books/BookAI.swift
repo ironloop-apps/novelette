@@ -88,6 +88,7 @@ final class BookAISession {
 
     private(set) var previously: PublicationPreviously? = nil
     private(set) var who: PublicationWho? = nil
+    private(set) var relations: PublicationRelations? = nil
     private(set) var previouslyError: APIError? = nil
     private(set) var whoError: APIError? = nil
     private(set) var loading = false
@@ -142,6 +143,7 @@ final class BookAISession {
         if revision != self.revision || position < (self.position ?? .max) {
             previously = nil
             who = nil
+            relations = nil
         }
         self.position = position
         self.revision = revision
@@ -244,6 +246,13 @@ final class BookAISession {
         do { return .success(try await operation()) }
         catch let error as APIError { return .failure(error) }
         catch { return nil }
+    }
+
+    func loadRelations() async {
+        guard service.enabled, service.server != .off, service.server != .unsupported else { return }
+        if let existing = relations, let who, existing.upto == who.upto { return }
+        guard let fetched = try? await api.publicationRelations(bookId) else { return }
+        relations = fetched
     }
 
     /// A request that failed (server down, no network) is tried again, as when the reader
@@ -376,6 +385,7 @@ struct BookAIMenuItems: View {
     let session: BookAISession
     var ask: (() -> Void)? = nil
     var newAnswer = false
+    var find: (() -> Void)? = nil
     let previously: () -> Void
     let who: () -> Void
     var story: () -> Void = {}
@@ -388,6 +398,12 @@ struct BookAIMenuItems: View {
                     if newAnswer { Text("New answer") }
                 }
                 .accessibilityIdentifier("book.ask")
+            }
+            if let find {
+                Button(action: find) {
+                    Label("Find in Book", systemImage: "text.magnifyingglass")
+                }
+                .accessibilityIdentifier("book.find")
             }
             entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
@@ -420,15 +436,17 @@ struct WhoIsWhoView: View {
     let attribution: String
     /// The contents' name for a spine position.
     let label: (Int) -> String?
+    var ai: BookAISession? = nil
     @State private var query = ""
 
     var body: some View {
         let shown = RecapLogic.filter(who.items ?? [], query: query)
+        let relations = ai?.relations
         NavigationStack {
             List {
                 if !shown.isEmpty {
                 Section {
-                    ForEach(shown, id: \.name) { item in row(item) }
+                    ForEach(shown, id: \.name) { item in row(item, relations: relations) }
                 } header: {
                     Text(attribution).font(.footnote).textCase(nil)
                 } footer: {
@@ -451,11 +469,29 @@ struct WhoIsWhoView: View {
                     Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
                 }
             }
+            .task {
+                await ai?.loadRelations()
+            }
         }
         .presentationDetents([.medium, .large])
     }
 
-    private func row(_ item: PublicationWho.Item) -> some View {
+    @ViewBuilder
+    private func row(_ item: PublicationWho.Item, relations: PublicationRelations?) -> some View {
+        if let relations, RelationsLogic.hasConnections(for: item.name, in: relations) {
+            NavigationLink {
+                CharacterConnectionsView(person: item.name, relations: relations, label: label)
+            } label: {
+                rowContent(item)
+            }
+            .accessibilityIdentifier("who.item.\(item.name)")
+        } else {
+            rowContent(item)
+                .accessibilityIdentifier("who.item.\(item.name)")
+        }
+    }
+
+    private func rowContent(_ item: PublicationWho.Item) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(item.name).font(.headline)
             if let description = item.description, !description.isEmpty {
@@ -467,7 +503,6 @@ struct WhoIsWhoView: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("who.item.\(item.name)")
     }
 
     /// The system subtitle under the title on iOS 26; nothing before it.
