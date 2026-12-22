@@ -2,81 +2,140 @@ import SwiftUI
 import UserNotifications
 import LocalAuthentication
 
+/// One page of Settings: its row, and what a search finds it by.
+@MainActor private struct SettingsPage: Identifiable {
+    nonisolated let id: String
+    let title: String
+    let symbol: String
+    let color: Color
+    /// The options on the page, as named there, so a search for one finds the page.
+    var options: [String] = []
+    let destination: @MainActor () -> AnyView
+
+    init<V: View>(_ id: String, _ title: String, _ symbol: String, _ color: Color, _ options: [String] = [], @ViewBuilder _ destination: @escaping @MainActor () -> V) {
+        self.id = id; self.title = title; self.symbol = symbol; self.color = color; self.options = options
+        self.destination = { AnyView(destination()) }
+    }
+}
+
+/// A row's icon as the system's Settings draws it: white on a coloured tile.
+private struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 29, height: 29)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    @State private var query = ""
+
+    private static let server = SettingsPage("connection", "Server", "server.rack", .blue, ["Address", "API key", "Test & Save", "Clear Credentials"]) { ConnectionSettingsView() }
+    private static let reading: [SettingsPage] = [
+        SettingsPage("reader", "Reading", "textformat.size", .orange,
+                     ["Paged", "Scroll", "Theme", "Font", "Size", "Line spacing", "Paragraph spacing", "Letter spacing", "Justify", "Margins", "Text width",
+                      "Page turn", "Swipe to turn pages", "Right-to-left", "Page breaks", "Page numbers", "Progress bar", "Mark read on the last page",
+                      "Load the next chapter ahead", "Two pages in landscape", "Tap zones"]) { ReaderSettingsForm() },
+        SettingsPage("display", "Display & Theme", "paintpalette.fill", .purple,
+                     ["Blur sensitive covers", "Library grid", "Columns", "Appearance", "Dark mode", "Accent", "Text colour", "Background colour"]) { DisplaySettingsView() },
+        SettingsPage("categories", "Categories", "folder.fill", .teal) { CategoriesSettingsView() },
+        SettingsPage("ai", "AI Recaps", "sparkles", .indigo, ["Recaps, Who's Who and Tags", "Previously On After a Break"]) { BookAISettingsView() },
+    ]
+    private static let words: [SettingsPage] = [
+        SettingsPage("dictionaries", "Dictionaries", "character.book.closed.fill", .brown, ["Look up a word", "Define"]) { DictionariesSettingsView() },
+        SettingsPage("pronunciation", "Pronunciation", "speaker.wave.2.fill", .pink, ["Speed", "Voice"]) { PronunciationSettingsView() },
+        SettingsPage("wordbank", "Wordbank", "bookmark.fill", .yellow, ["Saved words", "Highlights"]) { WordbankView() },
+    ]
+    private static let device: [SettingsPage] = [
+        SettingsPage("notifications", "Notifications", "bell.badge.fill", .red, ["Push alerts"]) { NotificationSettingsView() },
+        SettingsPage("background", "Background Refresh", "arrow.clockwise", .green, ["Refresh Library in Background", "Download Queued Chapters on Wi-Fi"]) { BackgroundSettingsView() },
+        SettingsPage("downloads", "Downloads", "arrow.down.circle.fill", .blue, ["Offline chapters", "Delete All Downloads"]) { DownloadsView() },
+        SettingsPage("storage", "Storage", "internaldrive.fill", .gray, ["Clear Reading Cache", "Clear Cover Cache", "Offline books"]) { StorageSettingsView() },
+        SettingsPage("logs", "Logs", "doc.text.magnifyingglass", .gray, ["Memory in use"]) { LogsView() },
+    ]
+
+    private var term: String { query.trimmingCharacters(in: .whitespaces) }
+    private var lockMatches: Bool { ["Require Face ID", "App lock", "Privacy", "Passcode"].contains { $0.localizedStandardContains(term) } }
+
+    /// The pages a search finds, each with the options that matched (none when the page's own name did).
+    private var matches: [(page: SettingsPage, options: [String])] {
+        ([Self.server] + Self.reading + Self.words + Self.device).compactMap { page in
+            let options = page.options.filter { $0.localizedStandardContains(term) }
+            return page.title.localizedStandardContains(term) || !options.isEmpty ? (page, options) : nil
+        }
+    }
 
     var body: some View {
-        @Bindable var app = app
         RoutedStack {
             Form {
-                Section {
-                    NavigationLink(value: Route.connection) {
-                        LabeledContent {
-                            Text(app.credentials.isComplete ? host : "Not set").foregroundStyle(.secondary)
-                        } label: {
-                            Label("Server", systemImage: "server.rack")
-                        }
+                if term.isEmpty {
+                    Section { row(Self.server, value: app.credentials.isComplete ? host : "Not set") }
+                    Section { ForEach(Self.reading) { row($0) } }
+                    Section("Words") {
+                        ForEach(Self.words) { row($0, value: $0.id == "wordbank" ? "\(app.wordbank.entries.count)" : nil) }
                     }
-                    .accessibilityIdentifier("settings.connection")
-                }
-                Section("Reading") {
-                    NavigationLink {
-                        ReaderSettingsForm()
-                    } label: { Label("Reader", systemImage: "textformat.size") }
-                    .accessibilityIdentifier("settings.reader")
-                    NavigationLink { DisplaySettingsView() } label: { Label("Display & Theme", systemImage: "paintpalette") }
-                        .accessibilityIdentifier("settings.display")
-                    NavigationLink { CategoriesSettingsView() } label: { Label("Categories", systemImage: "folder") }
-                        .accessibilityIdentifier("settings.categories")
-                    NavigationLink { BookAISettingsView() } label: { Label("AI Recaps", systemImage: "sparkles") }
-                        .accessibilityIdentifier("settings.ai")
-                }
-                Section("Words") {
-                    NavigationLink { DictionariesSettingsView() } label: { Label("Dictionaries", systemImage: "character.book.closed") }
-                        .accessibilityIdentifier("settings.dictionaries")
-                    NavigationLink { PronunciationSettingsView() } label: { Label("Pronunciation", systemImage: "speaker.wave.2") }
-                    NavigationLink { WordbankView() } label: {
-                        LabeledContent {
-                            Text("\(app.wordbank.entries.count)").foregroundStyle(.secondary)
-                        } label: { Label("Wordbank", systemImage: "bookmark") }
+                    lockSection
+                    Section { ForEach(Self.device) { row($0) } }
+                    Section {
+                        LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                        LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
                     }
-                    .accessibilityIdentifier("settings.wordbank")
-                }
-                Section {
-                    Toggle(isOn: Binding(get: { app.lockEnabled }, set: { setLock($0) })) {
-                        Label("Require Face ID", systemImage: "faceid")
+                } else {
+                    let found = matches
+                    if !found.isEmpty {
+                        Section { ForEach(found, id: \.page.id) { row($0.page, detail: $0.options.joined(separator: ", ")) } }
                     }
-                    if app.lockEnabled {
-                        Picker("Lock after", selection: $app.lockGrace) {
-                            Text("Immediately").tag(0)
-                            Text("After 1 minute").tag(60)
-                            Text("After 5 minutes").tag(300)
-                            Text("After 15 minutes").tag(900)
-                        }
-                    }
-                } footer: {
-                    Text("Locks Novelette when it has been in the background longer than this, and hides it in the app switcher. This is a privacy screen, not encryption.")
-                }
-                Section {
-                    NavigationLink { NotificationSettingsView() } label: { Label("Notifications", systemImage: "bell.badge") }
-                    NavigationLink { BackgroundSettingsView() } label: { Label("Background Refresh", systemImage: "arrow.clockwise.icloud") }
-                        .accessibilityIdentifier("settings.background")
-                    NavigationLink(value: Route.downloads) { Label("Downloads", systemImage: "arrow.down.circle") }
-                        .accessibilityIdentifier("settings.downloads")
-                    NavigationLink { StorageSettingsView() } label: { Label("Storage", systemImage: "internaldrive") }
-                        .accessibilityIdentifier("settings.storage")
-                    NavigationLink { LogsView() } label: { Label("Logs", systemImage: "doc.text.magnifyingglass") }
-                        .accessibilityIdentifier("settings.logs")
-                }
-                Section {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
-                    LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
-                    LabeledContent("Memory in use", value: ByteCountFormatter.string(fromByteCount: Int64(memoryFootprint()), countStyle: .memory))
+                    if lockMatches { lockSection }
                 }
             }
+            .overlay {
+                if !term.isEmpty && matches.isEmpty && !lockMatches { ContentUnavailableView.search(text: term) }
+            }
+            .searchable(text: $query, prompt: "Search")
             .navigationTitle("Settings")
             .themedBackground()
             .navigationDestination(for: Route.self) { routeDestination($0) }
+        }
+    }
+
+    private func row(_ page: SettingsPage, value: String? = nil, detail: String = "") -> some View {
+        NavigationLink { page.destination() } label: {
+            LabeledContent {
+                if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(page.title)
+                        if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                } icon: { SettingsIcon(symbol: page.symbol, color: page.color) }
+            }
+        }
+        .accessibilityIdentifier("settings.\(page.id)")
+    }
+
+    @ViewBuilder private var lockSection: some View {
+        @Bindable var app = app
+        Section {
+            Toggle(isOn: Binding(get: { app.lockEnabled }, set: { setLock($0) })) {
+                Label { Text("Require Face ID") } icon: { SettingsIcon(symbol: "faceid", color: .green) }
+            }
+            if app.lockEnabled {
+                Picker("Lock after", selection: $app.lockGrace) {
+                    Text("Immediately").tag(0)
+                    Text("After 1 minute").tag(60)
+                    Text("After 5 minutes").tag(300)
+                    Text("After 15 minutes").tag(900)
+                }
+            }
+        } footer: {
+            Text("Locks Novelette when it has been in the background longer than this, and hides it in the app switcher. This is a privacy screen, not encryption.")
         }
     }
 
@@ -172,7 +231,7 @@ struct ConnectionSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Connection")
+        .navigationTitle("Server")
         .themedBackground()
         .onAppear {
             url = app.credentials.baseURL
@@ -250,30 +309,17 @@ struct StorageSettingsView: View {
     @State private var count = 0
     @State private var covers: Int64 = 0
     @State private var readingCache: Int64 = 0
-    @State private var confirm = false
     @State private var confirmBooks = false
 
     var body: some View {
         Form {
-            Section("Downloads") {
-                LabeledContent("Chapters", value: "\(count)")
-                LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: downloads, countStyle: .file))
-                if app.downloads.pendingCount > 0 {
-                    LabeledContent("Downloading", value: "\(app.downloads.pendingCount) left")
-                    Button("Cancel Downloads", role: .destructive) { app.downloads.cancelAll() }
+            Section {
+                // Deleting them lives on the Downloads page, with what they are.
+                NavigationLink { DownloadsView() } label: {
+                    LabeledContent("Downloads", value: count == 0 ? "None"
+                        : "\(count) chapters · " + ByteCountFormatter.string(fromByteCount: downloads, countStyle: .file))
                 }
-                if !app.downloads.failed.isEmpty {
-                    Button("Retry \(app.downloads.failed.count) Failed") { app.downloads.retryFailed() }
-                }
-                Button("Delete All Downloads", role: .destructive) { confirm = true }
-                    .disabled(count == 0)
-                    // Anchored to its button, so on iPad it points at it.
-                    .confirmationDialog("Delete every downloaded chapter?", isPresented: $confirm, titleVisibility: .visible) {
-                        Button("Delete All", role: .destructive) {
-                            app.downloads.deleteAll()
-                            measure()
-                        }
-                    }
+                .accessibilityIdentifier("storage.downloads")
             }
             Section {
                 LabeledContent("Reading cache", value: ByteCountFormatter.string(fromByteCount: readingCache, countStyle: .file))

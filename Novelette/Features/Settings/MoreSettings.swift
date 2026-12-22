@@ -586,6 +586,9 @@ struct LogsView: View {
 
     var body: some View {
         List {
+            Section {
+                LabeledContent("Memory in use", value: ByteCountFormatter.string(fromByteCount: Int64(memoryFootprint()), countStyle: .memory))
+            }
             if events.isEmpty { Text("No events recorded.").foregroundStyle(.secondary) }
             ForEach(events) { e in
                 VStack(alignment: .leading, spacing: 2) {

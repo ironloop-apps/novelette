@@ -1604,6 +1604,20 @@ final class AppTours: ScreenshotTests {
         XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
         XCTAssertTrue(wait("connection.clear").exists)
         snap("71-connection-key-shown")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        // A search finds an option by its own name and opens the page it is on.
+        let search = app.searchFields.firstMatch
+        if !search.exists || !search.isHittable { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 3), "Settings can be searched")
+        search.tap()
+        search.typeText("justify")
+        wait("settings.reader")
+        XCTAssertTrue(element("settings.logs").waitForNonExistence(timeout: 3), "other pages are filtered out")
+        sleep(1)
+        snap("72-settings-search")
+        element("settings.reader").tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "the result opens its page")
     }
 
     func testOtherTabs() {
