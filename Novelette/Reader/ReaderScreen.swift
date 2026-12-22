@@ -626,23 +626,6 @@ private struct ChapterReadout: View {
     }
 }
 
-/// Reads the progress in its own body, so a scroll frame redraws the readout rather than
-/// the whole reader screen.
-private struct ChapterReadout: View {
-    let model: ReaderModel
-    let palette: ReaderPalette
-    let paged: Bool
-
-    private var text: String {
-        if paged { return "Page \(model.pageIndex + 1) of \(max(model.pageCount, 1))" }
-        return "\(Int((model.progress * 100).rounded()))%"
-    }
-
-    var body: some View {
-        ReaderReadout(palette: palette, text: text, id: "reader.progress", notice: model.notice)
-    }
-}
-
 /// Reads the progress in its own body, so a scroll frame redraws the line rather than
 /// the whole reader screen.
 private struct ChapterProgressLine: View {
