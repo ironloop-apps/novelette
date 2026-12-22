@@ -810,6 +810,7 @@ private struct CoverPreview: ViewModifier {
 /// Every other copy and related novel of one book, as a page: the novel's own page keeps
 /// just one row for these so the chapter list starts near the top.
 struct RelatedNovelsPage: View {
+    @Environment(AppModel.self) private var app
     let title: String
     let linked: [LinkedNovel]
     let related: [NovelSummary]
