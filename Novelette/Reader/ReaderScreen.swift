@@ -58,11 +58,16 @@ struct ReaderScreen: View {
             FrameWatch.shared.watch("mode")
             withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
+            model.leave = leave
+        }
         // Closed by the button or by the system's swipe down: either way the reader goes here.
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             model.close()
+            // It holds this screen, which holds the model.
+            model.leave = nil
             app.readerClosed += 1
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
@@ -115,11 +120,7 @@ struct ReaderScreen: View {
             canGoNext: model.current?.nextChapter != nil,
             // Clears the request that presents the reader, the same path the system's swipe down
             // takes, rather than the environment's dismiss, which a close while loading sometimes missed.
-            close: {
-                PerfProbe.shared.record("close.tap", 1)
-                model.close()
-                app.readerRequest = nil
-            },
+            close: leave,
             contents: { model.showChapters = true },
             settings: {
                 PerfProbe.shared.begin("aa.open")
@@ -133,6 +134,12 @@ struct ReaderScreen: View {
                 contents: { AnyView(ChapterListSheet(model: model).environment(app)) },
                 settingsShown: $model.showSettings,
                 settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil)
+    }
+
+    private func leave() {
+        PerfProbe.shared.record("close.tap", 1)
+        model.close()
+        app.readerRequest = nil
     }
 
     private func copyChapter() {

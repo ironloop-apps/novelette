@@ -54,6 +54,8 @@ final class ReaderModel {
     var isScrubbing = false
     /// Moves the page on show to a fraction of the chapter, set by the reader view of the mode on show.
     @ObservationIgnored var scrub: ((Double) -> Void)?
+    /// Closes the reader as its close button does, for the keyboard's Escape.
+    @ObservationIgnored var leave: (() -> Void)?
 
     var chapters: [ChapterSummary] = []
     private var recorded: Set<String> = []

@@ -383,7 +383,13 @@ final class BookAITours: ScreenshotTests {
         let notInterested = app.buttons["Not Interested"]
         XCTAssertTrue(notInterested.waitForExistence(timeout: 3), "a pick can be turned down")
         snap("x-12-shelf-context-menu")
+        let row = notInterested.frame
         notInterested.tap()
+        sleep(1)
+        // Which it is when this fails: the menu still open (the tap missed), or closed with the pick still there.
+        print("NOT-INTERESTED: row \(row); menu still open after it: \(notInterested.exists)")
+        snap("x-12b-after-not-interested")
+        XCTAssertFalse(notInterested.exists, "choosing Not Interested closes the menu")
         XCTAssertTrue(element("shelf.next.b-5").waitForNonExistence(timeout: 3), "a turned-down pick leaves the shelf")
 
         element("shelf.discover.101").tap()

@@ -86,7 +86,7 @@ jobs:
   ui:
     needs: number
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       # One tour job at a time: the org gets only a couple of macOS machines at once, and

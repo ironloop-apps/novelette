@@ -2,8 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Continuous-scroll reading: one selectable TextKit 1 text view per chapter.
-final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGestureRecognizerDelegate {
-    let model: ReaderModel
+final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIGestureRecognizerDelegate {
     private var textView: UITextView!
     private var key: ReaderLayoutKey?
     private var appliedJump: UUID?
@@ -19,13 +18,6 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     private var kept: Int?
     /// For the UI tests: "<chapter> <offset> | text" of the top line's place, plus the line itself.
     private let anchorProbe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
-
-    init(model: ReaderModel) {
-        self.model = model
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -105,6 +97,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
     }
 
     private func applyPending() {
+        keyTarget = nil
         guard let jump = pendingJump, view.bounds.width > 0, model.details[jump.chapterId] != nil else { return }
         pendingJump = nil
         chapterId = jump.chapterId
@@ -231,6 +224,28 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         kept = nil
         textView.setContentOffset(CGPoint(x: 0, y: fraction * max(height - textView.bounds.height, 0)), animated: false)
     }
+
+    /// Where a key press is scrolling to, so quick presses add up instead of restarting.
+    private var keyTarget: CGFloat?
+
+    /// Nearly a screenful: the last lines stay in view to read on from.
+    override func keyPage(forward: Bool) { scrollByKey(textView.bounds.height * 0.85, forward: forward) }
+    override func keyLine(forward: Bool) { scrollByKey(120, forward: forward) }
+
+    private func scrollByKey(_ distance: CGFloat, forward: Bool) {
+        guard chapterId != nil else { return }
+        let height = measuredHeight > 0 ? measuredHeight : textView.contentSize.height
+        let from = keyTarget ?? textView.contentOffset.y
+        let y = min(max(from + (forward ? distance : -distance), 0), max(height - textView.bounds.height, 0))
+        // At the end: the controls, with Next, as pulling past it shows them.
+        guard abs(y - textView.contentOffset.y) > 0.5 else { if forward { model.chromeVisible = true }; return }
+        kept = nil
+        keyTarget = y
+        textView.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { keyTarget = nil }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { keyTarget = nil }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !restoring else { return }

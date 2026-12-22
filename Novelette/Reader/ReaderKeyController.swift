@@ -1,0 +1,59 @@
+import UIKit
+
+/// The keyboard for a reader's pages: arrows and the space bar move through the chapter, ⌘ with an
+/// arrow changes chapter, Escape closes. iPadOS lists them when ⌘ is held.
+class ReaderKeyController: UIViewController {
+    let model: ReaderModel
+
+    init(model: ReaderModel) {
+        self.model = model
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    /// The left and right arrows follow the page, so they swap when reading right to left.
+    var readsRightToLeft: Bool { false }
+    /// A page, or a screenful.
+    func keyPage(forward: Bool) {}
+    /// The up and down arrows.
+    func keyLine(forward: Bool) { keyPage(forward: forward) }
+
+    override var keyCommands: [UIKeyCommand]? {
+        // A panel, or a word's definition, has the keys while it is open.
+        guard presentedViewController == nil, !model.showSettings, !model.showChapters else { return nil }
+        let forward = readsRightToLeft ? UIKeyCommand.inputLeftArrow : UIKeyCommand.inputRightArrow
+        let back = readsRightToLeft ? UIKeyCommand.inputRightArrow : UIKeyCommand.inputLeftArrow
+        let commands = [
+            UIKeyCommand(title: "Next Page", action: #selector(keyNextPage), input: forward),
+            UIKeyCommand(title: "Previous Page", action: #selector(keyPreviousPage), input: back),
+            UIKeyCommand(action: #selector(keyNextPage), input: " "),
+            UIKeyCommand(action: #selector(keyPreviousPage), input: " ", modifierFlags: .shift),
+            UIKeyCommand(action: #selector(keyDown), input: UIKeyCommand.inputDownArrow),
+            UIKeyCommand(action: #selector(keyUp), input: UIKeyCommand.inputUpArrow),
+            UIKeyCommand(title: "Next Chapter", action: #selector(keyNextChapter), input: forward, modifierFlags: .command),
+            UIKeyCommand(title: "Previous Chapter", action: #selector(keyPreviousChapter), input: back, modifierFlags: .command),
+            UIKeyCommand(title: "Close", action: #selector(keyClose), input: UIKeyCommand.inputEscape),
+        ]
+        // Otherwise the text view and iPadOS's focus movement take the arrows and the space bar.
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    private func hideControls() { if model.chromeVisible { model.chromeVisible = false } }
+
+    @objc private func keyNextPage() { hideControls(); keyPage(forward: true) }
+    @objc private func keyPreviousPage() { hideControls(); keyPage(forward: false) }
+    @objc private func keyDown() { hideControls(); keyLine(forward: true) }
+    @objc private func keyUp() { hideControls(); keyLine(forward: false) }
+    @objc private func keyNextChapter() { Task { await model.next() } }
+    @objc private func keyPreviousChapter() { Task { await model.previous() } }
+    @objc private func keyClose() { model.leave?() }
+}

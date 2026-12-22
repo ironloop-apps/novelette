@@ -112,8 +112,7 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-final class PagedReaderController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
-    let model: ReaderModel
+final class PagedReaderController: ReaderKeyController, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
     private var pager: UIPageViewController?
     /// The settings the current pager was built for; any change rebuilds it.
     private var pagerStyle: String?
@@ -125,13 +124,6 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     /// Largest top inset seen for this size. Hiding the status bar shrinks the safe area
     /// on some devices; ignoring that keeps the pagination from jumping on every chrome toggle.
     private var stableTop: CGFloat = 0
-
-    init(model: ReaderModel) {
-        self.model = model
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
 
     /// A 1-pt accessibility element carrying "<chapter> page N of M" for UI tests.
     private let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -583,6 +575,9 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         case .chrome: model.chromeVisible = true
         }
     }
+
+    override var readsRightToLeft: Bool { rtl }
+    override func keyPage(forward: Bool) { turn(forward: forward) }
 
     /// True from the start of a pager turn (tap or finger) until it has settled, or while
     /// a missing chapter is being fetched for one. Taps in that time are ignored: a second
