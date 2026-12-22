@@ -58,6 +58,20 @@ class ScreenshotTests: XCTestCase {
         XCTFail("reader state '\(readerState)' never contained '\(text)'", file: file, line: line)
     }
 
+    /// The page's search field, ready to type in. On iPad the bar folds it into a Search button,
+    /// and on iPhone it can be scrolled away.
+    @discardableResult
+    func openSearch(_ prompt: String? = nil, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let field = prompt.map { app.searchFields[$0] } ?? app.searchFields.firstMatch
+        if !(field.exists && field.isHittable) {
+            let button = app.navigationBars.buttons["Search"].firstMatch
+            if button.exists { button.tap() } else { app.swipeDown() }
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "the page has a search field", file: file, line: line)
+        field.tap()
+        return field
+    }
+
     /// Swipes until a lazily built row exists and can be tapped.
     @discardableResult
     /// `up`: the row is above what shows (back from a page lower down), so look upward first.
@@ -1607,11 +1621,7 @@ final class AppTours: ScreenshotTests {
         app.navigationBars.buttons.firstMatch.tap()
 
         // A search finds an option by its own name and opens the page it is on.
-        let search = app.searchFields.firstMatch
-        if !search.exists || !search.isHittable { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 3), "Settings can be searched")
-        search.tap()
-        search.typeText("justify")
+        openSearch().typeText("justify")
         wait("settings.reader")
         XCTAssertTrue(element("settings.logs").waitForNonExistence(timeout: 3), "other pages are filtered out")
         sleep(1)
@@ -1661,11 +1671,7 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
         sleep(1)
         snap("34-source-listing")
-        let inSource = app.searchFields.firstMatch
-        if !inSource.exists || !inSource.isHittable { app.swipeDown() }
-        XCTAssertTrue(inSource.waitForExistence(timeout: 3), "a source can be searched on its own")
-        inSource.tap()
-        inSource.typeText("tide\n")
+        openSearch().typeText("tide\n")
         XCTAssertTrue(element("listing.n-tide").waitForExistence(timeout: 5))
         XCTAssertTrue(element("listing.n-ember").waitForNonExistence(timeout: 3), "searching a source filters it")
         sleep(1)
