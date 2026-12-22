@@ -821,7 +821,8 @@ enum WrappedLogic {
     private static let decimalFormatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.locale = Locale(identifier: "en_US_POSIX")
+        // Not en_US_POSIX: on Apple platforms it leaves the thousands separators out.
+        f.locale = Locale(identifier: "en_US")
         return f
     }()
 
