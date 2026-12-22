@@ -27,8 +27,9 @@ final class BookFindSession {
     func submit() async {
         guard let valid = FindLogic.validate(query) else { return }
         currentTask?.cancel()
-        let task = Task { [weak self] in
-            await self?.runSearch(valid)
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            await self.runSearch(valid)
         }
         currentTask = task
         await task.value
