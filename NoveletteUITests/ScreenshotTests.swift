@@ -58,6 +58,20 @@ class ScreenshotTests: XCTestCase {
         XCTFail("reader state '\(readerState)' never contained '\(text)'", file: file, line: line)
     }
 
+    /// The page's search field, ready to type in. On iPad the bar folds it into a Search button,
+    /// and on iPhone it can be scrolled away.
+    @discardableResult
+    func openSearch(_ prompt: String? = nil, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let field = prompt.map { app.searchFields[$0] } ?? app.searchFields.firstMatch
+        if !(field.exists && field.isHittable) {
+            let button = app.navigationBars.buttons["Search"].firstMatch
+            if button.exists { button.tap() } else { app.swipeDown() }
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "the page has a search field", file: file, line: line)
+        field.tap()
+        return field
+    }
+
     /// Swipes until a lazily built row exists and can be tapped.
     @discardableResult
     /// `up`: the row is above what shows (back from a page lower down), so look upward first.
@@ -568,11 +582,17 @@ final class LibraryTours: ScreenshotTests {
         app.terminate()
         launch(["-keepShelf", "-slowNetwork", "-aiBooks", "-pickerTrace"])
         XCTAssertTrue(wait("library.shelf", 15).buttons["Books"].isSelected, "the Library reopens on Books")
+        // Continue Reading stays put under the picker while the AI shelves arrive below it.
         let start = Date()
+        var gaps: [CGFloat] = []
         while Date().timeIntervalSince(start) < 6 {
-            print("metrics: books +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")
-            Thread.sleep(forTimeInterval: 1)
+            let first = element("shelf.continue.b-1")
+            if first.exists { gaps.append(first.frame.minY - element("library.shelf").frame.maxY) }
+            print("metrics: books +\(Int(Date().timeIntervalSince(start)))s gap \(gaps.last ?? -1) | \(element("library.metrics").label)")
+            Thread.sleep(forTimeInterval: 0.2)
         }
+        XCTAssertFalse(gaps.isEmpty, "Continue Reading shows after a relaunch")
+        XCTAssertLessThan((gaps.max() ?? 0) - (gaps.min() ?? 0), 3, "Continue Reading moved while the shelves loaded: \(gaps)")
         snap("02c-books-reopened")
         XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out on Books")
         XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is out on Books")
@@ -1484,6 +1504,41 @@ final class ReaderTours: ScreenshotTests {
         waitForState(containing: page(1))
     }
 
+    /// The bar's scrubber moves through the chapter, in both modes, and leaves the controls showing.
+    func testScrubberMovesThroughChapter() {
+        launch(["-readerMode", "paged", "-readerTheme", "sepia"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state")
+        let before = readerState
+        showControls()
+        let scrubber = app.sliders["reader.scrubber"]
+        XCTAssertTrue(scrubber.waitForExistence(timeout: 3), "the controls have a scrubber")
+        sleep(1)
+        snap("24-scrubber-paged")
+        scrubber.adjust(toNormalizedSliderPosition: 0.9)
+        sleep(1)
+        XCTAssertNotEqual(readerState, before, "letting go of the scrubber turns to its page")
+        XCTAssertTrue(element("reader.close").exists, "the controls stay after scrubbing")
+        snap("24b-scrubber-paged-moved")
+        wait("reader.close").tap()
+        app.terminate()
+
+        launch(["-readerMode", "scroll", "-readerTheme", "dark"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.scroll")
+        sleep(1)
+        showControls()
+        XCTAssertTrue(scrubber.waitForExistence(timeout: 3))
+        let place = element("reader.progress").label
+        scrubber.adjust(toNormalizedSliderPosition: 0.6)
+        sleep(1)
+        XCTAssertNotEqual(element("reader.progress").label, place, "scrubbing scrolls the chapter")
+        XCTAssertTrue(element("reader.close").exists, "the controls stay after scrubbing")
+        snap("24c-scrubber-scroll-moved")
+    }
+
     func testScrollReaderDark() {
         launch(["-readerMode", "scroll", "-readerTheme", "dark"])
         openFirstNovel()
@@ -1607,11 +1662,7 @@ final class AppTours: ScreenshotTests {
         app.navigationBars.buttons.firstMatch.tap()
 
         // A search finds an option by its own name and opens the page it is on.
-        let search = app.searchFields.firstMatch
-        if !search.exists || !search.isHittable { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 3), "Settings can be searched")
-        search.tap()
-        search.typeText("justify")
+        openSearch().typeText("justify")
         wait("settings.reader")
         XCTAssertTrue(element("settings.logs").waitForNonExistence(timeout: 3), "other pages are filtered out")
         sleep(1)
@@ -1649,23 +1700,22 @@ final class AppTours: ScreenshotTests {
         snap("33-search-results")
         // Clearing the query offers the past searches; closing the search returns to the sources.
         search.buttons.firstMatch.tap()
+        // On iPad clearing a submitted search also ends it: tapping the field opens it again.
+        if !element("browse.recent.tide").waitForExistence(timeout: 3) { search.tap() }
         wait("browse.recent.tide")
         sleep(1)
         snap("33c-recent-searches")
         element("browse.recent.tide").tap()
         XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "a past search runs again")
-        let close = app.buttons["Close"].exists ? app.buttons["Close"] : app.buttons["Cancel"]
-        close.tap()
+        // iPad keeps the field in the bar, with no close button once a search is submitted: clear it.
+        if let close = [app.buttons["Close"], app.buttons["Cancel"]].first(where: { $0.exists && $0.isHittable }) { close.tap() }
+        else { search.buttons.firstMatch.tap() }
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
         sleep(1)
         snap("34-source-listing")
-        let inSource = app.searchFields.firstMatch
-        if !inSource.exists || !inSource.isHittable { app.swipeDown() }
-        XCTAssertTrue(inSource.waitForExistence(timeout: 3), "a source can be searched on its own")
-        inSource.tap()
-        inSource.typeText("tide\n")
+        openSearch().typeText("tide\n")
         XCTAssertTrue(element("listing.n-tide").waitForExistence(timeout: 5))
         XCTAssertTrue(element("listing.n-ember").waitForNonExistence(timeout: 3), "searching a source filters it")
         sleep(1)

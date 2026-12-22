@@ -50,6 +50,10 @@ final class ReaderModel {
     var pageCount = 1
     var progress: Double = 0
     var notice: String?
+    /// The scrubber is held: the controls stay until it is let go.
+    var isScrubbing = false
+    /// Moves the page on show to a fraction of the chapter, set by the reader view of the mode on show.
+    @ObservationIgnored var scrub: ((Double) -> Void)?
 
     var chapters: [ChapterSummary] = []
     private var recorded: Set<String> = []
