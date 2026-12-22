@@ -1659,13 +1659,16 @@ final class AppTours: ScreenshotTests {
         snap("33-search-results")
         // Clearing the query offers the past searches; closing the search returns to the sources.
         search.buttons.firstMatch.tap()
+        // On iPad clearing a submitted search also ends it: tapping the field opens it again.
+        if !element("browse.recent.tide").waitForExistence(timeout: 3) { search.tap() }
         wait("browse.recent.tide")
         sleep(1)
         snap("33c-recent-searches")
         element("browse.recent.tide").tap()
         XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "a past search runs again")
-        let close = app.buttons["Close"].exists ? app.buttons["Close"] : app.buttons["Cancel"]
-        close.tap()
+        // iPad keeps the field in the bar, with no close button once a search is submitted: clear it.
+        if let close = [app.buttons["Close"], app.buttons["Cancel"]].first(where: { $0.exists && $0.isHittable }) { close.tap() }
+        else { search.buttons.firstMatch.tap() }
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
