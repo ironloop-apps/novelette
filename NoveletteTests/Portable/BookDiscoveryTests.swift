@@ -318,6 +318,8 @@ final class BookDiscoveryTests: XCTestCase {
         XCTAssertNil(WrappedLogic.hoursText(sparse.hoursRead))
         XCTAssertEqual(WrappedLogic.summaryDisplay(sparse.summary), .pending)
         XCTAssertEqual(WrappedLogic.summaryDisplay(WrappedResponse.Summary(status: "done", text: "   ")), .hidden)
+        XCTAssertEqual(WrappedLogic.summaryDisplay(WrappedResponse.Summary(status: "ready", text: "A year.")), .done("A year."))
+        XCTAssertEqual(WrappedLogic.summaryDisplay(WrappedResponse.Summary(status: "off", text: nil)), .hidden)
         XCTAssertEqual(WrappedLogic.formatInt(12450), "12,450")
     }
 }

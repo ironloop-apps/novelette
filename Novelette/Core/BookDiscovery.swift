@@ -915,13 +915,11 @@ enum WrappedLogic {
 
     static func summaryDisplay(_ summary: WrappedResponse.Summary?) -> SummaryDisplay {
         guard let summary else { return .hidden }
-        let status = summary.status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        if status == "done" {
-            if let text = summary.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                return .done(text)
-            }
-            return .hidden
+        // The text decides, whatever word the server uses for "finished" ("ready" today).
+        if let text = summary.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return .done(text)
         }
+        let status = summary.status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if status == "pending" || status == "queued" || status == "running" {
             return .pending
         }

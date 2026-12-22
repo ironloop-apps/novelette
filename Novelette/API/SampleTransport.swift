@@ -1258,7 +1258,7 @@ enum SampleDiscovery {
                 "readingDays": 14,
                 "topAuthors": [["name": "Lio Brandt", "count": 1] as J],
                 "longestBook": b2,
-                "summary": ["status": "done", "text": "A quieter year of reading, anchored by The Patient Orchard."] as J,
+                "summary": ["status": "ready", "text": "A quieter year of reading, anchored by The Patient Orchard."] as J,
             ]
         }
 
@@ -1286,7 +1286,7 @@ enum SampleDiscovery {
         ]
         let summary: J = wrappedState == "pending"
             ? ["status": "pending"]
-            : ["status": "done", "text": "You spent \(year) with quiet coastal stories and patient mysteries, reading across thirty-four days and finishing two memorable books."]
+            : ["status": "ready", "text": "You spent \(year) with quiet coastal stories and patient mysteries, reading across thirty-four days and finishing two memorable books."]
 
         return [
             "period": ["key": "\(year)", "kind": "year", "from": "\(year)-01-01", "to": "\(year)-12-31"] as J,
