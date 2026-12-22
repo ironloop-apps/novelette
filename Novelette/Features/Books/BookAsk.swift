@@ -45,29 +45,44 @@ final class BookAskSession {
         self.store = store
     }
 
-    /// Questions still waiting when the book was closed: answers take minutes, so they often
-    /// arrive with the book shut. Kept so opening it again can say so.
-    private var waitingKey: String { "ask-waiting:\(bookId)" }
-    @ObservationIgnored private var waiting: [String] = []
+    /// Asked here and not looked at since: still being answered, or answered while reading went
+    /// on or the book was shut. Kept across launches, so an answer stays new until it is opened,
+    /// however long the banner was missed for.
+    private(set) var unread: [String] = []
+    private var unreadKey: String { "ask-unread:\(bookId)" }
+
+    /// An answer nobody has opened yet, for the menu.
+    var hasNewAnswer: Bool { items.contains { unread.contains($0.id) && $0.status.lowercased() == "done" } }
 
     /// Called when the book opens: picks unanswered questions up again, and shows the banner for
-    /// one answered since. Asks the server nothing when nothing was waiting.
+    /// an answer not opened yet. Asks the server nothing when there is none.
     func resume() async {
-        waiting = store.read([String].self, key: waitingKey) ?? []
-        guard !waiting.isEmpty else { return }
-        let before = waiting
+        unread = store.read([String].self, key: unreadKey) ?? []
+        guard !unread.isEmpty else { return }
         await reloadHistory()
         guard historyLoaded, !closed, !sheetOpen else { return }
-        if let answered = items.last(where: { before.contains($0.id) && $0.status.lowercased() == "done" }) {
+        if let answered = items.last(where: { unread.contains($0.id) && $0.status.lowercased() == "done" }) {
             showBanner(for: answered)
         }
     }
 
-    private func saveWaiting() {
-        let now = items.filter { AskLogic.isPending($0.status) }.map(\.id)
-        guard now != waiting else { return }
-        waiting = now
-        store.write(now, key: waitingKey)
+    private func setUnread(_ ids: [String]) {
+        guard ids != unread else { return }
+        unread = ids
+        store.write(ids, key: unreadKey)
+    }
+
+    /// With the sheet open, everything that has settled has been seen.
+    private func markSeen() {
+        guard sheetOpen else { return }
+        let settled = Set(items.filter { !AskLogic.isPending($0.status) }.map(\.id))
+        setUnread(unread.filter { !settled.contains($0) })
+    }
+
+    /// The banner's close button: read enough of it to say no.
+    func closeBanner() {
+        if let id = unseen?.id { setUnread(unread.filter { $0 != id }) }
+        dismissBanner()
     }
 
     func setSheetOpen(_ open: Bool) {
@@ -75,6 +90,7 @@ final class BookAskSession {
         sheetOpen = open
         if open {
             dismissBanner()
+            markSeen()
             loadHistoryIfNeeded()
             // Switch from background cadence (15 s) to foreground cadence (5 s) right away.
             if items.contains(where: { AskLogic.isPending($0.status) }) {
@@ -119,7 +135,7 @@ final class BookAskSession {
         do {
             let answer = try await api.ask(publicationId: bookId, question: valid)
             guard !closed else { return false }
-            historyLoaded = true
+            setUnread(unread + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
                 ensurePolling()
@@ -147,6 +163,7 @@ final class BookAskSession {
             let answer = try await api.ask(publicationId: bookId, question: failedItem.question)
             guard !closed else { return }
             items.removeAll { $0.id == failedItem.id }
+            setUnread(unread.filter { $0 != failedItem.id } + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
                 ensurePolling()
@@ -285,7 +302,7 @@ final class BookAskSession {
             byId[item.id] = item
         }
         items = AskLogic.sorted(Array(byId.values))
-        saveWaiting()
+        markSeen()
     }
 
     private func upsert(_ answer: BookAnswer) {
@@ -295,7 +312,7 @@ final class BookAskSession {
             items.append(answer)
         }
         items = AskLogic.sorted(items)
-        saveWaiting()
+        markSeen()
     }
 
     private func ensurePolling() {
@@ -367,7 +384,7 @@ struct AskBookView: View {
     @FocusState private var fieldFocused: Bool
 
     private static let examples = [
-        "What just happened so far?",
+        "What has happened so far?",
         "Who is involved in this part?",
         "Why does this moment matter?",
     ]

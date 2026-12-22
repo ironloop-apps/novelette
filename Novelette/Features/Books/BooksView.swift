@@ -1373,9 +1373,7 @@ struct BookReaderView: View {
                         ask.dismissBanner()
                         showAsk = true
                     },
-                    close: {
-                        ask.dismissBanner()
-                    }
+                    close: { ask.closeBanner() }
                 )
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1593,6 +1591,7 @@ struct BookReaderView: View {
         return ReaderToolbar.More(
             id: "book.more",
             items: { AnyView(BookAIMenuItems(session: ai, ask: askOffered ? { showAsk = true } : nil,
+                                             newAnswer: model.ask?.hasNewAnswer ?? false,
                                              previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
                                              story: { showStory = true })) },
             popoverShown: wide ? $showWho : nil,

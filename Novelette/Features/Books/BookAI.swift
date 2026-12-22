@@ -375,6 +375,7 @@ struct PreviouslyCard: View {
 struct BookAIMenuItems: View {
     let session: BookAISession
     var ask: (() -> Void)? = nil
+    var newAnswer = false
     let previously: () -> Void
     let who: () -> Void
     var story: () -> Void = {}
@@ -384,6 +385,7 @@ struct BookAIMenuItems: View {
             if let ask {
                 Button(action: ask) {
                     Label("Ask the Book", systemImage: "text.bubble")
+                    if newAnswer { Text("New answer") }
                 }
                 .accessibilityIdentifier("book.ask")
             }

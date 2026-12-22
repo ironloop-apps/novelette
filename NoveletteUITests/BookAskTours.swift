@@ -60,6 +60,8 @@ final class BookAskTours: ScreenshotTests {
         wait("ask.done").tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
 
+        // The first tap only puts the bars away.
+        if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
         let pageBeforeTurn = element("book.page").label
         tapAt(0.92, 0.5)
         sleep(1)
@@ -106,6 +108,12 @@ final class BookAskTours: ScreenshotTests {
         openReader()
         XCTAssertTrue(wait("ask.banner", 40).exists, "the answer is announced after coming back")
         snap("ask-13-banner-after-reopening")
+        XCTAssertTrue(element("ask.banner").waitForNonExistence(timeout: 15), "the banner leaves by itself")
+        showBookControls()
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("book.ask", "Ask the Book").waitForExistence(timeout: 3))
+        sleep(1)
+        snap("ask-14-menu-new-answer")
     }
 
     /// (b) Empty state for a book without questions and tapping an example fills the field and sends.
