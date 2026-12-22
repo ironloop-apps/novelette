@@ -1633,13 +1633,29 @@ final class AppTours: ScreenshotTests {
         XCTAssertFalse(element("result.n-ember").exists, "search should filter")
         sleep(1)
         snap("33-search-results")
-        // Clearing the query returns to the source list (the search bar has no Cancel on newer iOS).
+        // Clearing the query offers the past searches; closing the search returns to the sources.
         search.buttons.firstMatch.tap()
+        wait("browse.recent.tide")
+        sleep(1)
+        snap("33c-recent-searches")
+        element("browse.recent.tide").tap()
+        XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "a past search runs again")
+        let close = app.buttons["Close"].exists ? app.buttons["Close"] : app.buttons["Cancel"]
+        close.tap()
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
         sleep(1)
         snap("34-source-listing")
+        let inSource = app.searchFields.firstMatch
+        if !inSource.exists || !inSource.isHittable { app.swipeDown() }
+        XCTAssertTrue(inSource.waitForExistence(timeout: 3), "a source can be searched on its own")
+        inSource.tap()
+        inSource.typeText("tide\n")
+        XCTAssertTrue(element("listing.n-tide").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("listing.n-ember").waitForNonExistence(timeout: 3), "searching a source filters it")
+        sleep(1)
+        snap("34b-source-search")
 
         tab("Settings").tap()
         wait("settings.connection")

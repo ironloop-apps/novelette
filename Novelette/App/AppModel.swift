@@ -142,6 +142,7 @@ final class AppModel {
         Task { await wordbankSync.sync() }
         if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
         if let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadPublications(force: true) }
+        await refreshFeedsIfStale()
     }
 
     /// A book's place changed in the reader: update the shelf without a refetch.
@@ -310,6 +311,7 @@ final class AppModel {
             ai.reset()
             wordbankSync.reset()
             shelves.reset()
+            updatesFeed = nil; historyFeed = nil; updatesStamp = nil; historyStamp = nil; sourceNames = [:]
             CoverCache.shared.clear()
         }
     }
@@ -328,26 +330,66 @@ final class AppModel {
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
         Task { await wordbankSync.sync() }
+        let reads = readerClosed
         async let updates = try? fetchUpdates()
         async let history = try? api.history(page: 1)
-        if let u = await updates { updatesFeed = u }
-        if let h = await history { historyFeed = h }
+        _ = await updates
+        if let h = await history { noteHistory(h, reads: reads) }
+    }
+
+    /// When a feed was last fetched, and how many readers had closed by then.
+    private struct FeedStamp { var at: Date; var reads: Int }
+    @ObservationIgnored private var updatesStamp: FeedStamp?
+    @ObservationIgnored private var historyStamp: FeedStamp?
+
+    /// A feed needs fetching again once it is old, or once something was read after it was fetched.
+    private func isStale(_ stamp: FeedStamp?) -> Bool {
+        guard let stamp else { return true }
+        return stamp.reads != readerClosed || Date().timeIntervalSince(stamp.at) >= Self.freshFor
+    }
+    var updatesStale: Bool { isStale(updatesStamp) }
+    var historyStale: Bool { isStale(historyStamp) }
+    /// Bumped when returning to the app fetched History again, so its tab folds the new page in.
+    private(set) var historyRefreshed = 0
+
+    /// Source names by key, once the source list has loaded: novels carry only the key.
+    var sourceNames: [String: String] = [:]
+    func sourceName(_ key: String) -> String { sourceNames[key] ?? key }
+
+    /// Back in the app after a while: Updates and History too, not only the Library.
+    private func refreshFeedsIfStale() async {
+        guard credentials.isComplete else { return }
+        if updatesStale { _ = try? await fetchUpdates() }
+        let reads = readerClosed
+        if historyStale, let first = try? await api.history(page: 1) {
+            noteHistory(first, reads: reads)
+            historyRefreshed += 1
+        }
     }
 
     /// The updated novels, with unread counts joined from reading progress (`/home`
     /// carries none). Also kept on disk for offline launches.
     func fetchUpdates() async throws -> [NovelSummary] {
+        let reads = readerClosed
+        let server = credentials.baseURL
         var updates = try await api.home().updates ?? []
         let progress = Dictionary(((try? await api.readingProgress()) ?? []).map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
         for i in updates.indices where updates[i].unreadCount == nil {
             updates[i].unreadCount = progress[updates[i].id]?.unreadCount
         }
+        // The server was changed meanwhile: these belong to the old one.
+        guard server == credentials.baseURL else { throw CancellationError() }
         store.write(updates, key: "updates")
         updatesFeed = updates
+        updatesStamp = FeedStamp(at: Date(), reads: reads)
         return updates
     }
 
-    func noteHistory(_ first: HistoryResponse) { historyFeed = first }
+    /// `reads`: `readerClosed` as it was when the request went out.
+    func noteHistory(_ first: HistoryResponse, reads: Int) {
+        historyFeed = first
+        historyStamp = FeedStamp(at: Date(), reads: reads)
+    }
 
     func loadLibrary() async {
         guard credentials.isComplete else { libraryLoaded = true; return }

@@ -137,6 +137,23 @@ extension View {
     func routeZoomSource(cornerRadius: CGFloat) -> some View { modifier(RouteZoomSource(cornerRadius: cornerRadius)) }
 }
 
+/// A list row's main part, opening a route without the chevron a NavigationLink draws: for rows
+/// with buttons of their own at the trailing edge, where the chevron would land in the middle.
+struct RowLink<Label: View>: View {
+    @Environment(\.router) private var router
+    let route: Route
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button { router?.push(route) } label: {
+            label()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// A link to a route: a NavigationLink in a SwiftUI stack, a button that asks the router in the UIKit one.
 struct RouteLink<Label: View>: View {
     @Environment(\.router) private var router

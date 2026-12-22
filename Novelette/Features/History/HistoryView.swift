@@ -10,6 +10,8 @@ struct HistoryView: View {
     @State private var expanded: Set<String> = []
     @State private var entries: [String: [HistoryEntry]] = [:]
     @State private var confirmClear: String?
+    /// A delete or clear the server refused.
+    @State private var actionError: String?
 
     private var days: [(String, [HistoryGroup])] {
         var order: [String] = []
@@ -40,7 +42,8 @@ struct HistoryView: View {
                 }
                 if hasMore {
                     ProgressView().frame(maxWidth: .infinity)
-                        .task { await load(page: page + 1) }
+                        // Keyed to the page: a short page leaves this row on screen, and it must ask again.
+                        .task(id: page) { await load(page: page + 1) }
                 }
             }
             .listStyle(.insetGrouped)
@@ -69,7 +72,7 @@ struct HistoryView: View {
                             let keep = confirmClear ?? "library"
                             Task {
                                 do { try await app.api.clearHistory(keep: keep); await load(page: 1) }
-                                catch { self.error = error.localizedDescription }
+                                catch { actionError = error.localizedDescription }
                             }
                         }
                     } message: { Text("Read marks are not affected; only the history list is cleared.") }
@@ -77,19 +80,28 @@ struct HistoryView: View {
             }
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task {
-                guard !loaded else { return }
                 // Fetched at launch: show it now, without a spinner.
-                if let first = app.historyFeed { apply(first, page: 1); loaded = true; return }
-                await load(page: 1)
+                if !loaded, let first = app.historyFeed { apply(first, page: 1); loaded = true }
+                // Then again if it is old, or something was read since.
+                if !loaded || app.historyStale { await load(page: 1, merge: app.historyFeed != nil) }
             }
             .refreshable { await load(page: 1) }
             .onChange(of: app.readerClosed) { _, _ in Task { await load(page: 1, merge: true) } }
+            .onChange(of: app.historyRefreshed) { _, _ in if loaded, let first = app.historyFeed { apply(first, page: 1, merge: true) } }
+            .onChange(of: app.credentials.baseURL) { _, _ in
+                // Another server's history: nothing of the old one stays.
+                groups = []; entries = [:]; expanded = []; hasMore = false; page = 1; loaded = false
+                Task { await load(page: 1) }
+            }
+            .alert("Couldn't Change History", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(actionError ?? "") }
         }
     }
 
     private func row(_ g: HistoryGroup) -> some View {
         HStack(spacing: 12) {
-            NavigationLink(value: Route.novel(id: g.novelId, title: g.novelTitle)) {
+            RowLink(route: .novel(id: g.novelId, title: g.novelTitle)) {
                 HStack(spacing: 12) {
                     Color.clear.frame(width: 40, height: 60)
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
@@ -130,8 +142,16 @@ struct HistoryView: View {
         }
         .swipeActions {
             Button(role: .destructive) {
-                groups.removeAll { $0.id == g.id }
-                Task { try? await app.api.deleteHistoryDay(novel: g.novelId, day: g.day) }
+                guard let index = groups.firstIndex(where: { $0.id == g.id }) else { return }
+                groups.remove(at: index)
+                Task {
+                    do { try await app.api.deleteHistoryDay(novel: g.novelId, day: g.day) }
+                    catch {
+                        // Still on the server: put it back rather than let it return later.
+                        if !groups.contains(where: { $0.id == g.id }) { groups.insert(g, at: min(index, groups.count)) }
+                        actionError = error.localizedDescription
+                    }
+                }
             } label: { Label("Delete", systemImage: "trash") }
         }
     }
@@ -153,8 +173,15 @@ struct HistoryView: View {
             Button(role: .destructive) {
                 entries[group.id]?.removeAll { $0.id == entry.id }
                 Task {
-                    try? await app.api.deleteHistoryEntry(chapter: entry.chapterId)
-                    if entries[group.id]?.isEmpty == true { groups.removeAll { $0.id == group.id } }
+                    do {
+                        try await app.api.deleteHistoryEntry(chapter: entry.chapterId)
+                        if entries[group.id]?.isEmpty == true { groups.removeAll { $0.id == group.id } }
+                        // The day's count and latest chapter come from the server.
+                        await load(page: 1, merge: true)
+                    } catch {
+                        actionError = error.localizedDescription
+                        await loadDay(group)
+                    }
                 }
             } label: { Label("Remove", systemImage: "trash") }
         }
@@ -175,9 +202,7 @@ struct HistoryView: View {
     private func dayLabel(_ day: String) -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         guard let date = f.date(from: day) else { return day }
-        if Calendar.current.isDateInToday(date) { return "Today" }
-        if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+        return WireDate.dayLabel(date)
     }
 
     /// `merge` folds a fresh first page into what is already shown (closing the reader), so
@@ -205,8 +230,9 @@ struct HistoryView: View {
     private func load(page: Int, merge: Bool = false) async {
         guard app.credentials.isComplete else { loaded = true; return }
         do {
+            let reads = app.readerClosed
             let r = try await app.api.history(page: page)
-            if page == 1 { app.noteHistory(r) }
+            if page == 1 { app.noteHistory(r, reads: reads) }
             apply(r, page: page, merge: merge)
             error = nil
         } catch is CancellationError {

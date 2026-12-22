@@ -21,6 +21,11 @@ struct BrowseView: View {
     @State private var genresError: String?
     /// Set when the search request itself failed, so that isn't shown as "No Results".
     @State private var searchError: String?
+    @State private var searchOpen = false
+    /// Past searches, newest first, one to a line.
+    @AppStorage("browse.recentSearches") private var recentLines = ""
+
+    private var recents: [String] { recentLines.split(separator: "\n").map(String.init) }
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
@@ -31,6 +36,8 @@ struct BrowseView: View {
             Group {
                 if searched || searching {
                     resultsView
+                } else if searchOpen && !recents.isEmpty {
+                    recentsList
                 } else {
                     // The picker rides in a bar the list scrolls under, rather than on a strip of its own.
                     Group {
@@ -52,28 +59,72 @@ struct BrowseView: View {
             }
             .navigationTitle("Browse")
             .themedBackground()
-            .searchable(text: $query, prompt: "Search all sources")
+            .searchable(text: $query, isPresented: $searchOpen, prompt: "Search all sources")
             .onSubmit(of: .search) { Task { await search() } }
             .onChange(of: query) { _, new in if new.isEmpty { searchToken += 1; searching = false; searched = false; results = []; searchHasMore = false; searchError = nil } }
             .navigationDestination(for: Route.self) { routeDestination($0) }
             .task { if sources.isEmpty { await loadSources() } }
+            .onChange(of: app.credentials.baseURL) { _, _ in sources = []; genres = []; error = nil; Task { await loadSources() } }
         }
+    }
+
+    /// The search field is open with nothing searched yet.
+    private var recentsList: some View {
+        List {
+            Section {
+                ForEach(recents, id: \.self) { term in
+                    Button { query = term; Task { await search() } } label: {
+                        Label { Text(term).foregroundStyle(.primary) } icon: { Image(systemName: "clock").foregroundStyle(.secondary) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("browse.recent.\(term)")
+                }
+                .onDelete { offsets in
+                    var kept = recents
+                    kept.remove(atOffsets: offsets)
+                    recentLines = kept.joined(separator: "\n")
+                }
+            } header: {
+                HStack {
+                    Text("Recent Searches")
+                    Spacer()
+                    Button("Clear") { recentLines = "" }.font(.subheadline)
+                }
+                .textCase(nil)
+            }
+        }
+        .scrollDismissesKeyboard(.immediately)
+    }
+
+    private func remember(_ term: String) {
+        let others = recents.filter { $0.caseInsensitiveCompare(term) != .orderedSame }
+        recentLines = ([term] + others).prefix(15).joined(separator: "\n")
     }
 
     private var sourcesList: some View {
         List {
-            Section("Sources") {
-                ForEach(sources.filter(\.enabled)) { source in
-                    NavigationLink(value: Route.source(source)) {
-                        Label(source.name, systemImage: "globe")
-                    }
-                    .accessibilityIdentifier("browse.source.\(source.key)")
+            ForEach(sources.filter(\.enabled)) { source in
+                NavigationLink(value: Route.source(source)) {
+                    Label(source.name, systemImage: "globe")
                 }
+                .accessibilityIdentifier("browse.source.\(source.key)")
             }
         }
         .overlay {
-            if let error, sources.isEmpty {
-                ContentUnavailableView("Couldn't load sources", systemImage: "globe", description: Text(error))
+            if sources.isEmpty {
+                if !app.credentials.isComplete {
+                    ContentUnavailableView("Not Connected", systemImage: "server.rack", description: Text("Add your server in Settings to browse its sources."))
+                } else if let error {
+                    ContentUnavailableView {
+                        Label("Couldn't Load Sources", systemImage: "globe")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try Again") { self.error = nil; Task { await loadSources() } }
+                    }
+                } else { ProgressView() }
             }
         }
         .refreshable { await loadSources() }
@@ -122,7 +173,7 @@ struct BrowseView: View {
                 ForEach(results) { novel in
                     RouteLink(.novel(id: novel.id, title: novel.title), zoom: true) {
                         NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode,
-                                  subtitle: app.inLibrary(novel.id) != nil ? "In library" : novel.source)
+                                  subtitle: app.inLibrary(novel.id) != nil ? "In library" : app.sourceName(novel.source))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("result.\(novel.id)")
@@ -159,6 +210,7 @@ struct BrowseView: View {
         searchToken += 1
         let token = searchToken
         submittedTerm = term
+        remember(term)
         searching = true
         searchError = nil
         failedSources = []
@@ -168,7 +220,7 @@ struct BrowseView: View {
             results = r.items ?? []
             searchPage = 1
             searchHasMore = r.hasNextPage ?? false
-            failedSources = (r.failedSources ?? []) + (r.timedOutSources ?? [])
+            failedSources = ((r.failedSources ?? []) + (r.timedOutSources ?? [])).map { app.sourceName($0) }
         } catch {
             guard token == searchToken else { return }
             results = []
@@ -200,7 +252,12 @@ struct BrowseView: View {
 
     private func loadSources() async {
         guard app.credentials.isComplete else { return }
-        do { sources = try await app.api.sources(); error = nil } catch { self.error = error.localizedDescription }
+        do {
+            sources = try await app.api.sources()
+            app.sourceNames = Dictionary(sources.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
+            error = sources.contains(where: \.enabled) ? nil : "The server has no sources turned on."
+        } catch is CancellationError {
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 }
 
@@ -215,6 +272,9 @@ struct SourceListingView: View {
     @State private var error: String?
     /// Bumped by every page-1 load, so an answer for a listing the reader has left is dropped.
     @State private var loadToken = 0
+    @State private var query = ""
+    /// The search the items are for; empty while showing a listing.
+    @State private var term = ""
 
     private var columns: [GridItem] { app.gridItems }
 
@@ -227,6 +287,8 @@ struct SourceListingView: View {
                                   subtitle: app.inLibrary(novel.id) != nil ? "In library" : nil)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("listing.\(novel.id)")
+                    .contextMenu { AddToLibraryButton(novel: novel) }
                 }
                 if hasMore {
                     // Keyed to the page, so reaching the end loads the next one each time.
@@ -236,7 +298,7 @@ struct SourceListingView: View {
             .padding()
         }
         .topBar {
-            if let listings = source.supportedListings, listings.count > 1 {
+            if term.isEmpty, let listings = source.supportedListings, listings.count > 1 {
                 Picker("Listing", selection: $listing) {
                     ForEach(listings, id: \.key) { Text($0.label).tag($0.key) }
                 }
@@ -246,17 +308,41 @@ struct SourceListingView: View {
         }
         .overlay {
             if loading && items.isEmpty { ProgressView() }
-            else if let error, items.isEmpty { ContentUnavailableView("Couldn't load", systemImage: "globe", description: Text(error)) }
+            else if let error, items.isEmpty {
+                ContentUnavailableView {
+                    Label("Couldn't Load", systemImage: "globe")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again") { Task { await load(page: 1) } }
+                }
+            } else if items.isEmpty && !term.isEmpty { ContentUnavailableView.search(text: term) }
         }
         .navigationTitle(source.name)
+        .searchable(text: $query, prompt: "Search \(source.name)")
+        .onSubmit(of: .search) { show(term: query.trimmingCharacters(in: .whitespaces)) }
+        .onChange(of: query) { _, new in if new.isEmpty { show(term: "") } }
         .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if listing.isEmpty { listing = source.supportedListings?.first?.key ?? "latest" }
         }
-        .onChange(of: listing) { _, _ in items = []; hasMore = false; error = nil; page = 1; Task { await load(page: 1) } }
+        .onChange(of: listing) { _, _ in restart() }
         .refreshable { await load(page: 1) }
     }
+
+    private func show(term new: String) {
+        guard new != term else { return }
+        term = new
+        restart()
+    }
+
+    private func restart() {
+        items = []; hasMore = false; error = nil; page = 1; loading = true
+        Task { await load(page: 1) }
+    }
+
+    private struct Silent: LocalizedError { let name: String; var errorDescription: String? { "\(name) didn't answer." } }
 
     private func load(page: Int) async {
         guard !listing.isEmpty else { return }
@@ -265,12 +351,17 @@ struct SourceListingView: View {
         loadToken += 1
         let token = loadToken
         let requested = listing
+        let searched = term
         loading = true
         defer { if token == loadToken { loading = false } }
         do {
-            let r = try await app.api.listing(source: source.key, listing: requested, page: page)
-            guard token == loadToken, requested == listing else { return }
+            let r = searched.isEmpty
+                ? try await app.api.listing(source: source.key, listing: requested, page: page)
+                : try await app.api.search(searched, source: source.key, page: page)
+            guard token == loadToken, requested == listing, searched == term else { return }
             let fresh = r.items ?? []
+            // The search answers for a source that failed with an empty list: say so instead of "No Results".
+            if !searched.isEmpty, fresh.isEmpty, !((r.failedSources ?? []) + (r.timedOutSources ?? [])).isEmpty { throw Silent(name: source.name) }
             items = page == 1 ? fresh : items + fresh.filter { n in !items.contains { $0.id == n.id } }
             self.page = page
             hasMore = (r.hasNextPage ?? false) && !fresh.isEmpty
@@ -296,7 +387,8 @@ struct AddToLibraryButton: View {
         } else {
             Button(role: .destructive) {
                 app.library.removeAll { $0.id == novel.id }
-                Task { try? await app.api.removeFromLibrary(novel.id) }
+                // Reloaded either way, so a remove the server refused shows again.
+                Task { try? await app.api.removeFromLibrary(novel.id); await app.loadLibrary() }
             } label: { Label("Remove from Library", systemImage: "bookmark.slash") }
         }
     }
@@ -321,7 +413,7 @@ struct NovelFeed: View {
                 ForEach(items) { novel in
                     RouteLink(.novel(id: novel.id, title: novel.title), zoom: true) {
                         NovelCard(title: novel.title, cover: novel.cover, nsfw: novel.nsfwCover ?? false, mode: novel.nsfwCoverMode,
-                                  subtitle: app.inLibrary(novel.id) != nil ? "In library" : novel.source)
+                                  subtitle: app.inLibrary(novel.id) != nil ? "In library" : app.sourceName(novel.source))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("feed.\(novel.id)")
@@ -393,9 +485,13 @@ struct GenreView: View {
                 Menu {
                     Picker("Source", selection: $source) {
                         Text("All Sources").tag("")
-                        ForEach(groups.filter { $0.genres?.contains(genre) == true }.map(\.source), id: \.self) { Text($0).tag($0) }
+                        ForEach(groups.filter { $0.genres?.contains(genre) == true }.map(\.source), id: \.self) { Text(app.sourceName($0)).tag($0) }
                     }
-                } label: { Image(systemName: source.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") }
+                } label: {
+                    // The bar draws its own glass circle, so the plain glyph; filled while a source is picked.
+                    Image(systemName: source.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityLabel("Filter by source")
             }
         }
         .task { groups = (try? await app.api.genres()) ?? [] }

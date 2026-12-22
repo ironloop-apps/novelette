@@ -41,8 +41,9 @@ struct NovelCard: View {
             Text(title)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(titleHex.isEmpty ? Color.primary : Color(hex: titleHex))
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(2)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             if let subtitle {
                 Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }

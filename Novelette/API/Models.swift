@@ -350,6 +350,17 @@ struct LocatorEnvelope: Codable { var locator: PublicationLocator? }
 // MARK: Dates
 
 enum WireDate {
+    /// A day as a list header: Today, Yesterday, then the date (with its year once that differs).
+    static func dayLabel(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        let f = DateFormatter()
+        let thisYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+        f.setLocalizedDateFormatFromTemplate(thisYear ? "EEEEdMMM" : "EEEdMMMy")
+        return f.string(from: date)
+    }
+
     private static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
     }()
