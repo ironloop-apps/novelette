@@ -29,6 +29,7 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        model.scrub = { [weak self] in self?.scrub(to: $0) }
         textView = UITextView(usingTextLayoutManager: false)
         textView.isEditable = false
         textView.isSelectable = true
@@ -221,6 +222,14 @@ final class ScrollReaderController: UIViewController, UITextViewDelegate, UIGest
         // Report the offset asked for, not the line start read back: lines wrap differently
         // here than on a page, and the start of this line can belong to the page before.
         reportPosition(offset: clamped)
+    }
+
+    /// The scrubber moves the text along with it.
+    private func scrub(to fraction: Double) {
+        guard chapterId != nil else { return }
+        let height = measuredHeight > 0 ? measuredHeight : textView.contentSize.height
+        kept = nil
+        textView.setContentOffset(CGPoint(x: 0, y: fraction * max(height - textView.bounds.height, 0)), animated: false)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

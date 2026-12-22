@@ -157,6 +157,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityIdentifier = "reader.paged"
+        model.scrub = { [weak self] in self?.scrub(to: $0) }
         probe.isAccessibilityElement = true
         probe.accessibilityIdentifier = "reader.state"
         probe.isUserInteractionEnabled = false
@@ -470,6 +471,14 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         note("show")
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
         report(vc, turned: hidesControls)
+    }
+
+    /// The scrubber was let go at a fraction of the chapter: its page, the controls left showing.
+    private func scrub(to fraction: Double) {
+        guard let visible, !isTurning else { return }
+        let page = Int((fraction * Double(visible.layout.pageCount - 1)).rounded())
+        guard page != visible.page else { return }
+        show(chapter: visible.chapterId, offset: visible.layout.startOffset(ofPage: page), animated: false)
     }
 
     private var rtl: Bool { key?.settings.rightToLeft ?? false }

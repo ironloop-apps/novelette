@@ -1498,6 +1498,41 @@ final class ReaderTours: ScreenshotTests {
         waitForState(containing: page(1))
     }
 
+    /// The bar's scrubber moves through the chapter, in both modes, and leaves the controls showing.
+    func testScrubberMovesThroughChapter() {
+        launch(["-readerMode", "paged", "-readerTheme", "sepia"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state")
+        let before = readerState
+        showControls()
+        let scrubber = app.sliders["reader.scrubber"]
+        XCTAssertTrue(scrubber.waitForExistence(timeout: 3), "the controls have a scrubber")
+        sleep(1)
+        snap("24-scrubber-paged")
+        scrubber.adjust(toNormalizedSliderPosition: 0.9)
+        sleep(1)
+        XCTAssertNotEqual(readerState, before, "letting go of the scrubber turns to its page")
+        XCTAssertTrue(element("reader.close").exists, "the controls stay after scrubbing")
+        snap("24b-scrubber-paged-moved")
+        wait("reader.close").tap()
+        app.terminate()
+
+        launch(["-readerMode", "scroll", "-readerTheme", "dark"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.scroll")
+        sleep(1)
+        showControls()
+        XCTAssertTrue(scrubber.waitForExistence(timeout: 3))
+        let place = element("reader.progress").label
+        scrubber.adjust(toNormalizedSliderPosition: 0.6)
+        sleep(1)
+        XCTAssertNotEqual(element("reader.progress").label, place, "scrubbing scrolls the chapter")
+        XCTAssertTrue(element("reader.close").exists, "the controls stay after scrubbing")
+        snap("24c-scrubber-scroll-moved")
+    }
+
     func testScrollReaderDark() {
         launch(["-readerMode", "scroll", "-readerTheme", "dark"])
         openFirstNovel()

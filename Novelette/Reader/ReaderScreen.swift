@@ -38,10 +38,10 @@ struct ReaderScreen: View {
         .statusBarHidden(!controlsShown)
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
-        .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil]) {
+        .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {
             // Controls hide themselves after a while unless a panel is open or a message is showing;
             // either ending starts the wait again.
-            guard model.chromeVisible, !model.showSettings, !model.showChapters, model.notice == nil,
+            guard model.chromeVisible, !model.showSettings, !model.showChapters, model.notice == nil, !model.isScrubbing,
                   app.reader.autoHide > 0, model.current != nil else { return }
             try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
             if !Task.isCancelled, !model.showSettings, !model.showChapters { model.chromeVisible = false }
@@ -109,7 +109,8 @@ struct ReaderScreen: View {
                        previous: "reader.prev", next: "reader.next"),
             contentsLabel: "Chapters",
             copy: app.reader.showCopyButton ? copyChapter : nil,
-            readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged)),
+            readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged,
+                                            rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft)),
             canGoPrevious: model.current?.previousChapter != nil,
             canGoNext: model.current?.nextChapter != nil,
             // Clears the request that presents the reader, the same path the system's swipe down
@@ -556,6 +557,71 @@ struct ReaderChapterList: UIViewRepresentable {
             collectionView.deselectItem(at: indexPath, animated: true)
             guard let id = dataSource?.itemIdentifier(for: indexPath) else { return }
             parent.onTap(id)
+        }
+    }
+}
+
+/// Reads the progress in its own body, so a scroll frame redraws the readout rather than
+/// the whole reader screen.
+private struct ChapterReadout: View {
+    let model: ReaderModel
+    let palette: ReaderPalette
+    let paged: Bool
+    let rightToLeft: Bool
+    /// Where the scrubber is held; nil when it is not.
+    @State private var held: Double?
+    // Read so a rotation measures the bar again.
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.horizontalSizeClass) private var width
+
+    private var page: Int {
+        guard let held else { return model.pageIndex }
+        return Int((held * Double(max(model.pageCount - 1, 0))).rounded())
+    }
+
+    private var text: String {
+        if paged { return "Page \(page + 1) of \(max(model.pageCount, 1))" }
+        return "\(Int(((held ?? model.progress) * 100).rounded()))%"
+    }
+
+    /// The bar sizes its items to what they ask for: all the room between previous and next, up to
+    /// a length that is still a short drag on iPad.
+    private var barWidth: CGFloat {
+        _ = (height, width)
+        let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.width ?? 390
+        return min(max(window - 190, 160), 420)
+    }
+
+    var body: some View {
+        if model.notice != nil || (paged && model.pageCount < 2) {
+            ReaderReadout(palette: palette, text: text, id: "reader.progress", notice: model.notice)
+        } else {
+            VStack(spacing: 0) {
+                Slider(value: Binding(get: { held ?? min(max(model.progress, 0), 1) }, set: { value in
+                    // VoiceOver's steps set a value without holding the slider.
+                    if model.isScrubbing { held = value }
+                    // Text scrolls along; pages wait for the release, as each would be drawn on the way.
+                    if !paged || !model.isScrubbing { model.scrub?(value) }
+                }), in: 0...1) { editing in
+                    model.isScrubbing = editing
+                    if editing { held = model.progress; return }
+                    if let held { model.scrub?(held) }
+                    held = nil
+                }
+                .controlSize(.mini)
+                .tint(Color(palette.text))
+                .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
+                .accessibilityLabel("Place in chapter")
+                .accessibilityValue(text)
+                .accessibilityIdentifier("reader.scrubber")
+                Text(text)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color(palette.secondary))
+                    .accessibilityIdentifier("reader.progress")
+            }
+            .frame(width: barWidth)
+            .sensoryFeedback(.selection, trigger: page) { _, _ in paged && held != nil }
+            .onDisappear { model.isScrubbing = false }
         }
     }
 }
