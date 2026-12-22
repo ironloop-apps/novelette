@@ -248,8 +248,12 @@ final class BookAISession {
         catch { return nil }
     }
 
+    /// Character Connections stay out of the app until the server's rebuilt relations are judged
+    /// good; without them Who's Who is the plain list. The tours still cover the screens.
+    private static let connectionsReady = ProcessInfo.processInfo.arguments.contains("-uiTesting")
+
     func loadRelations() async {
-        guard service.enabled, service.server != .off, service.server != .unsupported else { return }
+        guard Self.connectionsReady, service.enabled, service.server != .off, service.server != .unsupported else { return }
         if let existing = relations, let who, existing.upto == who.upto { return }
         guard let fetched = try? await api.publicationRelations(bookId) else { return }
         relations = fetched
