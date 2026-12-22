@@ -296,6 +296,20 @@ final class APIClient: @unchecked Sendable {
     /// The earlier volumes' recaps and the combined story so far (never this book's own).
     func seriesRecap(_ id: String) async throws -> SeriesRecap { try await get("/api/v1/publications/\(esc(id))/series-recap") }
 
+    // Ask the Book and Explain
+    func ask(publicationId: String, question: String) async throws -> BookAnswer {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/ask", body: ["question": question])
+    }
+    func answer(id: String) async throws -> BookAnswer { try await get("/api/v1/asks/\(esc(id))") }
+    func answers(publicationId: String) async throws -> [BookAnswer] {
+        try await get("/api/v1/publications/\(esc(publicationId))/asks", query: ["limit": "50"], as: Items<BookAnswer>.self).items ?? []
+    }
+    func explain(publicationId: String, text: String, resourceId: String, progression: Double) async throws -> BookExplanation {
+        let body = ExplainRequestBody(selectedText: text, locator: .init(resourceId: resourceId, progression: progression))
+        return try await send("POST", "/api/v1/publications/\(esc(publicationId))/explain", body: body)
+    }
+    func explanation(id: String) async throws -> BookExplanation { try await get("/api/v1/explains/\(esc(id))") }
+
     // Word bank sync and AI enrichment
     func syncWords(_ words: [SyncWord]) async throws { try await raw("POST", "/api/v1/wordbank/words", body: ["words": words]) }
     func syncedWords(since: String?, limit: Int = 500) async throws -> [RemoteWord] {
@@ -355,6 +369,12 @@ final class APIClient: @unchecked Sendable {
 struct ServerDownload: Encodable { var mode: String; var chapterIds: [String] }
 
 struct GetSearchBody: Encodable { var title: String; var author: String?; var hardcoverId: Int? }
+
+struct ExplainRequestBody: Encodable {
+    struct Locator: Encodable { var resourceId: String; var progression: Double }
+    var selectedText: String
+    var locator: Locator
+}
 
 struct AnyEncodable: Encodable {
     let value: Encodable

@@ -425,9 +425,14 @@ final class BookReaderModel {
     /// as a sheet cannot present over another.
     private var pendingSelection: BookSelection?
     private var pendingHighlight: WordbankEntry?
+    private var pendingExplain: BookSelection?
 
     func lookUp(_ selection: BookSelection) {
         if panelOpen { pendingSelection = selection; closePanels += 1 } else { self.selection = selection }
+    }
+
+    func explain(_ selection: BookSelection) {
+        if panelOpen { pendingExplain = selection; closePanels += 1 } else { explainSelection = selection }
     }
 
     func showHighlight(_ entry: WordbankEntry) {
@@ -438,6 +443,7 @@ final class BookReaderModel {
     func presentPending() {
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
+        if let e = pendingExplain { pendingExplain = nil; explainSelection = e }
     }
     var offline = false
     /// Layout numbers from the page, exposed to UI tests.
@@ -446,6 +452,7 @@ final class BookReaderModel {
     var revision = ""
     var navigation: [PublicationNavigationItem] = []
     var selection: BookSelection?
+    var explainSelection: BookSelection?
     var tappedHighlight: WordbankEntry?
     /// JavaScript the web view should run next (navigation, highlights), keyed by a token.
     var command: Command?
@@ -467,6 +474,10 @@ final class BookReaderModel {
 
     /// The book's AI tools (Previously On, Who's Who), set when the reader opens.
     var ai: BookAISession?
+    /// The book's Ask & Explain session, set when the reader opens.
+    var ask: BookAskSession?
+    var offerExplain: Bool { (ai?.offered ?? false) && !(ask?.featureDisabled ?? false) }
+    func notePageTurn() { ask?.notePageTurn() }
 
     /// The spine position of the section on screen: the place the AI tools are asked about.
     var currentPosition: Int? { currentIndex.map { items[$0].position } }
@@ -513,6 +524,7 @@ final class BookReaderModel {
     func moveSection(_ direction: Int) {
         guard let i = currentIndex, items.indices.contains(i + direction) else { return }
         userNavigated = true
+        notePageTurn()
         if windowed { boundary(direction, atStart: true) } else { go(to: items[i + direction].resource.id) }
     }
 
@@ -1307,6 +1319,7 @@ struct BookReaderView: View {
     @State private var showSettings = false
     @State private var showWho = false
     @State private var showStory = false
+    @State private var showAsk = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1353,13 +1366,32 @@ struct BookReaderView: View {
                 SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showStory = true },
                                 close: { _ = ai.dismissCard() })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let ask = model?.ask, let unseen = ask.unseen {
+                AskAnswerBanner(
+                    question: unseen.question,
+                    view: {
+                        ask.dismissBanner()
+                        showAsk = true
+                    },
+                    close: { ask.closeBanner() }
+                )
+                .readerPanelScheme(palette)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let ask = model?.ask, ask.returnPlace != nil {
+                AskReturnPill {
+                    returnFromCitation()
+                }
+                .readerPanelScheme(palette)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
 
+    private var askOffered: Bool { model?.offerExplain == true }
+
     @ViewBuilder private var page: some View {
         if let model, let html = model.html {
-            BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot)
+            BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot, offerExplain: askOffered)
                 .ignoresSafeArea()
                 .id(html.hashValue)
         } else {
@@ -1401,7 +1433,7 @@ struct BookReaderView: View {
             .preferredColorScheme(themeScheme)
             .task { await load() }
             .task(id: chromeOn) { await autoHide() }
-            .onChange(of: showSettings || showContents || showWho || showStory) { _, open in
+            .onChange(of: showSettings || showContents || showWho || showStory || showAsk) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
@@ -1418,6 +1450,7 @@ struct BookReaderView: View {
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
+                model?.ask?.close()
                 model?.save()
                 app.readerClosed += 1
             }
@@ -1438,7 +1471,7 @@ struct BookReaderView: View {
     private func autoHide() async {
         guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory { model.chrome = false }
+        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory, !showAsk, model.explainSelection == nil { model.chrome = false }
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1467,6 +1500,22 @@ struct BookReaderView: View {
             .sheet(isPresented: $showStory, onDismiss: { model?.presentPending() }) {
                 if let series = model?.ai?.series { SeriesStoryView(recap: series).environment(app).readerPanelScheme(palette).readerSheetSurface(palette) }
             }
+            .sheet(isPresented: $showAsk, onDismiss: { model?.presentPending() }) {
+                if let ask = model?.ask {
+                    AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }) { citation in
+                        jumpToCitation(citation)
+                    }
+                    .readerPanelScheme(palette)
+                    .readerSheetSurface(palette)
+                }
+            }
+            .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
+                if let ask = model?.ask {
+                    ExplainSheet(selection: selection, session: ask)
+                        .readerPanelScheme(palette)
+                        .readerSheetSurface(palette)
+                }
+            }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette)
             }
@@ -1483,13 +1532,26 @@ struct BookReaderView: View {
                                           request.book.lastReadAt])
         let m = BookReaderModel(book: request.book, app: app)
         let ai = BookAISession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
+        let ask = BookAskSession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
         m.ai = ai
+        m.ask = ask
         model = m
         await m.load(palette: palette, jump: request.jump)
         ai.opened(position: m.currentPosition, revision: m.revision,
                   returning: RecapLogic.shouldOfferPreviously(lastRead: lastRead, jumped: request.jump != nil),
                   neverRead: lastRead == nil && request.jump == nil,
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
+        Task { await ask.resume() }
+        if ProcessInfo.processInfo.arguments.contains("-explainDemo") {
+            await app.ai.refreshStatus()
+            if m.offerExplain {
+                let sampleText = "The map was still warm when Wren unrolled it across the counting-house table, and the ink of the northern quarter had not yet stopped smoking."
+                m.explainSelection = BookSelection(
+                    text: sampleText, sentence: sampleText, before: "", after: "",
+                    resource: m.currentResource ?? "res-1", progression: m.locator?.progression ?? 0.3
+                )
+            }
+        }
     }
 
     /// Settings changes rebuild the page and return to the same place.
@@ -1528,10 +1590,30 @@ struct BookReaderView: View {
         guard let model, let ai = model.ai, ai.offered else { return nil }
         return ReaderToolbar.More(
             id: "book.more",
-            items: { AnyView(BookAIMenuItems(session: ai, previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
+            items: { AnyView(BookAIMenuItems(session: ai, ask: askOffered ? { showAsk = true } : nil,
+                                             newAnswer: model.ask?.hasNewAnswer ?? false,
+                                             previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
                                              story: { showStory = true })) },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
+    }
+
+    private func jumpToCitation(_ citation: BookAnswer.Citation) {
+        guard let model, let ask = model.ask else { return }
+        let resource = citation.locator?.resourceId
+            ?? citation.position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
+        guard let resource else { return }
+        ask.saveReturnPlace(model.locator)
+        model.userNavigated = true
+        model.go(to: resource, fragment: citation.locator?.fragment,
+                 progression: citation.locator?.progression ?? 0, quote: citation.locator?.highlight)
+    }
+
+    private func returnFromCitation() {
+        guard let model, let place = model.ask?.takeReturnPlace() else { return }
+        model.userNavigated = true
+        model.go(to: place.resourceId, fragment: place.fragment,
+                 progression: place.progression ?? 0, quote: place.highlight)
     }
 
     @ViewBuilder private var whoPanel: some View {
@@ -1576,9 +1658,10 @@ private struct BookProgressLine: View {
     var body: some View { ReaderProgressLine(palette: palette, progress: model.progress) }
 }
 
-/// A WKWebView whose text selection menu offers Define and Highlight.
+/// A WKWebView whose text selection menu offers Define, Highlight, and Explain (when AI is offered).
 final class BookWKWebView: WKWebView {
     var onMenu: ((String) -> Void)?
+    var offerExplain = false
 
     /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
     /// reader's bars: they come and go over the page and must not reflow the book.
@@ -1587,7 +1670,12 @@ final class BookWKWebView: WKWebView {
     override func buildMenu(with builder: UIMenuBuilder) {
         let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.onMenu?("define") }
         let highlight = UIAction(title: "Highlight", image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.onMenu?("highlight") }
-        let menu = UIMenu(title: "", options: .displayInline, children: [define, highlight])
+        var children = [define, highlight]
+        if offerExplain {
+            let explain = UIAction(title: "Explain", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.onMenu?("explain") }
+            children.append(explain)
+        }
+        let menu = UIMenu(title: "", options: .displayInline, children: children)
         if builder.menu(for: .standardEdit) != nil {
             builder.insertSibling(menu, beforeMenu: .standardEdit)
         } else {
@@ -1602,6 +1690,7 @@ struct BookWebView: UIViewRepresentable {
     let model: BookReaderModel
     let api: APIClient
     let packageRoot: URL
+    let offerExplain: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -1610,6 +1699,7 @@ struct BookWebView: UIViewRepresentable {
         config.setURLSchemeHandler(BookAssetHandler(api: api, packageRoot: packageRoot), forURLScheme: "novelette-book")
         config.userContentController.add(WeakHandler(context.coordinator), name: "reader")
         let web = BookWKWebView(frame: .zero, configuration: config)
+        web.offerExplain = offerExplain
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -1663,6 +1753,9 @@ struct BookWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        if let bookWeb = web as? BookWKWebView, bookWeb.offerExplain != offerExplain {
+            bookWeb.offerExplain = offerExplain
+        }
         if let command = model.command, command.token != context.coordinator.lastCommand {
             context.coordinator.lastCommand = command.token
             context.coordinator.bookCurl?.invalidate()
@@ -1741,6 +1834,7 @@ struct BookWebView: UIViewRepresentable {
             case "dragTurn":
                 // A finger drag turning the page: same as a swipe or tap turn.
                 model.userNavigated = true
+                model.notePageTurn()
                 if model.chrome { model.chrome = false }
             case "selection":
                 setSelection((body["active"] as? Bool) ?? false)
@@ -1860,7 +1954,11 @@ struct BookWebView: UIViewRepresentable {
                 let selection = BookSelection(text: text, sentence: info["sentence"] as? String ?? text,
                                               before: info["before"] as? String ?? "", after: info["after"] as? String ?? "",
                                               resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0)
-                if action == "highlight" { model.saveHighlight(selection) } else { model.lookUp(selection) }
+                switch action {
+                case "highlight": model.saveHighlight(selection)
+                case "explain": model.explain(selection)
+                default: model.lookUp(selection)
+                }
                 _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")
             }
         }
@@ -1870,6 +1968,7 @@ struct BookWebView: UIViewRepresentable {
             guard let web else { return }
             let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
             model.userNavigated = true
+            model.notePageTurn()
             turnPage(forward ? 1 : -1)
         }
 
@@ -1914,6 +2013,7 @@ struct BookWebView: UIViewRepresentable {
             made.began = { [weak self] in
                 guard let self else { return }
                 self.model.userNavigated = true
+                self.model.notePageTurn()
                 if self.model.chrome { self.model.chrome = false }
             }
             bookCurl = made
@@ -1961,6 +2061,7 @@ struct BookWebView: UIViewRepresentable {
         private func beginStackTurn(forward: Bool, web: WKWebView) async -> PageStack.Turn? {
             let dir = forward ? 1 : -1
             model.userNavigated = true
+            model.notePageTurn()
             if model.chrome { model.chrome = false }
             guard let host = web.superview, let cover = await picture(of: web) else { return nil }
             cover.frame = web.frame
@@ -2084,8 +2185,8 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { model.chrome = false; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
-            case .previous: model.userNavigated = true; turnPage(-1)
-            case .next: model.userNavigated = true; turnPage(1)
+            case .previous: model.userNavigated = true; model.notePageTurn(); turnPage(-1)
+            case .next: model.userNavigated = true; model.notePageTurn(); turnPage(1)
             case .chrome: model.chrome = true
             }
         }

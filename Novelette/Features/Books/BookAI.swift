@@ -374,12 +374,21 @@ struct PreviouslyCard: View {
 /// with a short line saying why, so the tools can be found before they have anything.
 struct BookAIMenuItems: View {
     let session: BookAISession
+    var ask: (() -> Void)? = nil
+    var newAnswer = false
     let previously: () -> Void
     let who: () -> Void
     var story: () -> Void = {}
 
     var body: some View {
         Section(session.service.attribution) {
+            if let ask {
+                Button(action: ask) {
+                    Label("Ask the Book", systemImage: "text.bubble")
+                    if newAnswer { Text("New answer") }
+                }
+                .accessibilityIdentifier("book.ask")
+            }
             entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
             // Only for a later volume of a series; never anything about this book itself.
