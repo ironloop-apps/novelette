@@ -8,6 +8,8 @@ struct CharacterConnectionsView: View {
     let person: String
     let relations: PublicationRelations
     let label: (Int) -> String?
+    /// The reader page's colour: a pushed page draws its own background, white over sepia otherwise.
+    var surface: Color? = nil
 
     @State private var nextPerson: String?
 
@@ -30,7 +32,7 @@ struct CharacterConnectionsView: View {
                 Section(group.title) {
                     ForEach(group.entries) { entry in
                         NavigationLink {
-                            CharacterConnectionsView(person: entry.name, relations: relations, label: label)
+                            CharacterConnectionsView(person: entry.name, relations: relations, label: label, surface: surface)
                         } label: {
                             connectionRow(entry)
                         }
@@ -40,6 +42,8 @@ struct CharacterConnectionsView: View {
                 }
             }
         }
+        .scrollContentBackground(surface == nil ? .automatic : .hidden)
+        .background { if let surface { surface.ignoresSafeArea() } }
         .navigationTitle(person)
         .modifier(ConnectionsSubtitle(text: "Connections"))
         .navigationBarTitleDisplayMode(.inline)
@@ -48,7 +52,7 @@ struct CharacterConnectionsView: View {
             set: { if !$0 { nextPerson = nil } }
         )) {
             if let target = nextPerson {
-                CharacterConnectionsView(person: target, relations: relations, label: label)
+                CharacterConnectionsView(person: target, relations: relations, label: label, surface: surface)
             }
         }
     }

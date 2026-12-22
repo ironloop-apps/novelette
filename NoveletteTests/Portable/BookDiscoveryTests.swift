@@ -321,5 +321,9 @@ final class BookDiscoveryTests: XCTestCase {
         XCTAssertEqual(WrappedLogic.summaryDisplay(WrappedResponse.Summary(status: "ready", text: "A year.")), .done("A year."))
         XCTAssertEqual(WrappedLogic.summaryDisplay(WrappedResponse.Summary(status: "off", text: nil)), .hidden)
         XCTAssertEqual(WrappedLogic.formatInt(12450), "12,450")
+        XCTAssertEqual(WrappedLogic.dayRange(from: "2026-08-10", to: "2026-08-18"), "10–18 Aug")
+        XCTAssertEqual(WrappedLogic.dayRange(from: "2026-08-28", to: "2026-09-03"), "28 Aug – 3 Sep")
+        XCTAssertEqual(WrappedLogic.dayRange(from: "2026-08-10", to: nil), "10 Aug")
+        XCTAssertNil(WrappedLogic.dayRange(from: "soon", to: nil))
     }
 }

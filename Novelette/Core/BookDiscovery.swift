@@ -907,6 +907,25 @@ enum WrappedLogic {
         return out.string(from: date)
     }
 
+    /// "10–18 Aug", "28 Aug – 3 Sep", from the server's yyyy-MM-dd days.
+    static func dayRange(from: String?, to: String?) -> String? {
+        let read = DateFormatter()
+        read.locale = Locale(identifier: "en_US_POSIX")
+        read.timeZone = TimeZone(identifier: "UTC")
+        read.dateFormat = "yyyy-MM-dd"
+        func text(_ date: Date, _ format: String) -> String {
+            let out = DateFormatter()
+            out.locale = read.locale
+            out.timeZone = read.timeZone
+            out.dateFormat = format
+            return out.string(from: date)
+        }
+        guard let from, let first = read.date(from: from) else { return nil }
+        guard let to, let last = read.date(from: to), last > first else { return text(first, "d MMM") }
+        if text(first, "MMM yyyy") == text(last, "MMM yyyy") { return "\(text(first, "d"))–\(text(last, "d MMM"))" }
+        return "\(text(first, "d MMM")) – \(text(last, "d MMM"))"
+    }
+
     enum SummaryDisplay: Equatable {
         case done(String)
         case pending

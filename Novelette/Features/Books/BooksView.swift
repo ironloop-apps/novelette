@@ -1636,7 +1636,8 @@ struct BookReaderView: View {
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let who = ai.who {
-            WhoIsWhoView(who: who, attribution: ai.service.attribution, ai: ai) { model.sectionLabel(position: $0) }
+            WhoIsWhoView(who: who, attribution: ai.service.attribution, label: { model.sectionLabel(position: $0) }, ai: ai,
+                         surface: Color(palette.background))
         }
     }
 

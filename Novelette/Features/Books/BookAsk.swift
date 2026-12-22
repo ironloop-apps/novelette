@@ -757,7 +757,7 @@ struct ExplainSheet: View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
-            Text("Usually a minute or two.")
+            Text("Usually a few minutes.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

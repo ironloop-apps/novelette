@@ -389,10 +389,7 @@ struct YearInBooksSheet: View {
             ))
         }
         if let streak = WrappedLogic.daysText(wrapped.longestStreak?.days) {
-            let range = [wrapped.longestStreak?.from, wrapped.longestStreak?.to]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .joined(separator: " – ")
+            let range = WrappedLogic.dayRange(from: wrapped.longestStreak?.from, to: wrapped.longestStreak?.to) ?? ""
             tiles.append(StatTile(
                 icon: "flame.fill",
                 color: .red,

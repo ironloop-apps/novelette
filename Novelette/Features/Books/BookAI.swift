@@ -437,6 +437,7 @@ struct WhoIsWhoView: View {
     /// The contents' name for a spine position.
     let label: (Int) -> String?
     var ai: BookAISession? = nil
+    var surface: Color? = nil
     @State private var query = ""
 
     var body: some View {
@@ -480,7 +481,7 @@ struct WhoIsWhoView: View {
     private func row(_ item: PublicationWho.Item, relations: PublicationRelations?) -> some View {
         if let relations, RelationsLogic.hasConnections(for: item.name, in: relations) {
             NavigationLink {
-                CharacterConnectionsView(person: item.name, relations: relations, label: label)
+                CharacterConnectionsView(person: item.name, relations: relations, label: label, surface: surface)
             } label: {
                 rowContent(item)
             }
