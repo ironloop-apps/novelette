@@ -94,6 +94,24 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         }
     }
 
+    // MARK: Keyboard
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// ⌘1 to ⌘5 open the tabs, listed when ⌘ is held on an iPad keyboard.
+    override var keyCommands: [UIKeyCommand]? {
+        // Not under a reader or a sheet, where the tab would change unseen.
+        guard presentedViewController == nil else { return nil }
+        return Tab.allCases.map { tab in
+            UIKeyCommand(title: tab.title, action: #selector(openTab(_:)), input: "\(tab.rawValue + 1)", modifierFlags: .command)
+        }
+    }
+
+    @objc private func openTab(_ command: UIKeyCommand) {
+        guard let number = command.input.flatMap(Int.init), let tab = Tab(rawValue: number - 1) else { return }
+        selectedIndex = tab.rawValue
+    }
+
     // MARK: Tapping the tab on show
 
     /// The Library is a navigation controller, which UIKit takes back to its root, then to the top,
@@ -101,16 +119,35 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// gets the same.
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if viewController === selectedViewController, viewController is TabHostingController {
-            Self.reselect(viewController)
+            if viewController.tabBarItem.tag == Tab.history.rawValue, resumesFromHistory, Self.isAtRootTop(viewController) {
+                app.historyReselected += 1
+            } else {
+                Self.reselect(viewController)
+            }
         }
         return true
+    }
+
+    /// Settings › Display & Theme; on unless switched off, as in Aidoku.
+    nonisolated static let resumeFromHistoryKey = "history.resumeOnReselect"
+    private var resumesFromHistory: Bool { UserDefaults.standard.object(forKey: Self.resumeFromHistoryKey) as? Bool ?? true }
+
+    /// Nothing pushed and the list already at its top, so a tap has nowhere left to go.
+    private static func isAtRootTop(_ tab: UIViewController) -> Bool {
+        guard let stack = navigationController(in: tab), stack.viewControllers.count == 1,
+              let scroll = rootScrollView(of: stack) else { return false }
+        return scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1
+    }
+
+    private static func rootScrollView(of stack: UINavigationController) -> UIScrollView? {
+        stack.topViewController?.contentScrollView(for: .top) ?? firstScrollView(in: stack.topViewController?.view)
     }
 
     private static func reselect(_ tab: UIViewController) {
         guard let stack = navigationController(in: tab) else { return }
         if stack.viewControllers.count > 1 {
             stack.popToRootViewController(animated: true)
-        } else if let scroll = stack.topViewController?.contentScrollView(for: .top) ?? firstScrollView(in: stack.topViewController?.view) {
+        } else if let scroll = rootScrollView(of: stack) {
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: true)
         }
     }

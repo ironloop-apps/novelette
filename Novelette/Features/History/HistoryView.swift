@@ -87,6 +87,11 @@ struct HistoryView: View {
             }
             .refreshable { await load(page: 1) }
             .onChange(of: app.readerClosed) { _, _ in Task { await load(page: 1, merge: true) } }
+            // Tapped again at the top: straight back into the last chapter read.
+            .onChange(of: app.historyReselected) { _, _ in
+                guard let last = groups.first, let chapter = last.lastChapterId else { return }
+                app.read(novel: last.novelId, title: last.novelTitle, chapter: chapter, from: zoomSource(last))
+            }
             .onChange(of: app.historyRefreshed) { _, _ in if loaded, let first = app.historyFeed { apply(first, page: 1, merge: true) } }
             .onChange(of: app.credentials.baseURL) { _, _ in
                 // Another server's history: nothing of the old one stays.

@@ -427,6 +427,7 @@ struct BackgroundSettingsView: View {
 struct DisplaySettingsView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("app.appearance") private var appearance = "system"
+    @AppStorage(RootTabBarController.resumeFromHistoryKey) private var resumeFromHistory = true
     @State private var confirmReset = false
 
     var body: some View {
@@ -436,6 +437,11 @@ struct DisplaySettingsView: View {
                 Toggle("Blur sensitive covers", isOn: $app.blurNsfwCovers)
             } header: { Text("Covers") } footer: {
                 Text("Blur covers flagged as sensitive, unless the source explicitly allows them.")
+            }
+            Section {
+                Toggle("Resume from the History Tab", isOn: $resumeFromHistory)
+            } header: { Text("History") } footer: {
+                Text("Tapping History again when you're at the top of the list opens the last chapter you read.")
             }
             Section {
                 Picker("Density", selection: $app.gridDensity) {

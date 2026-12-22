@@ -1711,6 +1711,12 @@ final class AppTours: ScreenshotTests {
         wait("reader.state")
         showControls()
         wait("reader.close").tap()
+        wait("history.resume.n-ember")
+        sleep(2)
+        tab("History").tap()
+        wait("reader.state")
+        showControls()
+        wait("reader.close").tap()
 
         tab("Browse").tap()
         wait("browse.source.lanternhall")

@@ -172,6 +172,8 @@ final class AppModel {
     /// system's swipe down). Screens showing progress reload on this, not on the request clearing,
     /// which a swipe down does before the reader has saved.
     var readerClosed = 0
+    /// Bumped when the History tab is tapped while its list is already at the top (see RootTabBarController).
+    var historyReselected = 0
 
     /// Books open full screen from the root too, so the wordbank can jump into one.
     var bookRequest: BookRequest?

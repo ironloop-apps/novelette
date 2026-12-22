@@ -43,7 +43,7 @@ struct SettingsView: View {
                       "Page turn", "Swipe to turn pages", "Right-to-left", "Page breaks", "Page numbers", "Progress bar", "Mark read on the last page",
                       "Load the next chapter ahead", "Two pages in landscape", "Tap zones"]) { ReaderSettingsForm() },
         SettingsPage("display", "Display & Theme", "paintpalette.fill", .purple,
-                     ["Blur sensitive covers", "Library grid", "Columns", "Appearance", "Dark mode", "Accent", "Text colour", "Background colour"]) { DisplaySettingsView() },
+                     ["Blur sensitive covers", "Resume from the History Tab", "Library grid", "Columns", "Appearance", "Dark mode", "Accent", "Text colour", "Background colour"]) { DisplaySettingsView() },
         SettingsPage("categories", "Categories", "folder.fill", .teal) { CategoriesSettingsView() },
         SettingsPage("ai", "AI Recaps", "sparkles", .indigo, ["Recaps, Who's Who and Tags", "Previously On After a Break"]) { BookAISettingsView() },
     ]
