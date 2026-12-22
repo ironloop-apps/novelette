@@ -15,8 +15,11 @@ struct SampleTransport: Transport {
         let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         let method = request.httpMethod ?? "GET"
         func ok(_ object: J) -> (Data, HTTPURLResponse) {
+            json(200, object)
+        }
+        func json(_ status: Int, _ object: J) -> (Data, HTTPURLResponse) {
             let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
-            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         let empty = (Data(), HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)!)
         // -slowNetwork: answers take as long as a real server's, so the saved library shows first
@@ -51,6 +54,12 @@ struct SampleTransport: Transport {
             case path.hasPrefix("/api/v1/get/") && method == "DELETE":
                 SampleExtras.cancel(String(path.split(separator: "/")[3]))
                 return ok(["ok": true])
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/ask"):
+                let (status, payload) = SampleAsk.postAsk(book: String(path.split(separator: "/")[3]), body: body)
+                return json(status, payload)
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/explain"):
+                let (status, payload) = SampleAsk.postExplain(book: String(path.split(separator: "/")[3]), body: body)
+                return json(status, payload)
             default:
                 return empty
             }
@@ -85,6 +94,15 @@ struct SampleTransport: Transport {
             }])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/series-recap"):
             return ok(SampleExtras.seriesRecap(String(path.split(separator: "/")[3])))
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/asks"):
+            let (status, payload) = SampleAsk.asks(book: String(path.split(separator: "/")[3]))
+            return json(status, payload)
+        case path.hasPrefix("/api/v1/asks/"):
+            let (status, payload) = SampleAsk.getAsk(id: String(path.split(separator: "/")[3]))
+            return json(status, payload)
+        case path.hasPrefix("/api/v1/explains/"):
+            let (status, payload) = SampleAsk.getExplain(id: String(path.split(separator: "/")[3]))
+            return json(status, payload)
         case path == "/api/v1/wordbank/words":
             return ok(["items": SampleExtras.words()])
         case path == "/api/v1/recommendations/books":
@@ -670,5 +688,292 @@ enum SampleExtras {
     static func requests() -> [J] {
         lock.lock(); defer { lock.unlock() }
         return gets.values.map(current)
+    }
+}
+
+/// "Ask the Book" and "Explain", faked for the UI tours. `-askState` picks: default, failed,
+/// ratelimit, off, or slow (never finishes).
+enum SampleAsk {
+    static let state: String = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-askState"), i + 1 < args.count { return args[i + 1] }
+        return "default"
+    }()
+
+    private struct AskRecord {
+        var id: String
+        var book: String
+        var question: String
+        var status: String
+        var answer: String?
+        var citations: [J]?
+        var model: String?
+        var error: String?
+        var createdAt: String
+        var answeredAt: String?
+        var polls: Int = 0
+
+        var json: J {
+            var out: J = [
+                "id": id,
+                "publicationId": book,
+                "question": question,
+                "status": status,
+                "createdAt": createdAt,
+            ]
+            if let answer { out["answer"] = answer }
+            if let citations { out["citations"] = citations }
+            if let model { out["model"] = model }
+            if let error { out["error"] = error }
+            if let answeredAt { out["answeredAt"] = answeredAt }
+            return out
+        }
+    }
+
+    private struct ExplainRecord {
+        var id: String
+        var book: String
+        var position: Int
+        var selectedText: String
+        var status: String
+        var explanation: String?
+        var model: String?
+        var error: String?
+        var cached: Bool
+        var createdAt: String
+        var answeredAt: String?
+        var polls: Int = 0
+
+        var json: J {
+            var out: J = [
+                "id": id,
+                "publicationId": book,
+                "position": position,
+                "selectedText": selectedText,
+                "status": status,
+                "cached": cached,
+                "createdAt": createdAt,
+            ]
+            if let explanation { out["explanation"] = explanation }
+            if let model { out["model"] = model }
+            if let error { out["error"] = error }
+            if let answeredAt { out["answeredAt"] = answeredAt }
+            return out
+        }
+    }
+
+    private static let lock = NSLock()
+    private static var nextAskNumber = 1
+    private static var nextExplainNumber = 1
+    private static var asksById: [String: AskRecord] = [
+        "ask-0": AskRecord(
+            id: "ask-0",
+            book: "b-1",
+            question: "Why does the clerk want Wren to draw the cold city?",
+            status: "done",
+            answer: "Every map Wren inks shows a place that is about to burn [1], and the clerk tells her the cold city does not appear on any surviving chart [2].",
+            citations: [
+                [
+                    "number": 1,
+                    "position": 0,
+                    "sectionLabel": "Part 1",
+                    "snippet": "The map was still warm when Wren unrolled it across the counting-house table.",
+                    "locator": [
+                        "revisionId": "r1",
+                        "resourceId": "res-0",
+                        "href": "ch0.xhtml",
+                        "position": 0,
+                        "progression": 0.05,
+                        "totalProgression": 0.02,
+                        "highlight": "The map was still warm when Wren unrolled it",
+                    ] as J,
+                    "score": 0.92,
+                ] as J,
+                [
+                    "number": 2,
+                    "position": 0,
+                    "sectionLabel": "Part 1",
+                    "snippet": "“The cold city isn't on any chart,” he said at last.",
+                    "locator": [
+                        "revisionId": "r1",
+                        "resourceId": "res-0",
+                        "href": "ch0.xhtml",
+                        "position": 0,
+                        "progression": 0.25,
+                        "totalProgression": 0.08,
+                        "highlight": "“The cold city isn't on any chart,” he said",
+                    ] as J,
+                    "score": 0.88,
+                ] as J,
+            ],
+            model: SampleAI.model,
+            createdAt: Sample.iso(hoursAgo: 2),
+            answeredAt: Sample.iso(hoursAgo: 1.9)
+        ),
+    ]
+    private static var askOrder: [String] = ["ask-0"]
+    private static var explainsById: [String: ExplainRecord] = [:]
+    private static var explainCache: [String: String] = [:]
+
+    static func asks(book: String) -> (Int, J) {
+        if state == "off" { return (501, ["error": "feature off"]) }
+        lock.lock(); defer { lock.unlock() }
+        // Server sends newest first; the app sorts oldest first itself.
+        let list = askOrder.reversed().compactMap { asksById[$0] }.filter { $0.book == book }.map(\.json)
+        return (200, ["items": list])
+    }
+
+    static func postAsk(book: String, body: J) -> (Int, J) {
+        switch state {
+        case "off": return (501, ["error": "feature off"])
+        case "ratelimit": return (429, ["error": "too many requests"])
+        default: break
+        }
+        let raw = (body["question"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.count <= 500 else { return (400, ["error": "invalid question"]) }
+        lock.lock(); defer { lock.unlock() }
+        let id = "ask-\(nextAskNumber)"
+        nextAskNumber += 1
+        let record = AskRecord(
+            id: id,
+            book: book,
+            question: raw,
+            status: "queued",
+            createdAt: Sample.iso(hoursAgo: 0)
+        )
+        asksById[id] = record
+        askOrder.append(id)
+        return (202, record.json)
+    }
+
+    static func getAsk(id: String) -> (Int, J) {
+        if state == "off" { return (501, ["error": "feature off"]) }
+        lock.lock(); defer { lock.unlock() }
+        guard var record = asksById[id] else { return (404, ["error": "not found"]) }
+        if record.status == "done" || record.status == "failed" { return (200, record.json) }
+        record.polls += 1
+        switch state {
+        case "slow":
+            record.status = "running"
+        case "failed":
+            if record.polls >= 2 {
+                record.status = "failed"
+                record.error = "The model timed out before finishing."
+            } else {
+                record.status = "queued"
+            }
+        default:
+            if record.polls >= 2 {
+                record.status = "done"
+                record.answer = "Wren's ink stays warm when she draws a place about to burn [1], and by dusk she and the clerk walk the harbour wall with a plan [2]."
+                record.citations = [
+                    [
+                        "number": 1,
+                        "position": 0,
+                        "sectionLabel": "Part 1",
+                        "snippet": "The map was still warm when Wren unrolled it across the counting-house table.",
+                        "locator": [
+                            "revisionId": "r1",
+                            "resourceId": "res-0",
+                            "href": "ch0.xhtml",
+                            "position": 0,
+                            "progression": 0.05,
+                            "totalProgression": 0.02,
+                            "highlight": "The map was still warm when Wren unrolled it",
+                        ] as J,
+                        "score": 0.91,
+                    ] as J,
+                    [
+                        "number": 2,
+                        "position": 1,
+                        "sectionLabel": "Part 2",
+                        "snippet": "They walked the length of the harbour wall without speaking.",
+                        "locator": [
+                            "revisionId": "r1",
+                            "resourceId": "res-1",
+                            "href": "ch1.xhtml",
+                            "position": 1,
+                            "progression": 0.25,
+                            "totalProgression": 0.42,
+                            "highlight": "They walked the length of the harbour wall",
+                        ] as J,
+                        "score": 0.86,
+                    ] as J,
+                ]
+                record.model = SampleAI.model
+                record.answeredAt = Sample.iso(hoursAgo: 0)
+            } else {
+                record.status = "queued"
+            }
+        }
+        asksById[id] = record
+        return (200, record.json)
+    }
+
+    static func postExplain(book: String, body: J) -> (Int, J) {
+        switch state {
+        case "off": return (501, ["error": "feature off"])
+        case "ratelimit": return (429, ["error": "too many requests"])
+        default: break
+        }
+        let text = (body["selectedText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 1500 else { return (400, ["error": "invalid selection"]) }
+        let locator = body["locator"] as? J
+        let resourceId = locator?["resourceId"] as? String ?? "res-0"
+        let position = Int(resourceId.split(separator: "-").last ?? "") ?? 0
+
+        lock.lock(); defer { lock.unlock() }
+        let cacheKey = "\(book)|\(text)"
+        if state == "default", let existingId = explainCache[cacheKey], var existing = explainsById[existingId] {
+            if existing.status == "done" {
+                existing.cached = true
+                return (200, existing.json)
+            }
+            return (202, existing.json)
+        }
+        let id = "exp-\(nextExplainNumber)"
+        nextExplainNumber += 1
+        let record = ExplainRecord(
+            id: id,
+            book: book,
+            position: position,
+            selectedText: text,
+            status: "queued",
+            cached: false,
+            createdAt: Sample.iso(hoursAgo: 0)
+        )
+        explainsById[id] = record
+        explainCache[cacheKey] = id
+        return (202, record.json)
+    }
+
+    static func getExplain(id: String) -> (Int, J) {
+        if state == "off" { return (501, ["error": "feature off"]) }
+        lock.lock(); defer { lock.unlock() }
+        guard var record = explainsById[id] else { return (404, ["error": "not found"]) }
+        if record.status == "done" || record.status == "failed" { return (200, record.json) }
+        record.polls += 1
+        switch state {
+        case "slow":
+            record.status = "running"
+        case "failed":
+            if record.polls >= 2 {
+                record.status = "failed"
+                record.error = "The model timed out before finishing."
+            } else {
+                record.status = "queued"
+            }
+        default:
+            if record.polls >= 2 {
+                record.status = "done"
+                record.explanation = "Wren's maps carry the heat of the fires they foretell, so the ink is still warm and smoking even as she unrolls the parchment on the counting-house table."
+                record.model = SampleAI.model
+                record.answeredAt = Sample.iso(hoursAgo: 0)
+            } else {
+                record.status = "queued"
+            }
+        }
+        explainsById[id] = record
+        return (200, record.json)
     }
 }
