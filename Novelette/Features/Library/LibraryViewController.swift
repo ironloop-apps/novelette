@@ -206,8 +206,9 @@ final class LibraryViewController: UIViewController {
             // Pinned to the top of the header's slot. The shelves redraw as soon as they change
             // (the saved Continue Reading row arriving at launch) and the slot follows a few
             // frames later; centred, the taller shelves spilled up over the title and search field
-            // in the meantime (recorded: seven frames on a cold start on Books).
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)))
+            // in the meantime (recorded: seven frames on a cold start on Books). The zero minimum
+            // matters: without one the frame is never shorter than the shelves, and was itself centred.
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
         addChild(host)
@@ -430,6 +431,9 @@ final class LibraryViewController: UIViewController {
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
             _ = app.shelves.revision; _ = app.ai.enabled
+            // Everything the shelves' height depends on. `revision` alone came a server call after new
+            // shelves were drawn, and the header stayed too short for them until then.
+            _ = ShelfLayout.height(app.shelves, ai: app.ai.enabled, pad: app.isPad)
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

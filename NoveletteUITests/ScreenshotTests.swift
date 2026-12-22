@@ -582,11 +582,17 @@ final class LibraryTours: ScreenshotTests {
         app.terminate()
         launch(["-keepShelf", "-slowNetwork", "-aiBooks", "-pickerTrace"])
         XCTAssertTrue(wait("library.shelf", 15).buttons["Books"].isSelected, "the Library reopens on Books")
+        // Continue Reading stays put under the picker while the AI shelves arrive below it.
         let start = Date()
+        var gaps: [CGFloat] = []
         while Date().timeIntervalSince(start) < 6 {
-            print("metrics: books +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")
-            Thread.sleep(forTimeInterval: 1)
+            let first = element("shelf.continue.b-1")
+            if first.exists { gaps.append(first.frame.minY - element("library.shelf").frame.maxY) }
+            print("metrics: books +\(Int(Date().timeIntervalSince(start)))s gap \(gaps.last ?? -1) | \(element("library.metrics").label)")
+            Thread.sleep(forTimeInterval: 0.2)
         }
+        XCTAssertFalse(gaps.isEmpty, "Continue Reading shows after a relaunch")
+        XCTAssertLessThan((gaps.max() ?? 0) - (gaps.min() ?? 0), 3, "Continue Reading moved while the shelves loaded: \(gaps)")
         snap("02c-books-reopened")
         XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out on Books")
         XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is out on Books")
