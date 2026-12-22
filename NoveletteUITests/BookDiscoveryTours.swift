@@ -147,9 +147,11 @@ final class BookDiscoveryTours: ScreenshotTests {
         openAIMenuEntry(nil, "Who's Who")
 
         let wren = wait("who.item.Wren Halloway", 10)
-        XCTAssertTrue(wait("who.item.The lower-town bells").exists)
         sleep(1)
         snap("connections-01-whos-who")
+        // Half a screen tall on iPhone: the last names are built only once scrolled to.
+        scrollTo("who.item.The lower-town bells")
+        scrollTo("who.item.Wren Halloway", up: true)
 
         wren.tap()
         XCTAssertTrue(wait("connections.graph", 8).exists)
@@ -160,14 +162,24 @@ final class BookDiscoveryTours: ScreenshotTests {
         clerkNode.tap()
         XCTAssertTrue(wait("connections.graph", 8).exists)
         XCTAssertTrue(wait("connections.row.Wren Halloway").exists)
-        XCTAssertTrue(anyText(containing: "Wren Halloway works for them").exists)
         snap("connections-03-recentred")
+        let worksFor = anyText(containing: "Wren Halloway works for them")
+        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        for _ in 0..<8 where !worksFor.exists {
+            area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+                .press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)))
+        }
+        XCTAssertTrue(worksFor.exists, "the list says which way the work goes")
+        snap("connections-04-list")
 
         if app.popovers.firstMatch.exists {
             dismissPopover()
         } else {
-            app.navigationBars.buttons.firstMatch.tap()
-            app.navigationBars.buttons.firstMatch.tap()
+            // Back through both pages, each by its own title's bar: the reader has a bar too.
+            for name in ["The clerk", "Wren Halloway"] {
+                app.navigationBars[name].buttons.firstMatch.tap()
+                sleep(1)
+            }
             wait("who.done").tap()
         }
     }

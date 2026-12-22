@@ -719,9 +719,7 @@ struct GetProgressSection: View {
                         confirmRow(candidate)
                     }
                 }
-            } header: {
-                Text("Choose a Copy")
-            } footer: {
+            } footer: { // no header: the status above already says to choose a copy
                 Text("EPUBs first. Nothing downloads until you tap Download.")
             }
         }

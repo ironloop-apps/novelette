@@ -120,7 +120,8 @@ private struct ConnectionsGraphView: View {
             .accessibilityHidden(true)
 
             ForEach(Array(neighbours.enumerated()), id: \.element.id) { idx, neighbour in
-                if idx < layout.labels.count {
+                // "Other" says nothing: the line alone, with the detail in the list below.
+                if idx < layout.labels.count, neighbour.kinds != [.other] {
                     let labelPt = layout.labels[idx]
                     Text(edgeWord(for: neighbour))
                         .font(.caption2.weight(.semibold))
@@ -144,7 +145,9 @@ private struct ConnectionsGraphView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: layout.centerSize.width)
+                // The tint is see-through: a solid base keeps the lines out from behind the name.
                 .background(Color.accentColor.opacity(0.16), in: Capsule())
+                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
                 .position(x: layout.center.x, y: layout.center.y)
                 .accessibilityHidden(true)
@@ -157,7 +160,8 @@ private struct ConnectionsGraphView: View {
                     } label: {
                         Text(neighbour.name)
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            // Color.primary: in a borderless button the plain .primary style is the tint.
+                            .foregroundStyle(Color.primary)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
                             .minimumScaleFactor(0.75)
