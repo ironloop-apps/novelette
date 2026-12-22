@@ -73,7 +73,12 @@ struct BrowseView: View {
         List {
             Section {
                 ForEach(recents, id: \.self) { term in
-                    Button { query = term; Task { await search() } } label: {
+                    Button {
+                        // As submitting from the keyboard does: the results get the whole screen.
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        query = term
+                        Task { await search() }
+                    } label: {
                         Label { Text(term).foregroundStyle(.primary) } icon: { Image(systemName: "clock").foregroundStyle(.secondary) }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
@@ -254,7 +259,7 @@ struct BrowseView: View {
         guard app.credentials.isComplete else { return }
         do {
             sources = try await app.api.sources()
-            app.sourceNames = Dictionary(sources.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
+            app.noteSources(sources)
             error = sources.contains(where: \.enabled) ? nil : "The server has no sources turned on."
         } catch is CancellationError {
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }

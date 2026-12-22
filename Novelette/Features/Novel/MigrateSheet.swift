@@ -29,7 +29,7 @@ struct MigrateSheet: View {
                     Text("No other source has a match. Try a different title.").foregroundStyle(.secondary)
                 }
                 ForEach(groups) { group in
-                    Section(group.source) {
+                    Section(app.sourceName(group.source)) {
                         if let failure = group.error {
                             Label(failure, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
                         } else if (group.items ?? []).isEmpty {
@@ -69,7 +69,7 @@ struct MigrateSheet: View {
                 await search()
             }
             // From a list row: centred, rather than floating off the row on iPad.
-            .alert("Move to \(target?.source ?? "")?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } })) {
+            .alert("Move to \(app.sourceName(target?.source ?? ""))?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button("Migrate") { if let target { Task { await migrate(to: target) } } }
             } message: {

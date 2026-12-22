@@ -339,7 +339,7 @@ struct NovelDetailPage: View {
                         if let status = novel?.status, !status.isEmpty {
                             Text(status.capitalized)
                         }
-                        if let source = novel?.source { Text("· \(source)") }
+                        if let source = novel?.source { Text("· \(app.sourceName(source))") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     Text("\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
@@ -820,9 +820,9 @@ struct RelatedNovelsPage: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                section("On Other Sources", linked.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\($0.source) · \($0.chapterCount ?? 0) ch.") })
-                section("Related", related.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) })
-                section("You May Also Like", similar.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: $0.source) })
+                section("On Other Sources", linked.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: "\(app.sourceName($0.source)) · \($0.chapterCount ?? 0) ch.") })
+                section("Related", related.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: app.sourceName($0.source)) })
+                section("You May Also Like", similar.map { Item(id: $0.id, title: $0.title, cover: $0.cover, subtitle: app.sourceName($0.source)) })
             }
             .padding(20)
         }

@@ -573,7 +573,7 @@ final class LibraryViewController: UIViewController {
         case .show: blurred = false
         default: blurred = (novel.nsfwCover ?? false) && app.blurNsfwCovers
         }
-        let detail = [novel.source, novel.status?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [app.sourceName(novel.source), novel.status?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return CoverGridItem(key: "novel:" + novel.id, id: novel.id, title: novel.title, detail: detail, cover: novel.cover,
                              blurred: blurred, badge: novel.unreadCount, offline: downloaded.contains(novel.id),
                              accessibilityId: "library.novel.\(novel.id)")
@@ -938,7 +938,7 @@ final class LibraryViewController: UIViewController {
         var names: [String] = []
         if novelQuery.update != .all { names.append(novelQuery.update.rawValue) }
         if novelQuery.status != .any { names.append(novelQuery.status.rawValue) }
-        if !novelQuery.source.isEmpty { names.append(novelQuery.sourceExclude ? "Not \(novelQuery.source)" : novelQuery.source) }
+        if !novelQuery.source.isEmpty { names.append(novelQuery.sourceExclude ? "Not \(app.sourceName(novelQuery.source))" : app.sourceName(novelQuery.source)) }
         if !novelQuery.categoryFilters.isEmpty { names.append("Categories") }
         let chapters = [NovelShelfQuery.UpdateFilter.updates, .caughtUp].map { filter in
             UIAction(title: filter.rawValue, image: UIImage(systemName: filter == .updates ? "circle.badge" : "checkmark.circle"),
@@ -965,7 +965,7 @@ final class LibraryViewController: UIViewController {
         let sources = Array(Set(app.library.map(\.source))).sorted()
         let choices = [""] + sources
         let items = choices.map { source in
-            UIAction(title: source.isEmpty ? "Any Source" : source, attributes: .keepsMenuPresented,
+            UIAction(title: source.isEmpty ? "Any Source" : app.sourceName(source), attributes: .keepsMenuPresented,
                      state: novelQuery.source == source ? .on : .off) { [weak self] _ in
                 self?.changeFilter { $0.source = source; if source.isEmpty { $0.sourceExclude = false } }
             } as UIMenuElement
@@ -974,7 +974,7 @@ final class LibraryViewController: UIViewController {
                                state: novelQuery.sourceExclude ? .on : .off) { [weak self] _ in
             self?.changeFilter { $0.sourceExclude.toggle() }
         }
-        let subtitle = novelQuery.source.isEmpty ? nil : (novelQuery.sourceExclude ? "Not \(novelQuery.source)" : novelQuery.source)
+        let subtitle = novelQuery.source.isEmpty ? nil : (novelQuery.sourceExclude ? "Not \(app.sourceName(novelQuery.source))" : app.sourceName(novelQuery.source))
         return UIMenu(title: "Source", subtitle: subtitle, image: UIImage(systemName: "globe"),
                       children: [UIMenu(options: .displayInline, children: items), UIMenu(options: .displayInline, children: [exclude])])
     }

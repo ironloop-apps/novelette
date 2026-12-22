@@ -330,6 +330,7 @@ final class AppModel {
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
         Task { await wordbankSync.sync() }
+        Task { if let sources = try? await api.sources() { noteSources(sources) } }
         let reads = readerClosed
         async let updates = try? fetchUpdates()
         async let history = try? api.history(page: 1)
@@ -354,6 +355,9 @@ final class AppModel {
 
     /// Source names by key, once the source list has loaded: novels carry only the key.
     var sourceNames: [String: String] = [:]
+    func noteSources(_ sources: [SourceInfo]) {
+        sourceNames = Dictionary(sources.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
+    }
     func sourceName(_ key: String) -> String { sourceNames[key] ?? key }
 
     /// Back in the app after a while: Updates and History too, not only the Library.
