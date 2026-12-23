@@ -466,7 +466,7 @@ final class BookAITours: ScreenshotTests {
         waitForStatus("Downloading on your seedbox")
         sleep(1)
         snap("x-32-several-page")
-        app.navigationBars.buttons.firstMatch.tap() // back to the list, where Done is
+        app.navigationBars["The Cartographer's Daughter"].buttons.firstMatch.tap() // back to the list, where Done is
         wait("getstatus.done").tap()
         XCTAssertTrue(element("getstatus.done").waitForNonExistence(timeout: 5))
         XCTAssertTrue(wait("get.active").label.contains("2 books on the way"), element("get.active").label)
