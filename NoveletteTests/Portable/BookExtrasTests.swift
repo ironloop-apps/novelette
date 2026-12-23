@@ -176,6 +176,43 @@ final class BookExtrasTests: XCTestCase {
         XCTAssertEqual(GetLogic.headline(odd), "Paused")
     }
 
+    func testSeveralGetRequests() {
+        func req(_ id: String, _ status: String, _ book: Int?, title: String = "T", at: String = "2026-12-24T10:00:00Z") -> GetRequest {
+            GetRequest(id: id, title: title, hardcoverId: book, status: status, createdAt: at)
+        }
+        let now = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+
+        // Two books side by side; the same request updates in place.
+        var list = GetLogic.adding(req("a", "choose", 1), to: [])
+        list = GetLogic.adding(req("b", "choose", 2), to: list)
+        XCTAssertEqual(list.map(\.id), ["b", "a"])
+        list = GetLogic.adding(req("a", "sent", 1), to: list)
+        XCTAssertEqual(list.map(\.status), ["choose", "sent"])
+        // A new search replaces a finished or unpicked one for the same book, never one on its way.
+        list = GetLogic.adding(req("c", "choose", 2), to: list)
+        XCTAssertEqual(list.map(\.id), ["c", "a"])
+        list = GetLogic.adding(req("d", "choose", 1), to: list)
+        XCTAssertEqual(list.map(\.id), ["d", "c", "a"])
+
+        // From the server: finished ones, old unpicked searches and repeats are left out.
+        let server = [req("1", "sent", 1, at: "2026-12-22T10:00:00Z"), req("2", "choose", 2, at: "2026-12-22T10:00:00Z"),
+                      req("3", "choose", 3, at: "2026-12-24T09:00:00Z"), req("4", "choose", 3, at: "2026-12-24T08:00:00Z"),
+                      req("5", "available", 4)]
+        XCTAssertEqual(GetLogic.current(server, now: now).map(\.id), ["3", "1"])
+
+        XCTAssertEqual(GetLogic.ordered([req("x", "available", 1), req("y", "sent", 2), req("z", "choose", 3)]).map(\.id), ["z", "y", "x"])
+
+        XCTAssertTrue(GetLogic.isFor(req("a", "sent", nil, title: "Dune"), hardcoverId: 5, title: "dune"), "by title without a number")
+        XCTAssertFalse(GetLogic.isFor(req("a", "sent", 4, title: "Dune"), hardcoverId: 5, title: "Dune"))
+
+        let two = GetLogic.summary([req("a", "sent", 1, title: "Dune"), req("b", "ingesting", 2, title: "Emma")])
+        XCTAssertEqual(two.title, "2 books on the way")
+        XCTAssertEqual(two.detail, "Dune, Emma")
+        let mixed = GetLogic.summary([req("a", "sent", 1), req("b", "choose", 2), req("c", "available", 3), req("d", "failed", 4)])
+        XCTAssertEqual(mixed.title, "1 book on the way")
+        XCTAssertEqual(mixed.detail, "1 to choose · 1 arrived · 1 not found or failed")
+    }
+
     func testContinueReadingShelf() {
         func book(_ id: String, _ progress: Double?, read: String?, finished: Bool? = nil) -> Publication {
             Publication(id: id, title: id, activeRevisionId: "r", totalProgression: progress, lastReadAt: read, finished: finished)

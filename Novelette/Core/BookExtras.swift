@@ -396,6 +396,66 @@ enum GetLogic {
     /// Only a request nothing was sent for can be called off.
     static func cancellable(_ r: GetRequest) -> Bool { [.searching, .choose, .notFound].contains(phase(r)) }
 
+    /// Whether the request is for this book: Hardcover's number when both have one, else the title.
+    static func isFor(_ r: GetRequest, hardcoverId: Int?, title: String) -> Bool {
+        if let a = r.hardcoverId, let b = hardcoverId { return a == b }
+        return r.title.caseInsensitiveCompare(title) == .orderedSame
+    }
+
+    /// The list with `r` in it: in place of its older state, or of an earlier search for the same
+    /// book that sent nothing; otherwise first.
+    static func adding(_ r: GetRequest, to list: [GetRequest]) -> [GetRequest] {
+        var out = list
+        if let i = out.firstIndex(where: { $0.id == r.id }) {
+            out[i] = r
+        } else if let i = out.firstIndex(where: { !inFlight($0) && isFor($0, hardcoverId: r.hardcoverId, title: r.title) }) {
+            out[i] = r
+        } else {
+            out.insert(r, at: 0)
+        }
+        return out
+    }
+
+    /// The open requests the server lists, newest first. A search nobody picked from is let go
+    /// after a day, and only the newest one for a book counts.
+    static func current(_ server: [GetRequest], now: Date = Date()) -> [GetRequest] {
+        let dayAgo = ISO8601DateFormatter().string(from: now.addingTimeInterval(-86_400))
+        var out: [GetRequest] = []
+        for r in server.sorted(by: { ($0.createdAt ?? "") > ($1.createdAt ?? "") }) where open(r) {
+            if phase(r) == .choose {
+                if let made = r.createdAt, made < dayAgo { continue }
+                if out.contains(where: { isFor($0, hardcoverId: r.hardcoverId, title: r.title) }) { continue }
+            }
+            out.append(r)
+        }
+        return out
+    }
+
+    /// Waiting for the reader first, then on their way, then finished.
+    static func ordered(_ list: [GetRequest]) -> [GetRequest] {
+        func rank(_ r: GetRequest) -> Int { phase(r) == .choose ? 0 : inFlight(r) ? 1 : 2 }
+        return list.enumerated().sorted { a, b in
+            (rank(a.element), a.offset) < (rank(b.element), b.offset)
+        }.map(\.element)
+    }
+
+    /// Two lines for several requests at once: the main fact, then the rest.
+    static func summary(_ list: [GetRequest]) -> (title: String, detail: String) {
+        func books(_ n: Int) -> String { n == 1 ? "1 book" : "\(n) books" }
+        let moving = list.filter(inFlight).count
+        let choose = list.filter { phase($0) == .choose }.count
+        let arrived = list.filter { phase($0) == .available }.count
+        let failed = list.count - moving - choose - arrived
+        var facts: [(String, String)] = []
+        if moving > 0 { facts.append(("\(books(moving)) on the way", "")) }
+        if choose > 0 { facts.append(("Choose a copy for \(books(choose))", "\(choose) to choose")) }
+        if arrived > 0 { facts.append(("\(books(arrived)) in your library", "\(arrived) arrived")) }
+        if failed > 0 { facts.append(("Couldn't get \(books(failed))", "\(failed) not found or failed")) }
+        guard let first = facts.first else { return ("", "") }
+        let rest = facts.dropFirst().map(\.1).joined(separator: " · ")
+        return (first.0, rest.isEmpty ? list.map(\.title).joined(separator: ", ") : rest)
+    }
+
     static func headline(_ r: GetRequest) -> String {
         switch phase(r) {
         case .searching: return "Searching…"

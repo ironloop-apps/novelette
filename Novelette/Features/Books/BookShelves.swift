@@ -13,8 +13,9 @@ final class BookShelves {
 
     private(set) var next: [BookRecommendation] = []
     private(set) var discover: [DiscoverBook] = []
-    /// The newest "Get it" request still open (searching, waiting for a pick, or on its way), or just finished.
-    private(set) var active: GetRequest?
+    /// Every "Get it" request still open (waiting for a pick, or on its way), and those that
+    /// finished since they were last looked at.
+    private(set) var gets: [GetRequest] = []
     /// Pick by Mood state, kept here so closing and reopening the sheet preserves the mood and polling.
     let mood: MoodPickSession
     /// Search Inside Books state across the library.
@@ -27,7 +28,14 @@ final class BookShelves {
     @ObservationIgnored private var loadedAt: Date?
     @ObservationIgnored private var poller: Task<Void, Never>?
     /// The Get sheet is open: its status is checked often; otherwise now and then.
-    @ObservationIgnored var watching = false
+    @ObservationIgnored var watching = false {
+        didSet {
+            // Not after the rest of a half-minute wait: what is opened shows how things stand now.
+            guard watching, !oldValue, gets.contains(where: GetLogic.open) else { return }
+            stopPolling()
+            startPolling(now: true)
+        }
+    }
 
     private struct Saved: Codable {
         var next: [BookRecommendation]
@@ -54,7 +62,7 @@ final class BookShelves {
     }
     var discoverShown: [DiscoverBook] { ShelfLogic.discover(discover, dismissed: dismissedDiscover) }
     var hasBooks: Bool { !(app?.publications.isEmpty ?? true) }
-    var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && active == nil && !hasBooks }
+    var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && gets.isEmpty && !hasBooks }
     /// The books being read, the last one read first: the shelf's first row, as Apple Books'
     /// Home opens on Continue. Not the AI's: shown with the AI tools off too.
     var continueShown: [Publication] { ShelfLogic.reading(app?.publications ?? []) }
@@ -64,7 +72,7 @@ final class BookShelves {
     /// Recommendations change overnight: fetched at most every ten minutes unless pulled.
     func load(force: Bool = false) async {
         guard api.credentials.isComplete, app?.ai.enabled != false else { return }
-        if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < 600 { await refreshActive(); return }
+        if !force, let loadedAt, Date().timeIntervalSince(loadedAt) < 600 { await refreshGets(); return }
         let api = self.api
         async let n = try? api.nextBooks()
         async let d = try? api.discoverBooks()
@@ -73,7 +81,7 @@ final class BookShelves {
         if let fetchedDiscover { discover = fetchedDiscover }
         if fetchedNext != nil || fetchedDiscover != nil { loadedAt = Date() }
         save()
-        await refreshActive()
+        await refreshGets()
         revision += 1
     }
 
@@ -100,13 +108,22 @@ final class BookShelves {
 
     // MARK: Get it
 
-    /// The open request, picked up again after a relaunch or from another device.
-    func refreshActive() async {
+    /// The request for this book, if there is one.
+    func request(for book: DiscoverBook) -> GetRequest? {
+        gets.first { GetLogic.isFor($0, hardcoverId: book.hardcoverId, title: book.title) }
+    }
+
+    func request(_ id: String) -> GetRequest? { gets.first { $0.id == id } }
+
+    /// The open requests, picked up again after a relaunch or from another device; and how the
+    /// ones no longer open ended.
+    func refreshGets() async {
         guard let list = try? await api.getRequests(activeOnly: true) else { return }
-        let open = list.filter(GetLogic.open).sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }.first
-        if let open { set(open) } else if let active, GetLogic.open(active) {
-            // It finished meanwhile: one look tells how.
-            if let latest = try? await api.getRequest(active.id) { set(latest) }
+        let open = GetLogic.current(list)
+        for r in open.reversed() { set(r) }
+        let ids = Set(open.map(\.id))
+        for old in gets where GetLogic.open(old) && !ids.contains(old.id) {
+            if let latest = try? await api.getRequest(old.id) { set(latest) }
         }
     }
 
@@ -114,7 +131,7 @@ final class BookShelves {
         case busy, rateLimited, notConfigured, unreachable, failed(String)
         var message: String {
             switch self {
-            case .busy: return "Another book is on its way. Get one at a time."
+            case .busy: return "Another book is being sent right now. Try again in a moment."
             case .rateLimited: return "Too many searches this hour. Try again later."
             case .notConfigured: return "Get it isn't set up on your server."
             case .unreachable: return "Can't reach the server."
@@ -124,36 +141,43 @@ final class BookShelves {
     }
 
     /// Searches for copies; nothing is downloaded until the reader picks one.
-    func search(_ book: DiscoverBook) async -> GetError? {
-        if let active, GetLogic.inFlight(active), active.hardcoverId != book.hardcoverId { return .busy }
+    func search(title: String, author: String?, hardcoverId: Int?) async -> (GetRequest?, GetError?) {
         do {
-            set(try await api.getSearch(title: book.title, author: book.author, hardcoverId: book.hardcoverId))
-            return nil
-        } catch { return Self.classify(error) }
+            let found = try await api.getSearch(title: title, author: author, hardcoverId: hardcoverId)
+            set(found)
+            return (found, nil)
+        } catch { return (nil, Self.classify(error)) }
     }
 
-    func pick(_ candidate: GetCandidate) async -> GetError? {
-        guard let active else { return nil }
+    func pick(_ candidate: GetCandidate, for id: String) async -> GetError? {
         do {
-            set(try await api.getPick(active.id, candidate: candidate.id))
+            set(try await api.getPick(id, candidate: candidate.id))
             return nil
         } catch APIError.status(409) {
+            // Already picked (here or on another device): show where it is instead of an error.
+            if let latest = try? await api.getRequest(id), GetLogic.phase(latest) != .choose {
+                set(latest)
+                return nil
+            }
             return .busy
         } catch { return Self.classify(error) }
     }
 
-    func cancel() async {
-        guard let active, GetLogic.cancellable(active) else { return }
-        try? await api.getCancel(active.id)
-        self.active = nil
-        revision += 1
-        poller?.cancel()
+    func cancel(_ id: String) async {
+        guard let r = request(id), GetLogic.cancellable(r) else { return }
+        try? await api.getCancel(id)
+        remove { $0.id == id }
     }
 
-    /// The finished request is acknowledged (opened, or closed after a failure).
-    func clearFinished() {
-        guard let active, !GetLogic.open(active) else { return }
-        self.active = nil
+    /// Finished requests are acknowledged (opened, or closed after a failure): one, or all of them.
+    func clearFinished(_ id: String? = nil) {
+        remove { !GetLogic.open($0) && (id == nil || $0.id == id) }
+    }
+
+    private func remove(_ gone: (GetRequest) -> Bool) {
+        let left = gets.filter { !gone($0) }
+        guard left.count != gets.count else { return }
+        gets = left
         revision += 1
     }
 
@@ -168,36 +192,48 @@ final class BookShelves {
     }
 
     private func set(_ request: GetRequest) {
-        let wasOpen = active.map(GetLogic.open) ?? false
-        active = request
+        if GetLogic.phase(request) == .cancelled { return remove { $0.id == request.id } }
+        let old = self.request(request.id)
+        guard old != request else { return startPolling() }
+        gets = GetLogic.adding(request, to: gets)
         revision += 1
-        if GetLogic.phase(request) == .available, wasOpen {
+        if GetLogic.phase(request) == .available, old.map(GetLogic.open) ?? false {
             // The book has arrived: the Books shelf shows it.
             Task { await app?.loadPublications(force: true) }
         }
-        if GetLogic.open(request) { startPolling() } else { poller?.cancel() }
+        startPolling()
     }
 
-    /// No live feed: the status is asked for every few seconds while the sheet is open, every
-    /// half minute otherwise, until the request is finished.
-    private func startPolling() {
-        guard poller == nil || poller?.isCancelled == true else { return }
+    /// No live feed: the open requests are asked for every few seconds while a Get sheet is open,
+    /// every half minute otherwise, until all are finished.
+    private func startPolling(now: Bool = false) {
+        guard poller == nil, gets.contains(where: GetLogic.open) else { return }
         poller = Task { [weak self] in
+            var wait = !now
             while !Task.isCancelled {
-                let wait: UInt64 = (self?.watching ?? false) ? 3 : 30
-                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
-                guard let self, !Task.isCancelled, let current = self.active, GetLogic.open(current) else { break }
-                if let latest = try? await self.api.getRequest(current.id), latest != current { self.set(latest) }
+                if wait {
+                    let seconds: UInt64 = (self?.watching ?? false) ? 3 : 30
+                    try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                }
+                wait = true
+                guard let self, !Task.isCancelled, self.gets.contains(where: GetLogic.open) else { break }
+                await self.refreshGets()
             }
-            self?.poller = nil
+            // Cancelled: whoever did it has already put another in its place, or none.
+            if !Task.isCancelled { self?.poller = nil }
         }
     }
 
+    private func stopPolling() {
+        poller?.cancel()
+        poller = nil
+    }
+
     func reset() {
-        next = []; discover = []; active = nil
+        next = []; discover = []; gets = []
         dismissedBooks = []; dismissedDiscover = []
         loadedAt = nil
-        poller?.cancel()
+        stopPolling()
         mood.reset()
         find.clear()
         revision += 1
@@ -223,7 +259,7 @@ enum ShelfLayout {
     static func height(_ shelves: BookShelves, ai: Bool, pad: Bool) -> CGFloat {
         var parts: [CGFloat] = []
         if !shelves.continueShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
-        if ai, shelves.active != nil { parts.append(activeRow) }
+        if ai, !shelves.gets.isEmpty { parts.append(activeRow) }
         if ai, shelves.hasBooks { parts.append(toolsRow) }
         if ai, !shelves.nextShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
         if ai, !shelves.discoverShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
@@ -272,8 +308,8 @@ struct BookShelvesView: View {
                     }
                 }
             }
-            if ai, let active = shelves.active {
-                ActiveGetRow(request: active) { openActive() }
+            if ai, !shelves.gets.isEmpty {
+                ActiveGetRow(requests: shelves.gets) { openActive() }
                     .frame(height: ShelfLayout.activeRow)
                     .padding(.horizontal, ShelfMetrics.margin)
             }
@@ -465,37 +501,55 @@ struct ShelfCover: View {
     }
 }
 
-/// The book on its way, above the shelves: what it is and where it has got to.
+/// The books on their way, above the shelves: one says what it is and where it has got to,
+/// several are counted. One row either way, as the header's height is fixed.
 struct ActiveGetRow: View {
-    let request: GetRequest
+    let requests: [GetRequest]
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                Group {
-                    if GetLogic.indeterminate(request) {
-                        ProgressView()
-                    } else {
-                        Image(systemName: icon).font(.title3).foregroundStyle(tint)
-                    }
-                }
-                .frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(request.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(GetLogic.headline(request)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                if requests.count == 1, let request = requests.first {
+                    GetRowLabel(request: request)
+                } else {
+                    let summary = GetLogic.summary(requests)
+                    GetRowLabel(request: GetLogic.ordered(requests)[0], title: summary.title, detail: summary.detail)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 14)
             .frame(maxHeight: .infinity)
-            // Not interactive, for the menus that open over it (see toolButton).
-            .glassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .glassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("get.active")
+    }
+}
+
+/// A request in one row: its state as a symbol (or a spinner while it moves), its title, and the state in words.
+struct GetRowLabel: View {
+    let request: GetRequest
+    var title: String?
+    var detail: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if GetLogic.indeterminate(request) {
+                    ProgressView()
+                } else {
+                    Image(systemName: icon).font(.title3).foregroundStyle(tint)
+                }
+            }
+            .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title ?? request.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(detail ?? GetLogic.headline(request)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
     }
 
     private var icon: String {
@@ -531,11 +585,7 @@ struct DiscoverBookSheet: View {
     @State private var synopsisOpen = false
 
     /// The request for this book, once Get has been tapped.
-    private var request: GetRequest? {
-        guard let active = app.shelves.active else { return nil }
-        if let id = active.hardcoverId { return id == book.hardcoverId ? active : nil }
-        return active.title.caseInsensitiveCompare(book.title) == .orderedSame ? active : nil
-    }
+    private var request: GetRequest? { app.shelves.request(for: book) }
 
     var body: some View {
         NavigationStack {
@@ -624,8 +674,7 @@ struct DiscoverBookSheet: View {
     }
 
     @ViewBuilder private var getButton: some View {
-        let busy = app.shelves.active.map { GetLogic.inFlight($0) && request == nil } ?? false
-        if request == nil || request.map({ [.cancelled].contains(GetLogic.phase($0)) }) == true {
+        if request == nil {
             Button { Task { await search() } } label: {
                 Group {
                     if searching { ProgressView() } else { Text("Get") }
@@ -633,31 +682,29 @@ struct DiscoverBookSheet: View {
                 .frame(minWidth: 140).padding(.vertical, 4)
             }
             .glassProminentButton()
-            .disabled(searching || busy)
+            .disabled(searching)
             .accessibilityIdentifier("getsheet.get")
-            if busy {
-                Text(BookShelves.GetError.busy.message).font(.footnote).foregroundStyle(.secondary)
-            }
         }
     }
 
     private func search() async {
         searching = true
-        error = await app.shelves.search(book)
+        error = await app.shelves.search(title: book.title, author: book.author, hardcoverId: book.hardcoverId).1
         searching = false
     }
 
     private func pick(_ candidate: GetCandidate) async {
+        guard let id = request?.id else { return }
         picking = true
-        error = await app.shelves.pick(candidate)
+        error = await app.shelves.pick(candidate, for: id)
         picking = false
     }
 
     private func openArrived() {
-        guard let id = request?.publicationId else { return }
+        guard let request, let id = request.publicationId else { return }
         Task {
             guard let found = (try? await app.api.publication(id)) ?? app.publications.first(where: { $0.id == id }) else { return }
-            app.shelves.clearFinished()
+            app.shelves.clearFinished(request.id)
             dismiss()
             app.open(book: found)
         }
@@ -701,7 +748,7 @@ struct GetProgressSection: View {
                     .accessibilityIdentifier("get.retry")
             }
             if GetLogic.cancellable(request), phase != .searching {
-                Button(role: .destructive) { Task { await app.shelves.cancel() } } label: { Text("Cancel") }
+                Button(role: .destructive) { Task { await app.shelves.cancel(request.id) } } label: { Text("Cancel") }
                     .accessibilityIdentifier("get.cancel")
             }
         }
@@ -785,46 +832,29 @@ struct CandidateRow: View {
     }
 }
 
-/// The request on its own, from the row above the shelves.
-/// The open request's status, following it as it changes (presented by UIKit, which does not
-/// rebuild its content as a SwiftUI sheet would); closes itself once nothing is open.
+/// What was asked for, from the row above the shelves (presented by UIKit, which does not rebuild
+/// its content as a SwiftUI sheet would): a single request opens on its own page, several as a
+/// list, each opening its page. Closes itself once nothing is left.
 struct ActiveGetSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    /// The one request there was when it opened, or nil for the list.
+    let only: String?
 
     var body: some View {
-        if let active = app.shelves.active {
-            GetStatusSheet(request: active)
-        } else {
-            Color.clear.onAppear { dismiss() }
-        }
-    }
-}
-
-struct GetStatusSheet: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    let request: GetRequest
-    @State private var confirm: GetCandidate?
-    @State private var error: BookShelves.GetError?
-    @State private var picking = false
-
-    var body: some View {
-        let current = app.shelves.active ?? request
         NavigationStack {
-            List {
-                GetProgressSection(request: current, chosen: $confirm,
-                                   download: { c in Task { picking = true; error = await app.shelves.pick(c); picking = false } },
-                                   retry: {}, open: { open(current) }, picking: picking)
-                if let error { Section { Text(error.message).foregroundStyle(.orange) } }
+            Group {
+                if let only {
+                    GetStatusPage(id: only, close: { dismiss() })
+                } else {
+                    list
+                }
             }
-            .navigationTitle(current.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .themedBackground()
+            .navigationDestination(for: String.self) { GetStatusPage(id: $0, close: { dismiss() }) }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        if !GetLogic.open(current) { app.shelves.clearFinished() }
+                        app.shelves.clearFinished()
                         dismiss()
                     }
                     .accessibilityIdentifier("getstatus.done")
@@ -833,15 +863,76 @@ struct GetStatusSheet: View {
         }
         .onAppear { app.shelves.watching = true }
         .onDisappear { app.shelves.watching = false }
+        .onChange(of: app.shelves.gets.isEmpty) { _, empty in if empty { dismiss() } }
         .accessibilityIdentifier("getstatus")
     }
 
+    private var list: some View {
+        List {
+            ForEach(GetLogic.ordered(app.shelves.gets)) { request in
+                NavigationLink(value: request.id) {
+                    GetRowLabel(request: request).padding(.vertical, 4)
+                }
+                .swipeActions {
+                    if GetLogic.cancellable(request), GetLogic.open(request) {
+                        Button("Cancel", role: .destructive) { Task { await app.shelves.cancel(request.id) } }
+                    } else if !GetLogic.open(request) {
+                        Button("Remove", role: .destructive) { app.shelves.clearFinished(request.id) }
+                    }
+                }
+                .accessibilityIdentifier("get.list.\(request.title)")
+            }
+        }
+        .navigationTitle("Getting Books")
+        .navigationBarTitleDisplayMode(.inline)
+        .themedBackground()
+    }
+}
+
+/// One request's page: where it has got to, following it as it changes.
+struct GetStatusPage: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    /// Changes when the book is searched for again: that is a new request.
+    @State var id: String
+    let close: () -> Void
+    @State private var confirm: GetCandidate?
+    @State private var error: BookShelves.GetError?
+    @State private var picking = false
+    @State private var searching = false
+
+    var body: some View {
+        if let request = app.shelves.request(id) {
+            List {
+                GetProgressSection(request: request, chosen: $confirm,
+                                   download: { c in Task { picking = true; error = await app.shelves.pick(c, for: id); picking = false } },
+                                   retry: { Task { await searchAgain(request) } }, open: { open(request) },
+                                   picking: picking || searching)
+                if let error { Section { Text(error.message).foregroundStyle(.orange) } }
+            }
+            .navigationTitle(request.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .themedBackground()
+        } else {
+            Color.clear.onAppear { dismiss() } // cancelled: back to the list, or closed
+        }
+    }
+
+    private func searchAgain(_ r: GetRequest) async {
+        guard !searching else { return }
+        searching = true
+        let (found, problem) = await app.shelves.search(title: r.title, author: r.author, hardcoverId: r.hardcoverId)
+        if let found { id = found.id }
+        error = problem
+        searching = false
+    }
+
     private func open(_ r: GetRequest) {
-        guard let id = r.publicationId else { return }
+        guard let book = r.publicationId else { return }
         Task {
-            guard let found = (try? await app.api.publication(id)) ?? app.publications.first(where: { $0.id == id }) else { return }
-            app.shelves.clearFinished()
-            dismiss()
+            guard let found = (try? await app.api.publication(book)) ?? app.publications.first(where: { $0.id == book }) else { return }
+            app.shelves.clearFinished(r.id)
+            close()
             app.open(book: found)
         }
     }

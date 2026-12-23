@@ -430,6 +430,48 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(wait("book.page", 40).exists, "Read Now opens the book")
     }
 
+    /// Several books at once: a second Get while the first is on its way, one row counting them,
+    /// and the list, where each has its own page.
+    func testGetSeveralBooks() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        wait("shelf.discover.102", 10).tap()
+        wait("getsheet.get").tap()
+        wait("get.candidate.c3", 10).tap()
+        wait("get.download", 3).tap()
+        waitForStatus("Downloading on your seedbox")
+        wait("getsheet.done").tap()
+        XCTAssertTrue(element("getsheet.done").waitForNonExistence(timeout: 5))
+
+        wait("shelf.discover.103").tap()
+        XCTAssertTrue(waitHittable(wait("getsheet.get")), "another book can be fetched meanwhile")
+        wait("getsheet.get").tap()
+        wait("get.candidate.c3", 10)
+        wait("getsheet.done").tap()
+        XCTAssertTrue(element("getsheet.done").waitForNonExistence(timeout: 5))
+
+        let row = wait("get.active")
+        XCTAssertTrue(row.label.contains("1 book on the way"), "the row counts them: \(row.label)")
+        XCTAssertTrue(row.label.contains("1 to choose"), row.label)
+        sleep(1)
+        snap("x-30-several-row")
+        row.tap()
+        let second = wait("get.list.The Cartographer's Daughter")
+        XCTAssertTrue(second.exists, "the list has both books")
+        sleep(1)
+        snap("x-31-several-list")
+        second.tap()
+        wait("get.candidate.c3").tap()
+        wait("get.download", 3).tap()
+        waitForStatus("Downloading on your seedbox")
+        sleep(1)
+        snap("x-32-several-page")
+        wait("getstatus.done").tap()
+        XCTAssertTrue(element("getstatus.done").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(wait("get.active").label.contains("2 books on the way"), element("get.active").label)
+        snap("x-33-several-row-two")
+    }
+
     /// See All on You Might Like: the picks, then the rest of the pool; filtered by source, and a
     /// book opens its sheet.
     func testDiscoverSeeAll() {

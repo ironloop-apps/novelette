@@ -200,7 +200,11 @@ final class LibraryViewController: UIViewController {
         let host = UIHostingController(rootView: AnyView(BookShelvesView(
             openBook: { [weak self] book in self?.openBookPage(book) },
             openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
-            openActive: { [weak self] in self?.navigation?.presentSheet(ActiveGetSheet()) },
+            openActive: { [weak self] in
+                guard let self else { return }
+                let gets = self.app.shelves.gets
+                self.navigation?.presentSheet(ActiveGetSheet(only: gets.count == 1 ? gets[0].id : nil))
+            },
             openDiscoverAll: { [weak self] in self?.openDiscoverAll() })
             .environment(app)
             // Pinned to the top of the header's slot. The shelves redraw as soon as they change

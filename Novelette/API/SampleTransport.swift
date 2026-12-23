@@ -563,6 +563,7 @@ enum SampleExtras {
     private static let lock = NSLock()
     private static var saved: [String: J] = [:]
     private static var gets: [String: J] = [:]
+    private static var made = 0
     private static var pickedAt: [String: Date] = [:]
 
     static func store(words: [J]) {
@@ -648,7 +649,8 @@ enum SampleExtras {
 
     static func search(_ body: J) -> J {
         lock.lock(); defer { lock.unlock() }
-        let id = "g\(gets.count + 1)"
+        made += 1
+        let id = "g\(made)"
         let title = body["title"] as? String ?? ""
         var r: J = ["id": id, "title": title, "author": body["author"] ?? "", "hardcoverId": body["hardcoverId"] ?? NSNull(),
                     "pick": NSNull(), "createdAt": Sample.iso(hoursAgo: 0), "updatedAt": Sample.iso(hoursAgo: 0)]
@@ -691,6 +693,8 @@ enum SampleExtras {
         guard let id = r["id"] as? String, let at = pickedAt[id] else { return r }
         var r = r
         let elapsed = Date().timeIntervalSince(at)
+        // Only the first book of the sample arrives; another stays with the seedbox.
+        if (r["title"] as? String) != (arrivedBook["title"] as? String) { return r }
         if elapsed > 20 { r["status"] = "available"; r["publicationId"] = arrivedId }
         else if elapsed > 10 { r["status"] = "ingesting" }
         r["updatedAt"] = Sample.iso(hoursAgo: 0)
