@@ -84,7 +84,8 @@ jobs:
           retention-days: 7
 
   ui:
-    needs: number
+    # After the build: with one machine free, a tour took it and the build was dropped unbuilt.
+    needs: [number, build]
     runs-on: xcode-27
     timeout-minutes: 60
     strategy:
