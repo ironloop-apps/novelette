@@ -55,5 +55,19 @@ class ReaderKeyController: UIViewController {
     @objc private func keyUp() { hideControls(); keyLine(forward: false) }
     @objc private func keyNextChapter() { Task { await model.next() } }
     @objc private func keyPreviousChapter() { Task { await model.previous() } }
-    @objc private func keyClose() { model.leave?() }
+    @objc private func keyClose() {
+        PerfProbe.shared.record(model.leave == nil ? "key.close.unset" : "key.close", 1)
+        model.leave?()
+    }
+
+    /// Escape reaches the page as a plain key press when no command takes it.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presentedViewController == nil, !model.showSettings, !model.showChapters,
+           presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
+            PerfProbe.shared.record("key.escape.press", 1)
+            keyClose()
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
 }

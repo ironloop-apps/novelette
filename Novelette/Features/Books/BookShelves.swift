@@ -365,7 +365,9 @@ struct BookShelvesView: View {
                 .padding(.vertical, 8)
         }
         .buttonStyle(.plain)
-        .glassSurface(in: Capsule(), interactive: true)
+        // Not interactive glass: on iPhone a cover's menu opens over this row, and taps on the menu
+        // there did nothing (the tours' "Not Interested"; on iPad the menu opens clear of it and works).
+        .glassSurface(in: Capsule())
         .accessibilityIdentifier(id)
     }
 
@@ -488,7 +490,8 @@ struct ActiveGetRow: View {
             }
             .padding(.horizontal, 14)
             .frame(maxHeight: .infinity)
-            .glassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+            // Not interactive, for the menus that open over it (see toolButton).
+            .glassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
