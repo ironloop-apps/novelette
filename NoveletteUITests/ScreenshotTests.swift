@@ -1530,7 +1530,7 @@ final class ReaderTours: ScreenshotTests {
     }
 
     /// The bar's scrubber moves through the chapter, in both modes, and leaves the controls showing.
-    /// An iPad keyboard: arrows and space through the pages, Escape to close; tabs by number.
+    /// An iPad keyboard: arrows and space through the pages, ⌘[ to close; tabs by number.
     func testKeyboardTurnsPagesAndCloses() {
         launch(["-readerMode", "paged"])
         openFirstNovel()
@@ -1548,8 +1548,8 @@ final class ReaderTours: ScreenshotTests {
         app.typeKey(" ", modifierFlags: [])
         sleep(1)
         XCTAssertEqual(readerState, second, "space turns the page")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 4), "Escape closes the reader | \(perf)")
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 4), "Command-[ closes the reader | \(perf)")
         app.typeKey("3", modifierFlags: .command)
         wait("history.resume.n-ember")
         app.terminate()
@@ -1563,8 +1563,8 @@ final class ReaderTours: ScreenshotTests {
         app.typeKey(" ", modifierFlags: [])
         sleep(1)
         XCTAssertNotEqual(element("reader.anchor").label, top, "space scrolls on")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 4), "Escape closes the scrolling reader | \(perf)")
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 4), "Command-[ closes the scrolling reader | \(perf)")
     }
 
     func testScrubberMovesThroughChapter() {

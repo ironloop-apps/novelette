@@ -1,7 +1,7 @@
 import UIKit
 
 /// The keyboard for a reader's pages: arrows and the space bar move through the chapter, ⌘ with an
-/// arrow changes chapter, Escape closes. iPadOS lists them when ⌘ is held.
+/// arrow changes chapter, ⌘[ or Escape closes. iPadOS lists them when ⌘ is held.
 class ReaderKeyController: UIViewController {
     let model: ReaderModel
 
@@ -40,7 +40,9 @@ class ReaderKeyController: UIViewController {
             UIKeyCommand(action: #selector(keyUp), input: UIKeyCommand.inputUpArrow),
             UIKeyCommand(title: "Next Chapter", action: #selector(keyNextChapter), input: forward, modifierFlags: .command),
             UIKeyCommand(title: "Previous Chapter", action: #selector(keyPreviousChapter), input: back, modifierFlags: .command),
-            UIKeyCommand(title: "Close", action: #selector(keyClose), input: UIKeyCommand.inputEscape),
+            // Back, as in Apple's apps. Escape too, though the simulator never delivers it to the page.
+            UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
+            UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
         ]
         // Otherwise the text view and iPadOS's focus movement take the arrows and the space bar.
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
@@ -55,19 +57,5 @@ class ReaderKeyController: UIViewController {
     @objc private func keyUp() { hideControls(); keyLine(forward: false) }
     @objc private func keyNextChapter() { Task { await model.next() } }
     @objc private func keyPreviousChapter() { Task { await model.previous() } }
-    @objc private func keyClose() {
-        PerfProbe.shared.record(model.leave == nil ? "key.close.unset" : "key.close", 1)
-        model.leave?()
-    }
-
-    /// Escape reaches the page as a plain key press when no command takes it.
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if presentedViewController == nil, !model.showSettings, !model.showChapters,
-           presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
-            PerfProbe.shared.record("key.escape.press", 1)
-            keyClose()
-            return
-        }
-        super.pressesBegan(presses, with: event)
-    }
+    @objc private func keyClose() { model.leave?() }
 }
