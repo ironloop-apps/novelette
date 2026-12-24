@@ -35,7 +35,8 @@ struct NovelDetailPage: View {
         nonmutating set { app.updateChapters(novelId) { $0 = newValue } }
     }
     private var resume: ReadingProgress? { entry.resume ?? app.progress[novelId] }
-    private var fromCache: Bool { entry.detail != nil && entry.fetchedAt == nil }
+    /// Only once the server was asked and didn't answer: every page opens from its saved copy.
+    private var fromCache: Bool { entry.detail != nil && entry.error != nil }
     private var error: String? { entry.error }
     @State private var loading = true
     @AppStorage("novel.newestFirst") private var newestFirst = true
@@ -127,8 +128,10 @@ struct NovelDetailPage: View {
 
     private func goToCurrent() {
         guard let id = currentShown else { return }
+        guard !term.isEmpty else { endSearch(); jump = ChapterJump(id: id); return }
         endSearch()
-        jump = ChapterJump(id: id)
+        // Once the whole list is back.
+        DispatchQueue.main.async { jump = ChapterJump(id: id) }
     }
 
     private func endSearch() { searching = false; term = "" }
@@ -228,6 +231,10 @@ struct NovelDetailPage: View {
             }
         }
         .coverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title, zoom: coverZoom)
+        .alert("Download \(asking.count) chapters?", isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
+            Button("Download") { [asking] in queue(asking) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("They download one after another, which takes a while. You can go on reading.") }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -534,7 +541,7 @@ struct NovelDetailPage: View {
             offline.append(UIAction(title: "Download", image: UIImage(systemName: "arrow.down.circle")) { _ in app.downloads.enqueue([chapter], novelTitle: title) })
         }
         offline.append(UIAction(title: "Download From Here", image: UIImage(systemName: "arrow.down.circle")) { _ in
-            app.downloads.enqueue(chaptersFrom(chapter), novelTitle: title)
+            download(chaptersFrom(chapter))
         })
         offline.append(UIAction(title: "Cache on Server", image: UIImage(systemName: "externaldrive.badge.plus")) { _ in serverCache([chapter]) })
         offline.append(UIAction(title: "Refetch Content", image: UIImage(systemName: "arrow.clockwise")) { _ in
@@ -577,7 +584,7 @@ struct NovelDetailPage: View {
                 .disabled(selected.isEmpty)
                 .accessibilityIdentifier("novel.selection.download")
                 .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $downloadChoice) {
-                    Button("Download") { app.downloads.enqueue(picked, novelTitle: title); endSelection() }
+                    Button("Download") { download(picked); endSelection() }
                     Button("Delete Downloads", role: .destructive) { app.downloads.delete(picked); endSelection() }
                     Button("Cache on Server") { serverCache(picked); endSelection() }
                     Button("Clear Server Cache", role: .destructive) { clearServerCache(picked); endSelection() }
@@ -622,7 +629,10 @@ struct NovelDetailPage: View {
         ToolbarItem(placement: .principal) {
             // Asking the source for new chapters says so there, as Mail does checking for messages:
             // it shows however far down the list is scrolled.
-            if let check = checkShown {
+            if let said {
+                Text(said).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityIdentifier("novel.said")
+            } else if let check = checkShown {
                 HStack(spacing: 6) {
                     if check == .checking { ProgressView().controlSize(.small) }
                     Text(check.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
@@ -679,10 +689,10 @@ struct NovelDetailPage: View {
                 }
                 Section {
                     Menu {
-                        Button { app.downloads.enqueue(chapters.filter { !$0.isRead }, novelTitle: title) } label: {
-                            Label("Unread Chapters", systemImage: "arrow.down.circle")
-                        }
-                        Button { app.downloads.enqueue(chapters, novelTitle: title) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
+                        Button { downloadAhead(10) } label: { Label("Next 10 Chapters", systemImage: "arrow.down.circle") }
+                        Button { downloadAhead(25) } label: { Label("Next 25 Chapters", systemImage: "arrow.down.circle") }
+                        Button { download(chapters.filter { !$0.isRead }) } label: { Label("Unread Chapters", systemImage: "circle") }
+                        Button { download(chapters) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
                         // A submenu asks first, as the library button's Remove does.
                         Menu {
                             Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
@@ -749,6 +759,31 @@ struct NovelDetailPage: View {
                 checkEnded = true
             } catch is CancellationError {
             } catch { notice = error.localizedDescription }
+        }
+    }
+
+    // MARK: Downloads
+
+    /// A large download waiting for a yes.
+    @State private var asking: [ChapterSummary] = []
+    /// What a download did, in the bar for a moment.
+    @State private var said: String?
+
+    private func downloadAhead(_ count: Int) {
+        download(ReadMarks.ahead(count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
+    }
+
+    private func download(_ list: [ChapterSummary]) {
+        let new = list.filter { !app.downloads.isDownloaded($0.id) && !app.downloads.isQueued($0.id) }
+        if new.count > DownloadQueue.askAbove { asking = new } else { queue(new) }
+    }
+
+    private func queue(_ list: [ChapterSummary]) {
+        let text = DownloadQueue.said(app.downloads.enqueue(list, novelTitle: title))
+        said = text
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if said == text { said = nil }
         }
     }
 

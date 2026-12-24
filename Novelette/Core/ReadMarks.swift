@@ -77,6 +77,14 @@ enum ReadMarks {
             : list.filter { order($0) < here }.max { order($0) < order($1) }
     }
 
+    /// The next chapters to read, from where reading goes on, leaving out those `held` already:
+    /// asking twice for ten gets twenty.
+    static func ahead(_ count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {
+        let order = serverOrder(list)
+        let last = list.filter(\.isRead).map(order).max() ?? -.infinity
+        return Array(list.filter { order($0) > last && !held($0.id) }.sorted { order($0) < order($1) }.prefix(count))
+    }
+
     /// The fewest marks that say the same: one for a whole novel or all of it up to a chapter, else
     /// one a chapter. Only reading has an "up to": the server's opposite takes the same end back.
     static func marks(for chosen: [ChapterSummary], of all: [ChapterSummary], novel: String, read: Bool) -> [ReadMark] {

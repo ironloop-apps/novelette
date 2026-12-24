@@ -67,6 +67,12 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(ReadMarks.neighbour(of: "c4", forward: true, in: l)?.id, "c3")
     }
 
+    func testNextOnesToDownload() {
+        let l = list(30, read: [1, 4])
+        XCTAssertEqual(ReadMarks.ahead(3, in: l.reversed(), held: { $0 == "c6" }).map(\.id), ["c5", "c7", "c8"])
+        XCTAssertEqual(ReadMarks.ahead(50, in: l, held: { _ in false }).count, 26)
+    }
+
     func testFewestMarks() {
         let l = list(5)
         XCTAssertEqual(ReadMarks.marks(for: Array(l[0...2]), of: l, novel: "n", read: true).map(\.throughId), ["c3"])

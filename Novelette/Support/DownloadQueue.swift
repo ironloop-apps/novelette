@@ -46,6 +46,12 @@ final class DownloadQueue {
         return made
     }
 
+    /// More than this at once asks first.
+    static let askAbove = 100
+    static func said(_ queued: Int) -> String {
+        queued == 0 ? "Nothing new to download" : "\(queued) \(queued == 1 ? "chapter" : "chapters") queued"
+    }
+
     var pendingCount: Int { queue.count + (active == nil ? 0 : 1) }
 
     func isDownloaded(_ id: String) -> Bool { downloaded.contains(id) }

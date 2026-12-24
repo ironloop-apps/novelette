@@ -1323,8 +1323,10 @@ final class LibraryViewController: UIViewController {
             UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in self?.migrate(novel) },
         ]
         var downloads: [UIMenuElement] = [UIMenu(title: "Download", image: UIImage(systemName: "arrow.down.circle"), children: [
-            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, unreadOnly: false) },
+            UIAction(title: "Next 10 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 10) },
+            UIAction(title: "Next 25 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 25) },
             UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { [weak self] _ in self?.download(novel, unreadOnly: true) },
+            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in self?.download(novel) },
         ])]
         if downloaded.contains(novel.id) {
             downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
@@ -1367,11 +1369,21 @@ final class LibraryViewController: UIViewController {
     }
 
     /// Device downloads need the chapter list, which the Library feed does not carry.
-    private func download(_ novel: LibraryNovel, unreadOnly: Bool) {
+    private func download(_ novel: LibraryNovel, unreadOnly: Bool = false, ahead: Int? = nil) {
         Task {
             do {
                 let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
-                app.downloads.enqueue(unreadOnly ? chapters.filter { !$0.isRead } : chapters, novelTitle: novel.title)
+                let downloads = app.downloads
+                func held(_ id: String) -> Bool { downloads.isDownloaded(id) || downloads.isQueued(id) }
+                let chosen = (ahead.map { ReadMarks.ahead($0, in: chapters, held: held) } ?? (unreadOnly ? chapters.filter { !$0.isRead } : chapters))
+                    .filter { !held($0.id) }
+                func queue() { showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title))) }
+                guard chosen.count > DownloadQueue.askAbove else { return queue() }
+                let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
+                                              preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
+                presenter.present(alert, animated: true)
             } catch { showNotice(error.localizedDescription) }
         }
     }
