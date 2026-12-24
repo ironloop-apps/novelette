@@ -771,8 +771,10 @@ final class LibraryViewController: UIViewController {
                 spinning = true
                 emptyView.hide()
             } else if app.publications.isEmpty {
-                emptyView.show(image: "book.closed", title: app.publicationsError == nil ? "No books" : "Couldn't load books",
-                               text: app.publicationsError ?? "Books imported on the server appear here.", actions: [])
+                let failed = app.publicationsError != nil
+                emptyView.show(image: "book.closed", title: failed ? "Couldn't load books" : "No books",
+                               text: app.publicationsError ?? "Books imported on the server appear here.",
+                               actions: failed ? [.init(title: "Try Again") { [weak self] in Task { await self?.app.loadPublications(force: true) } }] : [])
             } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.text.isEmpty {
                 showNoResults(bookQuery.text)
             } else {
@@ -1374,22 +1376,19 @@ final class LibraryViewController: UIViewController {
             state.append(UIAction(title: "Undo Finished", image: UIImage(systemName: "arrow.uturn.backward"), attributes: .destructive) { [weak self] _ in
                 self?.confirm(title: "Undo finished?", message: "This removes the finish date. Your place in the book is kept.", action: "Undo Finished") {
                     guard let self else { return }
-                    Task { try? await self.app.api.setPublicationFinished(book.id, false); await self.app.loadPublications(force: true) }
+                    self.change { try await self.app.setFinished(book.id, false) }
                 }
             })
         } else {
             state.append(UIAction(title: "Mark as Finished", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
                 guard let self else { return }
-                Task { try? await self.app.api.setPublicationFinished(book.id, true); await self.app.loadPublications(force: true) }
+                self.change { try await self.app.setFinished(book.id, true) }
             })
         }
         state.append(UIAction(title: "Start From Beginning", image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { [weak self] _ in
             self?.confirm(title: "Start from the beginning?", message: "This clears your saved place in the book.", action: "Start Over") {
                 guard let self else { return }
-                // This device's own place goes too, or the book reopens there and pushes it back.
-                self.app.store.remove(folder: "cache", key: "book-position:\(book.id)")
-                if let i = self.app.publications.firstIndex(where: { $0.id == book.id }) { self.app.publications[i].totalProgression = nil }
-                Task { try? await self.app.api.deletePublicationProgress(book.id); await self.app.loadPublications(force: true) }
+                self.change { try await self.app.startOver(book.id) }
             }
         })
         var offline: [UIMenuElement] = []
@@ -1421,6 +1420,16 @@ final class LibraryViewController: UIViewController {
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
+    }
+
+    /// Changes a book on the server and refreshes the shelf, or says why it couldn't.
+    private func change(_ work: @escaping @MainActor () async throws -> Void) {
+        Task { @MainActor in
+            do {
+                try await work()
+                await app.loadPublications(force: true)
+            } catch { showNotice(error.localizedDescription) }
+        }
     }
 
     private func showNotice(_ text: String) {

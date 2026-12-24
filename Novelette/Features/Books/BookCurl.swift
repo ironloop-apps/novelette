@@ -119,11 +119,15 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
             if dir > 0, next != nil || nextIsEdge { continue }
             if dir < 0, previous != nil || previousIsEdge { continue }
             guard await peek(dir, in: web) else {
+                // Refused at an edge, or cut off after it had moved.
+                _ = await peekBack(in: web, count: place.count)
                 if dir > 0 { nextIsEdge = true } else { previousIsEdge = true }
                 continue
             }
             let picture = try? await web.takeSnapshot(configuration: nil)
-            _ = await peek(-dir, in: web)
+            // The page count changed under the pictures (fonts, a new size) or the page didn't
+            // answer: they are of a layout that has gone. The page reports its new place itself.
+            guard await peekBack(in: web, count: place.count) else { invalidate(); return }
             if dir > 0 { next = picture } else { previous = picture }
         }
         // Anything moved meanwhile (a turn, a jump): these pictures are for an old place.
@@ -141,6 +145,13 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         (try? await web.callAsyncJavaScript(
             "if (!peekStep(dir)) return false; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
             arguments: ["dir": dir], in: nil, contentWorld: .page)) as? Bool ?? false
+    }
+
+    /// Returns to the page the peek left, and says whether the page count is still `count`.
+    private func peekBack(in web: WKWebView, count: Int) async -> Bool {
+        (try? await web.callAsyncJavaScript(
+            "const same = peekBack(count); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return same;",
+            arguments: ["count": count], in: nil, contentWorld: .page)) as? Bool ?? false
     }
 
     private func install(in host: UIView, over web: WKWebView) {

@@ -56,11 +56,37 @@ final class AppModel {
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
             publicationsError = nil
+            clearOldDownloads()
         } catch is CancellationError {
         } catch {
             publicationsError = error.localizedDescription
         }
         publicationsLoaded = true
+    }
+
+    /// The old app's downloads take up space nothing opens. They go once this app has loaded a
+    /// library with the sign-in it took over, so a takeover that fails loses nothing.
+    private func clearOldDownloads() {
+        guard !isUITesting, !defaults.bool(forKey: "legacy.downloadsCleared") else { return }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        Task.detached(priority: .background) {
+            LegacySignIn.removeLeftovers(in: documents)
+            UserDefaults.standard.set(true, forKey: "legacy.downloadsCleared")
+        }
+    }
+
+    /// Marks a book finished, or not, on the server and then the shelf.
+    func setFinished(_ id: String, _ finished: Bool) async throws {
+        try await api.setPublicationFinished(id, finished)
+        if let i = publications.firstIndex(where: { $0.id == id }) { publications[i].finished = finished }
+    }
+
+    /// Clears the saved place. The server's first: cleared only here, the book would reopen at
+    /// the server's, and cleared only there, this device would send its own back.
+    func startOver(_ id: String) async throws {
+        try await api.deletePublicationProgress(id)
+        store.remove(folder: "cache", key: "book-position:\(id)")
+        if let i = publications.firstIndex(where: { $0.id == id }) { publications[i].totalProgression = nil }
     }
 
     // MARK: Novel pages
@@ -180,8 +206,9 @@ final class AppModel {
     /// Books open full screen from the root too, so the wordbank can jump into one.
     var bookRequest: BookRequest?
 
-    func open(book: Publication, at locator: PublicationLocator? = nil, from source: String? = nil) {
-        bookRequest = BookRequest(book: book, jump: locator, zoomSource: source)
+    /// `visit`: the place is looked up (a search result, a saved word) rather than read on from.
+    func open(book: Publication, at locator: PublicationLocator? = nil, visit: Bool = false, from source: String? = nil) {
+        bookRequest = BookRequest(book: book, jump: locator, visit: visit, zoomSource: source)
     }
 
     var lockEnabled: Bool { didSet { defaults.set(lockEnabled, forKey: "lock.enabled") } }
@@ -257,12 +284,19 @@ final class AppModel {
             defaults = .standard
             store = OfflineStore()
             var saved = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
-            // Installed over the old app: stay signed in, and keep its alerts on.
-            if !saved.isComplete, let old = LegacyApp.signIn() {
+            // Installed over the old app: stay signed in, and keep its alerts on. Once only, or
+            // clearing the sign-in here would bring the old one back at the next launch. It counts
+            // as done when the copy reads back, so a locked keychain is tried again.
+            if saved.isComplete {
+                defaults.set(true, forKey: LegacyApp.signInDone)
+            } else if !defaults.bool(forKey: LegacyApp.signInDone), let old = LegacyApp.signIn() {
                 saved = old
                 Keychain.set(old.baseURL, for: "baseURL")
                 Keychain.set(old.apiKey, for: "apiKey")
                 defaults.set(true, forKey: "push.carryOver")
+                if Keychain.get("baseURL") == old.baseURL, Keychain.get("apiKey") == old.apiKey {
+                    defaults.set(true, forKey: LegacyApp.signInDone)
+                }
             }
             creds = saved
             transport = URLSessionTransport()
@@ -304,8 +338,6 @@ final class AppModel {
         ai.changed = { [weak shelves] in shelves?.switchesChanged() }
         if !testing {
             wordbank.importLegacyIfPresent()
-            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            Task.detached(priority: .background) { LegacySignIn.removeLeftovers(in: documents) }
         }
     }
 
@@ -315,6 +347,13 @@ final class AppModel {
         if !isUITesting {
             Keychain.set(normalised.baseURL, for: "baseURL")
             Keychain.set(normalised.apiKey, for: "apiKey")
+            defaults.set(true, forKey: LegacyApp.signInDone)
+            if !normalised.isComplete {
+                // Cleared on purpose: the old app's copy goes too, as the keychain outlives the app
+                // and a reinstall would sign in with it.
+                LegacyApp.forgetSignIn()
+                defaults.removeObject(forKey: "push.carryOver")
+            }
         }
         credentials = normalised
         if changedServer {
@@ -432,6 +471,7 @@ final class AppModel {
             libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
+            clearOldDownloads()
             Task { await outbox.drain(using: api) }
         } catch is CancellationError {
         } catch {

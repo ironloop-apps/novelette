@@ -467,12 +467,12 @@ struct BookShelvesView: View {
     private func openFindResult(_ result: BookFindResult) {
         guard let id = result.publicationId else { return }
         if let book = app.publications.first(where: { $0.id == id }) {
-            app.open(book: book, at: result.locator)
+            app.open(book: book, at: result.locator, visit: true)
             return
         }
         Task {
             guard let book = try? await app.api.publication(id) else { return }
-            app.open(book: book, at: result.locator)
+            app.open(book: book, at: result.locator, visit: true)
         }
     }
 
@@ -845,6 +845,11 @@ extension GetProgressSection {
     fileprivate func confirmRow(_ candidate: GetCandidate) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Goes to your seedbox, then into Books.").font(.footnote).foregroundStyle(.secondary)
+            if let warning = GetLogic.formatWarning(candidate) {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(.orange)
+                    .accessibilityIdentifier("get.format.warning")
+            }
             HStack {
                 Button("Cancel", role: .cancel) { withAnimation { chosen = nil } }
                     .buttonStyle(.bordered)

@@ -65,8 +65,13 @@ struct DiscoverAllView: View {
                     ContentUnavailableView.search(text: query)
                 }
             } else if failed && pool.isEmpty && picks.isEmpty {
-                ContentUnavailableView("Couldn't Load", systemImage: "wifi.exclamationmark",
-                                       description: Text("Pull to try again."))
+                ContentUnavailableView {
+                    Label("Couldn't Load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("The list didn't arrive from the server.")
+                } actions: {
+                    Button("Try Again") { loaded = false; Task { await load() } }
+                }
             }
         }
         .navigationTitle("You Might Like")

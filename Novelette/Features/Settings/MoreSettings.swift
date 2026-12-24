@@ -344,7 +344,7 @@ struct WordbankView: View {
                 return
             }
             app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
-                                                        progression: entry.progression, highlight: entry.quoteHighlight))
+                                                        progression: entry.progression, highlight: entry.quoteHighlight), visit: true)
         }
     }
 }

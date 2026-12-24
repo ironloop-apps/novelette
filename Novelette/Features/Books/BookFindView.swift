@@ -16,6 +16,8 @@ final class BookFindSession {
     private(set) var searching = false
     private(set) var hasSearched = false
     private(set) var error: String? = nil
+    /// Asking again can help: not when search is off on the server or the key is wrong.
+    private(set) var canRetry = true
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
 
@@ -65,6 +67,13 @@ final class BookFindSession {
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
+            // The last search's results would read as this one's.
+            results = []
+            index = nil
+            switch error as? APIError {
+            case .unauthorized?, .status(501)?: canRetry = false
+            default: canRetry = true
+            }
             self.error = errorMessage(for: error)
             hasSearched = true
         }
@@ -95,6 +104,14 @@ struct BookFindView: View {
         NavigationStack {
             List {
                 Group {
+                    if session.searching, !session.results.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("Searching…").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("find.searching")
+                    }
                     if FindLogic.isIndexBuilding(session.index), session.hasSearched, !session.results.isEmpty {
                         Section {
                             buildingBanner
@@ -150,10 +167,15 @@ struct BookFindView: View {
                     session.clear()
                     fieldFocused = true
                 } label: {
+                    // A full-size target that doesn't make the field any taller.
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, -12)
+                .padding(.trailing, -12)
                 .accessibilityLabel("Clear")
             }
         }
@@ -291,11 +313,11 @@ struct BookFindView: View {
             }
         } else if let error = session.error, session.results.isEmpty {
             ContentUnavailableView {
-                Label("Can't Reach the Server", systemImage: "wifi.exclamationmark")
+                Label("Couldn't Search", systemImage: "exclamationmark.magnifyingglass")
             } description: {
                 Text(error)
             } actions: {
-                Button("Try Again") { Task { await session.submit() } }
+                if session.canRetry { Button("Try Again") { Task { await session.submit() } } }
             }
         } else if session.hasSearched && session.results.isEmpty {
             ContentUnavailableView {

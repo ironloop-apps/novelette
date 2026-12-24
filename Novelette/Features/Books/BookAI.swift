@@ -346,8 +346,9 @@ final class BookAISession {
     }
 
     /// The reader turned past the last page. `place`: that page, so going back closes the card.
-    func offerAfterword(place: String) {
-        guard service.on(.afterword), !endOffer else { return }
+    /// The card is there with every AI tool off too: it is where a book is marked finished.
+    func offerEnd(place: String) {
+        guard !endOffer else { return }
         reachedEnd = true
         cardPlace = place
         withAnimation(.snappy) { endOffer = true }
@@ -390,15 +391,7 @@ struct PreviouslyCard: View {
                 Label("Previously", systemImage: "clock.arrow.circlepath")
                     .font(.headline)
                 Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                }
-                .glassButton()
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("previously.close")
+                CardCloseButton(id: "previously.close", action: close)
             }
             // Short recaps sit in the card as they are; long ones scroll inside it.
             ScrollView {
@@ -558,6 +551,7 @@ struct WhoIsWhoView: View {
                 .readerCards()
             }
             .accessibilityIdentifier("who.list")
+            .readerSurfaceInside()
             .overlay {
                 if shown.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
             }
@@ -640,6 +634,8 @@ struct RecapDisclosure: View {
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
+                .padding(.trailing, 24)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -72,7 +72,7 @@ struct SeriesStoryView: View {
                         Text("Book by Book")
                     } footer: {
                         if (recap.items ?? []).contains(where: { !$0.isReady }) {
-                            Text("Recaps marked “Being written…” appear after the next AI run.")
+                            Text("Recaps marked “Being written…” will appear here once they are.")
                         }
                     }
                 }
@@ -169,14 +169,7 @@ struct SeriesOfferCard: View {
                         .font(.headline)
                         .lineLimit(2)
                     Spacer()
-                    Button(action: close) {
-                        Image(systemName: "xmark").font(.footnote.weight(.semibold))
-                    }
-                    .glassButton()
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("seriesoffer.close")
+                    CardCloseButton(id: "seriesoffer.close", action: close)
                 }
                 Text(neverRead ? "Before you start, catch up on \(SeriesLogic.covered(recap) ?? "the earlier books")."
                                : "Catch up on the story so far.")

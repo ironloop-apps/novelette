@@ -248,4 +248,11 @@ final class BookExtrasTests: XCTestCase {
         XCTAssertEqual(DiscoverFilter.topTags(pool), ["Fantasy", "Literary"], "shared tags only, the most common first")
         XCTAssertEqual(DiscoverFilter.sources(pool), [.wantToRead, .similar, .genreNew])
     }
+
+    func testWarnsBeforeDownloadingACopyBooksCannotOpen() {
+        func copy(_ format: String?) -> GetCandidate { GetCandidate(id: "1", title: "T", format: format) }
+        for fine in ["epub", "EPUB", "epub, mobi", nil, ""] { XCTAssertNil(GetLogic.formatWarning(copy(fine)), fine ?? "none") }
+        XCTAssertEqual(GetLogic.formatWarning(copy("pdf"))?.hasPrefix("This copy is PDF."), true)
+        XCTAssertEqual(GetLogic.formatWarning(copy("azw3 mobi"))?.hasPrefix("This copy is AZW3/MOBI."), true)
+    }
 }

@@ -131,11 +131,12 @@ enum ReaderAutoHide {
     /// doesn't count: hiding the bar under its own open menu left the buttons to be drawn late
     /// when the controls came back.
     static func wait(_ seconds: Double) async -> Bool {
+        PointerWatch.shared.start()
         var quiet = 0.0
         while quiet < seconds {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return false }
-            quiet = menuOpen ? 0 : quiet + 0.25
+            quiet = menuOpen || PointerWatch.shared.overBars ? 0 : quiet + 0.25
         }
         return true
     }
@@ -150,6 +151,46 @@ enum ReaderAutoHide {
         return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
             .contains { holds($0, 2) }
     }
+}
+
+/// Where a trackpad's or mouse's pointer rests, so the controls don't slide away from under it.
+@MainActor
+final class PointerWatch: NSObject, UIGestureRecognizerDelegate {
+    static let shared = PointerWatch()
+    private weak var window: UIWindow?
+    private var point: CGPoint?
+    private var movedAt = Date.distantPast
+
+    /// Listens on the window: the bars are the system's, over anything the reader draws.
+    func start() {
+        guard let key = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              key !== window else { return }
+        window = key
+        point = nil
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        hover.delegate = self
+        hover.cancelsTouchesInView = false
+        key.addGestureRecognizer(hover)
+    }
+
+    @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
+        switch hover.state {
+        case .began, .changed:
+            point = hover.location(in: hover.view)
+            movedAt = Date()
+        default:
+            point = nil
+        }
+    }
+
+    /// Over the top or bottom bar. For a minute at most: a pointer left there and forgotten
+    /// must not keep the controls up over the page.
+    var overBars: Bool {
+        guard let window, let point, Date().timeIntervalSince(movedAt) < 60 else { return false }
+        return point.y < window.safeAreaInsets.top + 60 || point.y > window.bounds.height - window.safeAreaInsets.bottom - 60
+    }
+
+    nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// The progress readout in the bottom bar, or a short message in its place for a moment,

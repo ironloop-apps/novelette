@@ -67,6 +67,18 @@ final class BookDiscoveryTours: ScreenshotTests {
         XCTAssertTrue(wait("find.result.0", 5).exists, "previous results remain while the book is open")
         snap("find-04-kept-open")
         wait("find.done").tap()
+
+        // Looking something up never moves the saved place, however far the reader pages about.
+        sleep(1)
+        if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
+        // On and back, so a short section never runs on into the reader's own page.
+        for _ in 0..<3 { tapAt(0.92, 0.5); usleep(900_000); tapAt(0.5, 0.88); usleep(900_000) }
+        XCTAssertTrue(wait("ask.back").exists, "the way back stays after six turns")
+        XCTAssertTrue(element("ask.stay").exists)
+        showBookControls()
+        wait("book.close").tap()
+        openReader()
+        XCTAssertTrue(element("ask.back").waitForNonExistence(timeout: 2), "reopened at the reader's own page (Part 2)")
     }
 
     func testFindInBookStates() {
@@ -126,7 +138,11 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         hit.tap()
         XCTAssertTrue(wait("book.page", 40).exists, "tapping a cross-book result opens the book at the passage")
+        XCTAssertTrue(wait("ask.back", 10).exists, "opened to look: the book's own page is kept")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
         snap("search-books-02-opened")
+        wait("ask.back").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20), "back at the reader's own page")
     }
 
     func testShelfToolsShownWhenShelvesEmpty() {

@@ -76,7 +76,7 @@ final class BookRecapsTests: XCTestCase {
         let ready = try decode(PublicationWho.self, #"{"upto":1,"items":[{"name":"A","description":"b"}]}"#)
         XCTAssertEqual(RecapLogic.whoState(ready, error: nil, loading: true), .ready)
         XCTAssertNil(AIEntryState.ready.subtitle(names: true))
-        XCTAssertEqual(AIEntryState.notYet.subtitle(names: true), "After the next AI run")
+        XCTAssertEqual(AIEntryState.notYet.subtitle(names: true), "Not written yet")
         // Every line fits a narrow menu on one line.
         for state in [AIEntryState.loading, .notYet, .nothingRead, .offline, .failed] {
             XCTAssertLessThanOrEqual(state.subtitle(names: true)?.count ?? 0, 24, "\(state)")

@@ -396,6 +396,14 @@ enum GetLogic {
     /// Only a request nothing was sent for can be called off.
     static func cancellable(_ r: GetRequest) -> Bool { [.searching, .choose, .notFound].contains(phase(r)) }
 
+    /// Said before a download when the copy isn't an EPUB, the only kind Books opens. Nothing is
+    /// said when the listing doesn't name a format.
+    static func formatWarning(_ c: GetCandidate) -> String? {
+        let formats = (c.format ?? "").uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard !formats.isEmpty, !formats.contains("EPUB") else { return nil }
+        return "This copy is \(formats.joined(separator: "/")). Only EPUBs open in Books, so it may never appear there."
+    }
+
     /// Whether the request is for this book: Hardcover's number when both have one, else the title.
     static func isFor(_ r: GetRequest, hardcoverId: Int?, title: String) -> Bool {
         if let a = r.hardcoverId, let b = hardcoverId { return a == b }

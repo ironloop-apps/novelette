@@ -221,34 +221,47 @@ struct AfterwordRow: View {
     }
 }
 
-/// Over the last page when the reader turns past it: nothing is told until they ask.
-struct AfterwordOffer: View {
+/// Over the last page when the reader turns past it: mark the book finished, go on to the next
+/// volume, and After the Last Page where that is on. Nothing of the ending is told until asked.
+struct EndCard: View {
+    let model: BookReaderModel
     let read: () -> Void
+    let next: (Publication) -> Void
     let close: () -> Void
 
     var body: some View {
+        let volume = model.nextVolume
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("The End", systemImage: "text.book.closed").font(.headline)
                     Spacer()
-                    Button(action: close) { Image(systemName: "xmark").font(.footnote.weight(.semibold)) }
-                        .glassButton()
-                        .buttonBorderShape(.circle)
-                        .controlSize(.small)
-                        .accessibilityLabel("Close")
-                        .accessibilityIdentifier("afterword.close")
+                    CardCloseButton(id: "afterword.close", action: close)
                 }
-                Text("The ending explained, the hints that led to it, and what's left open.").font(.callout)
-                Button(action: read) {
-                    Text(BriefKind.afterword.title).frame(maxWidth: .infinity).padding(.vertical, 2)
+                if model.finished {
+                    Label("Finished", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.green)
+                        .accessibilityIdentifier("end.finished")
+                } else {
+                    wide("Mark as Finished", id: "end.finish") { Task { await model.markFinished() } }
+                        .glassProminentButton()
+                        .disabled(model.finishing)
+                    if let error = model.finishError {
+                        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.error")
+                    }
                 }
-                .glassProminentButton()
-                .accessibilityIdentifier("afterword.read")
+                if let volume {
+                    wide("Read Next: \(volume.title)", id: "end.next") { next(volume) }.glassButton()
+                }
+                if model.offerAfterword {
+                    Text("The ending explained, the hints that led to it, and what's left open.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    wide(BriefKind.afterword.title, id: "afterword.read", action: read).glassButton()
+                }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.leading, 20)
+            .padding(.trailing, 12)
+            .padding(.vertical, 12)
             .frame(maxWidth: 620, alignment: .leading)
             .glassSurface(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .padding(.horizontal, 12)
@@ -257,6 +270,33 @@ struct AfterwordOffer: View {
             .accessibilityIdentifier("afterword.offer")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func wide(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 2)
+        }
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// The close button of a card over the page: a small circle with a full-size target around it.
+struct CardCloseButton: View {
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 30, height: 30)
+                .glassSurface(in: Circle(), interactive: true)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
+        .accessibilityIdentifier(id)
     }
 }
 

@@ -95,6 +95,8 @@ final class PushManager {
     }
 
     func disable() async {
+        // Turned off on purpose: the old app's setting must not turn them on again at launch.
+        defaults.removeObject(forKey: "push.carryOver")
         guard let token = registeredToken, let app else { return }
         try? await app.api.unregisterDevice(token: token)
         registeredToken = nil
@@ -124,6 +126,7 @@ final class PushManager {
             let expo = try JSONDecoder().decode(Reply.self, from: data).data.expoPushToken
             try await app.api.registerDevice(token: expo)
             registeredToken = expo
+            defaults.removeObject(forKey: "push.carryOver")
             status = "Registered for new-chapter alerts."
         } catch {
             status = "Could not register: \(error.localizedDescription)"

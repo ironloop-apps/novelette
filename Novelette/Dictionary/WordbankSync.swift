@@ -152,7 +152,7 @@ struct WordDetailView: View {
         case .pending:
             Section {
                 Label("Being written…", systemImage: "sparkles").foregroundStyle(.secondary).accessibilityIdentifier("word.pending")
-            } footer: { Text("An AI explanation of this word appears after the next AI run.") }
+            } footer: { Text("An AI explanation of this word will appear here.") }
         case .failed:
             Section {
                 Label("No explanation could be written for this word.", systemImage: "exclamationmark.bubble")
@@ -193,7 +193,7 @@ struct WordDetailView: View {
                 return
             }
             app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
-                                                        progression: entry.progression, highlight: entry.quoteHighlight))
+                                                        progression: entry.progression, highlight: entry.quoteHighlight), visit: true)
         }
     }
 }

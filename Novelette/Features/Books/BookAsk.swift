@@ -4,8 +4,7 @@ import SwiftUI
 // powered by the server's local model, always bounded to what the reader has already read.
 
 /// One open book's Ask and Explain state: loads earlier questions once when needed, submits new
-/// ones, polls pending requests while reading continues, and tracks the unseen-answer banner and
-/// "Back to Your Page" return place.
+/// ones, polls pending requests while reading continues, and tracks the unseen-answer banner.
 @MainActor
 @Observable
 final class BookAskSession {
@@ -24,14 +23,10 @@ final class BookAskSession {
     private(set) var featureDisabled = false
     /// An answer that finished while the sheet was closed, driving the unobtrusive banner.
     private(set) var unseen: BookAnswer? = nil
-    /// Saved reading place from before jumping to a citation, cleared on return or after 5 turns.
-    private(set) var returnPlace: PublicationLocator? = nil
 
     private(set) var explanations: [String: BookExplanation] = [:]
     private(set) var explanationErrors: [String: String] = [:]
 
-    @ObservationIgnored private var turnsSinceJump = 0
-    @ObservationIgnored private var lastTurn = Date.distantPast
     @ObservationIgnored private var sheetOpen = false
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var poller: Task<Void, Never>?
@@ -188,31 +183,6 @@ final class BookAskSession {
         if unseen != nil {
             withAnimation(.snappy) { unseen = nil }
         }
-    }
-
-    func saveReturnPlace(_ locator: PublicationLocator?) {
-        if returnPlace == nil, let locator {
-            withAnimation(.snappy) { returnPlace = locator }
-        }
-        turnsSinceJump = 0
-    }
-
-    func notePageTurn() {
-        // One turn can pass through here twice (the tap, then the turn it starts).
-        guard returnPlace != nil, Date().timeIntervalSince(lastTurn) > 0.35 else { return }
-        lastTurn = Date()
-        turnsSinceJump += 1
-        if turnsSinceJump >= 5 {
-            withAnimation(.snappy) { returnPlace = nil }
-            turnsSinceJump = 0
-        }
-    }
-
-    func takeReturnPlace() -> PublicationLocator? {
-        let place = returnPlace
-        withAnimation(.snappy) { returnPlace = nil }
-        turnsSinceJump = 0
-        return place
     }
 
     // MARK: Explain
@@ -544,6 +514,8 @@ struct AskBookView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .background(Color.secondary.opacity(0.14), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("ask.cite.\(cite.number)")
@@ -798,15 +770,7 @@ struct AskAnswerBanner: View {
                     .glassProminentButton()
                     .controlSize(.small)
                     .accessibilityIdentifier("ask.banner.view")
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                }
-                .glassButton()
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("ask.banner.close")
+                CardCloseButton(id: "ask.banner.close", action: close)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -821,23 +785,72 @@ struct AskAnswerBanner: View {
     }
 }
 
-/// Small floating pill shown after jumping to a citation so the reader can return to their place.
+/// Shown while the page is somewhere the reader only came to look (a citation, a search result,
+/// a saved word, a note): back to their own page, or read on from here.
 struct AskReturnPill: View {
-    let action: () -> Void
+    /// Nil when their page couldn't be fetched.
+    let back: (() -> Void)?
+    let stay: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            Button(action: action) {
-                Label("Back to Your Page", systemImage: "arrow.uturn.backward")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+            HStack(spacing: 8) {
+                if let back {
+                    pill(back, id: "ask.back") { Label("Back to Your Page", systemImage: "arrow.uturn.backward") }
+                }
+                pill(stay, id: "ask.stay") { Text("Stay Here") }
             }
-            .buttonStyle(.plain)
-            .glassSurface(in: Capsule(), interactive: true)
+            .padding(.horizontal, 12)
             .padding(.bottom, 16)
-            .accessibilityIdentifier("ask.back")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func pill(_ action: @escaping () -> Void, id: String, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) {
+            label()
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassSurface(in: Capsule(), interactive: true)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// The book was read further on another device after this one had its page up: asked, not jumped.
+struct OtherDeviceCard: View {
+    let place: String
+    let go: () -> Void
+    let stay: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Continue From Your Other Device?", systemImage: "macbook.and.iphone").font(.headline)
+                Text(place.isEmpty ? "You've read this book there since." : "You've read this book there since, up to \(place).")
+                    .font(.callout)
+                HStack(spacing: 10) {
+                    Button(action: stay) { Text("Stay Here").frame(maxWidth: .infinity).padding(.vertical, 2) }
+                        .glassButton()
+                        .accessibilityIdentifier("otherdevice.stay")
+                    Button(action: go) { Text("Go There").frame(maxWidth: .infinity).padding(.vertical, 2) }
+                        .glassProminentButton()
+                        .accessibilityIdentifier("otherdevice.go")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .frame(maxWidth: 620, alignment: .leading)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("otherdevice.card")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

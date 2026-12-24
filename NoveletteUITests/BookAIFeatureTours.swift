@@ -153,7 +153,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     /// Nothing about the ending until the reader has turned past it; then it is offered, and an
     /// unfinished book has to be marked finished first.
     func testAfterTheLastPage() {
-        launch()
+        launch(["-aiBooks"])
         openBookPage()
         XCTAssertFalse(element("bookdetail.afterword").exists, "not on the page of a book still being read")
         openReader()
@@ -169,6 +169,8 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(4)
         for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
         XCTAssertTrue(wait("afterword.offer").exists, "turning past the last page offers it")
+        XCTAssertTrue(element("end.finish").exists, "and marking the book finished")
+        XCTAssertTrue(element("end.next").label.contains("Letters to the Keeper"), "and the next volume")
         sleep(1)
         snap("five-06-the-end")
         wait("afterword.read").tap()
@@ -325,5 +327,75 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
         for gone in ["I'm Lost", "Ask the Book", "Who's Who", "Previously On"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
         snap("five-24-menu-only-find")
+
+        // The end of the book is not AI: it can still be marked finished there.
+        tapAt(0.5, 0.8)
+        sleep(1)
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-2").tap()
+        sleep(4)
+        for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
+        XCTAssertTrue(wait("end.finish").exists, "the end card is there with every AI tool off")
+        XCTAssertFalse(element("afterword.read").exists, "without After the Last Page")
+        snap("five-25-end-card-no-ai")
+        element("end.finish").tap()
+        XCTAssertTrue(wait("end.finished", 5).exists, "marked finished in place")
+    }
+
+    // MARK: Two devices and the keyboard
+
+    /// Read on elsewhere, and the server is slow to say so: offered, never jumped to.
+    func testAnotherDevicesPlaceIsOffered() {
+        launch(["-otherDevice"])
+        openBookPage()
+        // Never opened here, so the first opening waits for the server's place.
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 50))
+        sleep(2)
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-0").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
+        sleep(3)
+        showBookControls()
+        wait("book.close").tap()
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 40), "opens at this device's place")
+        tapAt(0.92, 0.5)
+        XCTAssertTrue(wait("otherdevice.card", 25).exists, "the other device's place is offered")
+        XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 3"].exists, "the page has not moved by itself")
+        snap("five-26-other-device")
+        wait("otherdevice.go").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 20))
+        XCTAssertFalse(element("otherdevice.card").exists)
+    }
+
+    func testKeyboardInABook() {
+        launch()
+        openBookPage()
+        openReader()
+        func page() -> String { element("book.page").label }
+        sleep(2)
+        let first = page()
+        app.typeKey(.rightArrow, modifierFlags: [])
+        sleep(2)
+        let second = page()
+        XCTAssertNotEqual(second, first, "the right arrow turns the page")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        sleep(2)
+        XCTAssertEqual(page(), first, "the left arrow turns back")
+        app.typeKey(" ", modifierFlags: [])
+        sleep(2)
+        XCTAssertEqual(page(), second, "space turns the page")
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(wait("find.field", 5).exists, "Command-F opens Find in Book")
+        wait("find.done").tap()
+        sleep(2)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        sleep(2)
+        XCTAssertEqual(page(), first, "the page has the keys again after a panel")
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("book.web").waitForNonExistence(timeout: 5), "Command-[ closes the book")
     }
 }

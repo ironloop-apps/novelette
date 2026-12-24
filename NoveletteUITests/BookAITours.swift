@@ -308,7 +308,7 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(who.waitForExistence(timeout: 3))
         XCTAssertFalse(who.isEnabled, "Who's Who waits for names")
         XCTAssertFalse(menuItem("Previously On").isEnabled, "Previously On waits for recaps")
-        XCTAssertTrue(anyText(containing: "After the next AI run").exists, "the menu says when they will come")
+        XCTAssertTrue(anyText(containing: "Not written yet").exists, "the menu says why")
         sleep(1)
         snap("ai-11-menu-nothing-yet")
     }
