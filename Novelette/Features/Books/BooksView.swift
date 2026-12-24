@@ -916,7 +916,7 @@ enum BookHTML {
         body { letter-spacing: \(settings.letterSpacing)px; }
         p { margin: 0 0 \(settings.paragraphSpacing)em; }
         img, svg { max-width: 100% !important; height: auto !important; }
-        a { color: inherit !important; text-decoration: none; }
+        a { color: inherit !important; text-decoration: none; -webkit-tap-highlight-color: transparent; }
         </style>
         <style id="nv-colours">\(colours(palette))</style>
         <style>
@@ -1063,7 +1063,7 @@ enum BookHTML {
         // layout reflow the text, and the page's first words before the reflow are earlier
         // text, so holding onto them landed a page back (and saved that, drifting further).
         let held = null, lastFraction = null;
-        function heldFor(resource) { return held && held.resource === resource ? held : null; }
+        function heldFor(resource) { return held && held.quote && held.resource === resource ? held : null; }
         // The words at the top of a section's page, and how far through the section they are.
         function placeIn(section, fallback) {
           const h = heldFor(section.dataset.resource);
@@ -1117,10 +1117,11 @@ enum BookHTML {
           return true;
         }
         // For the curl's pictures: move a page and say nothing; the curl steps back at once.
+        let peeked = 0;
         function peekStep(dir) {
           const p = page + dir;
           if (!paged || p < 0 || p >= pageCount()) return false;
-          page = p;
+          page = p; peeked += dir;
           const body = document.body;
           body.style.transition = 'none';
           body.style.transform = 'translateX(' + (-page * W()) + 'px)';
@@ -1204,7 +1205,10 @@ enum BookHTML {
           const anchor = target || range;
           goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).map(m => m.fraction.toFixed(3) + '@p' + pageOfRange(m.range)).join(',')
                     + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
-          held = range ? { resource, quote, fraction: progression, range, until: performance.now() + 4000 } : null;
+          // Going back opens a section at its end. What's held is the end itself, not the words
+          // there: when the fonts arrive the text grows, and those words are then a page or two early.
+          held = range ? { resource, quote, fraction: progression, range, until: performance.now() + 4000 }
+               : !target && progression >= 1 ? { resource, end: true, until: performance.now() + 4000 } : null;
           if (paged) {
             let p;
             if (anchor) p = target ? Math.floor((docX(target.getBoundingClientRect()) + 1) / W()) : pageOfRange(range);
@@ -1220,12 +1224,28 @@ enum BookHTML {
           }
           if (held) requestAnimationFrame(holdTick);
         }
+        // The last page of a section, or the bottom when scrolling.
+        function toEnd(resource) {
+          const secs = sections(), i = secs.findIndex(s => s.dataset.resource === resource);
+          if (i < 0) return;
+          if (paged) {
+            const p = Math.max(sectionEndPage(secs, i) - 1, sectionStartPage(secs[i]));
+            if (p !== page) scrollToPage(p, false);
+          } else {
+            const y = Math.max(0, secs[i].offsetTop + secs[i].offsetHeight - window.innerHeight + 80);
+            if (Math.abs(y - window.scrollY) > 2) { window.scrollTo(0, y); locate(); }
+          }
+        }
         // For a few seconds after a reopen the text can still settle (fonts, styles, the
         // controls' insets), and not every settle sends an event. Each frame, the page follows
         // the held words until they stop moving or the reader moves.
         function holdTick() {
-          if (!held || !held.range || performance.now() > held.until) return;
-          if (paged) {
+          if (!held || performance.now() > held.until) return;
+          // The curl is photographing the neighbouring pages; it comes straight back.
+          if (peeked !== 0) { requestAnimationFrame(holdTick); return; }
+          if (held.end) {
+            toEnd(held.resource);
+          } else if (paged) {
             const p = pageOfRange(held.range);
             if (p !== page && p >= 0 && p < pageCount()) scrollToPage(p, false);
           } else {
@@ -1292,6 +1312,8 @@ enum BookHTML {
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
         function keepPlace() {
+          if (peeked !== 0) { reflowed(); return; }
+          if (held && held.end) { toEnd(held.resource); locate(); return; }
           const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
           const r = s ? nearestQuote(s, lastQuote, page, window.scrollY, lastFraction) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
@@ -1305,6 +1327,22 @@ enum BookHTML {
         // A finger moving the page (a drag turn, a scroll) lets go of the held place.
         document.addEventListener('touchmove', () => { held = null; }, { passive: true, capture: true });
         if (document.fonts) { document.fonts.ready.then(reflowed); document.fonts.addEventListener('loadingdone', reflowed); }
+        // Many books link each chapter's heading back to their contents page. A tap there is meant
+        // for the page, so a link that is a whole heading, or the whole first line of a chapter,
+        // is plain text. A contents page is all such links and keeps them.
+        const squash = t => t.replace(/\\s+/g, '');
+        sections().forEach(s => {
+          const long = s.textContent.length > 1000, start = squash(s.textContent).slice(0, 200);
+          const whole = new Map();
+          s.querySelectorAll('a[href*="/resources/"]').forEach(a => {
+            const b = a.closest('h1,h2,h3,h4,h5,h6') || (long ? a.closest('p,div') : null);
+            if (!b || whole.has(b)) return;
+            const text = squash(b.textContent), links = Array.from(b.querySelectorAll('a[href]'));
+            const heading = /^H[1-6]$/.test(b.tagName);
+            if (text && squash(links.map(l => l.textContent).join('')) === text && (heading || start.includes(text))) whole.set(b, links);
+          });
+          if (whole.size <= 3) whole.forEach(links => links.forEach(l => l.removeAttribute('href')));
+        });
         document.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', reflowed); });
         """
     }
@@ -1490,12 +1528,13 @@ struct BookReaderView: View {
     private func sheets(_ content: some View) -> some View {
         content
             .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 }), onDismiss: { model?.presentPending() }) {
-                contentsPanel.readerPanelScheme(palette)
+                contentsPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
                 ReaderSettingsSheet(done: { showSettings = false })
                     .readerPanelPresentation()
                     .readerPanelScheme(palette)
+                    .readerSheetSurface(palette)
             }
             .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
                 whoPanel.readerPanelScheme(palette).readerSheetSurface(palette)
@@ -1529,10 +1568,10 @@ struct BookReaderView: View {
                 }
             }
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
-                WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette)
+                WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
-                HighlightSheet(entry: entry) { model?.removeHighlight(entry) }.readerPanelScheme(palette)
+                HighlightSheet(entry: entry) { model?.removeHighlight(entry) }.readerPanelScheme(palette).readerSheetSurface(palette)
             }
     }
 

@@ -113,6 +113,7 @@ struct BookFindView: View {
             }
             .overlay { emptyOrStatusOverlay }
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
+            .readerSurfaceInside()
             .navigationTitle(isCrossBook ? "Search Inside Books" : "Find in Book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

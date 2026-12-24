@@ -422,6 +422,7 @@ struct AskBookView: View {
                     session.setSheetOpen(false)
                 }
             }
+            .readerSurfaceInside()
             .navigationTitle("Ask the Book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -688,6 +689,7 @@ struct ExplainSheet: View {
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .readerSurfaceInside()
             .navigationTitle("Explain")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

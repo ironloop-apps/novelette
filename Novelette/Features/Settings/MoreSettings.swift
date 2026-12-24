@@ -556,8 +556,12 @@ struct ThemeColorRow: View {
 /// Applies the custom app background, when one is set, behind lists and grids.
 struct ThemedBackground: ViewModifier {
     @AppStorage("app.color.background") private var hex = ""
+    @Environment(\.readerSurface) private var readerSurface
     func body(content: Content) -> some View {
-        if hex.isEmpty {
+        if readerSurface != nil {
+            // Over a page, the page's colour, not the app's.
+            content.readerSurfaceInside()
+        } else if hex.isEmpty {
             content
         } else {
             content

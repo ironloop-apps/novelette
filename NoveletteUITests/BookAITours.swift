@@ -142,6 +142,86 @@ final class BookAITours: ScreenshotTests {
         snap("ai-10-whos-who-half-again")
     }
 
+    /// Every sheet a book opens, over a sepia page in a dark app, at half and at full height:
+    /// its surface stays the page's colour (it turned white at full height on a phone).
+    func testEverySheetStaysSepiaAtFullHeight() throws {
+        launch(["-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        if element("previously.card").waitForExistence(timeout: 5) { tapAt(0.5, 0.3); sleep(1) }
+        let sheets: [(title: String, open: () -> Void)] = [
+            ("Reading", { self.wait("book.settings").tap() }),
+            ("Contents", { self.wait("book.contents").tap() }),
+            ("Ask the Book", { self.wait("book.more").tap(); self.menuItem("Ask the Book").tap() }),
+            ("Find in Book", { self.wait("book.more").tap(); self.menuItem("Find in Book").tap() }),
+            ("Who's Who", { self.wait("book.more").tap(); self.menuItem("Who's Who").tap() }),
+        ]
+        for (i, sheet) in sheets.enumerated() {
+            showBookControls()
+            sheet.open()
+            let bar = app.navigationBars[sheet.title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(sheet.title) opens")
+            try XCTSkipIf(app.popovers.firstMatch.exists, "iPad shows popovers, which have one height")
+            sleep(1)
+            snap("sepia-\(i)-half")
+            assertSepia(under: bar, "\(sheet.title) at half height")
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.04)))
+            sleep(2)
+            XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.2, "\(sheet.title) is at full height")
+            snap("sepia-\(i)-full")
+            assertSepia(under: bar, "\(sheet.title) at full height")
+            bar.buttons["Done"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 4), "\(sheet.title) closes")
+        }
+    }
+
+    /// The sheet's own surface, read off the screen in its left margin, is warm (red well over
+    /// blue), as sepia is; white and glass are not.
+    private func assertSepia(under bar: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
+        let scale = CGFloat(image.width) / app.frame.width
+        let bottom = min(bar.frame.maxY + 160, app.frame.maxY - 60)
+        for y in [bar.frame.midY, bottom] {
+            let spot = CGRect(x: (bar.frame.minX + 11) * scale, y: y * scale, width: 2, height: 2)
+            var rgba = [UInt8](repeating: 0, count: 4)
+            guard let cut = image.cropping(to: spot) else { return XCTFail("no pixel", file: file, line: line) }
+            rgba.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            XCTAssertGreaterThan(Int(rgba[0]) - Int(rgba[2]), 15, "\(what) is sepia at y \(Int(y)), not \(rgba)", file: file, line: line)
+        }
+    }
+
+    /// Back from a section's first page is the last page of the one before it.
+    func testBackFromASectionStartOpensItsLastPage() {
+        launch()
+        openBookPage()
+        openReader()
+        sleep(3)
+        func place() -> (page: Int, count: Int, text: String) {
+            let e = element("book.page"), n = e.label.split(separator: " ").compactMap { Int($0) }
+            return (n.first ?? 0, n.last ?? 0, e.label + " " + ((e.value as? String) ?? ""))
+        }
+        func back() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4)))
+            sleep(2)
+        }
+        for _ in 0..<12 where place().page > 1 { back() }
+        XCTAssertEqual(place().page, 1, "at the section's first page: \(place().text)")
+        back()
+        sleep(5) // the fonts have arrived and the page has settled
+        let now = place()
+        snap("ai-15-back-into-last-page")
+        XCTAssertGreaterThan(now.count, 1, now.text)
+        XCTAssertEqual(now.page, now.count, "the previous section opens at its last page: \(now.text)")
+        back()
+        XCTAssertEqual(place().page, now.count - 1, "and back again is the page before that: \(place().text)")
+    }
+
     /// Previously On from the menu at any time (turning the page puts it away), recaps in the
     /// reader's contents, and the AI settings.
     func testMenuRecapsAndSettings() {

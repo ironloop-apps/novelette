@@ -198,6 +198,20 @@ struct ReaderTitle: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// The page's colour inside a reader's sheet; nil anywhere else, popovers included.
+    @Entry var readerSurface: Color? = nil
+}
+
+struct ReaderSurfaceInside: ViewModifier {
+    @Environment(\.readerSurface) private var surface
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(surface == nil ? .automatic : .hidden)
+            .background { if let surface { surface.ignoresSafeArea() } }
+    }
+}
+
 extension View {
     /// A panel the reader presents (popover or sheet) in the page's light or dark. Presented
     /// panels take the window's style, which is the app's (often dark), not the page's
@@ -209,11 +223,17 @@ extension View {
     /// A reader sheet's surface in the page's colour at every height. Left to the system, a
     /// half-height sheet is glass tinted by the page and a full-height one opaque white, so
     /// pulling Who's Who up over sepia swapped one for the other mid-drag (seen on a phone).
+    /// The sheet's own content paints it too (`readerSurfaceInside`): a navigation stack can
+    /// put its opaque white over whatever is behind it once the sheet is full height.
     func readerSheetSurface(_ palette: ReaderPalette) -> some View {
         scrollContentBackground(.hidden)
             .background(Color(palette.background).ignoresSafeArea())
             .presentationBackground(Color(palette.background))
+            .environment(\.readerSurface, Color(palette.background))
     }
+
+    /// Inside the navigation stack of anything a reader presents as a sheet.
+    func readerSurfaceInside() -> some View { modifier(ReaderSurfaceInside()) }
 
     /// Standard bars in the page's own colours, so Sepia stays sepia and Dark stays dark,
     /// shown and hidden with the reader's controls.

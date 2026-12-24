@@ -74,6 +74,7 @@ struct ReaderScreen: View {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
                 .readerPanelPresentation()
                 .readerPanelScheme(palette)
+                .readerSheetSurface(palette)
         }
         .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
             ChapterListSheet(model: model).readerPanelScheme(palette)
@@ -169,6 +170,7 @@ struct ReaderSettingsSheet: View {
     var body: some View {
         NavigationStack {
             ReaderSettingsForm(copyText: copyText)
+                .readerSurfaceInside()
                 .toolbar {
                     if let done {
                         ToolbarItem(placement: .confirmationAction) {
