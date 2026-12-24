@@ -53,6 +53,8 @@ struct PublicationWho: Codable, Hashable {
     var upto: Int
     var requestedUpto: Int?
     var items: [Item]?
+    /// Who wrote it; missing from older servers.
+    var model: String?
 }
 
 /// GET /admin/llm/status, only the parts the app shows.

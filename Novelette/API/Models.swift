@@ -284,6 +284,8 @@ struct Publication: Codable, Hashable, Identifiable {
     /// AI-written from the description (detail endpoint only, once the server's AI has run).
     var tags: [String]?
     var contentNotes: [String]?
+    /// Who wrote them; missing from older servers.
+    var tagsModel: String?
 }
 
 struct PublicationResource: Codable, Hashable {

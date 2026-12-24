@@ -150,7 +150,7 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 if app.ai.enabled, !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
-                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: app.ai.model)
+                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel ?? app.ai.model)
                         .listRowSeparator(.hidden)
                 }
             }
@@ -1363,7 +1363,7 @@ struct BookReaderView: View {
                 BookProgressLine(model: model, palette: palette)
             }
             if let ai = model?.ai, let card = ai.card {
-                PreviouslyCard(previously: card, attribution: ai.service.attribution) { _ = ai.dismissCard() }
+                PreviouslyCard(previously: card, attribution: RecapLogic.attribution(card.model ?? ai.service.model)) { _ = ai.dismissCard() }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let ai = model?.ai, let offer = ai.seriesOffer {
                 SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showStory = true },
@@ -1636,7 +1636,7 @@ struct BookReaderView: View {
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let who = ai.who {
-            WhoIsWhoView(who: who, attribution: ai.service.attribution, label: { model.sectionLabel(position: $0) }, ai: ai,
+            WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model ?? ai.service.model), label: { model.sectionLabel(position: $0) }, ai: ai,
                          surface: Color(palette.background))
         }
     }
