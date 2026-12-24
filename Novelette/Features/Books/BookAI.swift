@@ -461,6 +461,7 @@ struct BookAIMenuItems: View {
     var find: (() -> Void)? = nil
     let previously: () -> Void
     let who: () -> Void
+    var cast: (() -> Void)? = nil
     /// Only for a book that jumps in time.
     var timeline: (() -> Void)? = nil
     var story: () -> Void = {}
@@ -491,6 +492,10 @@ struct BookAIMenuItems: View {
         }
         if service.on(.who) {
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
+        }
+        if let cast, session.whoState == .ready {
+            Button(action: cast) { Label("Cast Map", systemImage: "point.3.connected.trianglepath.dotted") }
+                .accessibilityIdentifier("book.cast")
         }
         if let timeline {
             Button(action: timeline) { Label("Timeline", systemImage: BookTool.timeline.icon) }
@@ -580,7 +585,7 @@ struct WhoIsWhoView: View {
                         Text(attribution).font(.footnote).textCase(nil)
                     } footer: {
                         if query.isEmpty {
-                            Text("Only names from the chapters you've finished. AI can make mistakes.")
+                            Text("Only from the chapters you've finished. AI can make mistakes.")
                         }
                     }
                     }

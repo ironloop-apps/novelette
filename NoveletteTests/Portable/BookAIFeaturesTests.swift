@@ -14,6 +14,12 @@ final class BookAIFeaturesTests: XCTestCase {
         .init(name: "Wren's father", description: "Lost at sea.", mentions: 1),
     ]
 
+    func testSomeoneNewIsSaidPlainlyAndCanBeAskedAbout() {
+        XCTAssertEqual(WhoLogic.find("Harrow", in: people), .unknown)
+        XCTAssertTrue(WhoLogic.notMet(" Harrow ").hasPrefix("“Harrow” isn't among the people of the chapters you've finished."))
+        XCTAssertEqual(WhoLogic.question(" Harrow\n"), "Who is Harrow?")
+    }
+
     private func found(_ selection: String) -> [String] {
         if case .found(let items) = WhoLogic.find(selection, in: people) { return items.map(\.name) }
         return []

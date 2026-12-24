@@ -369,6 +369,8 @@ struct AskBookView: View {
     let session: BookAskSession
     let sectionLabel: (Int) -> String?
     let onJump: (BookAnswer.Citation) -> Void
+    /// A question brought along, to send as it is or change.
+    var suggested: String? = nil
 
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
@@ -409,6 +411,7 @@ struct AskBookView: View {
                 }
                 .onAppear {
                     session.setSheetOpen(true)
+                    if let suggested, draft.isEmpty { draft = suggested }
                     scrollToBottom(proxy: proxy, id: session.items.last?.id, animated: false)
                 }
                 .onDisappear {
@@ -452,7 +455,7 @@ struct AskBookView: View {
             ContentUnavailableView {
                 Label("Ask the Book", systemImage: "text.bubble")
             } description: {
-                Text("Ask anything about the story up to where you've read.")
+                Text("One question, one answer, with the passages it comes from. Only from what you've read.")
             } actions: {
                 VStack(spacing: 8) {
                     ForEach(Array(Self.examples.enumerated()), id: \.offset) { index, example in
@@ -813,18 +816,28 @@ struct AskReturnPill: View {
     /// Nil when their page couldn't be fetched.
     let back: (() -> Void)?
     let stay: () -> Void
+    /// Reading here by now: only the buttons, down in the page's margin.
+    var compact = false
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
+            if back != nil, !compact {
+                Text("Just looking · your place is kept")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .glassSurface(in: Capsule())
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("ask.looking")
+            }
             HStack(spacing: 8) {
                 if let back {
                     pill(back, id: "ask.back") { Label("Back to Your Page", systemImage: "arrow.uturn.backward") }
                 }
-                pill(stay, id: "ask.stay") { Text("Stay Here") }
+                pill(stay, id: "ask.stay") { Text("Read On From Here") }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 16)
+            .padding(.bottom, compact ? 0 : 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -833,6 +846,8 @@ struct AskReturnPill: View {
         Button(action: action) {
             label()
                 .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
                 .contentShape(Capsule())
@@ -848,8 +863,38 @@ struct OtherDeviceCard: View {
     let place: String
     let go: () -> Void
     let stay: () -> Void
+    /// The reader has read on past it: still there, but out of the text's way.
+    var compact = false
 
     var body: some View {
+        if compact { small } else { full }
+    }
+
+    private var small: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                Button(action: go) {
+                    Label(place.isEmpty ? "Go to Your Other Device's Page" : "Go to \(place)", systemImage: "ipad.and.iphone")
+                        .font(.footnote.weight(.semibold)).lineLimit(1)
+                        .padding(.leading, 14).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("otherdevice.go")
+                Button(action: stay) {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Stay Here")
+                .accessibilityIdentifier("otherdevice.stay")
+            }
+            .buttonStyle(.plain)
+            .glassSurface(in: Capsule(), interactive: true)
+            .padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var full: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 10) {

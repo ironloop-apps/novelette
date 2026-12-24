@@ -39,6 +39,8 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         super.init()
         pan.addTarget(self, action: #selector(handle(_:)))
         pan.delegate = self
+        // Two fingers on a trackpad turn the page as one on the glass does.
+        pan.allowedScrollTypesMask = .continuous
         host.addGestureRecognizer(pan)
         dim.backgroundColor = .black
         dim.isUserInteractionEnabled = false

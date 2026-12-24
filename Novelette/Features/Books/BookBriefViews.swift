@@ -316,21 +316,9 @@ struct CardCloseButton: View {
 
 // MARK: What to read next
 
-private struct CardsInReader: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View { if on { content.readerCards() } else { content } }
-}
-
-private struct SurfaceInReader: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View { if on { content.readerSurfaceInside() } else { content.themedBackground() } }
-}
-
 struct NextReadSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
-    /// Over a page: the page's colours, not the app's.
-    var inReader = false
     var openBook: ((Publication) -> Void)? = nil
 
     var body: some View {
@@ -361,14 +349,14 @@ struct NextReadSheet: View {
                     }
                 }
                 }
-                .modifier(CardsInReader(on: inReader))
+                .readerCards()
             }
             .accessibilityIdentifier("next.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: { app.shelves.compareNext() }) } }
             .answersOnScreen(BriefKind.nextRead.serverName)
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(SurfaceInReader(on: inReader))
+            .themedBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
@@ -526,6 +514,9 @@ struct WhoIsThisSheet: View {
     /// The contents' name for a spine position.
     let label: (Int) -> String?
     var surface: Color? = nil
+    /// For someone the list doesn't have yet; nil where these aren't offered.
+    var explainThis: (() -> Void)? = nil
+    var ask: (() -> Void)? = nil
 
     var body: some View {
         let match = WhoLogic.find(selection.text, in: ai.who?.items ?? [])
@@ -538,7 +529,7 @@ struct WhoIsThisSheet: View {
                         } header: {
                             if people.count > 1 { Text("It could be any of these").textCase(nil) }
                         } footer: {
-                            Text("\(RecapLogic.attribution(ai.who?.model)) from the parts you've finished. AI can make mistakes.")
+                            Text("Only from the chapters you've finished. \(RecapLogic.attribution(ai.who?.model)); it can make mistakes.")
                         }
                     }
                 }
@@ -552,6 +543,17 @@ struct WhoIsThisSheet: View {
                         Label(words.title, systemImage: "person.crop.circle.badge.questionmark")
                     } description: {
                         Text(words.text).accessibilityIdentifier("whois.unknown")
+                    } actions: {
+                        if canAskInstead(match) {
+                            HStack(spacing: 10) {
+                                if let explainThis {
+                                    Button("Explain This", action: explainThis).glassButton().accessibilityIdentifier("whois.explain")
+                                }
+                                if let ask {
+                                    Button("Ask the Book", action: ask).glassButton().accessibilityIdentifier("whois.ask")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -573,16 +575,21 @@ struct WhoIsThisSheet: View {
         return false
     }
 
+    /// Someone new in this chapter, or a book whose first one isn't finished.
+    private func canAskInstead(_ match: WhoLogic.Match) -> Bool {
+        match == .unknown && (ai.whoState == .ready || ai.whoState == .nothingRead || ai.whoState == .notYet)
+    }
+
     private func explain(_ match: WhoLogic.Match) -> (title: String, text: String) {
         switch ai.whoState {
         case .loading: return ("Looking…", "The names in this book are loading.")
         case .offline: return ("Can't Look This Up", "The names haven't been saved on this device yet, and the server can't be reached.")
         case .failed: return ("Can't Look This Up", "The names couldn't be loaded right now.")
-        case .nothingRead: return ("Too Early to Say", "Names are gathered from the parts you've finished. Finish the first one and try again.")
+        case .nothingRead: return ("Too Early to Say", "Names are gathered from the chapters you've finished, and you're still in the first.")
         case .notYet: return ("Not Written Yet", "The names in this book are still being gathered.")
         case .ready:
             if match == .notAName { return ("No Name Selected", "Select just a name and try again.") }
-            return ("Not Met Yet", "“\(selection.text.trimmingCharacters(in: .whitespacesAndNewlines))” isn't in the parts you've finished. Someone new in this part is added once you finish it.")
+            return ("Someone New", WhoLogic.notMet(selection.text))
         }
     }
 

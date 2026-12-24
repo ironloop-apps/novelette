@@ -654,8 +654,40 @@ final class BookReaderModel {
         if panelOpen { pendingHighlight = entry; closePanels += 1 } else { tappedHighlight = entry }
     }
 
+    /// From Who Is This?, for someone it doesn't know: the same words explained, or a question about
+    /// them ready to send. Each once that sheet has gone.
+    func explainInstead(_ selection: BookSelection) {
+        pendingExplain = selection
+        whoSelection = nil
+    }
+    func askInstead(_ selection: BookSelection) {
+        // It answers from the saved place: this page belongs to it.
+        save()
+        askDraft = WhoLogic.question(selection.text)
+        pendingAsk = true
+        whoSelection = nil
+    }
+    private var pendingAsk = false
+    /// What Ask the Book opens with.
+    var askDraft: String?
+    var askRequests = 0
+
+    /// Said at the foot of the page for a moment.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+    func say(_ text: String) {
+        withAnimation(.snappy) { notice = text }
+        UIAccessibility.post(notification: .announcement, argument: text)
+        noticeTimer?.cancel()
+        noticeTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled { withAnimation(.snappy) { self?.notice = nil } }
+        }
+    }
+
     /// Called when a panel finished dismissing.
     func presentPending() {
+        if pendingAsk { pendingAsk = false; askRequests += 1 }
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
         if let e = pendingExplain { pendingExplain = nil; explainSelection = e }
@@ -692,6 +724,8 @@ final class BookReaderModel {
     /// The place to go back to is known.
     private(set) var canReturn = false
     @ObservationIgnored private var visit: PlaceVisit?
+    /// Pages have been turned since: what says so moves out of the text's way.
+    private(set) var visitTurned = false
     /// The page the visit left from.
     @ObservationIgnored private var visitPage = ""
     private func pageKey(_ resource: String?, _ page: Int?, _ count: Int?) -> String {
@@ -700,6 +734,7 @@ final class BookReaderModel {
 
     private func beginVisit(_ home: PublicationLocator?, page: String = "") {
         visit = PlaceVisit(home: home)
+        visitTurned = false
         visitPage = page
         withAnimation(.snappy) { visiting = true; canReturn = home != nil }
     }
@@ -717,8 +752,17 @@ final class BookReaderModel {
             save()
             beginVisit(locator, page: pageKey(locator.resourceId, page, pageCount))
         }
+        visitTurned = false
         userNavigated = true
+        // The passage gone to is marked for a moment: a page is a lot of text to find it in.
+        flashNext = quote?.isEmpty == false
         go(to: resource, fragment: fragment, progression: progression, quote: quote)
+    }
+    @ObservationIgnored private var flashNext = false
+    /// Whether the page being gone to should mark its words; asked once.
+    func takeFlash() -> Bool {
+        defer { flashNext = false }
+        return flashNext
     }
 
     /// A section picked in the contents: somewhere to read on, not something to look up, so it
@@ -769,7 +813,9 @@ final class BookReaderModel {
     @ObservationIgnored private var remoteCheck = RemoteCheck.settled
     /// Where another device has read to since, offered rather than jumped to.
     private(set) var otherDevice: PublicationLocator?
-    @ObservationIgnored private var turnsSinceOffer = 0
+    @ObservationIgnored private var turnsSinceOffer = 0 { didSet { if offerPassed != (turnsSinceOffer > 0) { offerPassed = turnsSinceOffer > 0 } } }
+    /// The reader has read on past the offer.
+    private(set) var offerPassed = false
     /// This device's place as the book opened.
     @ObservationIgnored private var opening: PublicationLocator?
     /// The server's place when last heard of, and the saves it never answered (see PlaceNote).
@@ -954,11 +1000,15 @@ final class BookReaderModel {
     func notePageTurn() {
         movedOn = Date()
         visit?.turned()
+        if visit != nil, !visitTurned { visitTurned = true }
         // Turning pages while looking something up doesn't answer the other device's offer.
         guard visit == nil, otherDevice != nil, Date().timeIntervalSince(lastTurn) > 0.35 else { return }
         lastTurn = Date()
         turnsSinceOffer += 1
-        if turnsSinceOffer >= 5 { stayOnThisDevice() }
+        if turnsSinceOffer >= 5 {
+            stayOnThisDevice()
+            say("Kept your page on this \(UIDevice.current.model)")
+        }
     }
 
     /// A finger moved the page (scrolling mode).
@@ -966,6 +1016,7 @@ final class BookReaderModel {
         if !userNavigated { userNavigated = true }
         movedOn = Date()
         visit?.turned()
+        if visit != nil, !visitTurned { visitTurned = true }
         if visit == nil, otherDevice != nil { turnsSinceOffer = max(turnsSinceOffer, 1) }
     }
 
@@ -1285,7 +1336,8 @@ final class BookReaderModel {
             settle(sending: false)
             return
         }
-        if choice == .adopt, visit == nil {
+        func through(_ place: PublicationLocator) -> Double? { textFraction(resource: place.resourceId, progression: place.progression ?? 0) }
+        if choice == .adopt, visit == nil, PlaceLogic.mayAdopt(remote: through(remote), local: through(mine)) {
             trace += " adopted=\(remote.resourceId)@\(remote.progression ?? -1)"
             known = remote
             settle(sending: false)
@@ -1456,6 +1508,7 @@ final class BookReaderModel {
         let total = bookFraction(resource: resource, progression: progression, pageTotal: total)
         // Each write re-renders the views reading it, so only changes are written.
         if abs(progress - total) >= 0.001 { progress = total }
+        if !closed, self.page != page || abs((locator?.progression ?? 0) - progression) > 0.0001 { ScreenAwake.touched(on: app.reader.keepAwake) }
         if self.page != page { self.page = page }
         if pageCount != count { pageCount = count }
         note(chapter, in: resource)
@@ -1612,7 +1665,7 @@ final class BookReaderModel {
             if let lastPalette { render(palette: lastPalette) }
             return
         }
-        run("goTo(\(BookHTML.js(resource)), \(BookHTML.js(fragment ?? "")), \(progression), \(BookHTML.js(quote ?? "")))")
+        run("goTo(\(BookHTML.js(resource)), \(BookHTML.js(fragment ?? "")), \(progression), \(BookHTML.js(quote ?? "")), \(takeFlash()))")
     }
 
     func paintHighlights() {
@@ -1749,6 +1802,7 @@ enum BookHTML {
         <style id="nv-colours">\(colours(palette))</style>
         <style>
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
+        ::highlight(nv-cited) { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))40; }
         </style></head><body>
         \(nav.0)
         \(sections)
@@ -2048,7 +2102,16 @@ enum BookHTML {
           }
           return best;
         }
-        function goTo(resource, fragment, progression, quote) {
+        // The words someone came to see, marked for a few seconds. Painted by the browser: the text
+        // itself isn't touched, so nothing moves.
+        let flashTimer = 0;
+        function flash(range) {
+          if (!window.Highlight || !CSS.highlights) return;
+          clearTimeout(flashTimer);
+          CSS.highlights.set('nv-cited', new Highlight(range));
+          flashTimer = setTimeout(() => CSS.highlights.delete('nv-cited'), 4500);
+        }
+        function goTo(resource, fragment, progression, quote, mark) {
           const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(resource) + '"]');
           if (!s) { locate(); return; }
           let target = null;
@@ -2063,6 +2126,7 @@ enum BookHTML {
           // A saved place's progression is how far through the section's text its words are.
           const range = target ? null : nearestQuote(s, quote, estimatePage, estimateY, progression);
           const anchor = target || range;
+          if (mark && range) flash(range);
           goTrace = 'q=' + (quote ? quote.slice(0, 12) : '-') + ' copies=' + quoteRanges(s, quote).map(m => m.fraction.toFixed(3) + '@p' + pageOfRange(m.range)).join(',')
                     + ' found=' + (range ? 1 : 0) + ' est=' + estimatePage;
           // Going back opens a section at its end. What's held is the end itself, not the words
@@ -2203,7 +2267,9 @@ enum BookHTML {
           const t = a.textContent.trim(), block = a.closest('p,li,div,td,dd') || a.parentElement;
           lastLinkNote = /noteref/.test((a.getAttribute('epub:type') || '') + ' ' + (a.getAttribute('role') || ''))
             || !!(a.closest('sup') || a.querySelector('sup'))
-            || (/^[\\[(]?(\\d{1,3}|[*†‡§]+)[\\])]?$/.test(t) && block.textContent.trim().length > t.length + 20);
+            || (/^[\\[(]?(\\d{1,3}|[*†‡§]+)[\\])]?$/.test(t) && block.textContent.trim().length > t.length + 20)
+            // A link inside a sentence is an aside too ("see chapter 4"). A contents list is one link a line.
+            || (block.textContent.trim().length > t.length + 40 && block.querySelectorAll('a[href]').length < 4);
         }, true);
         if (document.fonts) { document.fonts.ready.then(reflowed); document.fonts.addEventListener('loadingdone', reflowed); }
         // Many books link each chapter's heading back to their contents page. A tap there is meant
@@ -2245,6 +2311,8 @@ struct BookReaderView: View {
     @State private var showNext = false
     @State private var tool: BookTool?
     @State private var timelineSection: Int?
+    @State private var castMap: CastMapSource?
+    @State private var showCastMap = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -2271,6 +2339,7 @@ struct BookReaderView: View {
                 if !open { Task { try? await Task.sleep(nanoseconds: 600_000_000); if !panelOpen { model?.focusPage?() } } }
             }
             .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.ai?.offered == true { showFind = true } }
+            .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
     }
 
     private var bars: some View {
@@ -2300,14 +2369,17 @@ struct BookReaderView: View {
     /// Over the foot of the page, one at a time.
     @ViewBuilder private var cards: some View {
         if let model, model.otherDevice != nil {
-            OtherDeviceCard(place: model.otherDeviceLabel, go: { model.goToOtherDevice() }, stay: { model.stayOnThisDevice() })
+            OtherDeviceCard(place: model.otherDeviceLabel, go: { model.goToOtherDevice() }, stay: { model.stayOnThisDevice() },
+                            compact: model.offerPassed)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, model.visiting {
             // Before the other cards: it is what says this page isn't being kept.
-            AskReturnPill(back: model.canReturn ? { model.returnFromVisit() } : nil, stay: { model.stayHere() })
+            AskReturnPill(back: model.canReturn ? { model.returnFromVisit() } : nil, stay: { model.stayHere() }, compact: model.visitTurned)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let notice = model?.notice {
+            PageNotice(text: notice).readerPanelScheme(palette).transition(.opacity)
         } else if let ai = model?.ai, let card = ai.card {
             PreviouslyCard(previously: card, attribution: RecapLogic.attribution(card.model)) { _ = ai.dismissCard() }
                 .readerPanelScheme(palette)
@@ -2411,7 +2483,7 @@ struct BookReaderView: View {
             .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
             .onAppear {
-                UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
+                ScreenAwake.touched(on: app.reader.keepAwake)
                 model?.appeared()
                 model?.ask?.reopen()
                 model?.talk?.reopen()
@@ -2419,7 +2491,7 @@ struct BookReaderView: View {
             }
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
-                UIApplication.shared.isIdleTimerDisabled = false
+                ScreenAwake.release()
                 // Only covered (the Cast Map is full screen): what is open here goes on.
                 if ReaderHostingController.isOpen(request.id) { model?.save(); return }
                 model?.ask?.close()
@@ -2444,6 +2516,7 @@ struct BookReaderView: View {
             if panelOpen {
                 (showSettings, showContents, showWho, showStory, showAsk) = (false, false, false, false, false)
                 (showFind, showLost, showAfterword, showNext, tool) = (false, false, false, false, nil)
+                showCastMap = false
                 (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
                 // One sheet can't open while another is still going.
                 try? await Task.sleep(nanoseconds: 700_000_000)
@@ -2479,7 +2552,7 @@ struct BookReaderView: View {
     }
 
     private var bookPanelOpen: Bool {
-        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword || showNext || tool != nil
+        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword || showNext || showCastMap || tool != nil
     }
 
     private var panelOpen: Bool {
@@ -2502,7 +2575,7 @@ struct BookReaderView: View {
                 contentsPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
-                ReaderSettingsSheet(done: { showSettings = false })
+                ReaderSettingsSheet(books: true, done: { showSettings = false })
                     .readerPanelPresentation()
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
@@ -2513,11 +2586,10 @@ struct BookReaderView: View {
             .sheet(isPresented: $showStory, onDismiss: { model?.presentPending() }) {
                 if let series = model?.ai?.series { SeriesStoryView(recap: series).environment(app).readerPanelScheme(palette).readerSheetSurface(palette) }
             }
-            .sheet(isPresented: $showAsk, onDismiss: { model?.presentPending() }) {
+            .sheet(isPresented: $showAsk, onDismiss: { model?.askDraft = nil; model?.presentPending() }) {
                 if let ask = model?.ask {
-                    AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }) { citation in
-                        jumpToCitation(citation)
-                    }
+                    AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }, onJump: { jumpToCitation($0) },
+                                suggested: model?.askDraft)
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
                 }
@@ -2541,6 +2613,9 @@ struct BookReaderView: View {
             .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword, showNext: $showNext,
                                   jump: { jumpTo(locator: $0, position: $1) }))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
+            .castMap(isPresented: $showCastMap, source: castMap)
+            .environment(\.readerSurface, Color(palette.background))
+            .environment(\.readerCard, Color(palette.element))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
@@ -2629,7 +2704,7 @@ struct BookReaderView: View {
                 contentsShown: $showContents,
                 contents: { AnyView(contentsPanel.environment(app)) },
                 settingsShown: $showSettings,
-                settings: { AnyView(ReaderSettingsSheet().environment(app)) }) : nil,
+                settings: { AnyView(ReaderSettingsSheet(books: true).environment(app)) }) : nil,
             // On iPad there is room for it in the bar, one tap away; on iPhone it leads the menu.
             lost: wide && model?.offerLost == true ? { showLost = true } : nil,
             more: aiMenu)
@@ -2647,12 +2722,23 @@ struct BookReaderView: View {
                                              newReply: model.talk?.unseen != nil,
                                              find: { showFind = true },
                                              previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
+                                             cast: app.ai.on(.connections) ? { openCastMap() } : nil,
                                              timeline: model.offerTimeline ? { tool = .timeline } : nil,
                                              story: { showStory = true },
                                              theories: model.offerTheories ? { tool = .theories } : nil,
                                              afterword: model.offerAfterword ? { showAfterword = true } : nil)) },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
+    }
+
+    private func openCastMap() {
+        guard let model, let ai = model.ai else { return }
+        Task {
+            await ai.loadRelations()
+            guard let who = ai.who, !panelOpen else { return }
+            castMap = CastMapSource.make(relations: ai.relations, who: who, label: { model.sectionLabel(position: $0) })
+            if castMap == nil { model.say("No connections to map so far") } else { showCastMap = true }
+        }
     }
 
     private func jumpToCitation(_ citation: BookAnswer.Citation) {
@@ -2713,7 +2799,7 @@ private struct BriefSheets: ViewModifier {
                 }
             }
             .sheet(isPresented: $showNext, onDismiss: { model?.presentPending() }) {
-                NextReadSheet(inReader: true) { book in
+                NextReadSheet { book in
                     model?.save()
                     // The other book can't come up while this sheet is still going.
                     Task { try? await Task.sleep(nanoseconds: 600_000_000); app.open(book: book) }
@@ -2734,7 +2820,9 @@ private struct BriefSheets: ViewModifier {
             }
             .sheet(item: Binding(get: { model?.whoSelection }, set: { model?.whoSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let model, let ai = model.ai {
-                    WhoIsThisSheet(selection: selection, ai: ai, label: { model.sectionLabel(position: $0) }, surface: Color(palette.background))
+                    WhoIsThisSheet(selection: selection, ai: ai, label: { model.sectionLabel(position: $0) }, surface: Color(palette.background),
+                                   explainThis: model.offerExplain ? { model.explainInstead(selection) } : nil,
+                                   ask: model.offerAsk ? { model.askInstead(selection) } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -3154,7 +3242,7 @@ struct BookWebView: UIViewRepresentable {
                 model.switching = false
                 highlightDown = false
                 if let l = model.locator {
-                    _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")))")
+                    _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")), \(model.takeFlash()))")
                 } else {
                     _ = try? await web.evaluateJavaScript("locate()")
                 }
@@ -3189,7 +3277,12 @@ struct BookWebView: UIViewRepresentable {
             let target: String?
             if let i = parts.firstIndex(of: "resources"), i + 1 < parts.count { target = String(parts[i + 1]) }
             else { target = url.fragment == nil ? nil : model.currentResource }
-            guard let target else { return }
+            guard let target else {
+                // Out of the book: the web, or a letter to the publisher.
+                let web = ["http", "https"].contains(url.scheme ?? "") && url.host != nil && url.host != URL(string: model.app.credentials.baseURL)?.host
+                if web || url.scheme == "mailto" { UIApplication.shared.open(url) }
+                return
+            }
             Task {
                 let note = (try? await web?.evaluateJavaScript("lastLinkNote")) as? Bool ?? false
                 if note || model.visiting { model.followNote(to: target, fragment: url.fragment) }

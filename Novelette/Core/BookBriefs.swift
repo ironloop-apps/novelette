@@ -124,6 +124,16 @@ enum BriefLogic {
 // MARK: Who is this?
 
 enum WhoLogic {
+    /// For a name that isn't in the list: names are gathered from finished chapters only.
+    static func notMet(_ selection: String) -> String {
+        "“\(selection.trimmingCharacters(in: .whitespacesAndNewlines))” isn't among the people of the chapters you've finished. Someone new in the chapter you're reading is added overnight, once you've finished it."
+    }
+
+    /// The same question for Ask the Book, which knows the chapter being read up to this page.
+    static func question(_ selection: String) -> String {
+        "Who is \(selection.trimmingCharacters(in: .whitespacesAndNewlines))?"
+    }
+
     enum Match: Equatable {
         case found([PublicationWho.Item])
         /// Nobody by that name in the parts the reader has finished.

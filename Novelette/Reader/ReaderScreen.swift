@@ -58,12 +58,12 @@ struct ReaderScreen: View {
             withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
         }
         .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
+            ScreenAwake.touched(on: app.reader.keepAwake)
             model.leave = leave
         }
         // Closed by the button or by the system's swipe down: either way the reader goes here.
         .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.release()
             model.close()
             // It holds this screen, which holds the model.
             model.leave = nil
@@ -160,6 +160,8 @@ struct ReaderScreen: View {
 }
 
 struct ReaderSettingsSheet: View {
+    /// Over a book's page, not a chapter's.
+    var books = false
     /// The chapter's text, built only when copied (it renders the whole chapter).
     var copyText: (() -> String)? = nil
     /// As a sheet (iPhone), a Done button closes it; a popover closes on a tap outside.
@@ -168,7 +170,7 @@ struct ReaderSettingsSheet: View {
     /// A standard system sheet: the system's background, corners and resizing, nothing drawn on top.
     var body: some View {
         NavigationStack {
-            ReaderSettingsForm(copyText: copyText)
+            ReaderSettingsForm(books: books, copyText: copyText)
                 .readerSurfaceInside()
                 .toolbar {
                     if let done {
@@ -191,6 +193,9 @@ extension View {
 }
 
 struct ReaderSettingsForm: View {
+    /// Over a book's page or a chapter's: only what does something there. Nil in Settings, for both.
+    var books: Bool? = nil
+    private var forBook: Bool { books == true }
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     var copyText: (() -> String)? = nil
@@ -279,16 +284,18 @@ struct ReaderSettingsForm: View {
                         .accessibilityIdentifier("settings.turn")
                         Toggle("Swipe to turn pages", isOn: $app.reader.swipe)
                         Toggle("Right-to-left", isOn: $app.reader.rightToLeft)
-                        Picker("Page breaks", selection: $app.reader.pageBreak) {
-                            ForEach(ReaderSettings.PageBreak.allCases) { Text($0.label).tag($0) }
-                        }
-                        Toggle("Page numbers", isOn: $app.reader.showProgress)
                         Toggle("Progress bar", isOn: $app.reader.pagedProgressBar)
-                        Toggle("Mark read on the last page", isOn: $app.reader.markReadOnLastPage)
-                        Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
+                        if !forBook {
+                            Picker("Page breaks", selection: $app.reader.pageBreak) {
+                                ForEach(ReaderSettings.PageBreak.allCases) { Text($0.label).tag($0) }
+                            }
+                            Toggle("Page numbers", isOn: $app.reader.showProgress)
+                            Toggle("Mark read on the last page", isOn: $app.reader.markReadOnLastPage)
+                            Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
+                        }
                         if UIDevice.current.userInterfaceIdiom == .pad {
                             Toggle("Two pages in landscape", isOn: $app.reader.twoPages)
-                            if app.reader.twoPages { Toggle("First page on its own", isOn: $app.reader.twoPagesCoverAlone) }
+                            if app.reader.twoPages, !forBook { Toggle("First page on its own", isOn: $app.reader.twoPagesCoverAlone) }
                         }
                     }
                     Section {
@@ -308,7 +315,7 @@ struct ReaderSettingsForm: View {
                 } else {
                     Section("Scrolling") {
                         Toggle("Progress bar", isOn: $app.reader.scrollProgress)
-                        Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom)
+                        if !forBook { Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom) }
                     }
                 }
                 Section("Behaviour") {
@@ -317,15 +324,17 @@ struct ReaderSettingsForm: View {
                         Text("After 3.5 s").tag(3.5)
                         Text("After 5 s").tag(5.0)
                     }
-                    Toggle("Mark read when going to the next chapter", isOn: $app.reader.markReadOnNext)
+                    if !forBook { Toggle("Mark read when going to the next chapter", isOn: $app.reader.markReadOnNext) }
                     Toggle("Keep screen awake", isOn: $app.reader.keepAwake)
-                        .onChange(of: app.reader.keepAwake) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
-                    Toggle("Copy button in the reader", isOn: $app.reader.showCopyButton)
+                        .onChange(of: app.reader.keepAwake) { _, on in if books != nil { ScreenAwake.touched(on: on) } }
+                    if !forBook { Toggle("Copy button in the reader", isOn: $app.reader.showCopyButton) }
                 }
-                Section {
-                    Toggle("Whole book at once", isOn: $app.reader.wholeBook)
-                } header: { Text("Books") } footer: {
-                    Text("Off, a book loads as you read, which is faster for long books. On, all of it is one continuous document.")
+                if books != false {
+                    Section {
+                        Toggle("Whole book at once", isOn: $app.reader.wholeBook)
+                    } header: { Text("Books") } footer: {
+                        Text("Off, a book loads as you read, which is faster for long books. On, all of it is one continuous document.")
+                    }
                 }
                 if let copyText {
                     Section {

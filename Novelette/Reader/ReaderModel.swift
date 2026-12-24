@@ -206,6 +206,7 @@ final class ReaderModel {
         if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
         let p = OfflineStore.Position(offset: offset, fraction: fraction)
         guard positions[id] != p else { return }
+        if !closed { ScreenAwake.touched(on: app.reader.keepAwake) }
         positions[id] = p
         if unsaved.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.savePositions() }

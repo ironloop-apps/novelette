@@ -171,6 +171,12 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(ShelfLogic.withLatestPlace(old, here: nil), old)
     }
 
+    func testOnlyAPlaceFurtherOnIsGoneToUnasked() {
+        XCTAssertTrue(PlaceLogic.mayAdopt(remote: 0.5, local: 0.4))
+        XCTAssertFalse(PlaceLogic.mayAdopt(remote: 0.1, local: 0.4), "read back there on purpose, or by someone else")
+        XCTAssertTrue(PlaceLogic.mayAdopt(remote: nil, local: 0.4))
+    }
+
     // MARK: Readout and next volume
 
     func testThePageReadoutSaysWhatItCounts() {

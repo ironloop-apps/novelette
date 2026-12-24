@@ -159,7 +159,7 @@ final class LockCover {
 
     private func restoreAfterLock() {
         if let idle = previousIdleDisabled {
-            UIApplication.shared.isIdleTimerDisabled = idle
+            ScreenAwake.touched(on: idle)
             previousIdleDisabled = nil
         }
         if let key = previousKey { key.makeKey(); previousKey = nil }

@@ -106,6 +106,13 @@ enum PlaceLogic {
 
     /// Whether the server's answer means it holds no place. A server restarting (502, 503), a key
     /// it refuses or a Wi-Fi's sign-in page says nothing about the place it holds.
+    /// Another device's place is gone to unasked only when it is further on. One further back is a
+    /// second look at an old page, or someone else on that device: that is asked about.
+    static func mayAdopt(remote: Double?, local: Double?) -> Bool {
+        guard let remote, let local else { return true }
+        return remote >= local
+    }
+
     static func meansNoPlace(_ error: Error) -> Bool {
         guard case .status(let code)? = error as? APIError else { return false }
         return code == 404 || code == 410

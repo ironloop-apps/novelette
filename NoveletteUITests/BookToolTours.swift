@@ -315,6 +315,36 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertFalse(element("afterword.offer").exists, "and it is offered once")
     }
 
+    /// The map straight from the reader's menu, in the page's colours.
+    func testCastMapFromTheReadersMenu() {
+        launch(["-castDemo", "-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        openMenu()
+        menuItem("book.cast", "Cast Map").tap()
+        wait("castmap.person.Wren Halloway", 15)
+        snap("six-44-map-from-menu")
+        wait("castmap.done").tap()
+        XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("book.web").exists, "back on the page")
+    }
+
+    /// Over a book, only settings that do something there.
+    func testReadingSettingsForABook() {
+        launch()
+        openBookPage()
+        openReader()
+        showControls()
+        wait("book.settings").tap()
+        wait("settings.mode")
+        for _ in 0..<8 where !app.staticTexts["Behaviour"].exists { app.swipeUp() }
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertTrue(app.switches["Whole book at once"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["Mark read when going to the next chapter"].exists)
+        XCTAssertFalse(app.switches["Copy button in the reader"].exists)
+        snap("six-45-book-settings")
+    }
+
     // MARK: Notifications
 
     /// A tap leads to the answer: Talk on the book's page, a question where it was asked.

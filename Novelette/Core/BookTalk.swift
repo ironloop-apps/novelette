@@ -87,8 +87,8 @@ enum TalkLogic {
 
     /// The promise at the top of the conversation.
     static func promise(finished: Bool) -> String {
-        finished ? "You've finished this book, so the whole story is open, ending included."
-            : "It only knows what you've read so far. It can't tell you what happens next."
+        finished ? "A conversation, back and forth. You've finished this book, so the whole story is open, ending included."
+            : "A conversation, back and forth. It only knows what you've read so far and can't tell you what happens next."
     }
 
     static func starters(finished: Bool) -> [String] {

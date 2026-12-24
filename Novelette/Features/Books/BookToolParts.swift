@@ -264,3 +264,23 @@ extension View {
             .onDisappear { AnswersOnScreen.change(type, by: -1) }
     }
 }
+
+/// A few words at the foot of the page that go by themselves.
+struct PageNotice: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .glassSurface(in: Capsule())
+                .accessibilityIdentifier("book.notice")
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+}
