@@ -39,8 +39,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return await MainActor.run {
             // Whoever waits for it is told, also when the live connection is down.
             if let live = app?.api.live { Task { await live.received(event) } }
-            // Its sheet is open: the answer shows there.
-            return AnswersOnScreen.shows(event.type) ? [] : [.banner, .list, .sound]
+            // Its sheet is open, or the open book says so itself over the page.
+            return AnswersOnScreen.shows(event.type) || AnswersOnScreen.announced?(event.id) == true ? [] : [.banner, .list, .sound]
         }
     }
 

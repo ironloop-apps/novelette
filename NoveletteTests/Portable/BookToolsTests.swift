@@ -45,6 +45,41 @@ final class BookToolsTests: XCTestCase {
         XCTAssertTrue(TalkLogic.hiddenLine(3)?.hasPrefix("3 messages are") == true)
     }
 
+    func testATurnHeldBackIsNotPutBack() {
+        let old = turn("old", 5), new = turn("new", 5, status: "queued")
+        // Both said here; only the new one after the list was asked for.
+        let sent: Set = ["old", "new"], before: Set = ["old"]
+        XCTAssertEqual(TalkLogic.merge([], here: [old, new], sentSince: sent.subtracting(before)).map(\.id), ["new"])
+    }
+
+    func testWaitingGetsRarer() {
+        let start = Date(timeIntervalSince1970: 0)
+        var patience = AnswerPatience(since: start)
+        XCTAssertEqual(patience.wait(3, now: start), 3)
+        for _ in 0..<3 { patience.missed() }
+        XCTAssertEqual(patience.wait(3, now: start), 24, "out of reach: further apart each time")
+        for _ in 0..<20 { patience.missed() }
+        XCTAssertEqual(patience.wait(3, now: start), 60, "but never more than a minute")
+        patience.reached()
+        XCTAssertEqual(patience.wait(3, now: start.addingTimeInterval(599)), 3)
+        XCTAssertEqual(patience.wait(3, now: start.addingTimeInterval(601)), 60, "after ten minutes, once a minute")
+    }
+
+    func testAnAnswersTimeCanBeDropped() {
+        var state = PracticeState()
+        state.unsent = [.init(id: "a", wordId: "w", answer: .good, at: "2026-12-24T10:00:00Z")]
+        state.sendUndated("a")
+        XCTAssertNil(state.unsent.first?.at)
+        XCTAssertEqual(state.unsent.count, 1, "the answer itself still counts")
+    }
+
+    func testAnEmptyTimelineSaysWhy() {
+        func words(_ status: String) -> String { TimelineLogic.nothing(BookTimeline(status: status)).text }
+        XCTAssertTrue(words("in_order").contains("in the order it happened"))
+        XCTAssertFalse(words("writing").contains("in the order it happened"))
+        XCTAssertTrue(words("nothing_read").contains("first chapter"))
+    }
+
     // MARK: Theories
 
     func testTheoriesAreJudgedOnlyAfterTheEnd() throws {
@@ -251,6 +286,8 @@ final class BookToolsTests: XCTestCase {
             return next
         }
         func close() { feed.finish() }
+        private var taken = false
+        func used() -> Bool { defer { taken = true }; return taken }
     }
 
     private func took(_ work: () async -> Void) async -> TimeInterval {
@@ -290,6 +327,21 @@ final class BookToolsTests: XCTestCase {
         Task { try? await Task.sleep(nanoseconds: 200_000_000); socket.feed.finish() }
         let broken = await took { await live.wait(for: "a", polling: 0.3, connected: 10) }
         XCTAssertLessThan(broken, 5)
+    }
+
+    func testAnotherServerStartsAfresh() async {
+        let socket = FakeSocket()
+        let live = LiveUpdates { socket.used() ? nil : socket }
+        socket.feed.yield(Data("{}".utf8))
+        await live.received(LiveEvent(type: "lost", id: "a", publicationId: nil, status: "done"))
+        Task { try? await Task.sleep(nanoseconds: 200_000_000); await live.reset() }
+        let waited = await took { await live.wait(for: "b", polling: 5) }
+        XCTAssertLessThan(waited, 3, "whoever waits asks the new server")
+        let connected = await live.connected
+        XCTAssertFalse(connected)
+        await live.reset()
+        let old = await took { await live.wait(for: "a", polling: 0.4) }
+        XCTAssertGreaterThan(old, 0.2, "news from the old server is forgotten")
     }
 
     // MARK: A tool switched off

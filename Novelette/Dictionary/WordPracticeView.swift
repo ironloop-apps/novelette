@@ -16,6 +16,8 @@ final class WordPractice {
     @ObservationIgnored private var syncing = false
     /// Something changed while a sync was under way: once more.
     @ObservationIgnored private var again = false
+    /// Counts the servers: what one was asked says nothing about the next.
+    @ObservationIgnored private var server = 0
     /// Words deleted here that the server may still send.
     @ObservationIgnored var deleted: () -> Set<String> = { [] }
 
@@ -29,28 +31,45 @@ final class WordPractice {
     func sync() async {
         guard !syncing else { again = true; return }
         guard api.credentials.isComplete else { return }
+        let mine = server
         syncing = true
         loading = !state.fetched
         defer {
-            syncing = false
-            loading = false
-            if again { again = false; Task { await sync() } }
+            if mine == server {
+                syncing = false
+                loading = false
+                if again { again = false; Task { await sync() } }
+            }
         }
         while let next = state.unsent.first {
             do {
                 let card = try await api.answerWord(id: next.wordId, answer: next.answer.rawValue, answerId: next.id, answeredAt: next.at)
+                guard mine == server else { return }
                 // Taken back while it was on its way: it is the server's to take back too.
                 if state.unsent.contains(where: { $0.id == next.id }) {
                     state.unsent.removeAll { $0.id == next.id }
                     state.take(card)
                 } else {
-                    _ = try? await api.undoWordAnswer()
+                    _ = try? await takeBack(next.wordId, next.answer)
+                    guard mine == server else { return }
                 }
-            } catch APIError.status(let code) where [400, 403, 404, 409].contains(code) {
-                // Deleted elsewhere, or practice was switched off: there is nothing to count.
+            } catch APIError.status(400) where next.at != nil {
+                guard mine == server else { return }
+                // The two clocks disagree: it counts from when the server hears of it.
+                state.sendUndated(next.id)
+            } catch APIError.status(403) {
+                guard mine == server else { return }
+                // Switched off for now: the answers wait for it to be on again.
+                offline = false
+                save()
+                return
+            } catch APIError.status(let code) where [400, 404, 409].contains(code) {
+                guard mine == server else { return }
+                // Deleted elsewhere: there is nothing to count.
                 state.unsent.removeAll { $0.id == next.id }
                 if code == 404 { state.forget([next.wordId]) }
             } catch {
+                guard mine == server else { return }
                 offline = true
                 save()
                 return
@@ -59,9 +78,13 @@ final class WordPractice {
         }
         do {
             let deck = try await api.practice()
+            guard mine == server else { return }
             state.merge(deck, now: Date(), deleted: deleted())
             offline = false
-        } catch { offline = true }
+        } catch {
+            guard mine == server else { return }
+            offline = true
+        }
         save()
     }
 
@@ -82,10 +105,9 @@ final class WordPractice {
             return .done
         }
         do {
-            // The server takes back its own last answer, which may be another device's by now.
-            let there = try await api.practice(limit: 1).undo
-            guard there?.wordId == last.wordId, there?.answer == last.answer.rawValue else { return .tooLate }
-            let card = try await api.undoWordAnswer()
+            let mine = server
+            guard let card = try await takeBack(last.wordId, last.answer) else { return .tooLate }
+            guard mine == server else { return .tooLate }
             _ = state.undo()
             state.take(card)
             save()
@@ -95,13 +117,27 @@ final class WordPractice {
         } catch { return .unreachable }
     }
 
+    /// The server takes back its own last answer, which may be another device's by now: nil then.
+    private func takeBack(_ word: String, _ answer: PracticeAnswer) async throws -> PracticeCard? {
+        let mine = server
+        let there = try await api.practice(limit: 1).undo
+        guard mine == server, there?.wordId == word, there?.answer == answer.rawValue else { return nil }
+        return try await api.undoWordAnswer()
+    }
+
     func forget(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
         state.forget(ids.map(\.uuidString))
         save()
     }
 
-    func reset() { state = PracticeState() }
+    func reset() {
+        server += 1
+        syncing = false
+        again = false
+        loading = false
+        state = PracticeState()
+    }
 
     private func save() { store.write(state, key: "word-practice") }
 }

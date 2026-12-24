@@ -96,21 +96,28 @@ final class LibraryAskSession {
     private func poll() {
         guard poller == nil, open, items.contains(where: \.isPending) else { return }
         poller = Task { [weak self] in
+            var patience = AnswerPatience()
             while !Task.isCancelled {
                 guard let self, let next = self.items.last(where: \.isPending) else { break }
                 // The server says when it is written; asking is for when that doesn't get through.
-                await self.api.live.wait(for: next.id, polling: 3)
+                await self.api.live.wait(for: next.id, polling: patience.wait(3))
                 guard !Task.isCancelled else { return }
                 let waiting = self.items.filter(\.isPending)
                 for item in waiting {
                     do {
                         let latest = try await self.api.libraryAnswer(id: item.id)
                         guard !Task.isCancelled else { return }
+                        patience.reached()
                         self.set(self.items.map { $0.id == latest.id ? latest : $0 })
                     } catch APIError.status(let code) where code == 404 || code == 409 {
                         // Gone, or from further on than the reader is now.
+                        guard !Task.isCancelled else { return }
                         self.set(self.items.filter { $0.id != item.id })
-                    } catch {}
+                    } catch {
+                        // Out of reach for one is out of reach for all.
+                        patience.missed()
+                        break
+                    }
                 }
             }
             if !Task.isCancelled { self?.poller = nil }

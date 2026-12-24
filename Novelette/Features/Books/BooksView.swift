@@ -129,6 +129,7 @@ struct BookDetailView: View {
     @State private var navigation: [PublicationNavigationItem] = []
     /// The spine, for the AI recaps of finished sections in Go To.
     @State private var readingOrder: [PublicationReadingOrderItem] = []
+    @State private var navigationTried = false
     /// A later volume's story so far (the earlier books' recaps), if this book continues a series.
     @State private var series: SeriesRecap?
     @State private var showStory = false
@@ -257,8 +258,8 @@ struct BookDetailView: View {
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await placeReset() } }
         .task { await loadNavigation() }
-        // Again once its switch is known to be on, and once the contents can name the sections.
-        .task(id: "\(app.ai.on(.connections)) \(readingOrder.count)") { await loadCastMap() }
+        // Once its switch is known to be on and the contents can name the sections.
+        .task(id: "\(app.ai.on(.connections)) \(navigationTried)") { if navigationTried { await loadCastMap() } }
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task { await reload(); await app.ai.refreshStatus() }
         .task { await loadSeries() }
@@ -275,7 +276,14 @@ struct BookDetailView: View {
         .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
                               openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
-        .onAppear(perform: makeSessions)
+        .onAppear {
+            makeSessions()
+            talk?.reopen()
+            theories?.reopen()
+            showRequestedAnswer()
+        }
+        // The reader has its own, and nobody waits on a page that has gone.
+        .onDisappear { talk?.close(); theories?.close() }
         .task(id: "\(book.finished == true) \(offersBefore) \(app.ai.on(.timeline)) \(readingOrder.count)") {
             if offersBefore { await before?.look() }
             await loadTimeline()
@@ -312,6 +320,22 @@ struct BookDetailView: View {
         before = BeforeSession(bookId: id, api: app.api, store: app.store)
     }
 
+    /// Opened from a notification about an answer that waits here.
+    private func showRequestedAnswer() {
+        guard app.bookRequest == nil, let event = app.answerToShow, event.publicationId == book.id else { return }
+        app.answerToShow = nil
+        Task {
+            // Once the page has slid in: a sheet can't open from one still moving.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            switch event.type {
+            case "talk" where app.ai.on(.talk): tool = .talk
+            case "theory" where app.ai.on(.theories): tool = .theories
+            case "afterword" where app.ai.on(.afterword) && book.finished == true: showAfterword = true
+            default: break
+            }
+        }
+    }
+
     private func loadTimeline() async {
         guard app.ai.on(.timeline), started else { return }
         let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
@@ -322,7 +346,10 @@ struct BookDetailView: View {
 
     /// Opens the book at a passage as a look-up: the place it is being read at stays.
     private func lookAt(_ locator: PublicationLocator?, _ position: Int?) {
-        if let locator { return app.open(book: book, at: locator, visit: true) }
+        // Imported again since: the section has another id, and its position finds it.
+        if let locator, position == nil || readingOrder.isEmpty || readingOrder.contains(where: { $0.resource.id == locator.resourceId }) {
+            return app.open(book: book, at: locator, visit: true)
+        }
         guard let position, let resource = readingOrder.first(where: { $0.position == position })?.resource.id else { return }
         app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, progression: 0), visit: true)
     }
@@ -380,7 +407,7 @@ struct BookDetailView: View {
         guard app.ai.on(.connections) else { castMap = nil; return }
         let id = book.id, revision = book.activeRevisionId
         let api = app.api
-        let relationsKey = "ai-relations:\(id)", whoKey = "ai-who:\(id)"
+        let relationsKey = "castmap-relations:\(id)", whoKey = "castmap-who:\(id)"
         async let r = try? api.publicationRelations(id)
         async let w = try? api.publicationWho(id, upto: nil)
         var (relations, who) = await (r, w)
@@ -400,8 +427,10 @@ struct BookDetailView: View {
                 else { return nil }
                 return kept.value
             }
-            relations = saved(PublicationRelations.self, relationsKey)
-            who = saved(PublicationWho.self, whoKey)
+            // Under names of their own: the server answers here for its saved place, which may be past
+            // the one the reader keeps its copies for.
+            relations = saved(PublicationRelations.self, relationsKey) ?? saved(PublicationRelations.self, "ai-relations:\(id)")
+            who = saved(PublicationWho.self, whoKey) ?? saved(PublicationWho.self, "ai-who:\(id)")
         }
         var titles: [Int: String] = [:]
         for item in readingOrder { titles[item.position] = item.navigationTitle }
@@ -409,7 +438,14 @@ struct BookDetailView: View {
     }
 
     private func loadNavigation() async {
-        if let nav = app.books.package(book.id)?.navigation, !nav.isEmpty { navigation = nav }
+        defer { navigationTried = true }
+        if let package = app.books.package(book.id) {
+            if !package.navigation.isEmpty { navigation = package.navigation }
+            // Offline, the downloaded book names its chapters itself. Its text isn't needed here.
+            if readingOrder.isEmpty {
+                readingOrder = (package.content.items ?? []).map { var item = $0; item.resource.contentHtml = nil; return item }
+            }
+        }
         if let manifest = try? await app.api.publicationManifest(book.id) {
             navigation = manifest.navigation ?? navigation
             readingOrder = manifest.readingOrder ?? []
@@ -849,6 +885,7 @@ final class BookReaderModel {
     var lost: BriefSession?
     var afterword: BriefSession?
     @ObservationIgnored private var lostPlace = ""
+    @ObservationIgnored private var lostShown = false
 
     var offerTalk: Bool { offers(.talk) && talk != nil }
     var offerTheories: Bool { offers(.theories) && theories != nil }
@@ -873,6 +910,8 @@ final class BookReaderModel {
     /// Asks about the page on screen. The server goes by the saved place too, so that goes first.
     func askWhereAmI() {
         guard let lost, let locator else { return }
+        // The sheet is opening on an answer already asked for.
+        if lostShown { lostShown = false; return }
         if placeKey != lostPlace { lost.reset() }
         lostPlace = placeKey
         save()
@@ -884,6 +923,16 @@ final class BookReaderModel {
             await sent?.value
             return try await api.lost(publicationId: id, resourceId: locator.resourceId, progression: locator.progression ?? 0)
         }
+    }
+
+    /// An I'm Lost answer from its notification.
+    func showLost(_ id: String) {
+        guard let lost else { return }
+        let api = app.api
+        lost.reset()
+        lostPlace = placeKey
+        lostShown = true
+        lost.start { try await api.brief(id: id) }
     }
 
     func askAfterword() {
@@ -2285,11 +2334,42 @@ struct BookReaderView: View {
                 model?.closing()
                 app.readerClosed += 1
             }
+            .onChange(of: app.answerToShow) { _, _ in showRequestedAnswer() }
             // Leaving the app (home, app switcher) keeps the place even if the app is then closed.
             // The phase from the app model: the book is hosted by UIKit (see ReaderPresenter).
             .onChange(of: app.scenePhase) { _, phase in model?.sceneChanged(to: phase) }
             .onChange(of: app.reader) { old, new in settingsChanged(old, new) }
             .onChange(of: self.scheme) { _, _ in if let model, model.html != nil { model.recolour(palette: palette) } }
+    }
+
+    /// A notification about an answer in this book was tapped: the answer opens over the page.
+    private func showRequestedAnswer() {
+        guard let model, model.html != nil, let event = app.answerToShow, event.publicationId == request.book.id else { return }
+        app.answerToShow = nil
+        Task {
+            if panelOpen {
+                (showSettings, showContents, showWho, showStory, showAsk) = (false, false, false, false, false)
+                (showFind, showLost, showAfterword, tool) = (false, false, false, nil)
+                (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
+                // One sheet can't open while another is still going.
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
+            switch event.type {
+            case "ask" where model.offerAsk: model.ask?.dismissBanner(); showAsk = true
+            case "talk" where model.offerTalk: model.talk?.dismissBanner(); tool = .talk
+            case "theory" where model.offerTheories: tool = .theories
+            case "afterword" where model.offerAfterword: showAfterword = true
+            case "lost" where model.offerLost: model.showLost(event.id); showLost = true
+            case "explain" where model.offerExplain:
+                guard let found = try? await app.api.explanation(id: event.id) else { return }
+                let resource = model.readingOrder.first { $0.position == found.position }?.resource.id
+                let selection = BookSelection(text: found.selectedText, sentence: found.selectedText, before: "", after: "",
+                                              resource: resource ?? model.currentResource ?? "", progression: 0)
+                model.ask?.take(found, for: selection)
+                model.explain(selection)
+            default: break
+            }
+        }
     }
 
     /// Clears the request that presents the book, the same path the system's swipe down takes.
@@ -2399,6 +2479,8 @@ struct BookReaderView: View {
                   returning: RecapLogic.shouldOfferPreviously(lastRead: lastRead, jumped: request.jump != nil),
                   neverRead: lastRead == nil && request.jump == nil,
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
+        AnswersOnScreen.announced = { [weak ask, weak m] id in ask?.announces(id) == true || m?.talk?.announces(id) == true }
+        showRequestedAnswer()
         Task { await ask.resume() }
         Task {
             // On a first launch the server hasn't said yet what it has.
@@ -2616,7 +2698,9 @@ private struct DetailTools: ViewModifier {
                 case .theories:
                     if let theories { BookTheoriesView(session: theories, sectionLabel: label, jump: look) }
                 case .timeline:
-                    if let timeline { BookTimelineView(session: timeline, reload: loadTimeline) { look(nil, $0.position) } }
+                    if let timeline { BookTimelineView(session: timeline, reload: loadTimeline) { event in
+                        look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
+                    } }
                 }
             }
             .sheet(isPresented: $showBefore) {

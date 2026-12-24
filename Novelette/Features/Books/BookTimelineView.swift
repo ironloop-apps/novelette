@@ -125,8 +125,8 @@ struct BookTimelineView: View {
         } else if session.timeline == nil {
             ProgressView()
         } else {
-            ContentUnavailableView("Nothing to Untangle", systemImage: "calendar.day.timeline.left",
-                                   description: Text("So far this book is told in the order it happened."))
+            let words = TimelineLogic.nothing(session.timeline)
+            ContentUnavailableView(words.title, systemImage: "calendar.day.timeline.left", description: Text(words.text))
         }
     }
 }

@@ -66,14 +66,14 @@ final class TalkSession {
         guard !loading, !closed else { return }
         loading = true
         defer { loading = false }
-        let here = place()
+        let here = place(), before = sent
         // What this device kept goes no further than the place it is at now, from the start: the
         // book may have been started over since.
         let kept = turns.isEmpty ? store.read(Saved.self, key: "talk:\(bookId)")?.turns ?? [] : turns
         let shown = TalkLogic.visible(kept, position: here.position, finished: here.finished)
         if shown != turns { turns = shown }
         do {
-            apply(try await api.talk(publicationId: bookId))
+            apply(try await api.talk(publicationId: bookId), sentBefore: before)
             loaded = true
             loadError = nil
         } catch is CancellationError {
@@ -83,8 +83,10 @@ final class TalkSession {
         poll()
     }
 
-    private func apply(_ thread: TalkThread) {
-        turns = TalkLogic.merge(thread.turns ?? [], here: turns, sentSince: sent)
+    /// `sentBefore`: what had been said when the list was asked for. One of those missing from it
+    /// is held back or gone, not late.
+    private func apply(_ thread: TalkThread, sentBefore: Set<String>) {
+        turns = TalkLogic.merge(thread.turns ?? [], here: turns, sentSince: sent.subtracting(sentBefore))
         hidden = thread.hidden ?? 0
         finished = thread.finished ?? false
         full = TalkLogic.full(thread)
@@ -148,6 +150,9 @@ final class TalkSession {
         }
     }
 
+    /// Whether the banner over the page will say that this one is answered.
+    func announces(_ id: String) -> Bool { !closed && turns.contains { $0.id == id && $0.isPending } }
+
     func dismissBanner() {
         bannerTimer?.cancel()
         if unseen != nil { withAnimation(.snappy) { unseen = nil } }
@@ -157,6 +162,8 @@ final class TalkSession {
     func reopen() {
         guard closed else { return }
         closed = false
+        // Written on from the book's page or from the reader, whichever was open last.
+        draft = store.read(String.self, key: "talk-draft:\(bookId)") ?? ""
         poll()
     }
 
@@ -177,13 +184,15 @@ final class TalkSession {
     private func poll() {
         guard poller == nil, waiting, !closed else { return }
         poller = Task { [weak self] in
+            var patience = AnswerPatience()
             while !Task.isCancelled {
                 guard let self, let turn = self.turns.first(where: \.isPending) else { break }
-                try? await Task.sleep(nanoseconds: self.open ? 3_000_000_000 : 10_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(patience.wait(self.open ? 3 : 10) * 1_000_000_000))
                 guard !Task.isCancelled, !self.closed else { return }
                 do {
                     let latest = try await self.api.talkTurn(id: turn.id)
                     guard !Task.isCancelled else { return }
+                    patience.reached()
                     if latest != turn { self.replace(latest) }
                     if latest.isDone, !self.open { self.announce(latest) }
                 } catch APIError.status(let code) where code == 409 || code == 404 {
@@ -191,7 +200,7 @@ final class TalkSession {
                     self.sent.remove(turn.id)
                     self.turns.removeAll { $0.id == turn.id }
                     self.keep()
-                } catch {}
+                } catch { patience.missed() }
             }
             if !Task.isCancelled { self?.poller = nil }
         }
@@ -284,6 +293,7 @@ struct BookTalkView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .answersOnScreen("talk")
     }
 
     /// At the top of the conversation: what it knows, and what is being held back.

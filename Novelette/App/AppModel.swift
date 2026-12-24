@@ -26,6 +26,8 @@ final class AppModel {
     var openNovelFromPush: String?
     /// The same for an answer that was written: its sheet, or its book, opens.
     var openAnswerFromPush: LiveEvent?
+    /// Its book is opening, or open: the page or the reader shows the answer there.
+    var answerToShow: LiveEvent?
 
     var credentials: Credentials {
         didSet { api.credentials = credentials }
@@ -383,6 +385,7 @@ final class AppModel {
             wordbankSync.reset()
             practice.reset()
             shelves.reset()
+            Task { [live = api.live] in await live.reset() }
             updatesFeed = nil; historyFeed = nil; updatesStamp = nil; historyStamp = nil; sourceNames = [:]
             CoverCache.shared.clear()
         }

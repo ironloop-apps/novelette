@@ -186,9 +186,18 @@ final class LibraryViewController: UIViewController {
         refresh(animated: false)
         track()
         // A notification tap can ask for a novel before this screen existed.
-        DispatchQueue.main.async { [weak self] in self?.openRequestedNovel() }
+        DispatchQueue.main.async { [weak self] in
+            self?.openRequestedNovel()
+            self?.openRequestedAnswer()
+        }
         // The Books shelf shows its saved list at once and refreshes when stale.
-        Task { await app.loadPublications() }
+        Task {
+            await app.loadPublications()
+            // For the tours: a notification about an answer in the first sample book was tapped.
+            if app.isUITesting, let kind = UserDefaults.standard.string(forKey: "answerTapped") {
+                app.openAnswerFromPush = LiveEvent(type: kind, id: "tapped", publicationId: "b-1", status: "done")
+            }
+        }
         Task { await app.shelves.load() }
     }
 
@@ -490,12 +499,19 @@ final class LibraryViewController: UIViewController {
             DispatchQueue.main.async { [weak self] in
                 navigation.presentSheet(NextReadSheet { [weak self] book in self?.openBookPage(book) })
             }
-        case "lost", "afterword":
-            // Both belong to a book, where they wait: on its page, or in the reader if it is open.
-            guard !AnswersOnScreen.shows(event.type), app.bookRequest == nil, let id = event.publicationId,
+        case "ask", "explain", "lost", "talk", "theory", "afterword":
+            guard !AnswersOnScreen.shows(event.type), let id = event.publicationId,
                   let book = app.publications.first(where: { $0.id == id }) else { return }
-            comeForward()
-            openBookPage(book)
+            app.answerToShow = event
+            // The open book shows it over the page.
+            if app.bookRequest?.book.id == id { return }
+            if ["ask", "explain", "lost"].contains(event.type) || app.bookRequest != nil || app.readerRequest != nil {
+                // Asked while reading, so the book is where it is read.
+                app.open(book: book)
+            } else {
+                comeForward()
+                openBookPage(book)
+            }
         default: break
         }
     }

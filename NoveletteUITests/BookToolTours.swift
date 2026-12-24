@@ -259,6 +259,23 @@ final class BookToolTours: ScreenshotTests {
         snap("six-23-library-passage")
     }
 
+    // MARK: Notifications
+
+    /// A tap leads to the answer: Talk on the book's page, a question where it was asked.
+    func testANotificationOpensItsAnswer() {
+        launch(["-answerTapped", "talk"])
+        XCTAssertTrue(wait("talk.answer.0", 30).exists, "the conversation opens")
+        snap("six-30-tapped-talk")
+        wait("talk.done").tap()
+        XCTAssertTrue(wait("bookdetail.title").exists, "over the book's page")
+        app.terminate()
+        launch(["-answerTapped", "ask"])
+        XCTAssertTrue(wait("ask.item.0", 40).exists, "the question and its answer open")
+        snap("six-31-tapped-ask")
+        wait("ask.done").tap()
+        XCTAssertTrue(wait("book.page").exists, "over the page being read")
+    }
+
     // MARK: All of them
 
     func testEverySheetStaysSepia() {

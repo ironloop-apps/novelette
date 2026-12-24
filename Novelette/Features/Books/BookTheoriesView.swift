@@ -123,6 +123,9 @@ final class TheorySession {
     func reopen() {
         guard closed else { return }
         closed = false
+        // Both may have changed in the reader, or on the book's page.
+        items = store.read([BookTheory].self, key: "theories:\(bookId)") ?? items
+        draft = store.read(String.self, key: "theory-draft:\(bookId)") ?? ""
         poll()
     }
 
@@ -135,12 +138,15 @@ final class TheorySession {
     private func poll() {
         guard poller == nil, !closed, items.contains(where: \.isChecking) else { return }
         poller = Task { [weak self] in
+            var patience = AnswerPatience()
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(patience.wait(4) * 1_000_000_000))
                 guard !Task.isCancelled, let self, !self.closed else { return }
                 if let list = try? await self.api.theories(publicationId: self.bookId) {
+                    guard !Task.isCancelled else { return }
+                    patience.reached()
                     self.items = TheoryLogic.merge(server: list.items ?? [], here: self.items)
-                }
+                } else { patience.missed() }
                 if !self.items.contains(where: \.isChecking) { break }
             }
             if !Task.isCancelled { self?.poller = nil }
@@ -209,6 +215,7 @@ struct BookTheoriesView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .answersOnScreen("theory")
     }
 
     private var empty: some View {

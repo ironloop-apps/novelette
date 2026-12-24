@@ -200,6 +200,8 @@ final class BookAskSession {
         guard !clamped.isEmpty, !closed else { return }
         let key = explainKey(selection)
         guard explanationTasks[key] == nil else { return }
+        // Opened again, or from its notification: it is here already.
+        if let here = explanations[key], here.status.lowercased() == "done" { return }
         explanationErrors[key] = nil
         let resource = selection.resource
         let progression = selection.progression
@@ -207,6 +209,14 @@ final class BookAskSession {
             await self?.runExplain(key: key, text: clamped, resource: resource, progression: progression)
         }
     }
+
+    /// An explanation fetched for its notification, kept for the sheet that shows it.
+    func take(_ explanation: BookExplanation, for selection: BookSelection) {
+        explanations[explainKey(selection)] = explanation
+    }
+
+    /// Whether the banner over the page will say that this one is answered.
+    func announces(_ id: String) -> Bool { !closed && items.contains { $0.id == id && AskLogic.isPending($0.status) } }
 
     func retryExplain(_ selection: BookSelection) {
         let key = explainKey(selection)
@@ -295,11 +305,11 @@ final class BookAskSession {
     private func ensurePolling() {
         guard poller == nil || poller?.isCancelled == true, !closed else { return }
         poller = Task { [weak self] in
+            var patience = AnswerPatience()
             while !Task.isCancelled {
                 guard let self, !self.closed else { break }
                 guard self.items.contains(where: { AskLogic.isPending($0.status) }) else { break }
-                let wait: UInt64 = self.sheetOpen ? 5 : 15
-                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(patience.wait(self.sheetOpen ? 5 : 15) * 1_000_000_000))
                 guard !Task.isCancelled, !self.closed else { break }
                 let pending = self.items.filter { AskLogic.isPending($0.status) }
                 guard !pending.isEmpty else { break }
@@ -307,6 +317,7 @@ final class BookAskSession {
                     guard !Task.isCancelled, !self.closed else { break }
                     do {
                         let updated = try await self.api.answer(id: item.id)
+                        patience.reached()
                         let wasPending = AskLogic.isPending(item.status)
                         self.upsert(updated)
                         if wasPending && updated.status.lowercased() == "done" && !self.sheetOpen {
@@ -318,7 +329,9 @@ final class BookAskSession {
                         self.featureDisabled = true
                         return
                     } catch {
-                        // Keep polling on transient errors.
+                        // Out of reach: asked again, less often.
+                        patience.missed()
+                        break
                     }
                 }
             }
@@ -405,6 +418,7 @@ struct AskBookView: View {
             .readerSurfaceInside()
             .navigationTitle("Ask the Book")
             .navigationBarTitleDisplayMode(.inline)
+            .answersOnScreen("ask")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -683,6 +697,7 @@ struct ExplainSheet: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear { session.explain(selection) }
+        .answersOnScreen("explain")
     }
 
     @ViewBuilder

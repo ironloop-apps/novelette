@@ -16,7 +16,7 @@ struct CastMapSource {
 
     /// nil when there are too few connections for a map to say more than a list.
     static func make(relations: PublicationRelations?, who: PublicationWho?, label: @escaping (Int) -> String?) -> CastMapSource? {
-        guard let relations else { return nil }
+        guard let relations = relations.map({ RelationsLogic.canonical($0, who: who) }) else { return nil }
         let source = CastMapSource(relations: relations, who: who, label: label)
         return CastMapLogic.worthAMap(source.cast) ? source : nil
     }
@@ -71,6 +71,16 @@ private struct CastMapPresenter: ViewModifier {
                     .environment(\.readerSurface, surface)
                     .environment(\.readerCard, card)
                     .presentationBackground(surface ?? Color(.systemGroupedBackground))
+            } else {
+                // Character Connections went off, here or on another device, with the map open. A
+                // full-screen cover can't be swiped away.
+                NavigationStack {
+                    ContentUnavailableView("The Cast Map Is Gone", systemImage: "point.3.connected.trianglepath.dotted",
+                                           description: Text("Character Connections was turned off, or the book was started over."))
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { shown = false }.accessibilityIdentifier("castmap.done") } }
+                }
+                .preferredColorScheme(surface == nil ? nil : scheme)
+                .presentationBackground(surface ?? Color(.systemGroupedBackground))
             }
         }
     }
@@ -139,6 +149,13 @@ struct CastMapView: View {
             .navigationDestination(item: $opened) { person in
                 CharacterConnectionsView(person: person, relations: source.relations, label: source.label, surface: surface)
             }
+        }
+        // In the list as well as on the map.
+        .background {
+            Button("Close") { if opened != nil { opened = nil } else if selected != nil { selected = nil } else { dismiss() } }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         .task(id: count) { await draw() }
     }
@@ -291,13 +308,12 @@ struct CastMapView: View {
         .accessibilityIdentifier("castmap.card")
     }
 
-    /// Zoom and put the card away from a keyboard.
+    /// Zoom from a keyboard.
     private var shortcuts: some View {
         Group {
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("+", modifiers: .command)
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("=", modifiers: .command)
             Button("Zoom Out") { camera.zoom(by: 1 / 1.4) }.keyboardShortcut("-", modifiers: .command)
-            Button("Close") { if selected == nil { dismiss() } else { selected = nil } }.keyboardShortcut(.cancelAction)
         }
         .opacity(0)
         .accessibilityHidden(true)
@@ -315,7 +331,7 @@ struct CastMapView: View {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            Text("Names of one shade belong together. AI can make mistakes.")
+            Text("Names in the same colour are in the same group. AI can make mistakes.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -541,6 +557,14 @@ private struct CastScroll: UIViewRepresentable {
                 let distance = hypot(max(r.minX - point.x, 0, point.x - r.maxX), max(r.minY - point.y, 0, point.y - r.maxY))
                 if distance < 14, distance < best?.distance ?? .infinity { best = (person.name, distance) }
             }
+            // The first tap of a double tap on empty space must not put the card away.
+            view.later?.cancel()
+            guard best != nil else {
+                let away = DispatchWorkItem { select(nil) }
+                view.later = away
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: away)
+                return
+            }
             select(best?.name)
             if let best, let i = drawing.cast.people.firstIndex(where: { $0.name == best.name }) { view.wanted = drawing.placement.names[i].cgRect }
         }
@@ -556,6 +580,8 @@ private final class CastScrollView: UIScrollView, UIScrollViewDelegate {
     var still = false
     /// The name just tapped: kept clear of the card that comes up for it.
     var wanted: CGRect?
+    /// Putting the card away, unless a second tap follows.
+    var later: DispatchWorkItem?
 
     private let sheet = UIView()
     private var size = CGSize.zero
@@ -731,6 +757,7 @@ private final class CastScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     @objc private func doubleTap(_ recognizer: UITapGestureRecognizer) {
+        later?.cancel()
         let near = max(1.6, fitScale * 1.8)
         if zoomScale < near - 0.05 { go(to: near, centring: recognizer.location(in: sheet)) } else { fit() }
     }

@@ -313,13 +313,13 @@ final class BookAISession {
             let fetched = try await api.publicationRelations(bookId)
             // The reader went back while it loaded: it could be from further on.
             guard asked == position else { return }
-            relations = fetched
+            relations = RelationsLogic.canonical(fetched, who: who)
             store.write(Cached(revision: revision, boundary: fetched.upto, value: fetched), key: key)
         } catch {
             guard asked == position, let asked, let saved = store.read(Cached<PublicationRelations>.self, key: key),
                   RecapLogic.cacheUsable(cachedBoundary: saved.boundary, cachedRevision: saved.revision, wanted: asked - 1, revision: revision)
             else { return }
-            relations = saved.value
+            relations = RelationsLogic.canonical(saved.value, who: who)
         }
     }
 
@@ -770,7 +770,7 @@ struct BookAISettingsView: View {
             }
             ForEach(AIFeature.Group.allCases) { group in
                 Section(group.rawValue) {
-                    ForEach(group.features.filter(ai.known), id: \.self) { feature in
+                    ForEach(group.features.filter { ai.known($0) }, id: \.self) { feature in
                         row(feature, ai: ai)
                         if feature == .previously {
                             // This device's own: whether it opens by itself.

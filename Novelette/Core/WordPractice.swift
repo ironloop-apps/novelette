@@ -172,6 +172,11 @@ struct PracticeState: Codable {
         unsent.append(Unsent(id: answerId, wordId: id, answer: answer, at: PlaceLogic.stamp(now)))
     }
 
+    /// The server wouldn't have the time an answer was given: it goes again without one.
+    mutating func sendUndated(_ id: String) {
+        if let i = unsent.firstIndex(where: { $0.id == id }) { unsent[i].at = nil }
+    }
+
     /// Takes the last answer back here. True when it never left, so the server needs no telling.
     mutating func undo() -> Bool? {
         guard let last else { return nil }

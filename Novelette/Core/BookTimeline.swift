@@ -64,6 +64,16 @@ enum TimelineLogic {
         return trimmed.isEmpty ? nil : trimmed.capitalizedFirst
     }
 
+    /// Why there are no events to show.
+    static func nothing(_ timeline: BookTimeline?) -> (title: String, text: String) {
+        switch timeline?.status {
+        case "writing", "timeline": return ("Still Being Written", "The Timeline is being put together. Look again in a while.")
+        case "nothing_read": return ("Nothing Yet", "Finish the first chapter, and what happened when shows here.")
+        case "none": return ("No Timeline Yet", "Your server hasn't looked at this book's Timeline yet.")
+        default: return ("Nothing to Untangle", "So far this book is told in the order it happened.")
+        }
+    }
+
     static func spoken(_ row: Row) -> String {
         switch row {
         case .here(let here):

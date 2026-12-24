@@ -21,6 +21,23 @@ final class CastMapTests: XCTestCase {
         return PublicationRelations(upto: sections, nodes: nil, edges: edges)
     }
 
+    func testOnePersonUnderTwoNamesIsOnTheMapOnce() {
+        let who = PublicationWho(upto: 3, items: [
+            .init(name: "Edwin Holt", description: "Keeps the light.", mentions: 5, aliases: ["Holt", "the captain"]),
+            .init(name: "Mara Finch", description: "Sails.", mentions: 3, aliases: ["the captain"]),
+        ])
+        let told = PublicationRelations(upto: 3, nodes: [.init(name: "Holt", description: "Somebody."), .init(name: "Edwin Holt", description: "The keeper.")], edges: [
+            .init(a: "Holt", b: "Mara Finch", kind: "ally"), .init(a: "Edwin Holt", b: "Ines", kind: "family"), .init(a: "The captain", b: "Ines", kind: "rival"),
+        ])
+        let one = RelationsLogic.canonical(told, who: who)
+        XCTAssertEqual(one.nodes?.map(\.name), ["Edwin Holt"])
+        XCTAssertEqual(one.nodes?.first?.description, "The keeper.")
+        XCTAssertEqual(Set(CastMapLogic.cast(relations: one, who: who).people.map(\.name)), ["Edwin Holt", "Mara Finch", "Ines", "The captain"],
+                       "a name two people go by is left alone")
+        XCTAssertEqual(RelationsLogic.groups(for: "Edwin Holt", in: one).flatMap(\.entries).count, 2, "with everyone tied to either name")
+        XCTAssertEqual(RelationsLogic.canonical(told, who: nil), told)
+    }
+
     private func size(_ name: String) -> Layout.Size {
         let lines = CastMapLogic.nameLines(name)
         return .init(width: Double(lines.map(\.count).max() ?? 0) * 7 + 20, height: Double(lines.count) * 15 + 12)

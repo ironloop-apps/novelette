@@ -98,6 +98,17 @@ actor LiveUpdates {
         waiting.forEach(finish)
     }
 
+    /// Another server: nothing heard from this one counts there.
+    func reset() {
+        opening += 1
+        socket?.close()
+        socket = nil
+        connected = false
+        brokeAt = .distantPast
+        missed = []
+        Array(waiters.keys).forEach(finish)
+    }
+
     private func finish(_ key: UUID) { waiters.removeValue(forKey: key)?.wake.resume() }
 
     private func connect() {
@@ -144,7 +155,15 @@ actor LiveUpdates {
 final class ServerSocket: LiveSocket, @unchecked Sendable {
     private let task: URLSessionWebSocketTask
 
-    init?(api: APIClient, session: URLSession = .shared) {
+    /// Quiet for minutes is normal here: the usual minute's limit would break the line each time.
+    /// Whoever waits asks the server now and then anyway, should it have died.
+    private static let patient: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 900
+        return URLSession(configuration: config)
+    }()
+
+    init?(api: APIClient, session: URLSession = ServerSocket.patient) {
         guard let url = try? api.makeURL("/api/v1/ws"), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = parts.scheme == "http" ? "ws" : "wss"
         guard let address = parts.url else { return nil }

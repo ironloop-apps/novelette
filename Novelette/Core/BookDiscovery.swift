@@ -340,6 +340,37 @@ enum RelationsLogic {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    /// The same people under one name each: a tie told of "Holt" is Edwin Holt's, when Who's Who
+    /// says so. Without this somebody stands on the map twice, each time with half their ties.
+    static func canonical(_ relations: PublicationRelations, who: PublicationWho?) -> PublicationRelations {
+        var names: [String: String] = [:]
+        var shared: Set<String> = []
+        for item in who?.items ?? [] {
+            for alias in Set((item.aliases ?? []).map(key)) {
+                if let other = names[alias], key(other) != key(item.name) { shared.insert(alias) }
+                names[alias] = item.name
+            }
+        }
+        // "The captain" of two people is nobody in particular; a name of one's own always counts.
+        for alias in shared { names[alias] = nil }
+        for item in who?.items ?? [] { names[key(item.name)] = item.name }
+        func name(_ n: String) -> String { names[key(n)] ?? n }
+
+        var out = relations
+        out.edges = relations.edges?.map { var e = $0; e.a = name(e.a); e.b = name(e.b); return e }
+        // Under their own name first: that node describes them best.
+        let nodes = relations.nodes ?? []
+        var seen: Set<String> = []
+        let kept = (nodes.filter { key(name($0.name)) == key($0.name) } + nodes.filter { key(name($0.name)) != key($0.name) })
+            .compactMap { node -> PublicationRelations.Node? in
+                var node = node
+                node.name = name(node.name)
+                return seen.insert(key(node.name)).inserted ? node : nil
+            }
+        if relations.nodes != nil { out.nodes = kept }
+        return out
+    }
+
     private struct IncidentEdge {
         var other: String
         var kind: RelationKind

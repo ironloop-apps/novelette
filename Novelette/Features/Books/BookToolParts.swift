@@ -252,6 +252,8 @@ struct BookToolRow: View {
 @MainActor
 enum AnswersOnScreen {
     private static var open: [String: Int] = [:]
+    /// Whether the open book has its own banner for an answer.
+    static var announced: (@MainActor (String) -> Bool)?
     static func shows(_ type: String) -> Bool { (open[type] ?? 0) > 0 }
     static func change(_ type: String, by n: Int) { open[type] = max(0, (open[type] ?? 0) + n) }
 }
