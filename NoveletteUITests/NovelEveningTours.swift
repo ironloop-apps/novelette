@@ -64,4 +64,22 @@ final class NovelEveningTours: ScreenshotTests {
         snap("82-source-checked")
         XCTAssertTrue(element("novel.check").waitForNonExistence(timeout: 8), "and clears itself")
     }
+
+    /// A chapter that couldn't be downloaded is marked in the list and counted on the Settings tab.
+    func testFailedDownloadShows() {
+        launch(["-lostChapter"])
+        openFirstNovel()
+        let row = scrollTo("chapter.n-ember-c17")
+        row.swipeLeft()
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 3))
+        download.tap()
+        let said = expectation(for: NSPredicate(format: "label CONTAINS 'download failed'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [said], timeout: 6), .completed, "the row says so: \(row.label)")
+        snap("83-download-failed-row")
+        tab("Settings").tap()
+        scrollTo("settings.downloads").tap()
+        XCTAssertTrue(app.buttons["Retry Failed"].waitForExistence(timeout: 4), "it can be tried again")
+        snap("84-download-failed")
+    }
 }

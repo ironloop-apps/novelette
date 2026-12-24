@@ -76,6 +76,16 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
             }
         }
         PerfProbeView.install(in: view)
+        watchDownloads()
+    }
+
+    /// Downloads that failed show as a badge on Settings, where they are, as the system's own
+    /// Settings shows what needs a look.
+    private func watchDownloads() {
+        let failed = withObservationTracking { app.downloads.failed.count } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.watchDownloads() } }
+        }
+        viewControllers?.first { $0.tabBarItem.tag == Tab.settings.rawValue }?.tabBarItem.badgeValue = failed == 0 ? nil : "\(failed)"
     }
 
     /// A SwiftUI tab: its screen (which holds its own navigation stack) with the app model and colours.

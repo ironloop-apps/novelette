@@ -204,6 +204,7 @@ final class AppModel {
 
     /// Called when the app returns to the foreground.
     func refreshIfStale() async {
+        downloads.resume()
         // Back in the app: words saved elsewhere go up, explanations written meanwhile come down.
         Task { await wordbankSync.sync() }
         // A tool switched off on another device goes here too.
@@ -322,7 +323,7 @@ final class AppModel {
                let zones = ReaderSettings.TapZonePreset(rawValue: arguments[i + 1]) { settings.tapZones = zones }
         } else {
             defaults = .standard
-            store = OfflineStore()
+            store = .main
             var saved = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
             // Installed over the old app: stay signed in, and keep its alerts on. Once only, or
             // clearing the sign-in here would bring the old one back at the next launch. It counts
@@ -343,7 +344,7 @@ final class AppModel {
             settings = ReaderSettings.load(defaults)
         }
         let api = APIClient(transport: transport, credentials: creds)
-        let downloads = DownloadQueue(store: store)
+        let downloads = DownloadQueue.shared(for: store)
         downloads.api = api
         let books = BookPackages(store: store)
         books.api = api

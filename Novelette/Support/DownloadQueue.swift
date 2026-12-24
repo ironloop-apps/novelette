@@ -1,14 +1,19 @@
 import Foundation
+import Network
 import Observation
+import UIKit
 
-/// Sequential chapter downloader. Each chapter is fetched without recording a read
-/// (`record` is a server concept for the reader only) and written to the offline store.
+/// Downloads chapters one after another. Each is fetched without recording a read (`record` is a
+/// server concept for the reader only) and written to the offline store. Without a connection the
+/// queue waits for one; it outlives the app, and so does what failed.
 @MainActor
 @Observable
 final class DownloadQueue {
     struct Job: Identifiable, Equatable, Codable {
         let id: String; let novelId: String; let title: String
         var novelTitle: String = ""; var number: Double = 0
+        /// How many times it has failed so far.
+        var tried: Int?
     }
 
     private let store: OfflineStore
@@ -19,14 +24,26 @@ final class DownloadQueue {
     /// chapter lists slow to filter and scroll.
     private(set) var downloaded = Set<String>()
     private(set) var active: Job?
-    private(set) var failed: [Job] = []
+    private(set) var failed: [Job] = [] { didSet { failedIDs = Set(failed.map(\.id)) } }
+    private(set) var failedIDs = Set<String>()
+    /// The server can't be reached: the rest go on when it can.
+    private(set) var waiting = false
     /// Bumped after every completed chapter so views showing download badges refresh.
     private(set) var revision = 0
-    private var worker: Task<Void, Never>?
+    @ObservationIgnored private var worker: Task<Void, Never>?
 
     init(store: OfflineStore) {
         self.store = store
         downloaded = store.downloadedChapterIDs()
+    }
+
+    private static var shared: [String: DownloadQueue] = [:]
+    /// The one queue for a store's folder: a background refresh works on the app's own, if it runs.
+    static func shared(for store: OfflineStore) -> DownloadQueue {
+        if let made = shared[store.root.path] { return made }
+        let made = DownloadQueue(store: store)
+        shared[store.root.path] = made
+        return made
     }
 
     var pendingCount: Int { queue.count + (active == nil ? 0 : 1) }
@@ -34,13 +51,17 @@ final class DownloadQueue {
     func isDownloaded(_ id: String) -> Bool { downloaded.contains(id) }
     func isQueued(_ id: String) -> Bool { active?.id == id || queuedIDs.contains(id) }
 
-    func enqueue(_ chapters: [ChapterSummary], novelTitle: String = "") {
-        for c in chapters where !downloaded.contains(c.id) && !isQueued(c.id) {
-            queue.append(Job(id: c.id, novelId: c.novelId, title: c.title, novelTitle: novelTitle, number: c.number))
-        }
+    /// How many were added: those already here or on their way aren't.
+    @discardableResult
+    func enqueue(_ chapters: [ChapterSummary], novelTitle: String = "") -> Int {
+        let new = chapters.filter { !downloaded.contains($0.id) && !isQueued($0.id) }
+        guard !new.isEmpty else { return 0 }
+        let ids = Set(new.map(\.id))
+        failed.removeAll { ids.contains($0.id) }
+        queue += new.map { Job(id: $0.id, novelId: $0.novelId, title: $0.title, novelTitle: novelTitle, number: $0.number) }
         persist()
-        failed.removeAll { job in chapters.contains { $0.id == job.id } }
-        start()
+        resume()
+        return new.count
     }
 
     func delete(_ chapters: [ChapterSummary]) {
@@ -50,12 +71,11 @@ final class DownloadQueue {
     }
 
     func deleteNovel(_ id: String) {
-        queue.removeAll { $0.novelId == id }
+        cancel(novel: id)
         let ids = store.downloadIndex().values.filter { $0.novelId == id }.map(\.chapterId)
         store.deleteDownloads(novel: id)
         downloaded.subtract(ids)
         store.flush()
-        persist()
         revision += 1
     }
 
@@ -69,51 +89,60 @@ final class DownloadQueue {
 
     /// After the store was wiped (server change): forget what was downloaded.
     func reset() {
+        failed = []
         cancelAll()
         downloaded = []
-        failed = []
         revision += 1
     }
 
     func cancelAll() {
         queue.removeAll()
+        // Its answer, if it still comes, is not kept (see `fetchNext`).
+        active = nil
+        waiting = false
         worker?.cancel()
         persist()
     }
 
     func cancel(novel id: String) {
         queue.removeAll { $0.novelId == id }
+        failed.removeAll { $0.novelId == id }
+        if active?.novelId == id { active = nil }
         persist()
     }
 
-    func dismissFailed(_ job: Job) { failed.removeAll { $0.id == job.id } }
+    func dismissFailed(_ job: Job) { failed.removeAll { $0.id == job.id }; persist() }
 
-    /// The queue survives relaunch so a background refresh can keep going.
-    private func persist() { store.write(queue, key: "download-queue") }
-
-    func restore() {
-        guard queue.isEmpty, let saved = store.read([Job].self, key: "download-queue"), !saved.isEmpty else { return }
-        queue = saved.filter { !store.hasChapter($0.id) }
+    /// Queue and failures outlive the app, the chapter being fetched as the queue's first.
+    private func persist() {
+        store.write((active.map { [$0] } ?? []) + queue, key: "download-queue")
+        store.write(failed, key: "download-failed")
     }
 
-    func resume() { restore(); start() }
+    private func restore() {
+        guard queue.isEmpty, active == nil, worker == nil else { return }
+        if failed.isEmpty { failed = (store.read([Job].self, key: "download-failed") ?? []).filter { !downloaded.contains($0.id) } }
+        guard let saved = store.read([Job].self, key: "download-queue"), !saved.isEmpty else { return }
+        queue = saved.filter { !downloaded.contains($0.id) }
+    }
+
+    /// At launch, on every return to the app, and when the connection is back.
+    func resume() {
+        restore()
+        outOfTime = false
+        waiting = false
+        start()
+    }
 
     /// A bounded slice for a background task: at most `limit` chapters, then stop.
     func drain(limit: Int) async -> Int {
         restore()
-        guard worker == nil, let api else { return 0 }
+        guard worker == nil, active == nil else { return 0 }
         var done = 0
         while done < limit, !queue.isEmpty, !Task.isCancelled {
-            let job = queue.removeFirst()
-            if let chapter = try? await api.chapter(job.id, record: false) {
-                save(chapter, job)
-                done += 1
-            } else {
-                queue.append(job)
-                break
-            }
+            guard await fetchNext() == .saved else { break }
+            done += 1
         }
-        persist()
         return done
     }
 
@@ -127,35 +156,135 @@ final class DownloadQueue {
     }
 
     func retryFailed() {
-        let jobs = failed
+        queue += failed.map { var job = $0; job.tried = nil; return job }
         failed = []
-        queue.append(contentsOf: jobs)
-        start()
+        persist()
+        resume()
     }
 
+    // MARK: Working through it
+
     private func start() {
-        guard worker == nil else { return }
+        guard worker == nil, !queue.isEmpty, !outOfTime, !waiting else { return }
+        keepTime()
         worker = Task { [weak self] in
             await self?.run()
-            self?.worker = nil
-            self?.active = nil
+            guard let self else { return }
+            self.worker = nil
+            self.leaveTime()
+            // Something was added after everything was cancelled, before this had stopped.
+            self.start()
         }
     }
 
     private func run() async {
         while !queue.isEmpty, !Task.isCancelled {
-            let job = queue.removeFirst()
-            active = job
-            do {
-                guard let api else { return }
-                let chapter = try await api.chapter(job.id, record: false)
-                save(chapter, job)
-                persist()
-            } catch is CancellationError {
-                return
-            } catch {
-                failed.append(job)
+            switch await fetchNext() {
+            case .saved: waits = 0
+            case .failed, .dropped: break
+            case .later: try? await Task.sleep(nanoseconds: 3_000_000_000)
+            case .wait: return waitForServer()
             }
         }
+    }
+
+    private enum Outcome { case saved, failed, dropped, later, wait }
+
+    private func fetchNext() async -> Outcome {
+        guard let api, !queue.isEmpty else { return .wait }
+        var job = queue.removeFirst()
+        active = job
+        do {
+            let chapter = try await api.chapter(job.id, record: false)
+            // Cancelled, or its novel's downloads deleted, while it was on its way.
+            guard active?.id == job.id else { return .dropped }
+            active = nil
+            save(chapter, job)
+            persist()
+            return .saved
+        } catch {
+            guard active?.id == job.id else { return .dropped }
+            active = nil
+            defer { persist() }
+            // Stopped by the system, not by the reader: first in line when the app is back.
+            if error is CancellationError { queue.insert(job, at: 0); return .wait }
+            let tried = (job.tried ?? 0) + 1
+            switch DownloadRetry.after(error, tried: tried) {
+            case .wait:
+                queue.insert(job, at: 0)
+                return .wait
+            case .later:
+                job.tried = tried
+                queue.append(job)
+                return .later
+            case .giveUp:
+                job.tried = tried
+                failed.append(job)
+                return .failed
+            }
+        }
+    }
+
+    // MARK: Waiting for the server
+
+    @ObservationIgnored private var waits = 0
+    @ObservationIgnored private var monitor: NWPathMonitor?
+
+    /// Goes on as soon as the device has a connection again; a server that is down behind a good
+    /// one is asked now and then.
+    private func waitForServer() {
+        guard !queue.isEmpty else { return }
+        waiting = true
+        let pause = DownloadRetry.pause(waits: waits)
+        waits += 1
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            self?.serverMayBeBack()
+        }
+        guard monitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            Task { @MainActor in self?.connection(connected) }
+        }
+        monitor.start(queue: DispatchQueue(label: "download-path"))
+        self.monitor = monitor
+    }
+
+    @ObservationIgnored private var connected: Bool?
+    private func connection(_ now: Bool) {
+        // The first report is how things are now; only a change to connected is news.
+        if now, connected == false { serverMayBeBack() }
+        connected = now
+    }
+
+    private func serverMayBeBack() {
+        guard waiting else { return }
+        waiting = false
+        start()
+    }
+
+    // MARK: Time in the background
+
+    @ObservationIgnored private var time = UIBackgroundTaskIdentifier.invalid
+    /// The system's time ran out: nothing starts until the app is back.
+    @ObservationIgnored private var outOfTime = false
+
+    /// Leaving the app gives the queue the half minute or so that iOS allows.
+    private func keepTime() {
+        guard time == .invalid else { return }
+        time = UIApplication.shared.beginBackgroundTask(withName: "downloads") { [weak self] in
+            MainActor.assumeIsolated {
+                self?.outOfTime = true
+                self?.worker?.cancel()
+                self?.leaveTime()
+            }
+        }
+    }
+
+    private func leaveTime() {
+        guard time != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(time)
+        time = .invalid
     }
 }

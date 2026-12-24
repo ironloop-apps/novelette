@@ -127,7 +127,11 @@ struct NovelDetailPage: View {
             selected: selected,
             numberTitles: titleMode == .number,
             download: { id in
-                app.downloads.isDownloaded(id) ? .done : app.downloads.isQueued(id) ? .queued : .none
+                let downloads = app.downloads
+                if downloads.isDownloaded(id) { return .done }
+                if downloads.active?.id == id { return .active }
+                if downloads.isQueued(id) { return .queued }
+                return downloads.failedIDs.contains(id) ? .failed : .none
             },
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,

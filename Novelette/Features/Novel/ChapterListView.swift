@@ -5,7 +5,7 @@ import UIKit
 /// rows for the chapters (reused, diffed, only changed rows reconfigured), a pinned section
 /// header, and the SwiftUI cover header and shelves hosted as the first and last cells.
 struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewRepresentable {
-    enum Download: Hashable { case none, queued, done }
+    enum Download: Hashable { case none, queued, active, done, failed }
 
     var chapters: [ChapterSummary]
     var showChapters: Bool
@@ -265,6 +265,16 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
         }
 
+        private static func spoken(_ download: Download) -> String? {
+            switch download {
+            case .none: return nil
+            case .queued: return "waiting to download"
+            case .active: return "downloading"
+            case .done: return "downloaded"
+            case .failed: return "download failed"
+            }
+        }
+
         static func configure(_ cell: UICollectionViewListCell, _ state: RowState) {
             let chapter = state.chapter
             var content = UIListContentConfiguration.subtitleCell()
@@ -309,7 +319,15 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 icon.preferredSymbolConfiguration = .init(textStyle: .footnote)
                 icon.accessibilityLabel = "Downloaded"
                 accessories.append(.customView(configuration: .init(customView: icon, placement: .trailing(), reservedLayoutWidth: .actual)))
-            case .queued:
+            case .queued, .failed:
+                // A clock while it waits its turn: a spinner on every row said nothing.
+                let failed = state.download == .failed
+                let icon = UIImageView(image: UIImage(systemName: failed ? "exclamationmark.triangle" : "clock"))
+                icon.tintColor = failed ? .systemOrange : .tertiaryLabel
+                icon.preferredSymbolConfiguration = .init(textStyle: .footnote)
+                icon.accessibilityLabel = failed ? "Download failed" : "Waiting to download"
+                accessories.append(.customView(configuration: .init(customView: icon, placement: .trailing(), reservedLayoutWidth: .actual)))
+            case .active:
                 let spinner = UIActivityIndicatorView(style: .medium)
                 spinner.startAnimating()
                 accessories.append(.customView(configuration: .init(customView: spinner, placement: .trailing(), reservedLayoutWidth: .actual)))
@@ -323,7 +341,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
             cell.accessibilityIdentifier = "chapter.\(chapter.id)"
             cell.accessibilityLabel = [content.text, WireDate.relative(chapter.publishedAt), chapter.isRead ? "read" : nil,
-                                       state.download == .done ? "downloaded" : nil, state.resume ? "reading here" : nil,
+                                       Self.spoken(state.download), state.resume ? "reading here" : nil,
                                        state.selecting ? (state.selected ? "selected" : "not selected") : nil]
                 .compactMap { $0 }.joined(separator: ", ")
             cell.accessibilityTraits = state.selected ? [.button, .selected] : .button

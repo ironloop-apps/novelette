@@ -270,6 +270,8 @@ struct SampleTransport: Transport {
             return ok(json)
         case path.hasPrefix("/api/v1/chapters/"):
             let id = String(path.split(separator: "/")[3])
+            // `-lostChapter`: a chapter its source no longer has.
+            if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
             // For the tours: a slow source, to prove the reader can be closed while loading.
             if ProcessInfo.processInfo.arguments.contains("-slowChapters") { try? await Task.sleep(nanoseconds: 8_000_000_000) }
             return ok(Sample.chapterJSON(id))

@@ -46,14 +46,22 @@ struct DownloadsView: View {
                             }
                         }
                     }
+                    if app.downloads.waiting {
+                        Label("Waiting for a connection", systemImage: "wifi.slash").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("downloads.waiting")
+                    }
                     if app.downloads.queue.count > 0 {
-                        LabeledContent("Waiting", value: "\(app.downloads.queue.count) chapters")
+                        LabeledContent("Waiting", value: "\(app.downloads.queue.count) \(app.downloads.queue.count == 1 ? "chapter" : "chapters")")
                         Button("Cancel All", role: .destructive) { app.downloads.cancelAll() }
                     }
                     ForEach(app.downloads.failed) { job in
                         HStack {
                             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                            Text(job.title).lineLimit(1)
+                            VStack(alignment: .leading) {
+                                Text(job.title).lineLimit(1)
+                                Text("Couldn't be downloaded" + (job.novelTitle.isEmpty ? "" : " · \(job.novelTitle)"))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                             Spacer()
                             Button { app.downloads.dismissFailed(job) } label: { Image(systemName: "xmark") }
                                 .buttonStyle(.borderless)

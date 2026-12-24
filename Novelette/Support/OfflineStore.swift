@@ -12,6 +12,9 @@ final class OfflineStore: @unchecked Sendable {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    /// The app's own. A background refresh uses the same one, as it keeps the downloads index in memory.
+    static let main = OfflineStore()
+
     init(root: URL? = nil) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Novelette", isDirectory: true)
