@@ -295,8 +295,10 @@ final class APIClient: @unchecked Sendable {
     func publicationProgress(_ id: String) async throws -> PublicationLocator? {
         try await get("/api/v1/publications/\(esc(id))/progress", as: LocatorEnvelope.self).locator
     }
-    func savePublicationProgress(_ id: String, _ locator: PublicationLocator) async throws {
-        try await raw("PUT", "/api/v1/publications/\(esc(id))/progress", body: locator)
+    /// The place as the server saved it, with its time. A sign-in page answering instead is an error.
+    @discardableResult
+    func savePublicationProgress(_ id: String, _ locator: PublicationLocator) async throws -> PublicationLocator? {
+        try await send("PUT", "/api/v1/publications/\(esc(id))/progress", body: locator, as: LocatorEnvelope.self).locator
     }
     /// AI "previously on" for the section at `before` (the server clamps it to the saved place).
     func publicationPreviously(_ id: String, before: Int?) async throws -> PublicationPreviously {

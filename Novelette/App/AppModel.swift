@@ -91,6 +91,7 @@ final class AppModel {
         try await api.deletePublicationProgress(id)
         store.remove(folder: "cache", key: "book-position:\(id)")
         store.remove(folder: "cache", key: "book-section:\(id)")
+        store.remove(folder: "cache", key: "book-place-note:\(id)")
         if let i = publications.firstIndex(where: { $0.id == id }) { publications[i].totalProgression = nil }
     }
 
