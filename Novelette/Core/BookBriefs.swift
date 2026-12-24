@@ -130,19 +130,21 @@ enum WhoLogic {
     }
 
     private static let titles: Set<String> = [
-        "mr", "mrs", "ms", "miss", "dr", "doctor", "professor", "prof", "sir", "lady", "lord", "captain", "commander",
+        "mr", "mister", "mrs", "ms", "miss", "dr", "doctor", "professor", "prof", "sir", "lady", "lord", "captain", "capt", "commander",
         "colonel", "general", "major", "sergeant", "lieutenant", "admiral", "king", "queen", "prince", "princess",
         "monsieur", "madame", "mademoiselle", "m", "mme", "mlle", "uncle", "aunt", "the", "a", "an", "and", "of",
     ]
 
-    /// Words compared without case, accents, punctuation or a possessive.
+    private static let shortTitles = ["dr": "doctor", "prof": "professor", "capt": "captain", "mister": "mr"]
+
+    /// Words compared without case, accents, punctuation or a possessive, and titles in one spelling.
     static func words(_ text: String) -> [String] {
         let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .replacingOccurrences(of: "’", with: "'")
         return plain.split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "-") }.compactMap { raw in
             var w = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'-"))
             if w.hasSuffix("'s") { w.removeLast(2) }
-            return w.isEmpty ? nil : w
+            return w.isEmpty ? nil : shortTitles[w] ?? w
         }
     }
 
@@ -204,9 +206,10 @@ enum WhoLogic {
             if case .found(let more) = find(run, in: items) { hits += more.filter { !hits.contains($0) } }
         }
         if !hits.isEmpty { return .found(Array(hits.prefix(4))) }
-        // "the Brandts": the family.
+        // "the Brandts": the family. Without "the" only from a surname: "Lucas" is not Luca.
         if wanted.count == 1, let name = wanted.first, name.count > 3, name.hasSuffix("s"), capitals.contains(name) {
-            let family = items.filter { names($0).contains { $0.contains(String(name.dropLast())) } }
+            let stem = String(name.dropLast())
+            let family = items.filter { names($0).contains { all.contains("the") ? $0.contains(stem) : $0.count > 1 && $0.last == stem } }
             if !family.isEmpty { return .found(Array(ranked(family).prefix(4))) }
         }
         return all.count > 6 ? .notAName : .unknown
@@ -214,7 +217,8 @@ enum WhoLogic {
 
     /// Whether someone known here by one name can be the fuller name selected: "Lena" for "Lena
     /// Brandt". Not when their other names or description give a different surname or first name,
-    /// nor when the first name is somebody else's ("Anna Marlow" is Anna, not Mr Marlow).
+    /// nor when somebody else goes by the first name alone ("Anna Marlow" is Anna, not Mr Marlow;
+    /// "Lin Feng" is still Feng beside a Lin Mei).
     private static func mayBe(_ item: PublicationWho.Item, called name: String, in run: [String], others: [PublicationWho.Item]) -> Bool {
         guard let at = run.firstIndex(of: name) else { return false }
         func meant(_ i: Int) -> Bool { !isTitle(run, i) && run[i].count > 1 && !openers.contains(run[i]) }
@@ -233,7 +237,7 @@ enum WhoLogic {
         }
         if let before, !full.contains(where: { $0.contains(before) }) {
             guard full.isEmpty, !others.contains(where: { other in
-                ([other.name] + (other.aliases ?? [])).contains { bare(words($0)).contains(before) }
+                ([other.name] + (other.aliases ?? [])).contains { bare(words($0)) == [before] }
             }) else { return false }
         }
         return true
