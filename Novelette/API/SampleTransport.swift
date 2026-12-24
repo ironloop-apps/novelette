@@ -236,6 +236,7 @@ struct SampleTransport: Transport {
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
+            if method == "DELETE" { SampleCast.startOver(); return ok(["ok": true]) }
             // `-otherDevice`: read further on another device, and the server is slow to say so.
             if method == "GET", ProcessInfo.processInfo.arguments.contains("-otherDevice") {
                 try? await Task.sleep(nanoseconds: 8_000_000_000)

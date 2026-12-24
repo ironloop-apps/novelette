@@ -4,6 +4,12 @@ import Foundation
 enum SampleCast {
     static let enabled = ProcessInfo.processInfo.arguments.contains("-castDemo")
 
+    /// The book was started over: there is nobody to show until it is read again.
+    nonisolated(unsafe) private static var startedOver = false
+    private static let lock = NSLock()
+    static func startOver() { lock.lock(); startedOver = true; lock.unlock() }
+    private static var nobody: Bool { lock.lock(); defer { lock.unlock() }; return startedOver }
+
     /// name, kind, description, sections that name them.
     private static let people: [(String, String, String, Int)] = [
         ("Wren Halloway", "person", "A mapmaker at Lantern Hall whose maps show places shortly before they burn.", 14),
@@ -111,13 +117,14 @@ enum SampleCast {
     private static let part1: [String: Any] = ["position": 0, "label": "Part 1"]
 
     static func who(book: String, upto: Int) -> [String: Any] {
-        let items = upto < 0 ? [] : people.map { name, kind, description, mentions -> J in
+        let items = upto < 0 || nobody ? [] : people.map { name, kind, description, mentions -> J in
             ["name": name, "kind": kind, "description": description, "firstAppearance": part1, "mentions": mentions]
         }
         return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items, "model": "claude"]
     }
 
     static func relations(book: String) -> [String: Any] {
+        if nobody { return ["publicationId": book, "upto": -1, "requestedUpto": -1, "nodes": [J](), "edges": [J]()] }
         let nodes = people.map { name, _, description, _ -> J in ["name": name, "description": description, "firstAppearance": part1] }
         let edges = ties.map { a, b, kind, label -> J in
             ["a": a, "b": b, "kind": kind, "label": label, "directed": kind == "works-for" || kind == "mentor", "since": part1]

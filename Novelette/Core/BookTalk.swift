@@ -56,7 +56,7 @@ enum TalkLogic {
         guard let position else { return [] }
         return turns.filter { turn in
             guard let place = turn.place, place.finished != true, let at = place.position else { return false }
-            return at <= position + 1
+            return at - 1 <= position
         }
     }
 

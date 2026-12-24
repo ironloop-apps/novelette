@@ -67,17 +67,17 @@ final class TalkSession {
         loading = true
         defer { loading = false }
         let here = place()
-        if turns.isEmpty, let saved = store.read(Saved.self, key: "talk:\(bookId)") {
-            turns = TalkLogic.visible(saved.turns, position: here.position, finished: here.finished)
-        }
+        // What this device kept goes no further than the place it is at now, from the start: the
+        // book may have been started over since.
+        let kept = turns.isEmpty ? store.read(Saved.self, key: "talk:\(bookId)")?.turns ?? [] : turns
+        let shown = TalkLogic.visible(kept, position: here.position, finished: here.finished)
+        if shown != turns { turns = shown }
         do {
             apply(try await api.talk(publicationId: bookId))
             loaded = true
             loadError = nil
         } catch is CancellationError {
         } catch {
-            // What this device kept goes no further than the place it is at now.
-            turns = TalkLogic.visible(turns, position: here.position, finished: here.finished)
             loadError = TalkLogic.message(for: (error as? APIError) ?? .status(500))
         }
         poll()

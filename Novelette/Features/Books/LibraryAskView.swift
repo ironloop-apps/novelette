@@ -8,7 +8,7 @@ import SwiftUI
 final class LibraryAskSession {
     private let api: APIClient
     private let store: OfflineStore
-    private(set) var items: [LibraryAnswer]
+    private(set) var items: [LibraryAnswer] = []
     private(set) var sending = false
     private(set) var error: String?
     private(set) var loadError: String?
@@ -19,22 +19,27 @@ final class LibraryAskSession {
     @ObservationIgnored var reach: (String) -> Int = { _ in -1 }
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private var sent: Set<String> = []
+    /// The answers are on screen, so somebody is waiting for the ones still being written.
+    @ObservationIgnored private var open = false
 
     init(api: APIClient, store: OfflineStore) {
         self.api = api
         self.store = store
-        items = store.read([LibraryAnswer].self, key: "library-asks") ?? []
     }
 
+    /// Shows what this device kept at once, but only as far as each book is read now: one may
+    /// have been started over since. The server's list then takes its place.
     func load() async {
+        open = true
+        set(LibraryAskLogic.visible(items.isEmpty ? kept : items, reach: reach), keep: false)
         do {
             let fetched = try await api.libraryAnswers()
+            guard open else { return }
             let listed = Set(fetched.map(\.id))
             set(fetched + items.filter { sent.contains($0.id) && !listed.contains($0.id) })
             loadError = nil
         } catch is CancellationError {
         } catch {
-            set(LibraryAskLogic.visible(items, reach: reach), keep: false)
             loadError = LibraryAskLogic.message(for: (error as? APIError) ?? .status(500))
         }
         poll()
@@ -50,12 +55,23 @@ final class LibraryAskSession {
             sent.insert(answer.id)
             if question == nil { draft = "" }
             // Asked again, the one that failed has had its day.
-            set([answer] + items.filter { $0.id != answer.id && !($0.question == valid && !$0.isDone) })
+            set([answer] + (open ? items : kept).filter { $0.id != answer.id && !($0.question == valid && !$0.isDone) })
             poll()
         } catch is CancellationError {
         } catch {
             self.error = LibraryAskLogic.message(for: (error as? APIError) ?? .status(500))
         }
+    }
+
+    private var kept: [LibraryAnswer] { store.read([LibraryAnswer].self, key: "library-asks") ?? [] }
+
+    /// The sheet is gone. Nobody waits here any more (a notification says when an answer is in),
+    /// and what it showed is checked again before it is next shown.
+    func close() {
+        open = false
+        poller?.cancel()
+        poller = nil
+        items = []
     }
 
     func reset() {
@@ -70,13 +86,15 @@ final class LibraryAskSession {
 
     private func set(_ list: [LibraryAnswer], keep: Bool = true) {
         let sorted = LibraryAskLogic.sorted(list)
+        // Closed while a question was on its way: it is there when the sheet opens again.
+        guard open else { return store.write(sorted, key: "library-asks") }
         guard sorted != items else { return }
         withAnimation(.snappy) { items = sorted }
         if keep { store.write(sorted, key: "library-asks") }
     }
 
     private func poll() {
-        guard poller == nil, items.contains(where: \.isPending) else { return }
+        guard poller == nil, open, items.contains(where: \.isPending) else { return }
         poller = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, let next = self.items.last(where: \.isPending) else { break }
@@ -144,6 +162,7 @@ struct LibraryAskView: View {
                 }
             }
             .task { await session.load() }
+            .onDisappear { session.close() }
         }
         .presentationDetents([.large])
     }

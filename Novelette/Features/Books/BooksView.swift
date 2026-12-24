@@ -134,6 +134,7 @@ struct BookDetailView: View {
     @State private var showStory = false
     @State private var showAfterword = false
     @State private var castMap: CastMapSource?
+    @State private var castRequest = 0
     @State private var showCastMap = false
     @State private var afterword: BriefSession?
     @State private var talk: TalkSession?
@@ -241,7 +242,7 @@ struct BookDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, failed: { failure = $0 }, changed: { Task { await reload() } })
+                    BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, failed: { failure = $0 }, changed: { Task { await placeReset() } })
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityIdentifier("bookdetail.more")
             }
@@ -254,7 +255,7 @@ struct BookDetailView: View {
             }
         }
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
-        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await reload() } }
+        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await placeReset() } }
         .task { await loadNavigation() }
         // Again once its switch is known to be on, and once the contents can name the sections.
         .task(id: "\(app.ai.on(.connections)) \(readingOrder.count)") { await loadCastMap() }
@@ -303,8 +304,8 @@ struct BookDetailView: View {
         guard talk == nil else { return }
         let id = book.id, app = self.app
         talk = TalkSession(bookId: id, api: app.api, store: app.store) {
-            let shelf = app.publications.first { $0.id == id }
-            return (app.store.read(Int.self, key: "book-section:\(id)"), shelf?.finished == true)
+            let reach = app.shelves.reach(id)
+            return (reach < 0 ? nil : reach, app.shelves.book(id)?.finished == true)
         }
         theories = TheorySession(bookId: id, finished: book.finished == true, api: app.api, store: app.store)
         timeline = TimelineSession(bookId: id, api: app.api, store: app.store)
@@ -351,6 +352,16 @@ struct BookDetailView: View {
         if let fresh = try? await app.api.publication(book.id) { book = ShelfLogic.withLatestPlace(fresh, here: here()) }
     }
 
+    /// Finished, unfinished or started over: what was shown up to the old place goes before the
+    /// new answers are in.
+    private func placeReset() async {
+        castMap = nil
+        timeline?.forget()
+        await reload()
+        await loadCastMap()
+        await loadTimeline()
+    }
+
     /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
     private func loadSeries() async {
         guard app.ai.on(.series) else { return }
@@ -364,6 +375,8 @@ struct BookDetailView: View {
     /// The people so far and their ties. Offline, what was last saved, if it goes no further
     /// than the reader's place now: they may have started the book over since.
     private func loadCastMap() async {
+        castRequest += 1
+        let request = castRequest
         guard app.ai.on(.connections) else { castMap = nil; return }
         let id = book.id, revision = book.activeRevisionId
         let api = app.api
@@ -371,7 +384,8 @@ struct BookDetailView: View {
         async let r = try? api.publicationRelations(id)
         async let w = try? api.publicationWho(id, upto: nil)
         var (relations, who) = await (r, w)
-        guard !Task.isCancelled else { return }
+        // One asked for before the book was started over says nothing about it now.
+        guard !Task.isCancelled, request == castRequest else { return }
         if let relations, let who {
             app.store.write(BookAISession.Cached(revision: revision, boundary: relations.upto, value: relations), key: relationsKey)
             app.store.write(BookAISession.Cached(revision: revision, boundary: who.upto, value: who), key: whoKey)
@@ -379,7 +393,7 @@ struct BookDetailView: View {
             let place = app.store.read(PublicationLocator.self, key: "book-position:\(id)")
             let position = readingOrder.first { $0.resource.id == place?.resourceId }?.position
                 ?? app.store.read(Int.self, key: "book-section:\(id)")
-            guard let wanted = book.finished == true ? Int.max : position.map({ $0 - 1 }) else { return }
+            guard let wanted = book.finished == true ? Int.max : position.map({ $0 - 1 }) else { castMap = nil; return }
             func saved<T: Codable>(_ type: T.Type, _ key: String) -> T? {
                 guard let kept = app.store.read(BookAISession.Cached<T>.self, key: key),
                       RecapLogic.cacheUsable(cachedBoundary: kept.boundary, cachedRevision: kept.revision, wanted: wanted, revision: revision)

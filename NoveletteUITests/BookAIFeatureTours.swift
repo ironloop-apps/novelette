@@ -293,6 +293,23 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(wait("who.list").exists, "back in Who's Who")
     }
 
+    /// Started over, the book's page forgets everyone the reader hasn't met again.
+    func testCastMapGoesWhenTheBookIsStartedOver() {
+        launch(["-castDemo"])
+        openBookPage()
+        scrollTo("castmap.open")
+        snap("cast-16-before-starting-over")
+        wait("bookdetail.more").tap()
+        menuItem("Start From Beginning").tap()
+        let sure = app.buttons["Start Over"].firstMatch
+        XCTAssertTrue(sure.waitForExistence(timeout: 4))
+        sure.tap()
+        XCTAssertTrue(element("castmap.open").waitForNonExistence(timeout: 10), "the Cast Map goes with the old place")
+        sleep(3)
+        XCTAssertFalse(element("castmap.open").exists, "and stays away")
+        snap("cast-17-after-starting-over")
+    }
+
     /// The map covers the whole reader: the book's other tools must still answer afterwards.
     func testAskingAfterTheCastMap() {
         launch(["-castDemo"])

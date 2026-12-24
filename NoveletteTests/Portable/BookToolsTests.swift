@@ -21,6 +21,7 @@ final class BookToolsTests: XCTestCase {
         XCTAssertEqual(TalkLogic.visible(turns, position: 2, finished: false).map(\.id), ["a", "b"], "one section back hides nothing")
         XCTAssertEqual(TalkLogic.visible(turns, position: nil, finished: false), [], "an unknown place shows nothing")
         XCTAssertEqual(TalkLogic.visible(turns, position: 0, finished: true).count, 4)
+        XCTAssertEqual(TalkLogic.visible(turns, position: .max, finished: false).map(\.id), ["a", "b", "c"], "read on another device only")
     }
 
     func testTalkDecodesAndMerges() throws {
