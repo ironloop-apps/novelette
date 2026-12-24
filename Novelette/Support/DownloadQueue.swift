@@ -125,6 +125,19 @@ final class DownloadQueue {
         store.write(failed, key: "download-failed")
     }
 
+    /// After each chapter of a long queue. A copy a moment old does no harm: what it still lists
+    /// and is already here is left out when it is read.
+    private func persistSoon() {
+        guard !persisting else { return }
+        persisting = true
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.persisting = false
+            self?.persist()
+        }
+    }
+    @ObservationIgnored private var persisting = false
+
     private func restore() {
         guard queue.isEmpty, active == nil, worker == nil else { return }
         if failed.isEmpty { failed = (store.read([Job].self, key: "download-failed") ?? []).filter { !downloaded.contains($0.id) } }
@@ -149,6 +162,7 @@ final class DownloadQueue {
             guard await fetchNext() == .saved else { break }
             done += 1
         }
+        persist()
         return done
     }
 
@@ -157,7 +171,6 @@ final class DownloadQueue {
         downloaded.insert(chapter.id)
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
-        store.flush()
         revision += 1
     }
 
@@ -177,6 +190,7 @@ final class DownloadQueue {
             await self?.run()
             guard let self else { return }
             self.worker = nil
+            self.persist()
             self.leaveTime()
             // Something was added after everything was cancelled, before this had stopped.
             self.start()
@@ -206,7 +220,7 @@ final class DownloadQueue {
             guard active?.id == job.id else { return .dropped }
             active = nil
             save(chapter, job)
-            persist()
+            persistSoon()
             return .saved
         } catch {
             guard active?.id == job.id else { return .dropped }

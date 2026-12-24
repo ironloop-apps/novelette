@@ -51,7 +51,8 @@ final class OfflineStore: @unchecked Sendable {
         queue.async { try? FileManager.default.removeItem(at: target) }
     }
 
-    func flush() { queue.sync {} }
+    /// Everything written so far is on disk when this returns.
+    func flush() { queue.sync { writeIndex() } }
 
     // MARK: Downloads
 
@@ -72,18 +73,39 @@ final class OfflineStore: @unchecked Sendable {
     func downloadIndex() -> [String: DownloadEntry] {
         indexLock.lock(); defer { indexLock.unlock() }
         if let indexCache { return indexCache }
-        let loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        var loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        // Saved a moment after the chapters: one downloaded just before the app was stopped is
+        // told by its own file.
+        for id in downloadedChapterIDs() where loaded[id] == nil {
+            guard let c = read(ChapterDetail.self, folder: "chapters", key: id) else { continue }
+            loaded[id] = DownloadEntry(chapterId: id, novelId: c.novelId, novelTitle: "", chapterTitle: c.title, number: c.number)
+        }
         indexCache = loaded
         return loaded
     }
 
+    private var indexChanged = false
+
     private func editIndex(_ change: (inout [String: DownloadEntry]) -> Void) {
-        var index = downloadIndex()
+        _ = downloadIndex()
         indexLock.lock()
-        change(&index)
-        indexCache = index
+        change(&indexCache!)
+        let waiting = indexChanged
+        indexChanged = true
         indexLock.unlock()
-        write(index, key: "downloads-index")
+        // The whole index is one file: during a long download it is written now and then, not
+        // once a chapter, and never on the main thread.
+        if !waiting { queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.writeIndex() } }
+    }
+
+    /// On `queue`.
+    private func writeIndex() {
+        indexLock.lock()
+        let index = indexChanged ? indexCache : nil
+        indexChanged = false
+        indexLock.unlock()
+        guard let index, let data = try? JSONEncoder().encode(index) else { return }
+        try? data.write(to: url("cache", "downloads-index"), options: .atomic)
     }
 
     func recordDownload(_ entry: DownloadEntry) { editIndex { $0[entry.chapterId] = entry } }
@@ -164,7 +186,7 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     func wipe() {
-        indexLock.lock(); indexCache = [:]; indexLock.unlock()
+        indexLock.lock(); indexCache = [:]; indexChanged = false; indexLock.unlock()
         queue.sync {
             // The wordbank is local-only (words and highlights), so it outlives a server change.
             let keep = url("cache", "wordbank").lastPathComponent
