@@ -178,6 +178,12 @@ final class APIClient: @unchecked Sendable {
     func bulk(_ request: LibraryBulkRequest) async throws -> LibraryBulkResponse { try await send("POST", "/api/v1/admin/library/bulk", body: request) }
     func refreshNovel(_ id: String) async throws { try await raw("POST", "/api/v1/admin/refresh/novel/\(esc(id))") }
 
+    /// The latest time the server read a novel's source, done or not.
+    func refreshJob(novel id: String) async throws -> ServerJob? {
+        try await get("/api/v1/admin/jobs", query: ["type": "refresh_novel", "limit": "50"], as: Items<ServerJob>.self).items?
+            .filter { $0.target == id }.max { $0.id < $1.id }
+    }
+
     func markChapter(_ id: String, read: Bool) async throws {
         try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/chapter/\(esc(id))")
     }

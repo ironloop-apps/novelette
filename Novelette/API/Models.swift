@@ -179,6 +179,15 @@ struct SourceInfo: Codable, Hashable, Identifiable {
     var id: String { key }
 }
 
+/// Work the server does in the background.
+struct ServerJob: Codable, Hashable {
+    var id: Int
+    var target: String
+    /// queued, running, done or failed.
+    var status: String
+    var error: String?
+}
+
 struct Items<T: Codable>: Codable { var items: [T]? }
 
 struct LibraryBulkRequest: Codable {

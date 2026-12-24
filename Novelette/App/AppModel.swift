@@ -108,6 +108,8 @@ final class AppModel {
     @ObservationIgnored private var libraryRequest = 0
 
     var novelPages: [String: NovelEntry] = [:]
+    /// Novels whose source is being asked for new chapters, or was lately.
+    var sourceChecks: [String: SourceCheck] = [:]
 
     /// Loads a novel's saved page into memory before navigating, so the first frame has it.
     func prepareNovel(_ id: String) {
@@ -404,6 +406,7 @@ final class AppModel {
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
+            sourceChecks = [:]
             ai.reset()
             wordbankSync.reset()
             shelves.reset()

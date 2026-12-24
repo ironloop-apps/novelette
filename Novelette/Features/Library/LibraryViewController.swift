@@ -1313,12 +1313,12 @@ final class LibraryViewController: UIViewController {
             },
         ]
         let actions: [UIMenuElement] = [
-            UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-                guard let self else { return }
+            UIAction(title: "Check for New Chapters", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                guard let self, self.app.sourceChecks[novel.id] != .checking else { return }
                 Task {
                     do {
-                        try await self.app.api.refreshNovel(novel.id)
-                        self.showNotice("Refresh queued for \(novel.title).")
+                        let new = try await self.app.checkSource(novel.id, asked: true)
+                        self.showNotice(SourceCheck.done(new: new, at: Date()).text + " in \(novel.title)")
                     } catch { self.showNotice(error.localizedDescription) }
                 }
             },

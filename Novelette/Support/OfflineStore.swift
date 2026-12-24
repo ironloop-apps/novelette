@@ -283,7 +283,7 @@ final class ReadOutbox {
                 // The server will never take it (the chapter is gone): it must not hold up the rest.
                 // Anything else can pass, so it waits, and so does everything after it.
                 guard case .status(let code)? = error as? APIError,
-                      (400..<500).contains(code), ![408, 425, 429].contains(code) else { return sent }
+                      (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else { return sent }
             }
             // It may have been replaced by a newer mark meanwhile, which is still to be sent.
             if pending.first == next { pending.removeFirst() } else { pending.removeAll { $0 == next } }

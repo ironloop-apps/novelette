@@ -76,12 +76,12 @@ struct NovelDetailPage: View {
     @State private var shownChapters: [ChapterSummary] = []
 
     private struct ListKey: Equatable {
-        var count: Int; var readCount: Int; var cachedCount: Int; var downloads: Int
+        var count: Int; var fetchedAt: Date?; var readCount: Int; var cachedCount: Int; var downloads: Int
         var read: ReadFilter; var download: DownloadFilter; var cache: CacheFilter; var sort: SortMode; var newestFirst: Bool
     }
 
     private var listKey: ListKey {
-        ListKey(count: chapters.count, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
+        ListKey(count: chapters.count, fetchedAt: entry.fetchedAt, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
                 cachedCount: chapters.reduce(0) { $0 + ($1.cached == true ? 1 : 0) },
                 downloads: downloadFilter == .any ? 0 : app.downloads.revision,
                 read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst)
@@ -149,7 +149,11 @@ struct NovelDetailPage: View {
                 }
             },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
-            onRefresh: { await load(force: true) },
+            onRefresh: {
+                // What the server has first, which ends the pull; then the source is asked behind it.
+                await load(force: true)
+                if error == nil { checkSource(asked: false) }
+            },
             leadingSwipe: { id in
                 guard let chapter = chapters.first(where: { $0.id == id }) else { return nil }
                 let action = UIContextualAction(style: .normal, title: chapter.isRead ? "Unread" : "Read") { _, _, done in
@@ -569,7 +573,18 @@ struct NovelDetailPage: View {
         // The title is in the header right under the bar: the bar keeps it only for the back
         // button's history menu and shows none, as Aidoku's manga page does.
         ToolbarItem(placement: .principal) {
-            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            // Asking the source for new chapters says so there, as Mail does checking for messages:
+            // it shows however far down the list is scrolled.
+            if let check = checkShown {
+                HStack(spacing: 6) {
+                    if check == .checking { ProgressView().controlSize(.small) }
+                    Text(check.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("novel.check")
+            } else {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             if selecting {
@@ -585,9 +600,7 @@ struct NovelDetailPage: View {
             Menu {
                 Section {
                     Button { withAnimation { selecting = true } } label: { Label("Select Chapters", systemImage: "checklist") }
-                    Button {
-                        Task { busy = true; try? await app.api.refreshNovel(novelId); await load(force: true); busy = false }
-                    } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
+                    Button { checkSource(asked: true) } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
                     if let url = novel?.url, let link = URL(string: url) {
                         ShareLink(item: link, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -668,6 +681,28 @@ struct NovelDetailPage: View {
         await app.loadNovel(novelId, force: force)
         PerfProbe.shared.end("novel.load")
         if entry.fetchedAt != nil { Task { await loadShelves() } }
+    }
+
+    /// The result shows for a few seconds.
+    @State private var checkEnded = true
+    private var checkShown: SourceCheck? {
+        guard let check = app.sourceChecks[novelId] else { return nil }
+        return check == .checking || !checkEnded ? check : nil
+    }
+
+    private func checkSource(asked: Bool) {
+        guard app.sourceChecks[novelId] != .checking else { return }
+        let before = app.sourceChecks[novelId]
+        Task {
+            do {
+                try await app.checkSource(novelId, asked: asked)
+                guard app.sourceChecks[novelId] != before else { return }
+                checkEnded = false
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                checkEnded = true
+            } catch is CancellationError {
+            } catch { notice = error.localizedDescription }
+        }
     }
 
     private func loadShelves() async {

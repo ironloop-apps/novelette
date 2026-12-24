@@ -46,4 +46,22 @@ final class NovelEveningTours: ScreenshotTests {
         let gone = expectation(for: NSPredicate(format: "NOT label CONTAINS 'unread'"), evaluatedWith: cover)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "the badge goes: \(cover.label)")
     }
+
+    /// The source is asked for new chapters, the page says so, and what it found is there.
+    func testCheckForNewChapters() {
+        launch()
+        openFirstNovel()
+        XCTAssertTrue(app.staticTexts["24 chapters"].waitForExistence(timeout: 5))
+        wait("novel.more").tap()
+        let item = app.buttons["Check for New Chapters"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        item.tap()
+        wait("novel.check", 4)
+        snap("81-checking-source")
+        XCTAssertTrue(app.staticTexts["25 chapters"].waitForExistence(timeout: 10), "the chapter found is listed")
+        let said = expectation(for: NSPredicate(format: "label CONTAINS '1 new chapter'"), evaluatedWith: element("novel.check"))
+        XCTAssertEqual(XCTWaiter.wait(for: [said], timeout: 4), .completed, "the bar says what was found")
+        snap("82-source-checked")
+        XCTAssertTrue(element("novel.check").waitForNonExistence(timeout: 8), "and clears itself")
+    }
 }

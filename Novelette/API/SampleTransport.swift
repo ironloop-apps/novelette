@@ -38,6 +38,9 @@ struct SampleTransport: Transport {
             case path.hasPrefix("/api/v1/admin/mark-read/"):
                 SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
                 return empty
+            case path.hasPrefix("/api/v1/admin/refresh/novel/"):
+                SampleReads.checked(String(path.split(separator: "/").last ?? ""))
+                return ok(["status": "queued"])
             case path == "/api/v1/admin/library/bulk":
                 let ids = body["novelIds"] as? [String] ?? []
                 return ok(["action": body["action"] ?? "", "requested": ids.count, "applied": ids.count, "failed": [J]()])
@@ -209,6 +212,8 @@ struct SampleTransport: Transport {
         case path.hasPrefix("/api/v1/admin/reading-progress/"):
             let id = String(path.split(separator: "/").last ?? "")
             return ok(SampleReads.place(id))
+        case path == "/api/v1/admin/jobs":
+            return ok(["items": SampleReads.jobs()])
         case path == "/api/v1/home":
             return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
                 Sample.summaryJSON(n, extra: ["unreadCount": SampleReads.unread(n.id, [3, 1, 12, 2][i]), "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
@@ -296,6 +301,16 @@ enum SampleReads {
         }
     }
 
+    /// Reading a source again finds one new chapter, a moment after it was asked for.
+    nonisolated(unsafe) private static var checks: [(novel: String, at: Date)] = []
+    static func checked(_ novel: String) { lock.withLock { checks.append((novel, Date())) } }
+    static func added(_ novel: String) -> Int { lock.withLock { checks.filter { $0.novel == novel && Date().timeIntervalSince($0.at) > 1.5 }.count } }
+    static func jobs() -> [J] {
+        lock.withLock {
+            checks.enumerated().map { i, c in ["id": i + 1, "target": c.novel, "status": Date().timeIntervalSince(c.at) > 1.5 ? "done" : "running"] }
+        }
+    }
+
     private static func furthest(_ novel: String) -> Int { lock.withLock { changed[novel].map { $0.max() ?? 0 } ?? 2 } }
 
     static func unread(_ novel: String, _ atFirst: Int) -> Int { max(0, atFirst - (furthest(novel) - 2)) }
@@ -336,7 +351,7 @@ enum Sample {
         }
     }
     /// One long novel, so list performance is exercised the way a real library would.
-    static func chapters(in novel: String) -> Int { novel == "n-quill" ? 3000 : chapterCount }
+    static func chapters(in novel: String) -> Int { novel == "n-quill" ? 3000 : chapterCount + SampleReads.added(novel) }
 
     static let novels: [Novel] = [
         Novel(id: "n-ember", title: "The Ember Cartographer", author: "Ilse Marrow", blurb: "A mapmaker who can only draw places that are burning sets out to chart the last cold city.\n\nWren Halloway has spent eleven years in the counting-house of Lantern Hall, inking the outlines of fires she has never seen. Every map she makes is accurate to the last street, and every one of them is of a place that will be ash by morning. When the clerk brings her a commission for a city that has never burned, she has to decide whether her gift is a warning or a cause.\n\nAcross the northern quarter, the lamplighters keep a list of names nobody is allowed to read aloud. The harbour master owes her a favour he would rather forget, and the bells of the lower town have started ringing at the wrong hour.\n\nSlow-burn adventure with *a lot* of tea.", hue: 0.05, nsfw: false),
@@ -474,7 +489,7 @@ enum Sample {
             "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
         ]
         if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] as J }
-        if number < chapterCount { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }
+        if number < chapters(in: novel) { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }
         return json
     }
 
