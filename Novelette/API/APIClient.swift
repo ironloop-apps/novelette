@@ -104,7 +104,15 @@ final class APIClient: @unchecked Sendable {
 
     @discardableResult
     func raw(_ method: String, _ path: String, query: [String: String?] = [:], body: Encodable? = nil) async throws -> Data {
+        try await answer(method, path, query: query, body: body).data
+    }
+
+    /// `etag`: the copy held here. A server that has the same answers without sending it again
+    /// (304), which is no failure: `data` is then empty.
+    private func answer(_ method: String, _ path: String, query: [String: String?] = [:], body: Encodable? = nil,
+                        etag: String? = nil) async throws -> (data: Data, etag: String?, same: Bool) {
         var request = authorizedRequest(try makeURL(path, query: query), method: method)
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -123,12 +131,13 @@ final class APIClient: @unchecked Sendable {
             DiagnosticLog.shared.record("\(method) \(path) failed: \(error.localizedDescription)", level: "error")
             throw APIError.network(error.localizedDescription)
         }
+        if etag != nil, response.statusCode == 304 { return (Data(), etag, true) }
         guard (200..<300).contains(response.statusCode) else {
             DiagnosticLog.shared.record("\(method) \(path) → \(response.statusCode)", level: "warn")
             if response.statusCode == 401 || response.statusCode == 403 { throw APIError.unauthorized }
             throw APIError.status(response.statusCode)
         }
-        return data
+        return (data, response.value(forHTTPHeaderField: "ETag"), false)
     }
 
     func get<T: Decodable>(_ path: String, query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
@@ -161,12 +170,26 @@ final class APIClient: @unchecked Sendable {
 
     func novel(_ id: String) async throws -> NovelDetail { try await get("/api/v1/novels/\(esc(id))") }
     func chapters(_ novelId: String) async throws -> [ChapterSummary] { try await get("/api/v1/novels/\(esc(novelId))/chapters", as: Items<ChapterSummary>.self).items ?? [] }
-    func chapter(_ id: String, prefetch: Int? = nil, fresh: Bool = false, record: Bool = true) async throws -> ChapterDetail {
-        try await get("/api/v1/chapters/\(esc(id))", query: [
-            "prefetch": prefetch.map { String($0) },
-            "record": record ? nil : "0",
-            "_": fresh ? String(Int(Date().timeIntervalSince1970 * 1000)) : nil,
+    /// `prefetch`: how many chapters after it the server fetches from the source too; nil is its own
+    /// setting, right for reading on, and 0 for a chapter fetched for any other reason.
+    func chapter(_ id: String, prefetch: Int? = nil, record: Bool = true) async throws -> ChapterDetail {
+        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: [
+            "prefetch": prefetch.map { String($0) }, "record": record ? nil : "0",
         ])
+        var chapter: ChapterDetail = try decode(reply.data)
+        chapter.etag = reply.etag
+        return chapter
+    }
+
+    /// Tells the server a chapter held here was opened, without having it sent again. The chapter
+    /// comes back only if the server's is another one.
+    @discardableResult
+    func openedChapter(_ id: String, etag: String?) async throws -> ChapterDetail? {
+        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: ["prefetch": "0"], etag: etag)
+        guard !reply.same else { return nil }
+        var chapter: ChapterDetail = try decode(reply.data)
+        chapter.etag = reply.etag
+        return chapter
     }
     func youMayLike(_ id: String) async throws -> [NovelSummary] { try await get("/api/v1/novels/\(esc(id))/you-may-like", as: Items<NovelSummary>.self).items ?? [] }
 

@@ -130,7 +130,7 @@ final class ReaderModel {
     /// Fetch a chapter: memory → device download → network. `record` marks a real open,
     /// which feeds the server's history and resume point; preloads never record.
     @discardableResult
-    func load(_ id: String, record: Bool) async -> ChapterDetail? {
+    func load(_ id: String, record: Bool, ahead: Bool = true) async -> ChapterDetail? {
         if let hit = details[id] {
             if record { recordOpen(id) }
             return hit
@@ -146,7 +146,8 @@ final class ReaderModel {
         let task = Task<ChapterDetail?, Never> {
             if let local = store.chapter(id) { return local }
             do {
-                return try await api.chapter(id, record: record)
+                // Ahead of where one reads the server may fetch further from the source; behind, no.
+                return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record)
             } catch {
                 self.failures[id] = error.localizedDescription
                 return nil
@@ -173,16 +174,24 @@ final class ReaderModel {
     private func recordOpen(_ id: String) {
         guard !recorded.contains(id) else { return }
         recorded.insert(id)
-        let api = app.api
-        Task.detached { _ = try? await api.chapter(id, prefetch: 0, record: true) }
+        let app = app, held = details[id]
+        Task {
+            guard let fresh = try? await app.api.openedChapter(id, etag: held?.etag) else { return }
+            // Downloaded before its mark was kept, or before a chapter came after it: kept now, so
+            // the next opening costs nothing. Its text stays the one downloaded.
+            if var kept = app.store.chapter(id), kept.contentParagraphs == fresh.contentParagraphs {
+                kept.etag = fresh.etag
+                kept.nextChapter = fresh.nextChapter ?? kept.nextChapter
+                app.store.saveChapter(kept)
+            }
+        }
     }
 
     func preloadNeighbours() {
         guard settings.preloadNext, let detail = current else { return }
-        let next = next(after: detail.id)
-        for id in [next, previous(before: detail.id)].compactMap({ $0 }) {
-            Task { await load(id, record: false) }
-        }
+        let next = self.next(after: detail.id)
+        if let next { Task { await load(next, record: false) } }
+        if let previous = self.previous(before: detail.id) { Task { await load(previous, record: false, ahead: false) } }
         // The last one known here. Asked once whether something came out since, so reading goes on.
         if next == nil, askedAfter.insert(detail.id).inserted {
             Task {

@@ -195,7 +195,7 @@ final class DownloadQueue {
         var job = queue.removeFirst()
         active = job
         do {
-            let chapter = try await api.chapter(job.id, record: false)
+            let chapter = try await api.chapter(job.id, prefetch: 0, record: false)
             // Cancelled, or its novel's downloads deleted, while it was on its way.
             guard active?.id == job.id else { return .dropped }
             active = nil
