@@ -115,11 +115,13 @@ class ScreenshotTests: XCTestCase {
     /// blue), as sepia is; white and glass are not.
     func assertSepia(under bar: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
-        let white = whiteShare(of: image, below: bar.frame.minY / app.frame.height)
-        XCTAssertLessThan(white, 0.08, "\(what): \(Int(white * 100))% of it is white, not the page's colour", file: file, line: line)
+        // The keyboard's own keys are white and not ours.
+        let keys = app.keyboards.firstMatch
+        let end = keys.exists ? keys.frame.minY : app.frame.maxY
+        let white = whiteShare(of: image, from: bar.frame.minY / app.frame.height, to: end / app.frame.height)
+        XCTAssertLessThan(white, 0.05, "\(what): \(Int(white * 100))% of it is white, not the page's colour", file: file, line: line)
         let scale = CGFloat(image.width) / app.frame.width
-        let bottom = min(bar.frame.maxY + 160, app.frame.maxY - 60)
-        for y in [bar.frame.midY, bottom] {
+        for y in [bar.frame.midY, min(bar.frame.maxY + 160, end - 60)] {
             let spot = CGRect(x: (bar.frame.minX + 11) * scale, y: y * scale, width: 2, height: 2)
             var rgba = [UInt8](repeating: 0, count: 4)
             guard let cut = image.cropping(to: spot) else { return XCTFail("no pixel", file: file, line: line) }
@@ -133,7 +135,7 @@ class ScreenshotTests: XCTestCase {
     }
 
     /// How much of the screen below a height is plain white (a selected segment is; a card must not be).
-    func whiteShare(of image: CGImage, below top: CGFloat) -> Double {
+    func whiteShare(of image: CGImage, from top: CGFloat, to bottom: CGFloat) -> Double {
         let side = 100
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         bytes.withUnsafeMutableBytes { buffer in
@@ -142,9 +144,10 @@ class ScreenshotTests: XCTestCase {
             context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         }
         let first = min(side - 1, max(0, Int(top * CGFloat(side))))
+        let last = min(side, max(first + 1, Int(bottom * CGFloat(side))))
         var white = 0
-        for i in stride(from: first * side * 4, to: bytes.count, by: 4) where bytes[i] > 248 && bytes[i + 1] > 248 && bytes[i + 2] > 246 { white += 1 }
-        return Double(white) / Double((side - first) * side)
+        for i in stride(from: first * side * 4, to: last * side * 4, by: 4) where bytes[i] > 248 && bytes[i + 1] > 248 && bytes[i + 2] > 246 { white += 1 }
+        return Double(white) / Double((last - first) * side)
     }
 
     /// The first element whose identifier starts with a prefix, whatever the sort order.

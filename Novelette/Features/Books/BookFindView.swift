@@ -162,7 +162,7 @@ struct BookFindView: View {
         .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .readerFieldBar()
     }
 
     private var buildingBanner: some View {

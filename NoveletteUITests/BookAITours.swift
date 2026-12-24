@@ -213,9 +213,10 @@ final class BookAITours: ScreenshotTests {
         sleep(6)
         snap("ai-16-menu-held-open")
         XCTAssertTrue(menuItem("Who's Who").exists, "the menu is still open")
-        XCTAssertTrue(element("book.more").exists, "and so are the controls it hangs from")
         tapAt(0.5, 0.75) // closes the menu
         XCTAssertTrue(menuItem("Who's Who").waitForNonExistence(timeout: 3), "the menu closes")
+        // An open menu hides everything else from the test, so this is seen once it has closed.
+        XCTAssertTrue(element("book.more").waitForExistence(timeout: 1), "the controls it hung from are still there")
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 9), "the controls then hide by themselves")
         tapAt(0.5, 0.3)
         XCTAssertTrue(element("book.more").waitForExistence(timeout: 2), "and come back whole")
