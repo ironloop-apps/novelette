@@ -173,6 +173,15 @@ final class ReaderPresenter {
 final class ReaderHostingController: UIHostingController<AnyView> {
     let requestId: String
     var onClosed: (() -> Void)?
+
+    private struct Weak { weak var controller: ReaderHostingController? }
+    private static var made: [Weak] = []
+
+    /// Whether the reader for a request is still open: a full-screen cover over it (the Cast Map)
+    /// takes it off the screen just as closing it does, and it comes back.
+    static func isOpen(_ id: String) -> Bool {
+        made.contains { $0.controller.map { $0.requestId == id && $0.presentingViewController != nil && !$0.isBeingDismissed } ?? false }
+    }
     /// Light or dark from the reader's theme. Hosted by UIKit, the screen's own
     /// `.preferredColorScheme` no longer reaches what it presents, so popovers, sheets, the
     /// card over the page and the keyboard went dark over a sepia page in a dark app.
@@ -191,6 +200,7 @@ final class ReaderHostingController: UIHostingController<AnyView> {
     init(requestId: String, rootView: AnyView) {
         self.requestId = requestId
         super.init(rootView: rootView)
+        Self.made = Self.made.filter { $0.controller != nil } + [Weak(controller: self)]
     }
 
     @MainActor required dynamic init?(coder aDecoder: NSCoder) { fatalError() }

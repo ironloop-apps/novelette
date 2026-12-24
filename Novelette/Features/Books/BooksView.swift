@@ -2256,10 +2256,15 @@ struct BookReaderView: View {
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
                 model?.appeared()
+                model?.ask?.reopen()
+                model?.talk?.reopen()
+                model?.theories?.reopen()
             }
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
+                // Only covered (the Cast Map is full screen): what is open here goes on.
+                if ReaderHostingController.isOpen(request.id) { model?.save(); return }
                 model?.ask?.close()
                 model?.talk?.close()
                 model?.theories?.close()

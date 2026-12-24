@@ -227,6 +227,13 @@ final class BookAskSession {
         explanationTasks.removeAll()
     }
 
+    /// The book is on screen again.
+    func reopen() {
+        guard closed else { return }
+        closed = false
+        ensurePolling()
+    }
+
     // MARK: Private
 
     private func explainKey(_ selection: BookSelection) -> String {

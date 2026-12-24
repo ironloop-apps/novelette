@@ -119,9 +119,17 @@ final class TheorySession {
         if loaded, TheoryLogic.needsCheck(items, finished: finished) { await check() }
     }
 
+    /// The book is on screen again.
+    func reopen() {
+        guard closed else { return }
+        closed = false
+        poll()
+    }
+
     func close() {
         closed = true
         poller?.cancel()
+        poller = nil
     }
 
     private func poll() {

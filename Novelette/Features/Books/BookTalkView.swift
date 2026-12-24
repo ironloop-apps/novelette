@@ -153,9 +153,17 @@ final class TalkSession {
         if unseen != nil { withAnimation(.snappy) { unseen = nil } }
     }
 
+    /// The book is on screen again.
+    func reopen() {
+        guard closed else { return }
+        closed = false
+        poll()
+    }
+
     func close() {
         closed = true
         poller?.cancel()
+        poller = nil
         bannerTimer?.cancel()
     }
 

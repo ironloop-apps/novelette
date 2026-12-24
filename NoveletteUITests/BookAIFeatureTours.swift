@@ -293,6 +293,42 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(wait("who.list").exists, "back in Who's Who")
     }
 
+    /// The map covers the whole reader: the book's other tools must still answer afterwards.
+    func testAskingAfterTheCastMap() {
+        launch(["-castDemo"])
+        openBookPage()
+        openReader()
+        openWhosWho()
+        wait("castmap.open").tap()
+        wait("castmap.person.Wren Halloway", 15)
+        wait("castmap.done").tap()
+        wait("who.list")
+        wait("who.done").tap()
+        XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+        showBookControls()
+        wait("book.more").tap()
+        menuItem("Ask the Book").tap()
+        let field = wait("ask.field")
+        field.tap()
+        field.typeText("Who keeps the map?\n")
+        XCTAssertTrue(wait("ask.pending").exists, "the question is sent")
+        snap("cast-13-asked-after-the-map")
+        XCTAssertTrue(wait("ask.item.1", 40).buttons.matching(identifier: "ask.cite.1").firstMatch.waitForExistence(timeout: 40),
+                      "and its answer still arrives")
+        snap("cast-14-answered-after-the-map")
+        wait("ask.done").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+        showBookControls()
+        wait("book.more").tap()
+        menuItem("Talk About the Book").tap()
+        let say = wait("talk.field")
+        say.tap()
+        say.typeText("And who drew it?")
+        wait("talk.send").tap()
+        XCTAssertTrue(wait("talk.pending", 8).exists, "Talk About the Book still sends")
+        snap("cast-15-talked-after-the-map")
+    }
+
     func testCastMapInDark() {
         launch(["-castDemo", "-readerTheme", "dark"])
         openBookPage()
