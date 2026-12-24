@@ -36,6 +36,7 @@ struct ReaderScreen: View {
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
         .statusBarHidden(!controlsShown)
+        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
         .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {
@@ -58,12 +59,12 @@ struct ReaderScreen: View {
             withAnimation(.easeInOut(duration: 0.22)) { model.switchMode(to: mode) }
         }
         .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
+            ScreenAwake.touched(on: app.reader.keepAwake)
             model.leave = leave
         }
         // Closed by the button or by the system's swipe down: either way the reader goes here.
         .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.release()
             model.close()
             // It holds this screen, which holds the model.
             model.leave = nil
