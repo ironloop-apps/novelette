@@ -51,7 +51,7 @@ final class BookFindSession {
     private func runSearch(_ valid: String) async {
         searching = true
         error = nil
-        defer { searching = false }
+        defer { if !Task.isCancelled { searching = false } }
         do {
             let response: BookFindResponse
             if let publicationId {

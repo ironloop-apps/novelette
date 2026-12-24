@@ -598,9 +598,10 @@ final class BookReaderModel {
         go(to: resource, fragment: fragment, progression: progression, quote: quote)
     }
 
-    /// A section picked in the contents: somewhere to read on, not something to look up.
+    /// A section picked in the contents: somewhere to read on, not something to look up, so it
+    /// ends a look-up too.
     func pick(_ resource: String, fragment: String?) {
-        visit?.jumped()
+        if visit != nil { endVisit() }
         userNavigated = true
         go(to: resource, fragment: fragment)
     }
@@ -768,7 +769,8 @@ final class BookReaderModel {
     @ObservationIgnored private var lastTurn = Date.distantPast
     func notePageTurn() {
         visit?.turned()
-        guard otherDevice != nil, Date().timeIntervalSince(lastTurn) > 0.35 else { return }
+        // Turning pages while looking something up doesn't answer the other device's offer.
+        guard visit == nil, otherDevice != nil, Date().timeIntervalSince(lastTurn) > 0.35 else { return }
         lastTurn = Date()
         turnsSinceOffer += 1
         if turnsSinceOffer >= 5 { stayOnThisDevice() }
@@ -778,7 +780,7 @@ final class BookReaderModel {
     func noteScroll() {
         if !userNavigated { userNavigated = true }
         visit?.turned()
-        if otherDevice != nil { turnsSinceOffer = max(turnsSinceOffer, 1) }
+        if visit == nil, otherDevice != nil { turnsSinceOffer = max(turnsSinceOffer, 1) }
     }
 
     // MARK: Keyboard
@@ -1001,7 +1003,10 @@ final class BookReaderModel {
         if choice != .ignore, visit != nil {
             // Looking something up: the other device's place is the one to go back to.
             visit?.home = remote
+            // What was seen so far was measured against the old place.
+            visit?.jumped()
             visitPage = ""
+            withAnimation(.snappy) { canReturn = true }
             remoteCheck = .settled
             return
         }
@@ -1890,6 +1895,11 @@ struct BookReaderView: View {
             OtherDeviceCard(place: model.otherDeviceLabel, go: { model.goToOtherDevice() }, stay: { model.stayOnThisDevice() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let model, model.visiting {
+            // Before the other cards: it is what says this page isn't being kept.
+            AskReturnPill(back: model.canReturn ? { model.returnFromVisit() } : nil, stay: { model.stayHere() })
+                .readerPanelScheme(palette)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let ai = model?.ai, let card = ai.card {
             PreviouslyCard(previously: card, attribution: RecapLogic.attribution(card.model)) { _ = ai.dismissCard() }
                 .readerPanelScheme(palette)
@@ -1904,7 +1914,7 @@ struct BookReaderView: View {
                     next: { model.save(); app.open(book: $0) }, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let ask = model?.ask, let unseen = ask.unseen {
+        } else if askOffered, let ask = model?.ask, let unseen = ask.unseen {
             AskAnswerBanner(
                 question: unseen.question,
                 view: {
@@ -1913,10 +1923,6 @@ struct BookReaderView: View {
                 },
                 close: { ask.closeBanner() }
             )
-            .readerPanelScheme(palette)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let model, model.visiting {
-            AskReturnPill(back: model.canReturn ? { model.returnFromVisit() } : nil, stay: { model.stayHere() })
             .readerPanelScheme(palette)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }

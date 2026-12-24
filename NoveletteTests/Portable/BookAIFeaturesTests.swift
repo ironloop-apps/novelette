@@ -38,6 +38,26 @@ final class BookAIFeaturesTests: XCTestCase {
         XCTAssertEqual(found("Wren").first, "Wren Halloway")
     }
 
+    func testTitlesAndFirstNamesPointAtTheRightPerson() {
+        XCTAssertEqual(found("Doctor Brandt").first, "Doctor Émile Brandt", "the title says which one")
+        let court: [PublicationWho.Item] = [
+            .init(name: "Mr Marlow", description: "", mentions: 4), .init(name: "King Aldric", description: "", mentions: 4),
+            .init(name: "Anna", description: "", mentions: 4), .init(name: "Rose", description: "", mentions: 4),
+        ]
+        func names(_ text: String) -> [String] {
+            if case .found(let items) = WhoLogic.find(text, in: court) { return items.map(\.name) }
+            return []
+        }
+        XCTAssertEqual(names("Mrs Marlow"), [])
+        XCTAssertEqual(names("Marlow"), ["Mr Marlow"])
+        XCTAssertEqual(names("Prince Aldric"), [])
+        XCTAssertEqual(names("Anna Jones"), [], "somebody else with the same first name")
+        XCTAssertEqual(names("said Anna"), ["Anna"])
+        XCTAssertEqual(names("Then Anna"), ["Anna"])
+        XCTAssertEqual(names("the rose garden"), [])
+        XCTAssertEqual(names("the Marlows"), ["Mr Marlow"], "the family")
+    }
+
     func testAnUnknownNameSaysSo() {
         XCTAssertEqual(WhoLogic.find("Marlowe", in: people), .unknown)
         XCTAssertEqual(WhoLogic.find("Wren Marlowe", in: people), .unknown, "a shared first name is not the same person")
