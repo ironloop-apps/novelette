@@ -2307,7 +2307,10 @@ struct BookReaderView: View {
 
     private func jumpTo(locator: PublicationLocator?, position: Int?) {
         guard let model else { return }
-        let resource = locator?.resourceId
+        let order = model.readingOrder.map(\.resource)
+        // Imported again since: the section has a new id, and its file name finds it.
+        let resource = order.first { $0.id == locator?.resourceId }?.id
+            ?? locator?.href.flatMap { href in order.first { $0.href == href }?.id }
             ?? position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
         guard let resource else { return }
         model.look(at: resource, fragment: locator?.fragment, progression: locator?.progression ?? 0, quote: locator?.highlight)
