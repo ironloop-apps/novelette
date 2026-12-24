@@ -452,7 +452,7 @@ enum SampleAI {
     /// Recaps and tags come with the book itself, so they show even when the AI requests fail.
     static var hasData: Bool { ["full", "offline", "error"].contains(state) }
 
-    static let model = "qwen3:30b-a3b-instruct-2507-q4_K_M"
+    static let model = "claude"
 
     static let recaps: [Int: String] = [
         0: "Wren unrolls a map of the northern quarter that is still smoking from the fire it foretold. The clerk asks her to chart the cold city, which no surviving map records, and she agrees before she has decided whether her gift is a warning or a cause.",

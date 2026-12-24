@@ -32,13 +32,10 @@ final class BookAIService {
         self.enabled = defaults.object(forKey: "ai.enabled") as? Bool ?? true
         self.previouslyOnReturn = defaults.object(forKey: "ai.previouslyOnReturn") as? Bool ?? true
         if let saved = store.read(Saved.self, key: "ai-status") {
+            // The model isn't kept: the server may have changed writers since, and an old name is wrong.
             server = saved.server
-            model = saved.model
         }
     }
-
-    /// "Summarized by AI · Qwen3 30B".
-    var attribution: String { RecapLogic.attribution(model) }
 
     /// Whether a book's AI tools are offered at all. A server that never answered (offline since
     /// install) still gets them if this book has saved answers.
@@ -120,6 +117,8 @@ final class BookAISession {
 
     var previouslyState: AIEntryState { RecapLogic.previouslyState(previously, error: previouslyError, loading: loading) }
     var whoState: AIEntryState { RecapLogic.whoState(who, error: whoError, loading: loading) }
+    /// Names the writer of this book's texts as they themselves say, never the server's current choice.
+    var attribution: String { RecapLogic.attribution(previously?.model ?? who?.model) }
     /// Whether the reader's menu has the AI tools at all.
     var offered: Bool { service.offered(hasData: previously != nil || who != nil) }
 
@@ -395,7 +394,7 @@ struct BookAIMenuItems: View {
     var story: () -> Void = {}
 
     var body: some View {
-        Section(session.service.attribution) {
+        Section(session.attribution) {
             if let ask {
                 Button(action: ask) {
                     Label("Ask the Book", systemImage: "text.bubble")
@@ -449,17 +448,20 @@ struct WhoIsWhoView: View {
         let relations = ai?.relations
         NavigationStack {
             List {
-                if !shown.isEmpty {
-                Section {
-                    ForEach(shown, id: \.name) { item in row(item, relations: relations) }
-                } header: {
-                    Text(attribution).font(.footnote).textCase(nil)
-                } footer: {
-                    if query.isEmpty {
-                        Text("Only names from the sections you've finished. AI can make mistakes.")
+                Group {
+                    if !shown.isEmpty {
+                    Section {
+                        ForEach(shown, id: \.name) { item in row(item, relations: relations) }
+                    } header: {
+                        Text(attribution).font(.footnote).textCase(nil)
+                    } footer: {
+                        if query.isEmpty {
+                            Text("Only names from the sections you've finished. AI can make mistakes.")
+                        }
+                    }
                     }
                 }
-                }
+                .readerCards()
             }
             .accessibilityIdentifier("who.list")
             .overlay {
@@ -632,7 +634,7 @@ struct BookAISettingsView: View {
                 Toggle("Previously On After a Break", isOn: $ai.previouslyOnReturn)
                     .disabled(!ai.enabled)
             } footer: {
-                Text("Written on your server by \(RecapLogic.modelName(ai.model) ?? "a local model") from the parts of a book you've finished, so they never give away what comes next. After two days away, a book opens with a short Previously On. AI summaries can be wrong.")
+                Text("Written on your server by \(RecapLogic.modelName(ai.model) ?? "AI") from the parts of a book you've finished, so they never give away what comes next. After two days away, a book opens with a short Previously On. AI summaries can be wrong.")
             }
             .disabled(unavailable)
         }

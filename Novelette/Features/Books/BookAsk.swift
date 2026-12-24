@@ -393,16 +393,19 @@ struct AskBookView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
-                    if !session.items.isEmpty {
-                        Section {
-                            ForEach(Array(session.items.enumerated()), id: \.element.id) { index, item in
-                                itemRow(item, index: index)
-                                    .id(item.id)
+                    Group {
+                        if !session.items.isEmpty {
+                            Section {
+                                ForEach(Array(session.items.enumerated()), id: \.element.id) { index, item in
+                                    itemRow(item, index: index)
+                                        .id(item.id)
+                                }
+                            } footer: {
+                                footer
                             }
-                        } footer: {
-                            footer
                         }
                     }
+                    .readerCards()
                 }
                 .overlay { emptyOrStatusOverlay }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -557,7 +560,7 @@ struct AskBookView: View {
     }
 
     private var footer: some View {
-        let modelName = session.items.last(where: { $0.model != nil })?.model ?? session.service.model
+        let modelName = session.items.last(where: { $0.model != nil })?.model
         return Text("\(AskLogic.attribution(modelName)). Answers use only what you've read. AI can make mistakes.")
     }
 
@@ -743,7 +746,7 @@ struct ExplainSheet: View {
                         .lineSpacing(3)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("explain.text")
-                    let modelName = item.model ?? session.service.model
+                    let modelName = item.model
                     let prefix = RecapLogic.modelName(modelName).map { "Explained by AI · \($0)" } ?? "Explained by AI"
                     Text("\(prefix) · Answers use only what you've read. AI can make mistakes.")
                         .font(.caption2)

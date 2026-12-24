@@ -65,7 +65,7 @@ struct ReaderToolbar: ToolbarContent {
             .disabled(contentsDisabled)
             .accessibilityIdentifier(ids.contents)
             .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.contents().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette)
+                popovers?.contents().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             if let copy {
                 Button(action: copy) {
@@ -80,7 +80,7 @@ struct ReaderToolbar: ToolbarContent {
             .tint(tint)
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette)
+                popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             if let more {
                 Menu {
@@ -91,7 +91,7 @@ struct ReaderToolbar: ToolbarContent {
                 .tint(tint)
                 .accessibilityIdentifier(more.id)
                 .popover(isPresented: more.popoverShown ?? .constant(false), arrowEdge: .top) {
-                    more.popover().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette)
+                    more.popover().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette).readerSheetSurface(palette)
                 }
             }
         }
@@ -112,6 +112,34 @@ struct ReaderToolbar: ToolbarContent {
             .disabled(!canGoNext)
             .accessibilityIdentifier(ids.next)
         }
+    }
+}
+
+/// When the reader's controls put themselves away.
+@MainActor
+enum ReaderAutoHide {
+    /// Waits out the quiet time; true if the controls should then hide. Time with a menu open
+    /// doesn't count: hiding the bar under its own open menu left the buttons to be drawn late
+    /// when the controls came back.
+    static func wait(_ seconds: Double) async -> Bool {
+        var quiet = 0.0
+        while quiet < seconds {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return false }
+            quiet = menuOpen ? 0 : quiet + 0.25
+        }
+        return true
+    }
+
+    /// SwiftUI doesn't say when a Menu is open; the system shows it in a container of its own
+    /// over the window's content.
+    static var menuOpen: Bool {
+        func holds(_ view: UIView, _ depth: Int) -> Bool {
+            if NSStringFromClass(type(of: view)).contains("ContextMenu") { return true }
+            return depth > 0 && view.subviews.contains { holds($0, depth - 1) }
+        }
+        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .contains { holds($0, 2) }
     }
 }
 
@@ -199,8 +227,10 @@ struct ReaderTitle: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// The page's colour inside a reader's sheet; nil anywhere else, popovers included.
+    /// The page's colour inside a reader's sheet or popover; nil anywhere else.
     @Entry var readerSurface: Color? = nil
+    /// The colour of the groups on it, a shade off the page; white cards on sepia looked pasted on.
+    @Entry var readerCard: Color? = nil
 }
 
 struct ReaderSurfaceInside: ViewModifier {
@@ -210,6 +240,11 @@ struct ReaderSurfaceInside: ViewModifier {
             .scrollContentBackground(surface == nil ? .automatic : .hidden)
             .background { if let surface { surface.ignoresSafeArea() } }
     }
+}
+
+struct ReaderCards: ViewModifier {
+    @Environment(\.readerCard) private var card
+    func body(content: Content) -> some View { content.listRowBackground(card) }
 }
 
 extension View {
@@ -230,7 +265,11 @@ extension View {
             .background(Color(palette.background).ignoresSafeArea())
             .presentationBackground(Color(palette.background))
             .environment(\.readerSurface, Color(palette.background))
+            .environment(\.readerCard, Color(palette.element))
     }
+
+    /// The rows of a list a reader presents, on the page's own shade; the system's elsewhere.
+    func readerCards() -> some View { modifier(ReaderCards()) }
 
     /// Inside the navigation stack of anything a reader presents as a sheet.
     func readerSurfaceInside() -> some View { modifier(ReaderSurfaceInside()) }

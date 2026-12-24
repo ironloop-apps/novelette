@@ -94,22 +94,25 @@ struct BookFindView: View {
     var body: some View {
         NavigationStack {
             List {
-                if FindLogic.isIndexBuilding(session.index), session.hasSearched, !session.results.isEmpty {
-                    Section {
-                        buildingBanner
-                    }
-                }
-                if !session.results.isEmpty {
-                    if isCrossBook {
-                        crossBookSections
-                    } else {
+                Group {
+                    if FindLogic.isIndexBuilding(session.index), session.hasSearched, !session.results.isEmpty {
                         Section {
-                            ForEach(Array(session.results.enumerated()), id: \.offset) { idx, result in
-                                resultRow(result, index: idx)
+                            buildingBanner
+                        }
+                    }
+                    if !session.results.isEmpty {
+                        if isCrossBook {
+                            crossBookSections
+                        } else {
+                            Section {
+                                ForEach(Array(session.results.enumerated()), id: \.offset) { idx, result in
+                                    resultRow(result, index: idx)
+                                }
                             }
                         }
                     }
                 }
+                .readerCards()
             }
             .overlay { emptyOrStatusOverlay }
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }

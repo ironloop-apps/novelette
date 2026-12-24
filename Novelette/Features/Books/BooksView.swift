@@ -150,7 +150,7 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 if app.ai.enabled, !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
-                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel ?? app.ai.model)
+                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel)
                         .listRowSeparator(.hidden)
                 }
             }
@@ -299,6 +299,7 @@ struct ContentsSheet: View {
                         }
                     }
                     .id(row.id)
+                    .readerCards()
                 }
                 // Opens on the chapter being read, not the top of a long list.
                 .onAppear { if let here { proxy.scrollTo(here, anchor: .center) } }
@@ -1401,7 +1402,7 @@ struct BookReaderView: View {
                 BookProgressLine(model: model, palette: palette)
             }
             if let ai = model?.ai, let card = ai.card {
-                PreviouslyCard(previously: card, attribution: RecapLogic.attribution(card.model ?? ai.service.model)) { _ = ai.dismissCard() }
+                PreviouslyCard(previously: card, attribution: RecapLogic.attribution(card.model)) { _ = ai.dismissCard() }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let ai = model?.ai, let offer = ai.seriesOffer {
                 SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showStory = true },
@@ -1473,7 +1474,8 @@ struct BookReaderView: View {
             .statusBarHidden(!controlsShown)
             .preferredColorScheme(themeScheme)
             .task { await load() }
-            .task(id: chromeOn) { await autoHide() }
+            // A panel closing, or the page arriving, starts the wait again.
+            .task(id: [chromeOn, panelOpen, model?.html != nil]) { await autoHide() }
             .onChange(of: showSettings || showContents || showWho || showStory || showAsk || showFind) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
@@ -1510,9 +1512,13 @@ struct BookReaderView: View {
 
     /// Controls hide themselves after a while unless a sheet is open, as in the chapter reader.
     private func autoHide() async {
-        guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0 else { return }
-        try? await Task.sleep(nanoseconds: UInt64(app.reader.autoHide * 1_000_000_000))
-        if !Task.isCancelled, !showSettings, !showContents, !showWho, !showStory, !showAsk, !showFind, model.explainSelection == nil { model.chrome = false }
+        guard let model, model.chrome, model.html != nil, app.reader.autoHide > 0, !panelOpen else { return }
+        if await ReaderAutoHide.wait(app.reader.autoHide), !panelOpen { model.chrome = false }
+    }
+
+    private var panelOpen: Bool {
+        showSettings || showContents || showWho || showStory || showAsk || showFind
+            || model?.explainSelection != nil || model?.selection != nil || model?.tappedHighlight != nil
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1675,7 +1681,7 @@ struct BookReaderView: View {
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let who = ai.who {
-            WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model ?? ai.service.model), label: { model.sectionLabel(position: $0) }, ai: ai,
+            WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: { model.sectionLabel(position: $0) }, ai: ai,
                          surface: Color(palette.background))
         }
     }

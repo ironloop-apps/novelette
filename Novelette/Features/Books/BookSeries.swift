@@ -47,33 +47,36 @@ struct SeriesStoryView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let story = recap.storySoFar, SeriesLogic.hasStory(recap) {
-                    Section {
-                        Text(story.text)
-                            .font(.body)
-                            .lineSpacing(3)
-                            .padding(.vertical, 4)
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("story.text")
-                    } footer: {
-                        Text(RecapLogic.attribution(story.model) + " from the earlier books, as far as you read them.")
-                    }
-                }
-                Section {
-                    ForEach(Array((recap.items ?? []).enumerated()), id: \.offset) { _, volume in
-                        if volume.isReady {
-                            NavigationLink { VolumeRecapView(volume: volume) } label: { row(volume) }
-                        } else {
-                            row(volume)
+                Group {
+                    if let story = recap.storySoFar, SeriesLogic.hasStory(recap) {
+                        Section {
+                            Text(story.text)
+                                .font(.body)
+                                .lineSpacing(3)
+                                .padding(.vertical, 4)
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("story.text")
+                        } footer: {
+                            Text(RecapLogic.attribution(story.model) + " from the earlier books, as far as you read them.")
                         }
                     }
-                } header: {
-                    Text("Book by Book")
-                } footer: {
-                    if (recap.items ?? []).contains(where: { !$0.isReady }) {
-                        Text("Recaps marked “Being written…” appear after the next AI run.")
+                    Section {
+                        ForEach(Array((recap.items ?? []).enumerated()), id: \.offset) { _, volume in
+                            if volume.isReady {
+                                NavigationLink { VolumeRecapView(volume: volume) } label: { row(volume) }
+                            } else {
+                                row(volume)
+                            }
+                        }
+                    } header: {
+                        Text("Book by Book")
+                    } footer: {
+                        if (recap.items ?? []).contains(where: { !$0.isReady }) {
+                            Text("Recaps marked “Being written…” appear after the next AI run.")
+                        }
                     }
                 }
+                .readerCards()
             }
             .navigationTitle("The Story So Far")
             .modifier(StorySubtitle(text: SeriesLogic.placement(recap)))

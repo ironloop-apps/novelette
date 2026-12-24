@@ -18,29 +18,32 @@ struct CharacterConnectionsView: View {
         let groups = RelationsLogic.groups(for: person, in: relations, label: label)
 
         List {
-            if !neighbours.isEmpty {
-                Section {
-                    ConnectionsGraphView(
-                        person: person,
-                        neighbours: neighbours,
-                        onSelect: { nextPerson = $0 }
-                    )
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            Group {
+                if !neighbours.isEmpty {
+                    Section {
+                        ConnectionsGraphView(
+                            person: person,
+                            neighbours: neighbours,
+                            onSelect: { nextPerson = $0 }
+                        )
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    }
                 }
-            }
-            ForEach(groups) { group in
-                Section(group.title) {
-                    ForEach(group.entries) { entry in
-                        NavigationLink {
-                            CharacterConnectionsView(person: entry.name, relations: relations, label: label, surface: surface)
-                        } label: {
-                            connectionRow(entry)
+                ForEach(groups) { group in
+                    Section(group.title) {
+                        ForEach(group.entries) { entry in
+                            NavigationLink {
+                                CharacterConnectionsView(person: entry.name, relations: relations, label: label, surface: surface)
+                            } label: {
+                                connectionRow(entry)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("connections.row.\(entry.name)")
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("connections.row.\(entry.name)")
                     }
                 }
             }
+            .readerCards()
         }
         .scrollContentBackground(surface == nil ? .automatic : .hidden)
         .background { if let surface { surface.ignoresSafeArea() } }
@@ -93,6 +96,7 @@ private struct ConnectionsGraphView: View {
     let neighbours: [RelationNeighbour]
     let onSelect: (String) -> Void
 
+    @Environment(\.readerCard) private var card
     @State private var width: CGFloat = 350
     @State private var voiceOver = UIAccessibility.isVoiceOverRunning
 
@@ -129,7 +133,7 @@ private struct ConnectionsGraphView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color(.secondarySystemGroupedBackground).opacity(0.9), in: Capsule())
+                        .background((card ?? Color(.secondarySystemGroupedBackground)).opacity(0.9), in: Capsule())
                         .position(x: labelPt.x, y: labelPt.y)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -147,7 +151,7 @@ private struct ConnectionsGraphView: View {
                 .frame(maxWidth: layout.centerSize.width)
                 // The tint is see-through: a solid base keeps the lines out from behind the name.
                 .background(Color.accentColor.opacity(0.16), in: Capsule())
-                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                .background((card ?? Color(.secondarySystemGroupedBackground)), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1.5))
                 .position(x: layout.center.x, y: layout.center.y)
                 .accessibilityHidden(true)
@@ -168,7 +172,7 @@ private struct ConnectionsGraphView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .frame(maxWidth: layout.nodeMaxWidth)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background((card ?? Color(.secondarySystemGroupedBackground)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(neighbour.primaryKind.color.opacity(0.12))

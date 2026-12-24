@@ -82,7 +82,7 @@ final class BookAITours: ScreenshotTests {
         openReader()
         let card = wait("previously.card", 15)
         XCTAssertTrue(element("previously.text").label.contains("cold city"), "the card shows the stitched paragraph")
-        XCTAssertTrue(element("previously.model").label.contains("Qwen3 30B"), "the card names the model: \(element("previously.model").label)")
+        XCTAssertTrue(element("previously.model").label.contains("Claude"), "the card names the model: \(element("previously.model").label)")
         // A short recap makes a short card: it hugs its text instead of filling its maximum.
         XCTAssertLessThan(card.frame.height, app.frame.height * 0.4, "the card is \(card.frame.height) of \(app.frame.height) tall")
         sleep(1)
@@ -180,6 +180,8 @@ final class BookAITours: ScreenshotTests {
     /// blue), as sepia is; white and glass are not.
     private func assertSepia(under bar: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
+        let white = whiteShare(of: image, below: bar.frame.minY / app.frame.height)
+        XCTAssertLessThan(white, 0.08, "\(what): \(Int(white * 100))% of it is white, not the page's colour", file: file, line: line)
         let scale = CGFloat(image.width) / app.frame.width
         let bottom = min(bar.frame.maxY + 160, app.frame.maxY - 60)
         for y in [bar.frame.midY, bottom] {
@@ -193,6 +195,67 @@ final class BookAITours: ScreenshotTests {
             }
             XCTAssertGreaterThan(Int(rgba[0]) - Int(rgba[2]), 15, "\(what) is sepia at y \(Int(y)), not \(rgba)", file: file, line: line)
         }
+    }
+
+    /// How much of the screen below a height is plain white (a selected segment is; a card must not be).
+    private func whiteShare(of image: CGImage, below top: CGFloat) -> Double {
+        let side = 100
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        let first = min(side - 1, max(0, Int(top * CGFloat(side))))
+        var white = 0
+        for i in stride(from: first * side * 4, to: bytes.count, by: 4) where bytes[i] > 248 && bytes[i + 1] > 248 && bytes[i + 2] > 246 { white += 1 }
+        return Double(white) / Double((side - first) * side)
+    }
+
+    /// The chapter reader's own sheets: the chapter list and the reading settings.
+    func testChapterReaderSheetsStaySepia() throws {
+        launch(["-readerTheme", "sepia"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state")
+        for (i, sheet) in [("reader.chapters", "Chapters"), ("reader.settings", "Reading")].enumerated() {
+            sleep(1)
+            if !element(sheet.0).exists { tapAt(0.5, 0.5) }
+            wait(sheet.0).tap()
+            let bar = app.navigationBars[sheet.1]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(sheet.1) opens")
+            try XCTSkipIf(app.popovers.firstMatch.exists, "iPad shows popovers")
+            if bar.frame.minY > app.frame.height * 0.2 {
+                bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.04)))
+            }
+            sleep(2)
+            snap("sepia-novel-\(i)")
+            assertSepia(under: bar, sheet.1)
+            bar.buttons["Done"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 4), "\(sheet.1) closes")
+        }
+    }
+
+    /// The reader's controls stay while their own menu is open, and hide by themselves after it.
+    func testControlsStayWhileTheirMenuIsOpen() {
+        launch(["-readerAutoHide", "3.5"])
+        openBookPage()
+        openReader()
+        sleep(5)
+        if !element("book.more").exists { tapAt(0.5, 0.3) }
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3))
+        sleep(6)
+        snap("ai-16-menu-held-open")
+        XCTAssertTrue(menuItem("Who's Who").exists, "the menu is still open")
+        XCTAssertTrue(element("book.more").exists, "and so are the controls it hangs from")
+        tapAt(0.5, 0.75) // closes the menu
+        XCTAssertTrue(menuItem("Who's Who").waitForNonExistence(timeout: 3), "the menu closes")
+        XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 9), "the controls then hide by themselves")
+        tapAt(0.5, 0.3)
+        XCTAssertTrue(element("book.more").waitForExistence(timeout: 2), "and come back whole")
+        snap("ai-17-controls-back")
     }
 
     /// Back from a section's first page is the last page of the one before it.
@@ -254,7 +317,7 @@ final class BookAITours: ScreenshotTests {
 
         tab("Settings").tap()
         scrollTo("settings.ai").tap()
-        XCTAssertTrue(wait("ai.server").label.contains("Qwen3 30B") || anyText(containing: "Qwen3 30B").exists, "settings name the server's model")
+        XCTAssertTrue(wait("ai.server").label.contains("Claude") || anyText(containing: "Claude").exists, "settings name the server's model")
         sleep(1)
         snap("ai-10-settings")
     }
