@@ -167,11 +167,13 @@ enum WhoLogic {
     static func find(_ selection: String, in items: [PublicationWho.Item]) -> Match {
         let all = words(selection)
         guard !all.isEmpty, all.count <= 12 else { return .notAName }
-        let wanted = bare(all)
         func names(_ item: PublicationWho.Item) -> [[String]] { ([item.name] + (item.aliases ?? [])).map(words) }
 
         let exact = items.filter { names($0).contains(all) }
         if !exact.isEmpty { return .found(exact) }
+        // A bare title or article ("The" from "The harbour master") never names someone on its own.
+        let wanted = all.indices.filter { !isTitle(all, $0) }.map { all[$0] }
+        guard !wanted.isEmpty else { return .unknown }
         // "Mrs Halloway" is not the Mr Halloway already met.
         // Someone who has been both, "Prince Hal" and "King Henry", is still the Prince Henry.
         let given = titlesIn(all)

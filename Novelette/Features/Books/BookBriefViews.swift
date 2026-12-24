@@ -496,6 +496,7 @@ struct WhoIsThisSheet: View {
     /// The contents' name for a spine position.
     let label: (Int) -> String?
     var surface: Color? = nil
+    @State private var detent: PresentationDetent = .height(320)
 
     var body: some View {
         let match = WhoLogic.find(selection.text, in: ai.who?.items ?? [])
@@ -535,7 +536,7 @@ struct WhoIsThisSheet: View {
             }
             .task { await ai.loadRelations() }
         }
-        .presentationDetents([.height(320), .large])
+        .presentationDetents([.height(320), .large], selection: $detent)
     }
 
     private func isFound(_ match: WhoLogic.Match) -> Bool {
@@ -571,6 +572,7 @@ struct WhoIsThisSheet: View {
             if let relations = ai.relations, RelationsLogic.hasConnections(for: person.name, in: relations) {
                 NavigationLink {
                     CharacterConnectionsView(person: person.name, relations: relations, label: label, surface: surface)
+                        .onAppear { detent = .large }
                 } label: {
                     Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
                 }
