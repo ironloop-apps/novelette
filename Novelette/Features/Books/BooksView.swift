@@ -2608,6 +2608,7 @@ struct BookReaderView: View {
         let chromeOn: Bool = model?.chrome ?? true
         return content
             .statusBarHidden(!controlsShown)
+            .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
             .preferredColorScheme(themeScheme)
             .task { await load() }
             // A panel closing, or the page arriving, starts the wait again.
@@ -2815,7 +2816,7 @@ struct BookReaderView: View {
         // For the tours: the card a selected name opens, as the simulator can't select one reliably.
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-whoDemo"), i + 1 < ProcessInfo.processInfo.arguments.count {
             let name = ProcessInfo.processInfo.arguments[i + 1]
-            while ai.whoState == .loading { try? await Task.sleep(nanoseconds: 200_000_000) }
+            while !Task.isCancelled, ai.whoState == .loading || !m.isShown { try? await Task.sleep(nanoseconds: 200_000_000) }
             m.whoIs(BookSelection(text: name, sentence: name, before: "", after: "", resource: m.currentResource ?? "res-1", progression: 0.3))
         }
         if ProcessInfo.processInfo.arguments.contains("-explainDemo") {

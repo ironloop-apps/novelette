@@ -81,7 +81,7 @@ struct SettingsView: View {
                         ForEach(Self.words) { row($0, value: $0.id == "wordbank" ? "\(app.wordbank.entries.count)" : nil) }
                     }
                     lockSection
-                    Section { ForEach(Self.device) { row($0) } }
+                    Section { ForEach(Self.device) { row($0, value: $0.id == "downloads" ? downloadsNote : nil) } }
                     Section {
                         LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
                         LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
@@ -137,6 +137,12 @@ struct SettingsView: View {
         } footer: {
             Text("Locks Novelette when it has been in the background longer than this, and hides it in the app switcher. This is a privacy screen, not encryption.")
         }
+    }
+
+    private var downloadsNote: String? {
+        let failed = app.downloads.failed.count
+        if failed > 0 { return "\(failed) failed" }
+        return app.downloads.pendingCount > 0 ? "\(app.downloads.pendingCount) to go" : nil
     }
 
     private var host: String { URL(string: app.credentials.baseURL)?.host ?? app.credentials.baseURL }

@@ -31,7 +31,8 @@ final class ReaderModel {
     private(set) var currentId: String {
         didSet {
             let id = currentId
-            app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id } ?? app.novelPages[novelId]?.chapters.first { $0.id == id })
+            app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id }
+                ?? details[id].map { ChapterSummary(id: id, novelId: novelId, title: $0.title, number: $0.number) })
         }
     }
     private(set) var details: [String: ChapterDetail] = [:]
@@ -57,7 +58,11 @@ final class ReaderModel {
     /// Closes the reader as its close button does, for the keyboard's Escape.
     @ObservationIgnored var leave: (() -> Void)?
 
-    var chapters: [ChapterSummary] = []
+    /// The novel's list as its page has it: read marks and new chapters show in both at once.
+    var chapters: [ChapterSummary] { app.novelPages[novelId]?.chapters ?? [] }
+    /// Why there is no list, once it was asked for and didn't come.
+    private(set) var chaptersError: String?
+    private var askedAfter: Set<String> = []
     private var recorded: Set<String> = []
     private var markedRead: Set<String> = []
     private var loading: [String: Task<ChapterDetail?, Never>] = [:]
@@ -84,11 +89,35 @@ final class ReaderModel {
     }
 
     var current: ChapterDetail? { details[currentId] }
+
+    /// The chapter after this one. A downloaded chapter knows only what came next when it was
+    /// downloaded, so where its own link ends the chapter list goes on.
+    func next(after id: String) -> String? {
+        details[id]?.nextChapter?.id ?? ReadMarks.neighbour(of: id, forward: true, in: chapters)?.id
+    }
+
+    func previous(before id: String) -> String? {
+        details[id]?.previousChapter?.id ?? ReadMarks.neighbour(of: id, forward: false, in: chapters)?.id
+    }
+
+    /// What the button under a scrolled chapter opens; nil at the latest one.
+    var nextTitle: String? {
+        guard let current, let id = next(after: current.id) else { return nil }
+        let listed = chapters.first { $0.id == id }
+        let title = listed?.title ?? current.nextChapter?.title ?? ""
+        guard title.isEmpty else { return title }
+        return (listed?.number ?? current.nextChapter?.number).map { "Chapter \($0.chapterLabel)" } ?? "Next Chapter"
+    }
+
+    static let atLatest = "This is the latest chapter."
     var settings: ReaderSettings { app.reader }
 
     func start() async {
         isLoading = true
         loadError = nil
+        // The copy saved here, for a reader opened without the novel's page (from the Library, or
+        // offline after a relaunch).
+        app.prepareNovel(novelId)
         guard let detail = await load(currentId, record: true) else {
             isLoading = false
             if loadError == nil { loadError = "This chapter could not be loaded." }
@@ -98,16 +127,19 @@ final class ReaderModel {
         jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
         isLoading = false
         preloadNeighbours()
-        if chapters.isEmpty, let cached = app.novelPages[novelId]?.chapters, !cached.isEmpty { chapters = cached }
-        if chapters.isEmpty {
-            chapters = (try? await app.api.chapters(novelId)) ?? []
-        }
+        await loadChapters()
+    }
+
+    func loadChapters() async {
+        chaptersError = nil
+        await app.loadNovel(novelId)
+        if chapters.isEmpty { chaptersError = app.novelPages[novelId]?.error ?? "This novel has no chapter list yet." }
     }
 
     /// Fetch a chapter: memory → device download → network. `record` marks a real open,
     /// which feeds the server's history and resume point; preloads never record.
     @discardableResult
-    func load(_ id: String, record: Bool) async -> ChapterDetail? {
+    func load(_ id: String, record: Bool, ahead: Bool = true) async -> ChapterDetail? {
         if let hit = details[id] {
             if record { recordOpen(id) }
             return hit
@@ -123,9 +155,11 @@ final class ReaderModel {
         let task = Task<ChapterDetail?, Never> {
             if let local = store.chapter(id) { return local }
             do {
-                return try await api.chapter(id, record: record)
+                // Ahead of where one reads the server may fetch further from the source; behind, no.
+                return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record)
             } catch {
                 self.failures[id] = error.localizedDescription
+                self.outOfReach = (error as? APIError)?.isOffline == true
                 return nil
             }
         }
@@ -150,14 +184,36 @@ final class ReaderModel {
     private func recordOpen(_ id: String) {
         guard !recorded.contains(id) else { return }
         recorded.insert(id)
-        let api = app.api
-        Task.detached { _ = try? await api.chapter(id, prefetch: 0, record: true) }
+        let app = app, held = details[id], novel = novelId
+        Task {
+            let fresh: ChapterDetail?
+            do { fresh = try await app.api.openedChapter(id, etag: held?.etag) } catch {
+                // Told once there is a connection again.
+                if (error as? APIError)?.isOffline == true { app.outbox.opened(id, novel: novel, etag: held?.etag) }
+                return
+            }
+            guard let fresh else { return }
+            // Downloaded before its mark was kept, or before a chapter came after it: kept now, so
+            // the next opening costs nothing. Its text stays the one downloaded.
+            if var kept = app.store.chapter(id), kept.contentParagraphs == fresh.contentParagraphs {
+                kept.etag = fresh.etag
+                kept.nextChapter = fresh.nextChapter ?? kept.nextChapter
+                app.store.saveChapter(kept)
+            }
+        }
     }
 
     func preloadNeighbours() {
         guard settings.preloadNext, let detail = current else { return }
-        for nav in [detail.nextChapter, detail.previousChapter].compactMap({ $0 }) {
-            Task { await load(nav.id, record: false) }
+        let next = self.next(after: detail.id)
+        if let next { Task { await load(next, record: false) } }
+        if let previous = self.previous(before: detail.id) { Task { await load(previous, record: false, ahead: false) } }
+        // The last one known here. Asked once whether something came out since, so reading goes on.
+        if next == nil, askedAfter.insert(detail.id).inserted {
+            Task {
+                await app.loadNovel(novelId, force: true)
+                if currentId == detail.id, let next = self.next(after: detail.id) { await load(next, record: false) }
+            }
         }
     }
 
@@ -182,8 +238,7 @@ final class ReaderModel {
     /// The visible page or scroll position moved into another chapter (by swiping).
     func crossed(into id: String) {
         guard id != currentId else { return }
-        let previous = currentId
-        if settings.markReadOnNext, details[previous]?.nextChapter?.id == id { markRead(previous) }
+        left(currentId, for: id)
         currentId = id
         offlineCopy = app.store.hasChapter(id)
         recordOpen(id)
@@ -228,19 +283,24 @@ final class ReaderModel {
 
     private var pendingEnd: String?
 
+    /// Leaving a chapter for another marks it if it was read to its end, or by going on to the next.
+    private func left(_ id: String, for other: String) {
+        if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
+        if pendingEnd == id { pendingEnd = nil }
+    }
+
     func markRead(_ id: String) {
         guard !markedRead.contains(id) else { return }
         markedRead.insert(id)
         app.markChapter(id, novel: novelId, read: true)
-        if let i = chapters.firstIndex(where: { $0.id == id }) {
-            chapters[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
-        }
     }
 
     func close() { closed = true; flushPending() }
 
     /// Set once the reader closes: a chapter still loading then doesn't open behind it.
     private var closed = false
+    /// Whether the last failed load was for want of a connection.
+    private var outOfReach = false
     /// Bumped by each open: only the latest choice opens when slow loads finish out of order.
     private var openGeneration = 0
 
@@ -263,10 +323,11 @@ final class ReaderModel {
         guard generation == openGeneration, !closed else { return }
         guard let detail = loaded else {
             isLoading = false
-            notice = app.store.hasChapter(id) ? nil : "That chapter isn't available offline."
+            notice = app.store.hasChapter(id) ? nil
+                : outOfReach ? "That chapter isn't available offline." : failures[id] ?? "That chapter could not be loaded."
             return
         }
-        if settings.markReadOnNext, current?.nextChapter?.id == id { markRead(currentId) }
+        if id != currentId { left(currentId, for: id) }
         currentId = id
         offlineCopy = app.store.hasChapter(id)
         isLoading = false
@@ -279,12 +340,12 @@ final class ReaderModel {
     }
 
     func next() async {
-        guard let id = current?.nextChapter?.id else { notice = "This is the latest chapter."; return }
+        guard let id = next(after: currentId) else { notice = Self.atLatest; return }
         await open(id, startIfFinished: true)
     }
 
     func previous() async {
-        guard let id = current?.previousChapter?.id else { return }
+        guard let id = previous(before: currentId) else { return }
         await open(id, startIfFinished: true)
     }
 

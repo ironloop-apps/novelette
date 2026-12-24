@@ -140,10 +140,14 @@ struct CategoryPicker: View {
         let name = newName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         newName = ""
-        Task {
-            if let made = try? await app.api.createCategory(String(name.prefix(60))) {
+        app.attempt {
+            do {
+                let made = try await app.api.createCategory(String(name.prefix(60)))
                 app.categories.append(made)
                 chosen.insert(made.id)
+            } catch {
+                newName = name
+                throw error
             }
         }
     }
@@ -162,13 +166,14 @@ struct CategoryPicker: View {
     private func save() {
         switch target {
         case .novel(let novel):
-            let ids = Array(chosen).sorted()
-            app.updateLibraryNovel(novel.id) { $0.categoryIds = ids }
-            Task { try? await app.api.setCategories(novel.id, ids); await app.loadLibrary() }
+            app.attempt { [chosen] in
+                try await app.setCategories(novel.id, chosen)
+                await app.loadLibrary()
+            }
         case .bulk(let ids):
             let request = LibraryBulkRequest(action: "categories", novelIds: ids,
                                              addCategoryIds: Array(chosen), removeCategoryIds: Array(removing))
-            Task { _ = try? await app.api.bulk(request); await app.loadLibrary() }
+            app.attempt { _ = try await app.api.bulk(request); await app.loadLibrary() }
         }
         dismiss()
     }

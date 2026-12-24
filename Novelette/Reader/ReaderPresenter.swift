@@ -146,7 +146,9 @@ final class ReaderPresenter {
         if #available(iOS 18.0, *) {
             // Out of the cover that opened it: a SwiftUI screen's marked cover, else the Library
             // grid's cell; with neither on screen the system's fallback. Asked again on closing.
-            controller.preferredTransition = .zoom { [weak self] _ in
+            let options = UIViewController.Transition.ZoomOptions()
+            options.interactiveDismissShouldBegin = { $0.willBegin && ReaderSwipeClose.allowed }
+            controller.preferredTransition = .zoom(options: options) { [weak self] _ in
                 ReaderZoomSources.shared.view(for: source) ?? self?.libraryCover(kind, item)
             }
         }
@@ -168,6 +170,22 @@ final class ReaderPresenter {
         case .book: app.bookRequest = nil
         }
     }
+}
+
+/// Swiping a chapter or a book down closes it only while its bars show, as a photo or video closes
+/// from its own: over the bare page a stray downward drag in bed threw one out of the text.
+@MainActor
+enum ReaderSwipeClose {
+    private static var shown = true
+    private static var hiddenAt = Date.distantPast
+
+    static func bars(_ now: Bool) {
+        if shown, !now { hiddenAt = Date() }
+        shown = now
+    }
+
+    /// The swipe itself hides the bars over scrolled text, perhaps just before it is asked about.
+    static var allowed: Bool { shown || Date().timeIntervalSince(hiddenAt) < 0.4 }
 }
 
 /// A reader's hosting controller, which reports when it has gone, however it was closed.

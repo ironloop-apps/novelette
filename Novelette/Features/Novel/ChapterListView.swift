@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
 
+struct ChapterJump: Equatable { var id: String; var token = UUID() }
+
 /// A novel's page as Apple's apps build long lists: one UICollectionView with native list
 /// rows for the chapters (reused, diffed, only changed rows reconfigured), a pinned section
 /// header, and the SwiftUI cover header and shelves hosted as the first and last cells.
 struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewRepresentable {
-    enum Download: Hashable { case none, queued, done }
+    enum Download: Hashable { case none, queued, active, done, failed }
 
     var chapters: [ChapterSummary]
     var showChapters: Bool
@@ -22,6 +24,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     /// The filter and sort in effect: when it changes, the top of the chapter list is
     /// brought into view (as in Mail), instead of staying anchored to whatever was visible.
     var orderKey: AnyHashable
+    /// A chapter to bring into view, once for each token.
+    var jump: ChapterJump? = nil
     var header: () -> Header
     var chapterHeader: () -> ChapterHeader
     var footer: () -> Footer
@@ -39,6 +43,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         let view = UICollectionView(frame: .zero, collectionViewLayout: coordinator.makeLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .onDrag
         view.delegate = coordinator
         let refresh = UIRefreshControl()
         refresh.addTarget(coordinator, action: #selector(Coordinator.refresh(_:)), for: .valueChanged)
@@ -71,6 +76,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private var lastIds: [String] = []
         private var lastShowChapters = false
         private var lastOrderKey: AnyHashable?
+        private var lastJump: UUID?
         /// The filter or sort changed; its new rows arrive in a later update.
         private var revealPending = false
         private weak var collectionView: UICollectionView?
@@ -195,6 +201,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             defer { self.transaction = Transaction() }
             let started = CFAbsoluteTimeGetCurrent()
             defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
+            defer { jumpIfAsked() }
             // The hosted parts are rebuilt only if what they show changed.
             // Only parts already on screen once; the rest are built when first shown.
             for kind in ["header", "footer", "bar"] where boxes[kind] != nil { refresh(kind) }
@@ -253,6 +260,22 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
         }
 
+        private func jumpIfAsked() {
+            guard let jump = parent.jump, jump.token != lastJump, dataSource?.indexPath(for: jump.id) != nil else { return }
+            lastJump = jump.token
+            revealPending = false
+            centre(jump.id)
+            // Rows above it were only estimated until it was scrolled to; now it lands exactly.
+            DispatchQueue.main.async { [weak self] in self?.centre(jump.id) }
+        }
+
+        private func centre(_ id: String) {
+            guard let view = collectionView, let path = dataSource?.indexPath(for: id),
+                  path.section < view.numberOfSections, path.item < view.numberOfItems(inSection: path.section) else { return }
+            view.layoutIfNeeded()
+            view.scrollToItem(at: path, at: .centeredVertically, animated: false)
+        }
+
         /// If the list was scrolled past the "Chapters" row, put that row back at the top.
         private func revealChapterTop() {
             guard let view = collectionView, let dataSource,
@@ -262,6 +285,16 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let top = frame.minY - view.adjustedContentInset.top
             if view.contentOffset.y > top {
                 view.setContentOffset(CGPoint(x: view.contentOffset.x, y: top), animated: false)
+            }
+        }
+
+        private static func spoken(_ download: Download) -> String? {
+            switch download {
+            case .none: return nil
+            case .queued: return "waiting to download"
+            case .active: return "downloading"
+            case .done: return "downloaded"
+            case .failed: return "download failed"
             }
         }
 
@@ -309,7 +342,15 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                 icon.preferredSymbolConfiguration = .init(textStyle: .footnote)
                 icon.accessibilityLabel = "Downloaded"
                 accessories.append(.customView(configuration: .init(customView: icon, placement: .trailing(), reservedLayoutWidth: .actual)))
-            case .queued:
+            case .queued, .failed:
+                // A clock while it waits its turn: a spinner on every row said nothing.
+                let failed = state.download == .failed
+                let icon = UIImageView(image: UIImage(systemName: failed ? "exclamationmark.triangle" : "clock"))
+                icon.tintColor = failed ? .systemOrange : .tertiaryLabel
+                icon.preferredSymbolConfiguration = .init(textStyle: .footnote)
+                icon.accessibilityLabel = failed ? "Download failed" : "Waiting to download"
+                accessories.append(.customView(configuration: .init(customView: icon, placement: .trailing(), reservedLayoutWidth: .actual)))
+            case .active:
                 let spinner = UIActivityIndicatorView(style: .medium)
                 spinner.startAnimating()
                 accessories.append(.customView(configuration: .init(customView: spinner, placement: .trailing(), reservedLayoutWidth: .actual)))
@@ -323,7 +364,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
             cell.accessibilityIdentifier = "chapter.\(chapter.id)"
             cell.accessibilityLabel = [content.text, WireDate.relative(chapter.publishedAt), chapter.isRead ? "read" : nil,
-                                       state.download == .done ? "downloaded" : nil, state.resume ? "reading here" : nil,
+                                       Self.spoken(state.download), state.resume ? "reading here" : nil,
                                        state.selecting ? (state.selected ? "selected" : "not selected") : nil]
                 .compactMap { $0 }.joined(separator: ", ")
             cell.accessibilityTraits = state.selected ? [.button, .selected] : .button

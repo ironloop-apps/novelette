@@ -36,6 +36,12 @@ struct SampleTransport: Transport {
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
             switch true {
+            case path.hasPrefix("/api/v1/admin/mark-read/"):
+                SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
+                return empty
+            case path.hasPrefix("/api/v1/admin/refresh/novel/"):
+                SampleReads.checked(String(path.split(separator: "/").last ?? ""))
+                return ok(["status": "queued"])
             case path == "/api/v1/admin/library/bulk":
                 let ids = body["novelIds"] as? [String] ?? []
                 return ok(["action": body["action"] ?? "", "requested": ids.count, "applied": ids.count, "failed": [J]()])
@@ -53,6 +59,9 @@ struct SampleTransport: Transport {
                 var loc = body
                 loc["updatedAt"] = Sample.iso(hoursAgo: 0)
                 return ok(["locator": loc])
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
+                SampleCast.startOver()
+                return ok(["ok": true])
             case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/finish"):
                 SampleBriefs.setFinished(String(path.split(separator: "/")[3]), method == "PUT")
                 return empty
@@ -208,13 +217,15 @@ struct SampleTransport: Transport {
         case path == "/api/v1/admin/categories":
             return ok(["items": Sample.categories])
         case path == "/api/v1/admin/reading-progress":
-            return ok(["items": Sample.novels.prefix(5).map { n -> J in ["novelId": n.id, "resumeChapterId": "\(n.id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3] }])
+            return ok(["items": Sample.novels.prefix(5).map { n -> J in SampleReads.place(n.id) }])
         case path.hasPrefix("/api/v1/admin/reading-progress/"):
             let id = String(path.split(separator: "/").last ?? "")
-            return ok(["novelId": id, "resumeChapterId": "\(id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3])
+            return ok(SampleReads.place(id))
+        case path == "/api/v1/admin/jobs":
+            return ok(["items": SampleReads.jobs()])
         case path == "/api/v1/home":
             return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
-                Sample.summaryJSON(n, extra: ["unreadCount": [3, 1, 12, 2][i], "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
+                Sample.summaryJSON(n, extra: ["unreadCount": SampleReads.unread(n.id, [3, 1, 12, 2][i]), "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
             }])
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
@@ -243,7 +254,6 @@ struct SampleTransport: Transport {
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
-            if method == "DELETE" { SampleCast.startOver(); return ok(["ok": true]) }
             // `-otherDevice`: read further on another device, and the server is slow to say so.
             if method == "GET", ProcessInfo.processInfo.arguments.contains("-otherDevice") {
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -271,6 +281,8 @@ struct SampleTransport: Transport {
             return ok(json)
         case path.hasPrefix("/api/v1/chapters/"):
             let id = String(path.split(separator: "/")[3])
+            // `-lostChapter`: a chapter its source no longer has.
+            if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
             // For the tours: a slow source, to prove the reader can be closed while loading.
             if ProcessInfo.processInfo.arguments.contains("-slowChapters") { try? await Task.sleep(nanoseconds: 8_000_000_000) }
             return ok(Sample.chapterJSON(id))
@@ -278,6 +290,47 @@ struct SampleTransport: Transport {
             break
         }
         return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+/// What the tours mark read, kept as the server keeps it. Every novel starts with its first two
+/// chapters read.
+enum SampleReads {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var changed: [String: Set<Int>] = [:]
+
+    static func isRead(_ novel: String, _ number: Int) -> Bool { lock.withLock { changed[novel]?.contains(number) ?? (number < 3) } }
+
+    static func mark(path: String, through: String?, read: Bool) {
+        let id = String(path.split(separator: "/").last ?? "")
+        let parts = id.components(separatedBy: "-c")
+        let novel = path.contains("/chapter/") ? parts[0] : id
+        let one = path.contains("/chapter/") ? Int(parts.last ?? "") : nil
+        let last = through?.components(separatedBy: "-c").last.flatMap { Int($0) } ?? Sample.chapters(in: novel)
+        let numbers = one.map { $0...$0 } ?? 1...max(1, last)
+        lock.withLock {
+            let now = changed[novel] ?? [1, 2]
+            changed[novel] = read ? now.union(numbers) : now.subtracting(numbers)
+        }
+    }
+
+    /// Reading a source again finds one new chapter, a moment after it was asked for.
+    nonisolated(unsafe) private static var checks: [(novel: String, at: Date)] = []
+    static func checked(_ novel: String) { lock.withLock { checks.append((novel, Date())) } }
+    static func added(_ novel: String) -> Int { lock.withLock { checks.filter { $0.novel == novel && Date().timeIntervalSince($0.at) > 1.5 }.count } }
+    static func jobs() -> [J] {
+        lock.withLock {
+            checks.enumerated().map { i, c in ["id": i + 1, "target": c.novel, "status": Date().timeIntervalSince(c.at) > 1.5 ? "done" : "running"] }
+        }
+    }
+
+    private static func furthest(_ novel: String) -> Int { lock.withLock { changed[novel].map { $0.max() ?? 0 } ?? 2 } }
+
+    static func unread(_ novel: String, _ atFirst: Int) -> Int { max(0, atFirst - (furthest(novel) - 2)) }
+
+    static func place(_ novel: String) -> J {
+        let next = min(furthest(novel) + 1, Sample.chapters(in: novel))
+        return ["novelId": novel, "resumeChapterId": "\(novel)-c\(next)", "resumeChapter": "Chapter \(next)", "resumeChapterNumber": next]
     }
 }
 
@@ -311,7 +364,7 @@ enum Sample {
         }
     }
     /// One long novel, so list performance is exercised the way a real library would.
-    static func chapters(in novel: String) -> Int { novel == "n-quill" ? 3000 : chapterCount }
+    static func chapters(in novel: String) -> Int { novel == "n-quill" ? 3000 : chapterCount + SampleReads.added(novel) }
 
     static let novels: [Novel] = [
         Novel(id: "n-ember", title: "The Ember Cartographer", author: "Ilse Marrow", blurb: "A mapmaker who can only draw places that are burning sets out to chart the last cold city.\n\nWren Halloway has spent eleven years in the counting-house of Lantern Hall, inking the outlines of fires she has never seen. Every map she makes is accurate to the last street, and every one of them is of a place that will be ash by morning. When the clerk brings her a commission for a city that has never burned, she has to decide whether her gift is a warning or a cause.\n\nAcross the northern quarter, the lamplighters keep a list of names nobody is allowed to read aloud. The harbour master owes her a favour he would rather forget, and the bells of the lower town have started ringing at the wrong hour.\n\nSlow-burn adventure with *a lot* of tea.", hue: 0.05, nsfw: false),
@@ -392,7 +445,7 @@ enum Sample {
             "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) as Any : NSNull() as Any,
             "notifyNewChapters": index % 2 == 0, "autoDownloadNewChapters": index == 1,
             "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
-            "unreadCount": index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9,
+            "unreadCount": SampleReads.unread(n.id, index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9),
         ])
     }
 
@@ -402,7 +455,7 @@ enum Sample {
             "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)", "number": number,
             "publishedAt": iso(hoursAgo: Double((chapterCount - number) * 30)),
         ]
-        if number < 3 { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
+        if SampleReads.isRead(novel, number) { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
         if number == 20 { json["hasImages"] = true }
         if number == 20 || number == 19 { json["cached"] = true }
         return json
@@ -458,7 +511,7 @@ enum Sample {
             "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
         ]
         if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] as J }
-        if number < chapterCount { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }
+        if number < chapters(in: novel) { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }
         return json
     }
 

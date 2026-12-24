@@ -36,6 +36,7 @@ struct ReaderScreen: View {
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
         .statusBarHidden(!controlsShown)
+        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
         .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {
@@ -67,7 +68,7 @@ struct ReaderScreen: View {
             model.close()
             // It holds this screen, which holds the model.
             model.leave = nil
-            app.readerClosed += 1
+            app.novelReaderClosed()
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
@@ -88,7 +89,7 @@ struct ReaderScreen: View {
                     if model.shownMode == .paged {
                         PagedReaderView(model: model, key: key, jump: model.jump)
                     } else {
-                        ScrollReaderView(model: model, key: key, jump: model.jump)
+                        ScrollReaderView(model: model, key: key, jump: model.jump, next: model.nextTitle)
                     }
                 }
                 .id(model.shownMode)
@@ -116,8 +117,8 @@ struct ReaderScreen: View {
             copy: app.reader.showCopyButton ? copyChapter : nil,
             readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged,
                                             rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft)),
-            canGoPrevious: model.current?.previousChapter != nil,
-            canGoNext: model.current?.nextChapter != nil,
+            canGoPrevious: model.current != nil && model.previous(before: model.currentId) != nil,
+            canGoNext: model.current != nil && model.next(after: model.currentId) != nil,
             // Clears the request that presents the reader, the same path the system's swipe down
             // takes, rather than the environment's dismiss, which a close while loading sometimes missed.
             close: leave,
@@ -263,8 +264,11 @@ struct ReaderSettingsForm: View {
                     Stepper(value: $app.reader.widthPortrait, in: 0.5...1, step: 0.05) {
                         LabeledContent("Text width, portrait", value: "\(Int(app.reader.widthPortrait * 100))%")
                     }
-                    Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
-                        LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
+                    // The iPhone app is portrait only.
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
+                            LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
+                        }
                     }
                 }
                 Section {
@@ -315,7 +319,10 @@ struct ReaderSettingsForm: View {
                 } else {
                     Section("Scrolling") {
                         Toggle("Progress bar", isOn: $app.reader.scrollProgress)
-                        if !forBook { Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom) }
+                        if !forBook {
+                            Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom)
+                            Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
+                        }
                     }
                 }
                 Section("Behaviour") {
@@ -438,7 +445,17 @@ struct ChapterListSheet: View {
                               clear: surface != nil,
                               onTap: { id in Task { await model.open(id) } })
                 .ignoresSafeArea(.container, edges: .bottom)
-                .overlay { if model.chapters.isEmpty { ProgressView() } }
+                .overlay {
+                    if model.chapters.isEmpty {
+                        if let error = model.chaptersError {
+                            ContentUnavailableView {
+                                Label("Chapter List Unavailable", systemImage: "list.bullet")
+                            } description: { Text(error) } actions: {
+                                Button("Try Again") { Task { await model.loadChapters() } }
+                            }
+                        } else { ProgressView() }
+                    }
+                }
                 .readerSurfaceInside()
                 .navigationTitle("Chapters")
                 .navigationBarTitleDisplayMode(.inline)

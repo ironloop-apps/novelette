@@ -25,7 +25,16 @@ struct NovelDetailPage: View {
     let novelId: String
     let initialTitle: String
     /// Called with the new copy's id after a source migration.
-    var migrated: (String) -> Void = { _ in }
+    var migrated: (String) -> Void
+
+    init(novelId: String, initialTitle: String, migrated: @escaping (String) -> Void = { _ in }) {
+        self.novelId = novelId
+        self.initialTitle = initialTitle
+        self.migrated = migrated
+        _readFilter = AppStorage(wrappedValue: .any, "novel.filter.read." + novelId)
+        _downloadFilter = AppStorage(wrappedValue: .any, "novel.filter.download." + novelId)
+        _cacheFilter = AppStorage(wrappedValue: .any, "novel.filter.cache." + novelId)
+    }
 
     /// The page renders from the app's cache; loading only refreshes it.
     private var entry: AppModel.NovelEntry { app.novelPages[novelId] ?? AppModel.NovelEntry() }
@@ -35,13 +44,15 @@ struct NovelDetailPage: View {
         nonmutating set { app.updateChapters(novelId) { $0 = newValue } }
     }
     private var resume: ReadingProgress? { entry.resume ?? app.progress[novelId] }
-    private var fromCache: Bool { entry.detail != nil && entry.fetchedAt == nil }
+    /// Only once the server was asked and didn't answer: every page opens from its saved copy.
+    private var fromCache: Bool { entry.detail != nil && entry.error != nil }
     private var error: String? { entry.error }
     @State private var loading = true
     @AppStorage("novel.newestFirst") private var newestFirst = true
-    @AppStorage("novel.filter.read") private var readFilter = ReadFilter.any
-    @AppStorage("novel.filter.download") private var downloadFilter = DownloadFilter.any
-    @AppStorage("novel.filter.cache") private var cacheFilter = CacheFilter.any
+    // Kept for each novel: one shown as Unread only must not hide the chapters of the next.
+    @AppStorage private var readFilter: ReadFilter
+    @AppStorage private var downloadFilter: DownloadFilter
+    @AppStorage private var cacheFilter: CacheFilter
     @State private var expanded = false
     @State private var busy = false
     /// Counts mark read / unread actions from the selection bar, to key the haptic on.
@@ -76,15 +87,16 @@ struct NovelDetailPage: View {
     @State private var shownChapters: [ChapterSummary] = []
 
     private struct ListKey: Equatable {
-        var count: Int; var readCount: Int; var cachedCount: Int; var downloads: Int
+        var count: Int; var fetchedAt: Date?; var readCount: Int; var cachedCount: Int; var downloads: Int
         var read: ReadFilter; var download: DownloadFilter; var cache: CacheFilter; var sort: SortMode; var newestFirst: Bool
+        var term: String
     }
 
     private var listKey: ListKey {
-        ListKey(count: chapters.count, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
+        ListKey(count: chapters.count, fetchedAt: entry.fetchedAt, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
                 cachedCount: chapters.reduce(0) { $0 + ($1.cached == true ? 1 : 0) },
                 downloads: downloadFilter == .any ? 0 : app.downloads.revision,
-                read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst)
+                read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst, term: term)
     }
 
     private func computeShown() -> [ChapterSummary] {
@@ -109,8 +121,30 @@ struct NovelDetailPage: View {
         case .source: list.sort { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }
         case .added: list.sort { ($0.discoveredAt ?? "", $0.number) < ($1.discoveredAt ?? "", $1.number) }
         }
-        return newestFirst ? list.reversed() : list
+        return ChapterSearch.find(term, in: newestFirst ? list.reversed() : list)
     }
+
+    // MARK: Finding a chapter
+
+    @State private var searching = false
+    @State private var term = ""
+    @State private var jump: ChapterJump?
+    private var noMatch: Bool { shownChapters.isEmpty && !chapters.isEmpty && (!term.isEmpty || activeFilterCount > 0) }
+    /// The chapter reading goes on at, if the list as filtered has it.
+    private var currentShown: String? {
+        guard let id = continueTarget?.id, resume?.resumeChapterId != nil || chapters.contains(where: \.isRead) else { return nil }
+        return !term.isEmpty || shownChapters.contains { $0.id == id } ? id : nil
+    }
+
+    private func goToCurrent() {
+        guard let id = currentShown else { return }
+        guard !term.isEmpty else { endSearch(); jump = ChapterJump(id: id); return }
+        endSearch()
+        // Once the whole list is back.
+        DispatchQueue.main.async { jump = ChapterJump(id: id) }
+    }
+
+    private func endSearch() { searching = false; term = "" }
 
     /// Resume point: the server's, else the first unread chapter, else the first chapter.
     private var continueTarget: ChapterSummary? {
@@ -127,17 +161,23 @@ struct NovelDetailPage: View {
             selected: selected,
             numberTitles: titleMode == .number,
             download: { id in
-                app.downloads.isDownloaded(id) ? .done : app.downloads.isQueued(id) ? .queued : .none
+                let downloads = app.downloads
+                if downloads.isDownloaded(id) { return .done }
+                if downloads.active?.id == id { return .active }
+                if downloads.isQueued(id) { return .queued }
+                return downloads.failedIDs.contains(id) ? .failed : .none
             },
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
                                  linked: linked, related: related, similar: similar, wide: wide),
-            barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
+            barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
+                     AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated),
+                                 hydrated: novel?.chaptersHydrated, noMatch: noMatch),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
-                       AnyHashable(sortMode), AnyHashable(newestFirst)],
+                       AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
+            jump: jump,
             header: { pageHeader.modifier(HostedAppStyle(app: app)) },
             chapterHeader: { chapterHeader.modifier(HostedAppStyle(app: app)) },
             footer: { pageFooter.modifier(HostedAppStyle(app: app)) },
@@ -149,7 +189,11 @@ struct NovelDetailPage: View {
                 }
             },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
-            onRefresh: { await load(force: true) },
+            onRefresh: {
+                // What the server has first, which ends the pull; then the source is asked behind it.
+                await load(force: true)
+                if error == nil { checkSource(asked: false) }
+            },
             leadingSwipe: { id in
                 guard let chapter = chapters.first(where: { $0.id == id }) else { return nil }
                 let action = UIContextualAction(style: .normal, title: chapter.isRead ? "Unread" : "Read") { _, _, done in
@@ -197,6 +241,10 @@ struct NovelDetailPage: View {
             }
         }
         .coverPreview(isPresented: $showCover, url: novel?.cover ?? libraryEntry?.cover, title: title, zoom: coverZoom)
+        .alert("Download \(asking.count) chapters?", isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
+            Button("Download") { [asking] in queue(asking) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("They download one after another, which takes a while. You can go on reading.") }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -240,7 +288,7 @@ struct NovelDetailPage: View {
         var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
     }
     private struct FooterKey: Hashable {
-        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var noMatch: Bool
     }
 
     private var pageHeader: some View {
@@ -303,6 +351,9 @@ struct NovelDetailPage: View {
 
     private var pageFooter: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if noMatch {
+                Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
+            }
             if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
                 Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
                     .foregroundStyle(.secondary)
@@ -409,18 +460,35 @@ struct NovelDetailPage: View {
     }
 
     private var chapterHeader: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
-            if activeFilterCount > 0 {
-                Text("\(shownChapters.count) of \(chapters.count)").font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: searching ? .center : .firstTextBaseline, spacing: 18) {
+            if searching {
+                ChapterSearchField(term: $term, cancel: endSearch)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                    if activeFilterCount > 0 {
+                        Text("\(shownChapters.count) of \(chapters.count)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                // Only where there is something to look for: a short list is all in view.
+                if chapters.count > 20 {
+                    if currentShown != nil, !selecting {
+                        Button(action: goToCurrent) { Image(systemName: "bookmark") }
+                            .accessibilityLabel("Go to Current Chapter")
+                            .accessibilityIdentifier("novel.goToCurrent")
+                    }
+                    Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel("Find Chapter")
+                        .accessibilityIdentifier("novel.findChapter")
+                }
+                Button(selecting ? "Done" : "Select") {
+                    withAnimation { selecting.toggle(); selected = [] }
+                }
+                .accessibilityIdentifier("novel.select")
             }
-            Spacer()
-            Button(selecting ? "Done" : "Select") {
-                withAnimation { selecting.toggle(); selected = [] }
-            }
-            .font(.subheadline)
-            .accessibilityIdentifier("novel.select")
         }
+        .font(.subheadline)
         .padding(.top, 12).padding(.bottom, 6)
         .padding(.horizontal, 20)
     }
@@ -483,7 +551,7 @@ struct NovelDetailPage: View {
             offline.append(UIAction(title: "Download", image: UIImage(systemName: "arrow.down.circle")) { _ in app.downloads.enqueue([chapter], novelTitle: title) })
         }
         offline.append(UIAction(title: "Download From Here", image: UIImage(systemName: "arrow.down.circle")) { _ in
-            app.downloads.enqueue(chaptersFrom(chapter), novelTitle: title)
+            download(chaptersFrom(chapter))
         })
         offline.append(UIAction(title: "Cache on Server", image: UIImage(systemName: "externaldrive.badge.plus")) { _ in serverCache([chapter]) })
         offline.append(UIAction(title: "Refetch Content", image: UIImage(systemName: "arrow.clockwise")) { _ in
@@ -526,7 +594,7 @@ struct NovelDetailPage: View {
                 .disabled(selected.isEmpty)
                 .accessibilityIdentifier("novel.selection.download")
                 .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $downloadChoice) {
-                    Button("Download") { app.downloads.enqueue(picked, novelTitle: title); endSelection() }
+                    Button("Download") { download(picked); endSelection() }
                     Button("Delete Downloads", role: .destructive) { app.downloads.delete(picked); endSelection() }
                     Button("Cache on Server") { serverCache(picked); endSelection() }
                     Button("Clear Server Cache", role: .destructive) { clearServerCache(picked); endSelection() }
@@ -569,7 +637,21 @@ struct NovelDetailPage: View {
         // The title is in the header right under the bar: the bar keeps it only for the back
         // button's history menu and shows none, as Aidoku's manga page does.
         ToolbarItem(placement: .principal) {
-            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            // Asking the source for new chapters says so there, as Mail does checking for messages:
+            // it shows however far down the list is scrolled.
+            if let said {
+                Text(said).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .accessibilityIdentifier("novel.said")
+            } else if let check = checkShown {
+                HStack(spacing: 6) {
+                    if check == .checking { ProgressView().controlSize(.small) }
+                    Text(check.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("novel.check")
+            } else {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             if selecting {
@@ -584,10 +666,11 @@ struct NovelDetailPage: View {
             // into submenus, so the whole menu fits on screen (flat, it ran to 17 rows).
             Menu {
                 Section {
+                    if currentShown != nil {
+                        Button(action: goToCurrent) { Label("Go to Current Chapter", systemImage: "bookmark") }
+                    }
                     Button { withAnimation { selecting = true } } label: { Label("Select Chapters", systemImage: "checklist") }
-                    Button {
-                        Task { busy = true; try? await app.api.refreshNovel(novelId); await load(force: true); busy = false }
-                    } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
+                    Button { checkSource(asked: true) } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
                     if let url = novel?.url, let link = URL(string: url) {
                         ShareLink(item: link, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -595,12 +678,10 @@ struct NovelDetailPage: View {
                 if let entry = libraryEntry {
                     Section {
                         Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
-                            app.updateLibraryNovel(novelId) { $0.notifyNewChapters = on }
-                            Task { try? await app.api.setNotify(novelId, on) }
+                            app.attempt { try await app.setNotify(novelId, on) }
                         })) { Label("Notify New Chapters", systemImage: "bell") }
                         Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
-                            app.updateLibraryNovel(novelId) { $0.autoDownloadNewChapters = on }
-                            Task { try? await app.api.setAutoDownload(novelId, on) }
+                            app.attempt { try await app.setAutoDownload(novelId, on) }
                         })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
                         if !app.categories.isEmpty {
                             Menu {
@@ -609,8 +690,7 @@ struct NovelDetailPage: View {
                                     Button {
                                         var ids = Set(entry.categoryIds ?? [])
                                         if has { ids.remove(c.id) } else { ids.insert(c.id) }
-                                        app.updateLibraryNovel(novelId) { $0.categoryIds = Array(ids) }
-                                        Task { try? await app.api.setCategories(novelId, Array(ids).sorted()) }
+                                        app.attempt { [ids] in try await app.setCategories(novelId, ids) }
                                     } label: { Label(c.name, systemImage: has ? "checkmark" : "") }
                                 }
                             } label: { Label("Categories", systemImage: "folder") }
@@ -619,10 +699,10 @@ struct NovelDetailPage: View {
                 }
                 Section {
                     Menu {
-                        Button { app.downloads.enqueue(chapters.filter { !$0.isRead }, novelTitle: title) } label: {
-                            Label("Unread Chapters", systemImage: "arrow.down.circle")
-                        }
-                        Button { app.downloads.enqueue(chapters, novelTitle: title) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
+                        Button { downloadAhead(10) } label: { Label("Next 10 Chapters", systemImage: "arrow.down.circle") }
+                        Button { downloadAhead(25) } label: { Label("Next 25 Chapters", systemImage: "arrow.down.circle") }
+                        Button { download(chapters.filter { !$0.isRead }) } label: { Label("Unread Chapters", systemImage: "circle") }
+                        Button { download(chapters) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
                         // A submenu asks first, as the library button's Remove does.
                         Menu {
                             Button(role: .destructive) { app.downloads.deleteNovel(novelId) } label: { Label("Delete All Downloads", systemImage: "trash") }
@@ -641,9 +721,9 @@ struct NovelDetailPage: View {
                     Button { migrating = true } label: { Label("Migrate Source", systemImage: "arrow.left.arrow.right") }
                         .accessibilityIdentifier("novel.migrate")
                     Button {
-                        Task {
-                            try? await app.api.scanLinked(novelId)
-                            try? await app.api.scanYouMayLike(novelId)
+                        app.attempt {
+                            try await app.api.scanLinked(novelId)
+                            try await app.api.scanYouMayLike(novelId)
                             notice = "Looking for this novel on other sources. Check back in a minute."
                         }
                     } label: { Label("Find on Other Sources", systemImage: "magnifyingglass") }
@@ -670,6 +750,53 @@ struct NovelDetailPage: View {
         if entry.fetchedAt != nil { Task { await loadShelves() } }
     }
 
+    /// The result shows for a few seconds.
+    @State private var checkEnded = true
+    private var checkShown: SourceCheck? {
+        guard let check = app.sourceChecks[novelId] else { return nil }
+        return check == .checking || !checkEnded ? check : nil
+    }
+
+    private func checkSource(asked: Bool) {
+        guard app.sourceChecks[novelId] != .checking else { return }
+        let before = app.sourceChecks[novelId]
+        Task {
+            do {
+                try await app.checkSource(novelId, asked: asked)
+                guard app.sourceChecks[novelId] != before else { return }
+                checkEnded = false
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                checkEnded = true
+            } catch is CancellationError {
+            } catch { notice = error.localizedDescription }
+        }
+    }
+
+    // MARK: Downloads
+
+    /// A large download waiting for a yes.
+    @State private var asking: [ChapterSummary] = []
+    /// What a download did, in the bar for a moment.
+    @State private var said: String?
+
+    private func downloadAhead(_ count: Int) {
+        download(ReadMarks.ahead(count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
+    }
+
+    private func download(_ list: [ChapterSummary]) {
+        let new = list.filter { !app.downloads.isDownloaded($0.id) && !app.downloads.isQueued($0.id) }
+        if new.count > DownloadQueue.askAbove { asking = new } else { queue(new) }
+    }
+
+    private func queue(_ list: [ChapterSummary]) {
+        let text = DownloadQueue.said(app.downloads.enqueue(list, novelTitle: title))
+        said = text
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if said == text { said = nil }
+        }
+    }
+
     private func loadShelves() async {
         async let l = try? app.api.linked(novelId)
         async let r = try? app.api.related(novelId)
@@ -681,18 +808,7 @@ struct NovelDetailPage: View {
     }
 
     private func setRead(_ list: [ChapterSummary], read: Bool) {
-        let ids = Set(list.map(\.id))
-        let stamp = read ? ISO8601DateFormatter().string(from: Date()) : nil
-        app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].lastReadAt = stamp } }
-        let sortedIds = chapters.map(\.id)
-        let isPrefix = read && Array(sortedIds.prefix(list.count)) == list.sorted { $0.number < $1.number }.map(\.id)
-        if list.count > 1, list.count == chapters.count || isPrefix, let last = list.max(by: { $0.number < $1.number }) {
-            // "Read up to here" and "all" are one server call each.
-            let through: String? = list.count == chapters.count ? nil : last.id
-            Task { try? await app.api.markNovel(novelId, read: read, through: through) }
-        } else {
-            for c in list { app.markChapter(c.id, novel: novelId, read: read) }
-        }
+        app.markChapters(list, novel: novelId, read: read)
     }
 
     private func toggleLibrary() async {
@@ -700,8 +816,7 @@ struct NovelDetailPage: View {
         defer { busy = false }
         do {
             if libraryEntry != nil {
-                try await app.api.removeFromLibrary(novelId)
-                app.library.removeAll { $0.id == novelId }
+                try await app.removeFromLibrary(novelId)
             } else {
                 try await app.api.addToLibrary(novelId)
                 await app.loadLibrary()
@@ -710,6 +825,37 @@ struct NovelDetailPage: View {
             // The page is already showing, so the error goes in an alert, not the empty-page message.
             notice = error.localizedDescription
         }
+    }
+}
+
+/// The field that takes the place of the Chapters row's title and buttons while searching.
+private struct ChapterSearchField: View {
+    @Binding var term: String
+    let cancel: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Number or title", text: $term)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("novel.search")
+                if !term.isEmpty {
+                    Button { term = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                }
+            }
+            .font(.body)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color(.secondarySystemFill), in: Capsule())
+            Button("Cancel", action: cancel).accessibilityIdentifier("novel.search.cancel")
+        }
+        .onAppear { focused = true }
     }
 }
 

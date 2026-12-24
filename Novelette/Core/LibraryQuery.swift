@@ -61,7 +61,7 @@ struct NovelShelfQuery: Equatable {
         }
     }
 
-    func apply(to library: [LibraryNovel]) -> [LibraryNovel] {
+    func apply(to library: [LibraryNovel], sourceNames: [String: String] = [:]) -> [LibraryNovel] {
         var list = library
         if let category {
             list = list.filter { category == Self.uncategorized ? ($0.categoryIds ?? []).isEmpty : $0.categoryIds?.contains(category) == true }
@@ -103,7 +103,11 @@ struct NovelShelfQuery: Equatable {
         case .title:
             list = keyed.map(\.novel).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .source:
-            list = keyed.map(\.novel).sorted { ($0.source, $0.title) < ($1.source, $1.title) }
+            // By the name on show, which its key may not resemble.
+            list = keyed.map { (novel: $0.novel, name: sourceNames[$0.novel.source] ?? $0.novel.source) }.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.novel.title.localizedStandardCompare($1.novel.title) == .orderedAscending : order == .orderedAscending
+            }.map(\.novel)
         default:
             // Every sort reads "newest first" by default; the direction flips it.
             list = keyed.sorted { $0.key != $1.key ? $0.key > $1.key : $0.novel.title < $1.novel.title }.map(\.novel)

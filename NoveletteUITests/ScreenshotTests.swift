@@ -58,6 +58,17 @@ class ScreenshotTests: XCTestCase {
         XCTFail("reader state '\(readerState)' never contained '\(text)'", file: file, line: line)
     }
 
+    /// The book's page has settled: its fonts are in and its page numbers stand. Before that the
+    /// numbers are of a page still being laid out, and a turn is lost. `part`: the section's
+    /// heading, when another section was asked for; the page before it counts as settled still.
+    func waitForBookPage(_ part: String? = nil, timeout: TimeInterval = 40, file: StaticString = #filePath, line: UInt = #line) {
+        if let part {
+            XCTAssertTrue(app.webViews.descendants(matching: .any)[part].waitForExistence(timeout: timeout), "\(part) should render", file: file, line: line)
+        }
+        let settled = expectation(for: NSPredicate(format: "value CONTAINS 'shown=1'"), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 20), .completed, "the book's page should settle", file: file, line: line)
+    }
+
     /// The page's search field, ready to type in. On iPad the bar folds it into a Search button,
     /// and on iPhone it can be scrolled away.
     @discardableResult
@@ -364,7 +375,13 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 3), "a tap on the page hides the bars")
         let web = wait("book.web")
         if swipeDownCloses {
-            // A swipe down closes the book, as in Books: the system's zoom dismissal, back into the cover.
+            // Over the bare page a stray downward drag leaves the book open, as it does a chapter.
+            swipeDownFromUpperScreen()
+            sleep(1)
+            XCTAssertTrue(web.exists, "a swipe down over the bare page doesn't close the book")
+            if !element("book.close").exists { tapAt(0.5, 0.4) }
+            wait("book.close")
+            // With the bars up it closes, as in Books: the system's zoom dismissal, back into the cover.
             swipeDownFromUpperScreen()
             XCTAssertTrue(web.waitForNonExistence(timeout: 5), "swiping down closes the book | app: \(perf)")
         } else {
@@ -1501,6 +1518,12 @@ final class ReaderTours: ScreenshotTests {
         app.swipeLeft()
         waitForState(containing: page(2))
         XCTAssertTrue(element("reader.state").exists, "a sideways swipe turns the page and leaves the reader open")
+        // Over the bare page a stray downward drag leaves the chapter open; with the bars up it closes.
+        swipeDownFromUpperScreen()
+        sleep(1)
+        XCTAssertTrue(element("reader.state").exists, "a swipe down over the bare page doesn't close the reader")
+        showControls()
+        wait("reader.close", 3)
         swipeDownFromUpperScreen()
         XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "swiping the page down closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "the novel shows again after the reader closes")
@@ -1662,10 +1685,12 @@ final class ReaderTours: ScreenshotTests {
                        "next chapter should load, text starts with \"\(String(((text.value as? String) ?? "").prefix(40)))\"")
         sleep(1)
         snap("23-reader-scroll-next-chapter")
-        // At the top of the chapter a swipe down closes the reader, as a sheet closes from its
-        // list (the system's zoom dismissal, iOS 18+).
+        // At the top of the chapter, with the bars up, a swipe down closes the reader, as a sheet
+        // closes from its list (the system's zoom dismissal, iOS 18+).
         // The next chapter opens at its start, so the text is already at its top.
         guard swipeDownCloses else { return }
+        showControls()
+        wait("reader.close", 3)
         swipeDownFromUpperScreen()
         XCTAssertTrue(text.waitForNonExistence(timeout: 5), "swiping down at the top closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "swiping down at the top closes the reader")

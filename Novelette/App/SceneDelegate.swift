@@ -32,6 +32,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         lock = AppLock(app: app, scene: scene)
         app.scenePhase = .inactive
         app.downloads.resume()
+        app.watchConnection()
         // Updates and History load alongside the library rather than when first opened.
         Task { await app.preloadFeeds() }
         Task { await app.loadLibrary() }

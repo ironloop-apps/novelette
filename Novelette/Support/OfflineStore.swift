@@ -12,6 +12,9 @@ final class OfflineStore: @unchecked Sendable {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    /// The app's own. A background refresh uses the same one, as it keeps the downloads index in memory.
+    static let main = OfflineStore()
+
     init(root: URL? = nil) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Novelette", isDirectory: true)
@@ -48,7 +51,8 @@ final class OfflineStore: @unchecked Sendable {
         queue.async { try? FileManager.default.removeItem(at: target) }
     }
 
-    func flush() { queue.sync {} }
+    /// Everything written so far is on disk when this returns.
+    func flush() { queue.sync { writeIndex() } }
 
     // MARK: Downloads
 
@@ -69,18 +73,39 @@ final class OfflineStore: @unchecked Sendable {
     func downloadIndex() -> [String: DownloadEntry] {
         indexLock.lock(); defer { indexLock.unlock() }
         if let indexCache { return indexCache }
-        let loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        var loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        // Saved a moment after the chapters: one downloaded just before the app was stopped is
+        // told by its own file.
+        for id in downloadedChapterIDs() where loaded[id] == nil {
+            guard let c = read(ChapterDetail.self, folder: "chapters", key: id) else { continue }
+            loaded[id] = DownloadEntry(chapterId: id, novelId: c.novelId, novelTitle: "", chapterTitle: c.title, number: c.number)
+        }
         indexCache = loaded
         return loaded
     }
 
+    private var indexChanged = false
+
     private func editIndex(_ change: (inout [String: DownloadEntry]) -> Void) {
-        var index = downloadIndex()
+        _ = downloadIndex()
         indexLock.lock()
-        change(&index)
-        indexCache = index
+        change(&indexCache!)
+        let waiting = indexChanged
+        indexChanged = true
         indexLock.unlock()
-        write(index, key: "downloads-index")
+        // The whole index is one file: during a long download it is written now and then, not
+        // once a chapter, and never on the main thread.
+        if !waiting { queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.writeIndex() } }
+    }
+
+    /// On `queue`.
+    private func writeIndex() {
+        indexLock.lock()
+        let index = indexChanged ? indexCache : nil
+        indexChanged = false
+        indexLock.unlock()
+        guard let index, let data = try? JSONEncoder().encode(index) else { return }
+        try? data.write(to: url("cache", "downloads-index"), options: .atomic)
     }
 
     func recordDownload(_ entry: DownloadEntry) { editIndex { $0[entry.chapterId] = entry } }
@@ -161,7 +186,7 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     func wipe() {
-        indexLock.lock(); indexCache = [:]; indexLock.unlock()
+        indexLock.lock(); indexCache = [:]; indexChanged = false; indexLock.unlock()
         queue.sync {
             // The wordbank is local-only (words and highlights), so it outlives a server change.
             let keep = url("cache", "wordbank").lastPathComponent
@@ -191,44 +216,141 @@ final class OfflineStore: @unchecked Sendable {
     func setPosition(_ position: Position, chapter id: String) { write(position, folder: "positions", key: id) }
 }
 
-/// Chapter read marks made while offline (or while the request failed) are queued
-/// and replayed in order, so marking a chapter read never silently gets lost.
+/// Read marks are kept here until the server has them, and sent one at a time in the order they
+/// were made, so none is lost offline or to an error, and a later one always has the last word.
 @MainActor
 final class ReadOutbox {
-    struct Entry: Codable, Equatable { var chapterId: String; var read: Bool }
-
     private let store: OfflineStore
-    private(set) var pending: [Entry]
-    private var draining = false
+    private(set) var pending: [ReadMark]
+    private var running: Task<Bool, Never>?
 
     init(store: OfflineStore) {
         self.store = store
-        pending = store.read([Entry].self, key: "outbox") ?? []
+        pending = store.read([ReadMark].self, key: "outbox") ?? []
+        opened = store.read([Opened].self, key: "outbox-opened") ?? []
+        journal = pending
     }
 
-    func enqueue(chapterId: String, read: Bool) {
-        // Only the latest intent for a chapter matters.
-        pending.removeAll { $0.chapterId == chapterId }
-        pending.append(Entry(chapterId: chapterId, read: read))
-        store.write(pending, key: "outbox")
+    private static var shared: [String: ReadOutbox] = [:]
+    /// The one outbox for a store's folder. A background refresh and the app each with their own
+    /// would write over what the other still has to send.
+    static func shared(for store: OfflineStore) -> ReadOutbox {
+        if let made = shared[store.root.path] { return made }
+        let made = ReadOutbox(store: store)
+        shared[store.root.path] = made
+        return made
     }
 
-    func drain(using api: APIClient) async {
-        guard !draining else { return }
-        draining = true
-        defer { draining = false }
+    func enqueue(chapterId: String, read: Bool) { enqueue([.chapter(chapterId, novel: nil, read: read)]) }
+
+    func enqueue(_ marks: [ReadMark]) {
+        guard !marks.isEmpty else { return }
+        // Only the latest word on a chapter matters. By id, as a selection can be a thousand of them.
+        let chapters = Set(marks.compactMap(\.chapterId))
+        let novels = marks.filter { $0.chapterId == nil }
+        pending.removeAll { old in
+            old.chapterId.map(chapters.contains) == true || novels.contains { $0.replaces(old) }
+        }
+        pending += marks
+        journal += marks
+        save()
+    }
+
+    /// The server was changed: its chapters aren't these.
+    func reset() {
+        pending = []
+        journal = []
+        opened = []
+        save()
+        saveOpened()
+    }
+
+    private func save() { store.write(pending, key: "outbox") }
+
+    // MARK: Chapters opened offline
+
+    /// What the server needs to count a novel as read lately, as it does when it sends the chapter.
+    struct Opened: Codable, Equatable { var novelId: String; var chapterId: String; var etag: String? }
+    /// The last one of each novel, the latest novel at the end. Apart from the marks, which must
+    /// never wait for a chapter its source is slow to give.
+    private(set) var opened: [Opened]
+
+    func opened(_ chapter: String, novel: String, etag: String?) {
+        opened.removeAll { $0.novelId == novel }
+        opened.append(Opened(novelId: novel, chapterId: chapter, etag: etag))
+        saveOpened()
+    }
+
+    private func saveOpened() { store.write(opened, key: "outbox-opened") }
+
+    // MARK: Answers on their way
+
+    /// Every mark since the app started, in order.
+    private var journal: [ReadMark]
+
+    /// Taken as something is asked of the server. Its answer may have been put together before
+    /// the marks still waiting now, or made while it was on its way.
+    struct Ticket { fileprivate var waiting: [ReadMark]; fileprivate var from: Int }
+    func ticket() -> Ticket { Ticket(waiting: pending, from: journal.count) }
+
+    /// The marks the answer to a request may not know of, in order: they go on top of it.
+    func marks(since ticket: Ticket) -> [ReadMark] {
+        // Shorter only after a reset, and then the answer isn't used.
+        ticket.waiting + journal.dropFirst(ticket.from)
+    }
+
+    // MARK: Sending
+
+    /// The server has something it hadn't: its feeds have changed.
+    var onSent: (() -> Void)?
+
+    /// Sends what is waiting; a second caller waits for the same run. True if the server took any.
+    @discardableResult
+    func drain(using api: APIClient) async -> Bool {
+        if let running { return await running.value }
+        guard !pending.isEmpty || !opened.isEmpty else { return false }
+        let task = Task { await self.send(using: api) }
+        running = task
+        return await task.value
+    }
+
+    private func send(using api: APIClient) async -> Bool {
+        var sent = false
+        // With the last look at what is waiting, so a mark made after it starts a run of its own.
+        defer {
+            running = nil
+            if sent { onSent?() }
+        }
         while let next = pending.first {
             do {
-                try await api.markChapter(next.chapterId, read: next.read)
-            } catch let error as APIError where error.isOffline || error == .notConfigured {
-                return
-            } catch let error as APIError {
-                // 4xx other than auth means the server will never accept it (e.g. the
-                // chapter was deleted); drop it rather than block the queue forever.
-                if case .status(let code) = error, (400..<500).contains(code) {} else { return }
-            } catch { return }
-            pending.removeFirst()
-            store.write(pending, key: "outbox")
+                if let chapter = next.chapterId {
+                    try await api.markChapter(chapter, read: next.read)
+                } else if let novel = next.novelId {
+                    try await api.markNovel(novel, read: next.read, through: next.throughId)
+                }
+                sent = true
+            } catch {
+                // The server will never take it (the chapter is gone): it must not hold up the rest.
+                // Anything else can pass, so it waits, and so does everything after it.
+                guard case .status(let code)? = error as? APIError,
+                      (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else { return sent }
+            }
+            // It may have been replaced by a newer mark meanwhile, which is still to be sent.
+            if pending.first == next { pending.removeFirst() } else { pending.removeAll { $0 == next } }
+            save()
         }
+        while let next = opened.first {
+            do {
+                try await api.openedChapter(next.chapterId, etag: next.etag)
+                sent = true
+            } catch let error as APIError {
+                // Out of reach still. Any other answer is the last word on it: a chapter opened is
+                // not worth asking for again and again.
+                if error.isOffline || error == .unauthorized || error == .notConfigured { return sent }
+            } catch { return sent }
+            opened.removeAll { $0 == next }
+            saveOpened()
+        }
+        return sent
     }
 }

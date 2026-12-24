@@ -76,6 +76,40 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
             }
         }
         PerfProbeView.install(in: view)
+        watchDownloads()
+        watchNotices()
+    }
+
+    private func watchNotices() {
+        let notice = withObservationTracking { app.notice } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.watchNotices() } }
+        }
+        if let notice { say(notice) }
+    }
+
+    /// Over whatever is on top; a sheet on its way out goes first.
+    private func say(_ notice: String) {
+        var top: UIViewController = self
+        while let next = top.presentedViewController {
+            guard !next.isBeingDismissed else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.say(notice) }
+                return
+            }
+            top = next
+        }
+        app.notice = nil
+        let alert = UIAlertController(title: notice, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        top.present(alert, animated: true)
+    }
+
+    /// Downloads that failed show as a badge on Settings, where they are, as the system's own
+    /// Settings shows what needs a look.
+    private func watchDownloads() {
+        let failed = withObservationTracking { app.downloads.failed.count } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.watchDownloads() } }
+        }
+        viewControllers?.first { $0.tabBarItem.tag == Tab.settings.rawValue }?.tabBarItem.badgeValue = failed == 0 ? nil : "\(failed)"
     }
 
     /// A SwiftUI tab: its screen (which holds its own navigation stack) with the app model and colours.
@@ -102,10 +136,16 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     override var keyCommands: [UIKeyCommand]? {
         // Not under a reader or a sheet, where the tab would change unseen.
         guard presentedViewController == nil else { return nil }
-        return Tab.allCases.map { tab in
+        var commands = Tab.allCases.map { tab in
             UIKeyCommand(title: tab.title, action: #selector(openTab(_:)), input: "\(tab.rawValue + 1)", modifierFlags: .command)
         }
+        if selectedViewController === library, library.topViewController === library.library {
+            commands.append(UIKeyCommand(title: "Search Library", action: #selector(findInLibrary), input: "f", modifierFlags: .command))
+        }
+        return commands
     }
+
+    @objc private func findInLibrary() { library.library?.findInLibrary() }
 
     @objc private func openTab(_ command: UIKeyCommand) {
         guard let number = command.input.flatMap(Int.init), let tab = Tab(rawValue: number - 1) else { return }

@@ -1,0 +1,177 @@
+import XCTest
+@testable import Novelette
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+@MainActor
+final class ReadMarksTests: XCTestCase {
+    private func list(_ count: Int, read: Set<Int> = []) -> [ChapterSummary] {
+        (1...count).map {
+            ChapterSummary(id: "c\($0)", novelId: "n", title: "Chapter \($0)", number: Double($0),
+                           lastReadAt: read.contains($0) ? "then" : nil, chapterIndex: $0 - 1)
+        }
+    }
+    private func readIds(_ list: [ChapterSummary]) -> [String] { list.filter(\.isRead).map(\.id) }
+
+    /// Answers when told to, so that marks can be made while a request is on its way.
+    private final class HeldTransport: Transport, @unchecked Sendable {
+        var calls: [String] = []
+        var status = 204
+        var during: (@MainActor () -> Void)?
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let query = request.url?.query.map { "?" + $0 } ?? ""
+            calls.append("\(request.httpMethod ?? "") \(request.url?.path.replacingOccurrences(of: "/api/v1/admin/mark-read", with: "") ?? "")\(query)")
+            let work = during
+            during = nil
+            if let work { await work() }
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+    private func outbox() -> (ReadOutbox, OfflineStore) {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        return (ReadOutbox(store: store), store)
+    }
+    private func client(_ transport: Transport) -> APIClient {
+        APIClient(transport: transport, credentials: Credentials(baseURL: "https://x.example.invalid", apiKey: "k"))
+    }
+
+    func testMarksApplyInOrder() {
+        var l = list(6, read: [1])
+        ReadMarks.apply([.novel("n", through: "c4", read: true), .chapter("c2", novel: "n", read: false)], to: &l)
+        XCTAssertEqual(readIds(l), ["c1", "c3", "c4"])
+        XCTAssertEqual(l[0].lastReadAt, "then", "read before stays read when it was")
+        ReadMarks.apply([.novel("n", through: nil, read: false), .chapter("c5", novel: "n", read: true)], to: &l)
+        XCTAssertEqual(readIds(l), ["c5"])
+    }
+
+    func testUnreadAndResumeAreCountedAsTheServerDoes() {
+        XCTAssertEqual(ReadMarks.unread(in: list(6)), 6)
+        XCTAssertNil(ReadMarks.resume(in: list(6)))
+        // A chapter skipped behind the furthest one read isn't counted.
+        let some = list(6, read: [1, 4])
+        XCTAssertEqual(ReadMarks.unread(in: some), 2)
+        XCTAssertEqual(ReadMarks.resume(in: some)?.id, "c5")
+        let all = list(6, read: [6])
+        XCTAssertEqual(ReadMarks.unread(in: all), 0)
+        XCTAssertEqual(ReadMarks.resume(in: all)?.id, "c6")
+    }
+
+    func testNeighboursGoByTheServersOrder() {
+        var l = list(4)
+        XCTAssertEqual(ReadMarks.neighbour(of: "c2", forward: true, in: l)?.id, "c3")
+        XCTAssertEqual(ReadMarks.neighbour(of: "c2", forward: false, in: l)?.id, "c1")
+        XCTAssertNil(ReadMarks.neighbour(of: "c4", forward: true, in: l))
+        XCTAssertNil(ReadMarks.neighbour(of: "gone", forward: true, in: l))
+        l[2].chapterIndex = 9
+        XCTAssertEqual(ReadMarks.neighbour(of: "c4", forward: true, in: l)?.id, "c3")
+    }
+
+    func testNextOnesToDownload() {
+        let l = list(30, read: [1, 4])
+        XCTAssertEqual(ReadMarks.ahead(3, in: l.reversed(), held: { $0 == "c6" }).map(\.id), ["c5", "c7", "c8"])
+        XCTAssertEqual(ReadMarks.ahead(50, in: l, held: { _ in false }).count, 26)
+    }
+
+    func testFewestMarks() {
+        let l = list(5)
+        XCTAssertEqual(ReadMarks.marks(for: Array(l[0...2]), of: l, novel: "n", read: true).map(\.throughId), ["c3"])
+        XCTAssertEqual(ReadMarks.marks(for: l, of: l, novel: "n", read: true).map(\.throughId), ["c5"], "not chapters out since")
+        XCTAssertEqual(ReadMarks.marks(for: [l[1], l[2]], of: l, novel: "n", read: true).map(\.chapterId), ["c2", "c3"])
+        let none = ReadMarks.marks(for: l, of: l, novel: "n", read: false)
+        XCTAssertEqual(none.count, 1)
+        XCTAssertNil(none.first?.throughId)
+        XCTAssertEqual(ReadMarks.marks(for: Array(l[0...2]), of: l, novel: "n", read: false).count, 3)
+        // A side story numbered low but last on the server isn't swept in, nor sweeps others in.
+        var odd = l
+        odd[1].chapterIndex = 9
+        XCTAssertEqual(ReadMarks.marks(for: Array(odd[0...2]), of: odd, novel: "n", read: true).count, 3)
+    }
+
+    func testNovelMarksWaitAndKeepTheirPlace() async {
+        let (box, store) = outbox()
+        let transport = FlakyTransport()
+        let api = client(transport)
+        box.enqueue([.chapter("c1", novel: "n", read: true)])
+        box.enqueue([.chapter("x1", novel: "other", read: true)])
+        box.enqueue([.novel("n", through: nil, read: false)])
+        box.enqueue([.chapter("c2", novel: "n", read: true)])
+        await box.drain(using: api)
+        XCTAssertEqual(box.pending.map { $0.chapterId ?? "novel" }, ["x1", "novel", "c2"], "what all unread takes back needn't be sent")
+        store.flush()
+        XCTAssertEqual(ReadOutbox(store: store).pending, box.pending)
+        transport.online = true
+        transport.calls = []
+        let sent = await box.drain(using: api)
+        XCTAssertTrue(sent)
+        XCTAssertEqual(transport.calls, ["POST /api/v1/admin/mark-read/chapter/x1", "DELETE /api/v1/admin/mark-read/novel/n",
+                                         "POST /api/v1/admin/mark-read/chapter/c2"])
+    }
+
+    func testMarksStoredByEarlierVersionsAreKept() {
+        let (_, store) = outbox()
+        struct Old: Codable { var chapterId: String; var read: Bool }
+        store.write([Old(chapterId: "c1", read: true), Old(chapterId: "c2", read: false)], key: "outbox")
+        store.flush()
+        XCTAssertEqual(ReadOutbox(store: store).pending.map(\.chapterId), ["c1", "c2"])
+    }
+
+    func testAMarkMadeWhileOneIsSentIsSentAfterIt() async {
+        let (box, _) = outbox()
+        let transport = HeldTransport()
+        box.enqueue([.chapter("c1", novel: "n", read: true), .chapter("c2", novel: "n", read: true)])
+        // Taken back while its request is on the way: the list has changed under it.
+        transport.during = { box.enqueue([.chapter("c1", novel: "n", read: false)]) }
+        await box.drain(using: client(transport))
+        XCTAssertEqual(transport.calls, ["POST /chapter/c1", "POST /chapter/c2", "DELETE /chapter/c1"])
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testOnlyARealRefusalDropsAMark() async {
+        for (status, left) in [(404, 0), (429, 1), (408, 1), (401, 1), (502, 1)] {
+            let (box, _) = outbox()
+            let transport = HeldTransport()
+            transport.status = status
+            box.enqueue([.novel("n", through: "c3", read: true)])
+            let sent = await box.drain(using: client(transport))
+            XCTAssertFalse(sent)
+            XCTAssertEqual(box.pending.count, left, "\(status)")
+        }
+    }
+
+    func testAnOlderAnswerIsPutRight() async {
+        let (box, _) = outbox()
+        box.enqueue([.chapter("c1", novel: "n", read: true)])
+        let ticket = box.ticket()
+        await box.drain(using: client(HeldTransport()))
+        box.enqueue([.chapter("c2", novel: "n", read: true)])
+        var answer = list(3) // from before both
+        ReadMarks.apply(box.marks(since: ticket), to: &answer)
+        XCTAssertEqual(readIds(answer), ["c1", "c2"])
+        XCTAssertEqual(box.marks(since: box.ticket()).map(\.chapterId), ["c2"], "what the server took is in its next answer")
+    }
+
+    func testChaptersOpenedOfflineAreToldAfterTheMarks() async {
+        let (box, store) = outbox()
+        let transport = FlakyTransport()
+        let api = client(transport)
+        box.opened("a1", novel: "a", etag: nil)
+        box.opened("b1", novel: "b", etag: nil)
+        box.opened("a2", novel: "a", etag: "x")
+        box.enqueue([.chapter("a1", novel: "a", read: true)])
+        await box.drain(using: api)
+        XCTAssertEqual(box.opened.map(\.chapterId), ["b1", "a2"], "the last of each novel")
+        store.flush()
+        XCTAssertEqual(ReadOutbox(store: store).opened, box.opened)
+        transport.online = true
+        transport.calls = []
+        await box.drain(using: api)
+        XCTAssertEqual(transport.calls, ["POST /api/v1/admin/mark-read/chapter/a1", "GET /api/v1/chapters/b1", "GET /api/v1/chapters/a2"])
+        XCTAssertTrue(box.opened.isEmpty)
+    }
+
+    func testOneOutboxForAFolder() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertTrue(ReadOutbox.shared(for: OfflineStore(root: root)) === ReadOutbox.shared(for: OfflineStore(root: root)))
+    }
+}

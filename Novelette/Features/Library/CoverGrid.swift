@@ -44,7 +44,10 @@ enum CoverLayout {
         switch density {
         case .standard: return max(1, Int(floor(width / 180)))
         case .compact: return max(1, Int(floor(width / (pad ? 150 : 120))))
-        case .custom: return max(1, custom)
+        case .custom:
+            // Chosen for the whole screen: beside another app, only as many as still make covers
+            // worth looking at.
+            return max(1, min(custom, max(2, Int(floor(width / 70)))))
         }
     }
 

@@ -31,6 +31,7 @@ final class LibraryViewController: UIViewController {
         static let update = "library.filter.updates", status = "library.filter.status", source = "library.filter.source"
         static let sourceExclude = "library.filter.sourceExclude", categories = "library.filter.categories"
         static let bookSort = "books.sort", bookView = "books.view", bookSource = "books.filter.source"
+        static let bookReversed = "books.sort.reversed"
     }
 
     private var novels: [LibraryNovel] = []
@@ -39,7 +40,7 @@ final class LibraryViewController: UIViewController {
     /// What each list was last worked out from: it is worked out again only when one of these changes.
     private var novelInputs: NovelInputs?
     private var bookInputs: BookInputs?
-    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery }
+    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery; var sources: [String: String] }
     private struct BookInputs: Equatable { var books: [Publication]; var query: BookShelfQuery }
     private var downloaded: Set<String> = []
     private var downloadRevision = -1
@@ -122,7 +123,8 @@ final class LibraryViewController: UIViewController {
         books.sort = BookShelfQuery.Sort(rawValue: d.string(forKey: Keys.bookSort) ?? "") ?? .lastRead
         books.view = BookShelfQuery.ViewAs(rawValue: d.string(forKey: Keys.bookView) ?? "") ?? .books
         books.source = d.string(forKey: Keys.bookSource) ?? ""
-        books.reversed = novels.oldestFirst
+        // Its own direction; until one is chosen, the one both shelves used to share.
+        books.reversed = d.object(forKey: Keys.bookReversed) as? Bool ?? novels.oldestFirst
         bookQuery = books
         usesList = d.bool(forKey: Keys.list)
         super.init(nibName: nil, bundle: nil)
@@ -189,6 +191,10 @@ final class LibraryViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             self?.openRequestedNovel()
             self?.openRequestedAnswer()
+        }
+        // For the tours: a notification about this novel is tapped a while after the start.
+        if app.isUITesting, let novel = UserDefaults.standard.string(forKey: "novelTapped") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.app.openNovelFromPush = novel }
         }
         // The Books shelf shows its saved list at once and refreshes when stale.
         Task {
@@ -440,7 +446,7 @@ final class LibraryViewController: UIViewController {
         withObservationTracking {
             _ = app.credentials
             _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
-            _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush; _ = app.openAnswerFromPush
+            _ = app.sourceNames; _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush; _ = app.openAnswerFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
             _ = app.shelves.revision
@@ -461,10 +467,22 @@ final class LibraryViewController: UIViewController {
     private func openRequestedNovel() {
         guard let id = app.openNovelFromPush else { return }
         app.openNovelFromPush = nil
+        // It would open unseen under a reader or a sheet: those close first. A reader keeps its
+        // place, as from its close button.
+        if app.readerRequest != nil || app.bookRequest != nil {
+            app.readerRequest = nil
+            app.bookRequest = nil
+        } else if let tabs = navigation?.tabBarController, tabs.presentedViewController != nil {
+            tabs.dismiss(animated: true)
+        }
         // A page opened over Select mode would keep its toolbar and the hidden tab bar.
         if isEditing { setEditing(false, animated: false) }
         comeForward()
+        app.prepareNovel(id)
         navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
+        // The chapter it is about came out since the list was fetched, however lately that was.
+        let app = self.app
+        Task { await app.loadNovel(id, force: true) }
     }
 
     /// The Library tab shows, from whichever tab was showing.
@@ -560,6 +578,7 @@ final class LibraryViewController: UIViewController {
     private func saveBookQuery(old: BookShelfQuery) {
         let new = bookQuery
         if new.sort != old.sort { defaults.set(new.sort.rawValue, forKey: Keys.bookSort) }
+        if new.reversed != old.reversed { defaults.set(new.reversed, forKey: Keys.bookReversed) }
         if new.view != old.view { defaults.set(new.view.rawValue, forKey: Keys.bookView) }
         if new.source != old.source { defaults.set(new.source, forKey: Keys.bookSource) }
     }
@@ -593,12 +612,12 @@ final class LibraryViewController: UIViewController {
     }
 
     private func updateNovels() {
-        let inputs = NovelInputs(library: app.library, query: novelQuery)
+        let inputs = NovelInputs(library: app.library, query: novelQuery, sources: app.sourceNames)
         guard inputs != novelInputs else { return }
         novelInputs = inputs
         PerfProbe.shared.begin("library.update")
-        let query = novelQuery, library = app.library
-        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library) }
+        let query = novelQuery, library = app.library, names = app.sourceNames
+        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library, sourceNames: names) }
         // Ends once the main thread is free again: the cost of the grid taking the change.
         DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
     }
@@ -979,12 +998,11 @@ final class LibraryViewController: UIViewController {
         apply(sections, reload: true)
     }
 
-    /// The sort's direction, shared by both shelves and named for what is being sorted.
-    private func directionElements(_ names: (String, String)) -> UIMenu {
+    /// The sort's direction, named for what is being sorted. Each shelf has its own.
+    private func directionElements(_ names: (String, String), reversed: Bool, choose: @escaping (Bool) -> Void) -> UIMenu {
         UIMenu(options: .displayInline, children: [false, true].map { oldest in
-            UIAction(title: oldest ? names.1 : names.0, state: novelQuery.oldestFirst == oldest ? .on : .off) { [weak self] _ in
-                self?.novelQuery.oldestFirst = oldest
-                self?.bookQuery.reversed = oldest
+            UIAction(title: oldest ? names.1 : names.0, state: reversed == oldest ? .on : .off) { [weak self] _ in
+                choose(oldest)
                 self?.refresh(animated: true)
             } as UIMenuElement
         })
@@ -999,7 +1017,9 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: novelQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements(novelQuery.sort.directions)])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(novelQuery.sort.directions, reversed: novelQuery.oldestFirst) { [weak self] in
+                          self?.novelQuery.oldestFirst = $0
+                      }])
     }
 
     /// Filters keep the menu open while they are chosen, as in Aidoku; the open menu is redrawn
@@ -1101,7 +1121,9 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: bookQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements(bookQuery.sort.directions)])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(bookQuery.sort.directions, reversed: bookQuery.reversed) { [weak self] in
+                          self?.bookQuery.reversed = $0
+                      }])
     }
 
     private func bookViewMenu() -> UIMenu {
@@ -1191,8 +1213,8 @@ final class LibraryViewController: UIViewController {
         let chosen = Set(ids)
         let picked = app.library.filter { chosen.contains($0.id) }
         let mark: [UIMenuElement] = [
-            UIAction(title: "Mark Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: ids)) },
-            UIAction(title: "Mark Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: ids)) },
+            UIAction(title: "Mark Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.markAll(ids, read: true) },
+            UIAction(title: "Mark Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.markAll(ids, read: false) },
         ]
         // Each switch is offered only where it would change something.
         var settings: [UIMenuElement] = [UIAction(title: "Edit Categories", image: UIImage(systemName: "folder")) { [weak self] _ in
@@ -1247,6 +1269,14 @@ final class LibraryViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.popoverPresentationController?.sourceItem = item
         presenter.present(alert, animated: true)
+    }
+
+    /// Through the read marks' queue, not the server's bulk call: it works offline, and stays in
+    /// order with the marks made before and after it.
+    private func markAll(_ ids: [String], read: Bool) {
+        app.markNovels(ids, read: read)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if isEditing { setEditing(false, animated: true) }
     }
 
     private func bulk(_ request: LibraryBulkRequest) {
@@ -1337,8 +1367,8 @@ final class LibraryViewController: UIViewController {
             })
         }
         top.append(UIMenu(title: "Mark All", image: UIImage(systemName: "checkmark.circle"), children: [
-            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: [novel.id])) },
-            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: [novel.id])) },
+            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.markAll([novel.id], read: true) },
+            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.markAll([novel.id], read: false) },
         ]))
         let count = (novel.categoryIds ?? []).count
         let settings: [UIMenuElement] = [
@@ -1349,36 +1379,36 @@ final class LibraryViewController: UIViewController {
                      image: UIImage(systemName: novel.notifyNewChapters ? "bell.slash" : "bell")) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.notifyNewChapters
-                self.app.updateLibraryNovel(novel.id) { $0.notifyNewChapters = on }
-                Task { try? await self.app.api.setNotify(novel.id, on) }
+                self.app.attempt { try await self.app.setNotify(novel.id, on) }
             },
             UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
                      image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.autoDownloadNewChapters
-                self.app.updateLibraryNovel(novel.id) { $0.autoDownloadNewChapters = on }
-                Task { try? await self.app.api.setAutoDownload(novel.id, on) }
+                self.app.attempt { try await self.app.setAutoDownload(novel.id, on) }
             },
         ]
         let actions: [UIMenuElement] = [
-            UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-                guard let self else { return }
+            UIAction(title: "Check for New Chapters", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                guard let self, self.app.sourceChecks[novel.id] != .checking else { return }
                 Task {
                     do {
-                        try await self.app.api.refreshNovel(novel.id)
-                        self.showNotice("Refresh queued for \(novel.title).")
+                        let new = try await self.app.checkSource(novel.id, asked: true)
+                        self.showNotice(SourceCheck.done(new: new, at: Date()).text + " in \(novel.title)")
                     } catch { self.showNotice(error.localizedDescription) }
                 }
             },
             UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in self?.migrate(novel) },
         ]
         var downloads: [UIMenuElement] = [UIMenu(title: "Download", image: UIImage(systemName: "arrow.down.circle"), children: [
-            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, unreadOnly: false) },
+            UIAction(title: "Next 10 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 10) },
+            UIAction(title: "Next 25 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 25) },
             UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { [weak self] _ in self?.download(novel, unreadOnly: true) },
+            UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in self?.download(novel) },
         ])]
         if downloaded.contains(novel.id) {
             downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-                self?.app.downloads.deleteNovel(novel.id)
+                self?.confirmDeleteDownloads(novel)
             })
         }
         let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
@@ -1394,14 +1424,27 @@ final class LibraryViewController: UIViewController {
     }
 
     /// From a long-press menu: centred, as there is no button left to point at.
+    private func confirmDeleteDownloads(_ novel: LibraryNovel) {
+        let alert = UIAlertController(title: "Delete all downloads?", message: "The downloaded chapters of \(novel.title) will be deleted from this device.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in self?.app.downloads.deleteNovel(novel.id) })
+        presenter.present(alert, animated: true)
+    }
+
+    /// ⌘F.
+    func findInLibrary() {
+        navigationItem.searchController?.isActive = true
+        DispatchQueue.main.async { [weak self] in self?.navigationItem.searchController?.searchBar.becomeFirstResponder() }
+    }
+
     private func confirmRemove(_ novel: LibraryNovel) {
         let alert = UIAlertController(title: "Remove this novel from your Library?",
                                       message: "\(novel.title) will be removed. Reading history and device downloads are kept.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in
             guard let self else { return }
-            self.app.library.removeAll { $0.id == novel.id }
-            Task { try? await self.app.api.removeFromLibrary(novel.id) }
+            self.app.attempt { try await self.app.removeFromLibrary(novel.id) }
         })
         presenter.present(alert, animated: true)
     }
@@ -1418,11 +1461,23 @@ final class LibraryViewController: UIViewController {
     }
 
     /// Device downloads need the chapter list, which the Library feed does not carry.
-    private func download(_ novel: LibraryNovel, unreadOnly: Bool) {
+    private func download(_ novel: LibraryNovel, unreadOnly: Bool = false, ahead: Int? = nil) {
         Task {
             do {
                 let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
-                app.downloads.enqueue(unreadOnly ? chapters.filter { !$0.isRead } : chapters, novelTitle: novel.title)
+                let downloads = app.downloads
+                let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
+                let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? (unreadOnly ? chapters.filter { !$0.isRead } : chapters)
+                let chosen = wanted.filter { !held.contains($0.id) }
+                let queue: @MainActor () -> Void = { [weak self] in
+                    self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
+                }
+                guard chosen.count > DownloadQueue.askAbove else { return queue() }
+                let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
+                                              preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
+                presenter.present(alert, animated: true)
             } catch { showNotice(error.localizedDescription) }
         }
     }

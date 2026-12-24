@@ -74,8 +74,7 @@ final class AppLock {
             backgroundedAt = nil
             obscured = false
             if returned && app.lockEnabled && locked { unlock() }
-            Task { await app.outbox.drain(using: app.api) }
-            Task { await app.refreshIfStale() }
+            Task { await app.returned() }
             // The server upserts device tokens, so re-registering on each return keeps it current.
             if app.push.isRegistered { UIApplication.shared.registerForRemoteNotifications() }
             // The first activation: ask for Face ID now that the app can show it.

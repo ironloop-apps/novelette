@@ -38,6 +38,13 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         tap.addTarget(self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
+        nextButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            Task { await self.model.next() }
+        }, for: .touchUpInside)
+        nextButton.accessibilityIdentifier = "reader.nextAtEnd"
+        nextButton.isHidden = true
+        textView.addSubview(nextButton)
         // Closing is the system's: at the top of the chapter a swipe down closes the zoomed
         // reader (iOS 18), as a sheet closes from its scroll view; or the close button.
         anchorProbe.isAccessibilityElement = true
@@ -46,9 +53,44 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         view.addSubview(anchorProbe)
     }
 
-    func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
+    // MARK: On to the next chapter
+
+    /// Under the text, where reading ends, so it goes on without calling up the controls.
+    private let nextButton = UIButton(type: .system)
+    private var nextTitle: String?
+    private static let nextRoom: CGFloat = 76
+
+    private func placeNext() {
+        guard let key, let nextTitle, chapterId != nil, measuredHeight > 0 else { nextButton.isHidden = true; return }
+        // The page's own colours: the system's fills are white or grey over sepia.
+        var look = UIButton.Configuration.filled()
+        look.baseBackgroundColor = key.palette.element
+        look.baseForegroundColor = key.palette.text
+        look.cornerStyle = .capsule
+        look.title = "Next: " + nextTitle
+        look.titleLineBreakMode = .byTruncatingTail
+        look.image = UIImage(systemName: "chevron.right")
+        look.imagePlacement = .trailing
+        look.imagePadding = 8
+        look.preferredSymbolConfigurationForImage = .init(textStyle: .footnote, scale: .default)
+        look.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 22, bottom: 12, trailing: 18)
+        nextButton.configuration = look
+        let inset = textView.textContainerInset
+        let room = view.bounds.width - inset.left - inset.right
+        let size = nextButton.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let width = min(max(size.width, 180), room)
+        nextButton.frame = CGRect(x: inset.left + (room - width) / 2, y: measuredHeight - inset.bottom + 20, width: width, height: max(size.height, 44))
+        nextButton.isHidden = false
+    }
+
+    func update(key newKey: ReaderLayoutKey, jump: ReaderJump?, next: String?) {
         // Switched to paged: this view is fading out, so it isn't laid out again.
         guard newKey.settings.mode == .scroll else { return }
+        if nextTitle != next {
+            nextTitle = next
+            // After a jump to another chapter, once that one is laid out.
+            DispatchQueue.main.async { [weak self] in self?.placeNext() }
+        }
         let changed = key != newKey
         let colourOnly = key.map { $0.onlyColoursDiffer(from: newKey) } ?? false
         key = newKey
@@ -115,7 +157,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         let width = view.bounds.width - safe.left - safe.right
         let column = key?.settings.columnWidth(available: width - 2 * margin, size: view.bounds.size) ?? width
         let side = max(margin, (width - column) / 2)
-        return UIEdgeInsets(top: ReaderGeometry.top(stableTop: stableTop), left: safe.left + side, bottom: max(safe.bottom, 16) + 80, right: safe.right + side)
+        return UIEdgeInsets(top: ReaderGeometry.top(stableTop: stableTop), left: safe.left + side, bottom: max(safe.bottom, 16) + 80 + Self.nextRoom, right: safe.right + side)
     }
 
     private func rerender(keepOffset: Bool) {
@@ -131,6 +173,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         textView.linkTextAttributes = [.foregroundColor: key.palette.text]
         textView.layoutManager.ensureLayout(for: textView.textContainer)
         measuredHeight = textView.layoutManager.usedRect(for: textView.textContainer).height + inset.top + inset.bottom
+        placeNext()
         // Held, so repeated size steps don't each slip back to the start of the top line.
         if let anchor { scroll(toCharacter: anchor); kept = anchor }
     }
@@ -144,6 +187,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         let text = renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail))
         guard text.length == textView.textStorage.length else { return rerender(keepOffset: true) }
         textView.textStorage.takeColours(from: text)
+        placeNext()
         textView.linkTextAttributes = [.foregroundColor: key.palette.text]
     }
 
@@ -284,7 +328,9 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     /// A tap that stops a fling only stops it; it doesn't also show or hide the controls.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !(g === tap && textView.isDecelerating)
+        guard g === tap else { return true }
+        // The button has its own.
+        return !textView.isDecelerating && !(touch.view?.isDescendant(of: nextButton) ?? false)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -303,7 +349,8 @@ struct ScrollReaderView: UIViewControllerRepresentable {
     let model: ReaderModel
     let key: ReaderLayoutKey
     let jump: ReaderJump?
+    let next: String?
 
     func makeUIViewController(context: Context) -> ScrollReaderController { ScrollReaderController(model: model) }
-    func updateUIViewController(_ controller: ScrollReaderController, context: Context) { controller.update(key: key, jump: jump) }
+    func updateUIViewController(_ controller: ScrollReaderController, context: Context) { controller.update(key: key, jump: jump, next: next) }
 }

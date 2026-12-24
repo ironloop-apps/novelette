@@ -19,9 +19,13 @@ final class BookAIFeatureTours: ScreenshotTests {
 
     private func openReader() {
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
-        wait("book.page")
-        sleep(2)
+        waitForBookPage("Part 2")
+    }
+
+    /// With `-whoDemo` the card comes over the page as soon as it has settled.
+    private func openReaderToTheCard() {
+        wait("bookdetail.read").tap()
+        wait("whois.done", 60)
     }
 
     private func showBookControls() {
@@ -104,14 +108,17 @@ final class BookAIFeatureTours: ScreenshotTests {
     func testWhoIsThis() {
         launch(["-whoDemo", "Halloway"])
         openBookPage()
-        openReader()
+        openReaderToTheCard()
         XCTAssertTrue(wait("whois.person.Wren Halloway", 15).label.contains("mapmaker"), "a part of a name finds the person")
         sleep(1)
         snap("five-03-who-is-this")
         let ties = element("whois.connections.Wren Halloway")
         XCTAssertTrue(ties.waitForExistence(timeout: 5), "with their connections")
         ties.tap()
-        XCTAssertTrue(element("connections.row.The clerk").waitForExistence(timeout: 5))
+        // The rows are under the graph.
+        wait("connections.graph")
+        sleep(1)
+        scrollTo("connections.row.The clerk")
         snap("five-04-who-connections")
     }
 
@@ -119,7 +126,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     func testWhoIsThisSomeoneNotMetYet() {
         launch(["-whoDemo", "The harbour master"])
         openBookPage()
-        openReader()
+        openReaderToTheCard()
         XCTAssertTrue(wait("whois.unknown", 15).label.contains("chapters you've finished"))
         XCTAssertFalse(element("whois.person.The harbour master").exists)
         XCTAssertTrue(element("whois.explain").exists, "the words can be explained instead")
@@ -135,7 +142,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     func testNewSheetsStaySepia() {
         launch(["-readerTheme", "sepia", "-whoDemo", "Wren"])
         openBookPage()
-        openReader()
+        openReaderToTheCard()
         wait("whois.person.Wren Halloway", 15)
         checkSepia("Who Is This?", done: "whois.done")
         openLost()
@@ -146,7 +153,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         app.navigationBars.buttons.firstMatch.tap()
         openBookPage("b-2")
-        openReader()
+        openReaderToTheCard()
         wait("whois.done", 15).tap() // the launch argument opens it in every book
         XCTAssertTrue(element("whois.done").waitForNonExistence(timeout: 5))
         showBookControls()
@@ -172,7 +179,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         showBookControls()
         wait("book.contents").tap()
         wait("contents.nav-2").tap()
-        sleep(4)
+        waitForBookPage("Part 3")
         for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
         XCTAssertTrue(wait("afterword.offer").exists, "turning past the last page offers it")
         XCTAssertTrue(element("end.finish").exists, "and marking the book finished")
@@ -191,7 +198,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     func testAfterTheLastPageFromTheBooksPage() {
         launch()
         openBookPage("b-2")
-        wait("bookdetail.afterword").tap()
+        scrollTo("bookdetail.afterword").tap()
         XCTAssertTrue(element("brief.part.2").waitForExistence(timeout: 20))
         sleep(1)
         snap("five-09-afterword-from-page")
@@ -525,7 +532,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         showBookControls()
         wait("book.contents").tap()
         wait("contents.nav-2").tap()
-        sleep(4)
+        waitForBookPage("Part 3")
         for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
         XCTAssertTrue(wait("end.finish").exists, "the end card is there with every AI tool off")
         XCTAssertFalse(element("afterword.read").exists, "without After the Last Page")
@@ -542,17 +549,16 @@ final class BookAIFeatureTours: ScreenshotTests {
         openBookPage()
         // Never opened here, so the first opening waits for the server's place.
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 50))
-        sleep(2)
+        waitForBookPage("Part 3", timeout: 50)
         showBookControls()
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
-        sleep(3)
+        waitForBookPage("Part 1")
+        sleep(1) // the place is kept a moment after the page comes
         showBookControls()
         wait("book.close").tap()
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 40), "opens at this device's place")
+        waitForBookPage("Part 1") // this device's place
         tapAt(0.92, 0.5)
         XCTAssertTrue(wait("otherdevice.card", 25).exists, "the other device's place is offered")
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 3"].exists, "the page has not moved by itself")
@@ -571,8 +577,6 @@ final class BookAIFeatureTours: ScreenshotTests {
         launch()
         openBookPage()
         openReader()
-        let settled = expectation(for: NSPredicate(format: "value CONTAINS 'shown=1'"), evaluatedWith: element("book.page"))
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, "page should settle after fonts load")
         func page() -> String { element("book.page").label }
         let first = page()
         app.typeKey(.rightArrow, modifierFlags: [])

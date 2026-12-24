@@ -15,12 +15,10 @@ final class BookToolTours: ScreenshotTests {
 
     private func openReader() {
         wait("bookdetail.read").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
-        wait("book.page")
-        sleep(2)
+        waitForBookPage("Part 2")
     }
 
-    private func showControls() {
+    private func showBookControls() {
         if !element("book.close").exists { tapAt(0.5, 0.3) }
         wait("book.close")
     }
@@ -32,7 +30,7 @@ final class BookToolTours: ScreenshotTests {
     }
 
     private func openMenu() {
-        showControls()
+        showBookControls()
         wait("book.more").tap()
     }
 
@@ -96,7 +94,7 @@ final class BookToolTours: ScreenshotTests {
     func testTalkEmptyFailedHiddenAndDeleted() {
         launch(["-talkHidden"])
         openBookPage()
-        wait("bookdetail.talk").tap()
+        scrollTo("bookdetail.talk").tap()
         XCTAssertTrue(wait("talk.hidden", 8).label.hasPrefix("2 messages"), "it says what is held back")
         let field = wait("talk.field")
         field.tap()
@@ -125,7 +123,9 @@ final class BookToolTours: ScreenshotTests {
         snap("six-06-theory-typing")
         wait("theories.send").tap()
         XCTAssertTrue(text(containing: "The clerk set the fire").waitForExistence(timeout: 5))
-        XCTAssertTrue(scrollTo("theories.promise").label.contains("Only you see these"), "nobody looks until the end")
+        // Under the list, and the keyboard is still up: a drag low on the screen would land on it.
+        if !element("theories.promise").exists { element("theories.list").swipeUp(velocity: .slow) }
+        XCTAssertTrue(wait("theories.promise").label.contains("Only you see these"), "nobody looks until the end")
         XCTAssertFalse(element("theory.verdict").exists)
         snap("six-07-theories")
     }
@@ -166,7 +166,7 @@ final class BookToolTours: ScreenshotTests {
     func testABookToldInOrderHasNoTimeline() {
         launch()
         openBookPage("b-2")
-        XCTAssertTrue(wait("bookdetail.talk").exists)
+        scrollTo("bookdetail.talk")
         sleep(2)
         XCTAssertFalse(element("bookdetail.timeline").exists)
         snap("six-12-finished-book-page")
@@ -182,7 +182,7 @@ final class BookToolTours: ScreenshotTests {
         scrollTo("bookdetail.before").tap()
         XCTAssertTrue(wait("before.working", 5).exists, "it says it is being written")
         XCTAssertTrue(wait("before.kind", 25).exists)
-        XCTAssertTrue(element("before.series").exists)
+        scrollTo("before.series")
         sleep(1)
         snap("six-14-before")
         let show = scrollTo("before.notes.show")
@@ -215,7 +215,8 @@ final class BookToolTours: ScreenshotTests {
         let first = wait("practice.word").label
         wait("practice.good").tap()
         XCTAssertTrue(wait("practice.show").exists)
-        XCTAssertNotEqual(wait("practice.word").label, first)
+        let another = expectation(for: NSPredicate(format: "label != %@", first), evaluatedWith: element("practice.word"))
+        XCTAssertEqual(XCTWaiter.wait(for: [another], timeout: 6), .completed, "the next word comes")
         sleep(1)
         wait("practice.undo").tap()
         let back = NSPredicate(format: "label == %@", first)
@@ -272,8 +273,8 @@ final class BookToolTours: ScreenshotTests {
         launch(["-splitBook"])
         openBookPage()
         openReader()
-        showControls()
-        XCTAssertTrue(app.staticTexts["The Harbour Wall"].exists, "the chapter's name shows in a file it only runs on into")
+        showBookControls()
+        XCTAssertTrue(app.staticTexts["The Harbour Wall"].waitForExistence(timeout: 5), "the chapter's name shows in a file it only runs on into")
         XCTAssertTrue(element("book.progress").label.contains("in chapter"), element("book.progress").label)
         XCTAssertFalse(element("book.progress").label.hasPrefix("Page 1 "), "it began in the file before")
         snap("six-40-chapter-names")
@@ -282,17 +283,16 @@ final class BookToolTours: ScreenshotTests {
         snap("six-41-contents")
         if app.popovers.firstMatch.exists { tapAt(0.5, 0.9) } else { app.navigationBars["Contents"].buttons["Done"].tap() }
         sleep(1)
-        showControls()
+        showBookControls()
         let page = element("book.page").label
         wait("book.prev").tap()
         XCTAssertTrue(wait("ask.back", 15).exists, "another chapter is a look, with a way back")
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
-        showControls()
-        XCTAssertTrue(app.staticTexts["The Mapmaker"].exists)
+        waitForBookPage("Part 1")
+        showBookControls()
+        XCTAssertTrue(app.staticTexts["The Mapmaker"].waitForExistence(timeout: 5))
         snap("six-42-previous-chapter")
         wait("ask.back").tap()
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20))
-        sleep(2)
+        waitForBookPage("Part 2")
         XCTAssertEqual(element("book.page").label, page, "back on the very page")
     }
 
@@ -326,14 +326,12 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].exists)
         pageForward()
         snap("six-46-across-the-edge")
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 20))
-        sleep(2)
+        waitForBookPage("Part 3")
         XCTAssertTrue((element("book.page").value as? String ?? "").contains("slid=1>2"), "it slid")
         XCTAssertTrue(page().hasPrefix("Page 1 "))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4)))
-        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20))
-        sleep(2)
+        waitForBookPage("Part 2")
         XCTAssertEqual(page(), last, "back on the page before, not the section's start")
         XCTAssertTrue((element("book.page").value as? String ?? "").contains("slid=2>1"))
         snap("six-47-back-across")
@@ -352,9 +350,11 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(element("end.close").exists)
         pageForward()
         XCTAssertFalse(element("afterword.offer").exists, "reading the thanks puts it away")
-        showControls()
+        showBookControls()
         wait("book.prev").tap()
-        sleep(3)
+        sleep(1)
+        waitForBookPage()
+        sleep(1)
         XCTAssertFalse(element("afterword.offer").exists, "and it is offered once")
     }
 
@@ -369,7 +369,7 @@ final class BookToolTours: ScreenshotTests {
         snap("six-44-map-from-menu")
         wait("castmap.done").tap()
         XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(element("book.web").exists, "back on the page")
+        XCTAssertTrue(wait("book.web").exists, "back on the page")
     }
 
     /// Over a book, only settings that do something there.
@@ -377,7 +377,7 @@ final class BookToolTours: ScreenshotTests {
         launch()
         openBookPage()
         openReader()
-        showControls()
+        showBookControls()
         wait("book.settings").tap()
         wait("settings.mode")
         for _ in 0..<8 where !app.staticTexts["Behaviour"].exists { app.swipeUp() }
@@ -423,12 +423,13 @@ final class BookToolTours: ScreenshotTests {
         launch(["-aiState", "offline"])
         openBookPage()
         XCTAssertFalse(element("bookdetail.timeline").exists)
-        wait("bookdetail.talk").tap()
+        scrollTo("bookdetail.talk").tap()
         XCTAssertTrue(wait("talk.failed", 10).label.contains("reach the server"))
         snap("six-24-talk-offline")
         wait("talk.done").tap()
-        wait("bookdetail.theories").tap()
+        scrollTo("bookdetail.theories").tap()
         let field = wait("theories.field")
+        field.tap()
         field.typeText("Kept for later")
         wait("theories.send").tap()
         XCTAssertTrue(text(containing: "Saved on this device").waitForExistence(timeout: 5), "a guess isn't lost")
@@ -449,7 +450,7 @@ final class BookToolTours: ScreenshotTests {
         snap("six-26-menu-off")
         tapAt(0.5, 0.8)
         sleep(1)
-        showControls()
+        showBookControls()
         wait("book.close").tap()
         sleep(1)
         app.navigationBars.buttons.firstMatch.tap()

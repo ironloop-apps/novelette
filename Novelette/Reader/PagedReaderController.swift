@@ -269,7 +269,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         layouts[id] = built
         // Keep at most the current chapter and its neighbours in memory.
         if layouts.count > 4 {
-            let keep = Set([model.currentId, model.current?.nextChapter?.id, model.current?.previousChapter?.id].compactMap { $0 })
+            let keep = Set([model.currentId, model.next(after: model.currentId), model.previous(before: model.currentId)].compactMap { $0 })
             layouts = layouts.filter { keep.contains($0.key) }
         }
         return built
@@ -345,7 +345,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             guard visible === current else { return nil }
         }
         guard let target = neighbour(of: current, forward: forward) else {
-            if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
+            if forward, model.next(after: model.currentId) == nil { model.notice = ReaderModel.atLatest }
             return nil
         }
         guard let here = pageController(current.chapterId, page: current.page) else { return nil }
@@ -479,12 +479,12 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     private func neighbour(of current: ReaderPageController, forward: Bool) -> ReaderPageController? {
         if forward {
             if current.lastPage + 1 < current.layout.pageCount { return pageController(current.chapterId, page: current.lastPage + 1) }
-            guard let next = model.details[current.chapterId]?.nextChapter?.id else { return nil }
+            guard let next = model.next(after: current.chapterId) else { return nil }
             if model.details[next] == nil { Task { await model.load(next, record: false) }; return nil }
             return pageController(next, page: 0)
         }
         if current.page > 0 { return pageController(current.chapterId, page: current.page - 1) }
-        guard let prev = model.details[current.chapterId]?.previousChapter?.id else { return nil }
+        guard let prev = model.previous(before: current.chapterId) else { return nil }
         if model.details[prev] == nil { Task { await model.load(prev, record: false) }; return nil }
         guard let layout = layout(for: prev) else { return nil }
         return pageController(prev, page: layout.pageCount - 1)
@@ -499,12 +499,11 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     }
 
     private func unloadedNeighbour(of current: ReaderPageController, forward: Bool) -> String? {
-        let detail = model.details[current.chapterId]
         if forward {
-            guard current.lastPage + 1 >= current.layout.pageCount, let id = detail?.nextChapter?.id else { return nil }
+            guard current.lastPage + 1 >= current.layout.pageCount, let id = model.next(after: current.chapterId) else { return nil }
             return model.details[id] == nil ? id : nil
         }
-        guard current.page == 0, let id = detail?.previousChapter?.id else { return nil }
+        guard current.page == 0, let id = model.previous(before: current.chapterId) else { return nil }
         return model.details[id] == nil ? id : nil
     }
 
@@ -608,7 +607,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             }
             return
         }
-        if forward, model.current?.nextChapter == nil { model.notice = "You're on the latest chapter." }
+        if forward, model.next(after: model.currentId) == nil { model.notice = ReaderModel.atLatest }
     }
 
     private func perform(turnTo target: ReaderPageController, forward: Bool) {
