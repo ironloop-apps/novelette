@@ -64,7 +64,9 @@ final class BookAITours: ScreenshotTests {
         launch(["-aiGap"])
         openBookPage()
         XCTAssertTrue(wait("bookdetail.tags").exists, "the book page shows its AI tags")
-        XCTAssertTrue(element("bookdetail.notes").exists, "and its content notes")
+        XCTAssertFalse(element("bookdetail.notes").exists, "its content notes wait for a tap")
+        wait("bookdetail.notes.show").tap()
+        XCTAssertTrue(wait("bookdetail.notes").label.contains("Shipwreck"), "and are there after one")
         XCTAssertTrue(anyText(containing: "Tagged by AI").exists, "the tags say they are AI-written")
         snap("ai-01-book-page-tags")
 

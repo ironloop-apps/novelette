@@ -92,9 +92,13 @@ struct AISwitches: Codable, Equatable {
     /// The tool's own switch, whatever the master says.
     func chosen(_ feature: AIFeature) -> Bool { features[feature.rawValue] ?? true }
 
+    /// The server names every tool it has. The newest is offered only once it does, as the app
+    /// can be ahead of it; the others are older than the list.
+    func known(_ feature: AIFeature) -> Bool { feature != .libraryAsk || features[feature.rawValue] != nil }
+
     /// Whether the tool may show at all.
     func on(_ feature: AIFeature) -> Bool {
-        enabled && chosen(feature) && (feature.parent.map(chosen) ?? true)
+        enabled && known(feature) && chosen(feature) && (feature.parent.map(chosen) ?? true)
     }
 }
 

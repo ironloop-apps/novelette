@@ -38,6 +38,9 @@ final class BookAIService {
     /// The tool's own switch, for Settings.
     func chosen(_ feature: AIFeature) -> Bool { state.shown.chosen(feature) }
 
+    /// Whether the server has the tool at all; Settings doesn't list one it hasn't.
+    func known(_ feature: AIFeature) -> Bool { state.shown.known(feature) }
+
     func set(enabled: Bool) { change { $0.set(enabled: enabled) } }
     func set(_ feature: AIFeature, _ on: Bool) { change { $0.set(feature, on) } }
 
@@ -453,46 +456,45 @@ struct BookAIMenuItems: View {
     var lost: (() -> Void)? = nil
     var ask: (() -> Void)? = nil
     var newAnswer = false
+    var talk: (() -> Void)? = nil
+    var newReply = false
     var find: (() -> Void)? = nil
     let previously: () -> Void
     let who: () -> Void
+    /// Only for a book that jumps in time.
+    var timeline: (() -> Void)? = nil
     var story: () -> Void = {}
+    var theories: (() -> Void)? = nil
     /// Only once the book is finished.
     var afterword: (() -> Void)? = nil
 
+    /// Three groups: what the book has told so far, questions to it, and what waits for its end.
     var body: some View {
         // Without a recap or a name list there is no writer to credit here.
         if session.service.on(.previously) || session.service.on(.who) {
-            Section(session.attribution) { entries }
+            Section(session.attribution) { soFar }
         } else {
-            entries
+            Section { soFar }
         }
+        Section { questions }
+        Section { ending }
     }
 
-    @ViewBuilder private var entries: some View {
+    @ViewBuilder private var soFar: some View {
         let service = session.service
         if let lost {
             Button(action: lost) { Label(BriefKind.lost.title, systemImage: "signpost.right") }
                 .accessibilityIdentifier("book.lost")
-        }
-        if let ask {
-            Button(action: ask) {
-                Label("Ask the Book", systemImage: "text.bubble")
-                if newAnswer { Text("New answer") }
-            }
-            .accessibilityIdentifier("book.ask")
-        }
-        if let find {
-            Button(action: find) {
-                Label("Find in Book", systemImage: "text.magnifyingglass")
-            }
-            .accessibilityIdentifier("book.find")
         }
         if service.on(.previously) {
             entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
         }
         if service.on(.who) {
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
+        }
+        if let timeline {
+            Button(action: timeline) { Label("Timeline", systemImage: BookTool.timeline.icon) }
+                .accessibilityIdentifier("book.timeline")
         }
         // Only for a later volume of a series; never anything about this book itself.
         if session.seriesState != .none {
@@ -501,6 +503,36 @@ struct BookAIMenuItems: View {
                 if session.seriesState == .pending { Text("Being written…") }
             }
             .disabled(session.seriesState != .ready)
+        }
+    }
+
+    @ViewBuilder private var questions: some View {
+        if let ask {
+            Button(action: ask) {
+                Label("Ask the Book", systemImage: "text.bubble")
+                if newAnswer { Text("New answer") }
+            }
+            .accessibilityIdentifier("book.ask")
+        }
+        if let talk {
+            Button(action: talk) {
+                Label("Talk About the Book", systemImage: BookTool.talk.icon)
+                if newReply { Text("New reply") }
+            }
+            .accessibilityIdentifier("book.talk")
+        }
+        if let find {
+            Button(action: find) {
+                Label("Find in Book", systemImage: "text.magnifyingglass")
+            }
+            .accessibilityIdentifier("book.find")
+        }
+    }
+
+    @ViewBuilder private var ending: some View {
+        if let theories {
+            Button(action: theories) { Label("My Theories", systemImage: BookTool.theories.icon) }
+                .accessibilityIdentifier("book.theories")
         }
         if let afterword {
             Button(action: afterword) { Label(BriefKind.afterword.title, systemImage: "text.book.closed") }
@@ -672,6 +704,7 @@ struct BookTagsRow: View {
     let tags: [String]
     let notes: [String]
     let model: String?
+    @State private var showNotes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -692,14 +725,19 @@ struct BookTagsRow: View {
                 .accessibilityIdentifier("bookdetail.tags")
             }
             if !notes.isEmpty {
-                Label {
-                    Text("Content notes: " + notes.joined(separator: ", "))
-                } icon: {
-                    Image(systemName: "exclamationmark.bubble")
+                // Behind a tap: to some readers a content note is a spoiler.
+                if showNotes {
+                    Label("Content notes: " + notes.joined(separator: ", "), systemImage: "exclamationmark.bubble")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bookdetail.notes")
+                } else {
+                    Button { withAnimation(.snappy) { showNotes = true } } label: {
+                        Label("Show Content Notes", systemImage: "eye.slash").font(.footnote.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("bookdetail.notes.show")
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("bookdetail.notes")
             }
             Text(RecapLogic.modelName(model).map { "Tagged by AI · \($0)" } ?? "Tagged by AI")
                 .font(.caption2)
@@ -732,7 +770,7 @@ struct BookAISettingsView: View {
             }
             ForEach(AIFeature.Group.allCases) { group in
                 Section(group.rawValue) {
-                    ForEach(group.features, id: \.self) { feature in
+                    ForEach(group.features.filter(ai.known), id: \.self) { feature in
                         row(feature, ai: ai)
                         if feature == .previously {
                             // This device's own: whether it opens by itself.

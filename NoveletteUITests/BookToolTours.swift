@@ -1,0 +1,317 @@
+import XCTest
+
+/// Talk About the Book, My Theories, Timeline, Before You Start, Word Practice and Ask Your
+/// Library, on iPhone and iPad.
+final class BookToolTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    private func openBookPage(_ id: String = "b-1") {
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.\(id)").tap()
+        wait("bookdetail.title")
+        sleep(1)
+    }
+
+    private func openReader() {
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
+        wait("book.page")
+        sleep(2)
+    }
+
+    private func showControls() {
+        if !element("book.close").exists { tapAt(0.5, 0.3) }
+        wait("book.close")
+    }
+
+    private func openMenu() {
+        showControls()
+        wait("book.more").tap()
+    }
+
+    private func pick(_ id: String, _ title: String) {
+        openMenu()
+        let item = menuItem(id, title)
+        XCTAssertTrue(item.waitForExistence(timeout: 8), "the menu has \(title)")
+        item.tap()
+    }
+
+    private func text(containing words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    private func checkSepia(_ title: String, done: String) {
+        let bar = app.navigationBars[title]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(title) opens")
+        sleep(1)
+        let name = title.filter(\.isLetter)
+        snap("six-sepia-\(name)-open")
+        assertSepia(under: bar, "\(title) as it opens")
+        if !pad {
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.04)))
+            sleep(2)
+            snap("six-sepia-\(name)-full")
+            assertSepia(under: bar, "\(title) at full height")
+        }
+        wait(done).tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "\(title) closes")
+    }
+
+    // MARK: Talk
+
+    func testTalkAnswersAndKeepsItsPlace() {
+        launch()
+        openBookPage()
+        openReader()
+        pick("book.talk", "Talk About the Book")
+        XCTAssertTrue(wait("talk.promise", 8).label.contains("read so far"), "it says what it knows")
+        XCTAssertTrue(element("talk.answer.0").exists, "the conversation is where it was left")
+        let field = wait("talk.field")
+        field.tap()
+        field.typeText("What is this book about?")
+        snap("six-01-talk-typing")
+        wait("talk.send").tap()
+        XCTAssertTrue(wait("talk.pending").exists, "it says it is thinking")
+        XCTAssertTrue(wait("talk.answer.1", 20).label.contains("waiting"))
+        sleep(1)
+        snap("six-02-talk-answer")
+        // A passage is a look-up: the way back is offered.
+        app.swipeDown(velocity: .slow)
+        let chip = element("talk.1.cite.1")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        XCTAssertTrue(element("talk.done").waitForNonExistence(timeout: 6))
+        XCTAssertTrue(element("ask.back").waitForExistence(timeout: 8), "back to the page is offered")
+        snap("six-03-talk-passage")
+    }
+
+    func testTalkEmptyFailedHiddenAndDeleted() {
+        launch(["-talkHidden"])
+        openBookPage()
+        wait("bookdetail.talk").tap()
+        XCTAssertTrue(wait("talk.hidden", 8).label.hasPrefix("2 messages"), "it says what is held back")
+        let field = wait("talk.field")
+        field.tap()
+        field.typeText("Tell me again")
+        wait("talk.send").tap()
+        XCTAssertTrue(wait("talk.retry", 20).exists, "an answer that failed can be asked for again")
+        snap("six-04-talk-failed")
+        wait("talk.retry").tap()
+        XCTAssertTrue(wait("talk.answer.1", 20).exists)
+        wait("talk.delete").tap()
+        app.buttons["Delete Conversation"].firstMatch.tap()
+        XCTAssertTrue(wait("talk.starter.0", 8).exists, "an empty conversation offers ways to begin")
+        snap("six-05-talk-empty")
+    }
+
+    // MARK: Theories
+
+    func testATheoryIsTwoTapsAway() {
+        launch()
+        openBookPage()
+        openReader()
+        pick("book.theories", "My Theories")
+        XCTAssertTrue(wait("theories.field", 8).waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "ready to type at once")
+        element("theories.field").typeText("The clerk set the fire")
+        snap("six-06-theory-typing")
+        wait("theories.send").tap()
+        XCTAssertTrue(text(containing: "The clerk set the fire").waitForExistence(timeout: 5))
+        XCTAssertTrue(scrollTo("theories.promise").label.contains("Only you see these"), "nobody looks until the end")
+        XCTAssertFalse(element("theory.verdict").exists)
+        snap("six-07-theories")
+    }
+
+    func testVerdictsComeAfterTheEnd() {
+        launch()
+        openBookPage("b-2")
+        scrollTo("bookdetail.theories").tap()
+        XCTAssertTrue(wait("theory.checking", 8).exists, "opened after the end, they are compared")
+        XCTAssertFalse(element("theories.field").exists, "a finished book takes no more guesses")
+        XCTAssertTrue(wait("theory.verdict", 25).exists)
+        XCTAssertTrue(wait("theories.score").label.contains("never settled"))
+        snap("six-08-verdicts")
+        wait("theories.done").tap()
+        scrollTo("bookdetail.afterword").tap()
+        wait("brief.part.0", 25)
+        scrollTo("afterword.theories")
+        snap("six-09-afterword-theories")
+    }
+
+    // MARK: Timeline
+
+    func testTimelineMarksThePlace() {
+        launch()
+        openBookPage()
+        openReader()
+        pick("book.timeline", "Timeline")
+        XCTAssertTrue(wait("timeline.here", 8).label.contains("Part 2"), "you are here")
+        sleep(1)
+        snap("six-10-timeline")
+        scrollTo("timeline.event.e1", up: true).tap()
+        XCTAssertTrue(element("timeline.done").waitForNonExistence(timeout: 6))
+        openMenu()
+        XCTAssertTrue(menuItem("book.timeline", "Timeline").exists)
+        snap("six-11-menu")
+    }
+
+    func testABookToldInOrderHasNoTimeline() {
+        launch()
+        openBookPage("b-2")
+        XCTAssertTrue(wait("bookdetail.talk").exists)
+        sleep(2)
+        XCTAssertFalse(element("bookdetail.timeline").exists)
+        snap("six-12-finished-book-page")
+    }
+
+    // MARK: Before You Start
+
+    func testBeforeYouStart() {
+        launch(["-aiBooks"])
+        openBookPage("b-3")
+        XCTAssertFalse(element("bookdetail.talk").exists, "nothing to talk about before the first page")
+        snap("six-13-unread-book-page")
+        scrollTo("bookdetail.before").tap()
+        XCTAssertTrue(wait("before.working", 5).exists, "it says it is being written")
+        XCTAssertTrue(wait("before.kind", 25).exists)
+        XCTAssertTrue(element("before.series").exists)
+        sleep(1)
+        snap("six-14-before")
+        let show = scrollTo("before.notes.show")
+        XCTAssertFalse(element("before.note").exists, "content notes wait for a tap")
+        show.tap()
+        XCTAssertTrue(wait("before.note").exists)
+        snap("six-15-before-notes")
+    }
+
+    // MARK: Word Practice
+
+    private func openPractice() {
+        tab("Settings").tap()
+        scrollTo("settings.wordbank").tap()
+        XCTAssertTrue(wait("wordbank.practice", 10).label.contains("3 words"), "Words says what is due")
+        snap("six-16-words")
+        wait("wordbank.practice").tap()
+        wait("practice.word", 8)
+    }
+
+    func testPracticeWithUndo() {
+        launch()
+        openPractice()
+        XCTAssertFalse(element("practice.meaning").exists, "the meaning waits for a tap")
+        snap("six-17-practice-front")
+        wait("practice.show").tap()
+        XCTAssertTrue(wait("practice.meaning").exists)
+        sleep(1)
+        snap("six-18-practice-back")
+        let first = wait("practice.word").label
+        wait("practice.good").tap()
+        XCTAssertTrue(wait("practice.show").exists)
+        XCTAssertNotEqual(wait("practice.word").label, first)
+        sleep(1)
+        wait("practice.undo").tap()
+        let back = NSPredicate(format: "label == %@", first)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: back, evaluatedWith: element("practice.word"))], timeout: 6), .completed, "the word is back")
+        for _ in 0..<3 {
+            wait("practice.show").tap()
+            wait("practice.easy").tap()
+            sleep(1)
+        }
+        XCTAssertTrue(wait("practice.finished").label.contains("3 words practised"))
+        snap("six-19-practice-done")
+    }
+
+    func testPracticeOffline() {
+        launch(["-practiceOffline"])
+        openPractice()
+        for _ in 0..<3 {
+            wait("practice.show").tap()
+            wait("practice.good").tap()
+            sleep(1)
+        }
+        XCTAssertTrue(wait("practice.finished").label.contains("saved here"), "the answers wait for the server")
+        snap("six-20-practice-offline")
+    }
+
+    // MARK: Ask Your Library
+
+    func testAskYourLibrary() {
+        launch(["-aiBooks"])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        let tool = wait("shelf.tools.ask", 10)
+        if !tool.isHittable { element("shelf.tools.next").swipeLeft() }
+        tool.tap()
+        XCTAssertTrue(wait("library.ask.empty").exists)
+        snap("six-21-library-empty")
+        wait("library.ask.example.0").tap()
+        wait("library.ask.send").tap()
+        XCTAssertTrue(wait("library.ask.pending").exists)
+        XCTAssertTrue(wait("library.ask.answer", 20).exists)
+        sleep(1)
+        snap("six-22-library-answer")
+        wait("library.ask.cite.1").tap()
+        wait("book.page", 30)
+        XCTAssertTrue(element("ask.stay").waitForExistence(timeout: 10), "a passage is a look-up")
+        snap("six-23-library-passage")
+    }
+
+    // MARK: All of them
+
+    func testEverySheetStaysSepia() {
+        launch(["-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        pick("book.talk", "Talk About the Book")
+        checkSepia("Talk About the Book", done: "talk.done")
+        pick("book.timeline", "Timeline")
+        checkSepia("Timeline", done: "timeline.done")
+        pick("book.theories", "My Theories")
+        checkSepia("My Theories", done: "theories.done")
+    }
+
+    func testOfflineSaysSo() {
+        launch(["-aiState", "offline"])
+        openBookPage()
+        XCTAssertFalse(element("bookdetail.timeline").exists)
+        wait("bookdetail.talk").tap()
+        XCTAssertTrue(wait("talk.failed", 10).label.contains("reach the server"))
+        snap("six-24-talk-offline")
+        wait("talk.done").tap()
+        wait("bookdetail.theories").tap()
+        let field = wait("theories.field")
+        field.typeText("Kept for later")
+        wait("theories.send").tap()
+        XCTAssertTrue(text(containing: "Saved on this device").waitForExistence(timeout: 5), "a guess isn't lost")
+        snap("six-25-theory-offline")
+    }
+
+    func testSwitchedOffIsGoneEverywhere() {
+        launch(["-aiBooks", "-aiOff", "talk,theories,timeline,before,libraryAsk,wordPractice"])
+        openBookPage()
+        sleep(2)
+        for gone in ["talk", "theories", "timeline"] { XCTAssertFalse(element("bookdetail.\(gone)").exists, "\(gone) is off") }
+        openReader()
+        openMenu()
+        XCTAssertTrue(menuItem("book.find", "Find in Book").waitForExistence(timeout: 4))
+        for (id, title) in [("book.talk", "Talk About the Book"), ("book.theories", "My Theories"), ("book.timeline", "Timeline")] {
+            XCTAssertFalse(menuItem(id, title).exists, "\(title) is off")
+        }
+        snap("six-26-menu-off")
+        tapAt(0.5, 0.8)
+        sleep(1)
+        showControls()
+        wait("book.close").tap()
+        sleep(1)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(wait("shelf.tools.search", 10).exists)
+        XCTAssertFalse(element("shelf.tools.ask").exists)
+        tab("Settings").tap()
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.kind")
+        sleep(1)
+        XCTAssertFalse(element("wordbank.practice").exists)
+    }
+}

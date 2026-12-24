@@ -14,6 +14,8 @@ final class WordPractice {
     private(set) var offline = false
     private(set) var loading = false
     @ObservationIgnored private var syncing = false
+    /// Something changed while a sync was under way: once more.
+    @ObservationIgnored private var again = false
     /// Words deleted here that the server may still send.
     @ObservationIgnored var deleted: () -> Set<String> = { [] }
 
@@ -25,10 +27,15 @@ final class WordPractice {
 
     /// Answers first, so the list that comes back counts them, then the words due.
     func sync() async {
-        guard api.credentials.isComplete, !syncing else { return }
+        guard !syncing else { again = true; return }
+        guard api.credentials.isComplete else { return }
         syncing = true
         loading = !state.fetched
-        defer { syncing = false; loading = false }
+        defer {
+            syncing = false
+            loading = false
+            if again { again = false; Task { await sync() } }
+        }
         while let next = state.unsent.first {
             do {
                 let card = try await api.answerWord(id: next.wordId, answer: next.answer.rawValue, answerId: next.id)
@@ -64,19 +71,28 @@ final class WordPractice {
         Task { await sync() }
     }
 
-    /// Takes the last answer back. False when only the server could, and it can't be reached.
-    func undo() async -> Bool {
-        guard let last = state.last else { return false }
+    enum Undone { case done, unreachable, tooLate }
+
+    /// Takes the last answer back, here or on the server if it got there already.
+    func undo() async -> Undone {
+        guard let last = state.last else { return .tooLate }
         if state.unsent.contains(where: { $0.id == last.id }) {
             _ = state.undo()
             save()
-            return true
+            return .done
         }
-        guard let card = try? await api.undoWordAnswer() else { return false }
-        _ = state.undo()
-        state.take(card)
-        save()
-        return true
+        do {
+            // The server takes back its own last answer, which may be another device's by now.
+            let there = try await api.practice(limit: 1).undo
+            guard there?.wordId == last.wordId, there?.answer == last.answer.rawValue else { return .tooLate }
+            let card = try await api.undoWordAnswer()
+            _ = state.undo()
+            state.take(card)
+            save()
+            return .done
+        } catch APIError.status(409) {
+            return .tooLate
+        } catch { return .unreachable }
     }
 
     func forget(_ ids: [UUID]) {
@@ -119,7 +135,8 @@ struct WordPracticeView: View {
     @State private var current: PracticeState.Word?
     @State private var shown = false
     @State private var done = 0
-    @State private var undoFailed = false
+    @State private var undoFailed: String?
+    @State private var undoing = false
     @State private var now = Date()
 
     var body: some View {
@@ -151,9 +168,9 @@ struct WordPracticeView: View {
                     if done > 0 || app.practice.state.due(now).isEmpty == false { next() }
                 }
             }
-            .alert("Can't Undo", isPresented: $undoFailed) { Button("OK") {} } message: {
-                Text("That answer is on your server already, and it can't be reached right now.")
-            }
+            .alert("Can't Undo", isPresented: Binding(get: { undoFailed != nil }, set: { if !$0 { undoFailed = nil } })) {
+                Button("OK") {}
+            } message: { Text(undoFailed ?? "") }
         }
     }
 
@@ -273,17 +290,22 @@ struct WordPracticeView: View {
 
     private var undoButton: some View {
         Button {
+            undoing = true
             Task {
+                defer { undoing = false }
                 let taken = app.practice.state.last?.wordId
-                if await app.practice.undo() {
+                switch await app.practice.undo() {
+                case .done:
                     done = max(0, done - 1)
                     now = Date()
                     withAnimation(.snappy) {
                         shown = false
                         current = taken.flatMap { app.practice.state.words[$0] }
                     }
-                } else {
-                    undoFailed = true
+                case .unreachable:
+                    undoFailed = "That answer is on your server already, and it can't be reached right now."
+                case .tooLate:
+                    undoFailed = "Another answer was given since, perhaps on another device."
                 }
             }
         } label: {
@@ -292,7 +314,7 @@ struct WordPracticeView: View {
         .buttonStyle(.borderless)
         // Its place is kept, so the buttons above never shift under the thumb.
         .opacity(app.practice.state.last == nil ? 0 : 1)
-        .disabled(app.practice.state.last == nil)
+        .disabled(app.practice.state.last == nil || undoing)
         .accessibilityIdentifier("practice.undo")
     }
 

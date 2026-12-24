@@ -90,6 +90,8 @@ struct BriefSheet: View {
     let start: () -> Void
     /// Offered when the server says the book isn't finished: the reader may say it is.
     var markFinished: (() -> Void)? = nil
+    /// The reader's own theories, under the ending.
+    var theories: AfterwordTheories? = nil
 
     var body: some View {
         NavigationStack {
@@ -107,9 +109,14 @@ struct BriefSheet: View {
                                 if index == parts.count - 1, let brief = session.brief { BriefFooter(brief: brief, kind: session.kind) }
                             }
                         }
+                        if let theories { theories }
                     }
                 }
                 .readerCards()
+            }
+            // The ending has been told: how the theories turned out may be too.
+            .task(id: session.brief != nil) {
+                if session.brief != nil { await theories?.session.openedAfterTheEnd() }
             }
             .accessibilityIdentifier("brief.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: start, markFinished: markFinished) } }

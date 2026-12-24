@@ -32,6 +32,7 @@ struct SampleTransport: Transport {
             if path == "/api/v1/get" { try? await Task.sleep(nanoseconds: 8_000_000_000) }
         }
 
+        if let (status, payload) = try SampleBookTools.answer(method, path, request.httpBody) { return json(status, payload) }
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
             switch true {

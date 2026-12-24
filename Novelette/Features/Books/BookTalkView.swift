@@ -57,6 +57,11 @@ final class TalkSession {
         Task { await load() }
     }
 
+    /// The book is open: an answer still being written when it was closed is waited for.
+    func resume() async {
+        if let saved = store.read(Saved.self, key: "talk:\(bookId)"), saved.turns.contains(where: \.isPending) { await load() }
+    }
+
     func load() async {
         guard !loading, !closed else { return }
         loading = true
@@ -279,6 +284,9 @@ struct BookTalkView: View {
             Text(TalkLogic.promise(finished: session.finished)).accessibilityIdentifier("talk.promise")
             if let line = TalkLogic.hiddenLine(session.hidden) { Text(line).accessibilityIdentifier("talk.hidden") }
             Text(attribution)
+            if session.loadError != nil {
+                Label("Offline: this is the copy kept on this device", systemImage: "wifi.exclamationmark").accessibilityIdentifier("talk.offline")
+            }
         }
         .font(.footnote)
         .foregroundStyle(.secondary)

@@ -241,11 +241,19 @@ struct WordbankView: View {
     @State private var copied = false
     @State private var cannotOpen = false
     @State private var confirmClear = false
+    @State private var practising = false
 
     private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
 
     var body: some View {
         List {
+            // Also with no words here: ones saved on another device can be practised on this one.
+            if kind == .word, app.ai.on(.wordPractice), !list.isEmpty || app.practice.state.total > 0 {
+                Section {
+                    Button { practising = true } label: { WordPracticeRow().contentShape(Rectangle()) }
+                        .accessibilityIdentifier("wordbank.practice")
+                }
+            }
             if list.isEmpty {
                 Text(kind == .word ? "Words you save from the dictionary appear here." : "Passages you highlight in books appear here.")
                     .foregroundStyle(.secondary)
@@ -265,7 +273,12 @@ struct WordbankView: View {
                 .accessibilityIdentifier("wordbank.entry.\(entry.word)")
             }
         }
-        .task { if kind == .word { await app.wordbankSync.sync() } }
+        .task {
+            // New words go up first, so they are among the ones to practise.
+            await app.wordbankSync.sync()
+            if app.ai.on(.wordPractice) { await app.practice.sync() }
+        }
+        .sheet(isPresented: $practising) { WordPracticeView().environment(app) }
         .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)

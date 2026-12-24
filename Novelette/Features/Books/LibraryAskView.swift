@@ -154,7 +154,8 @@ struct LibraryAskView: View {
     }
 
     private func footer(_ session: LibraryAskSession) -> String {
-        AskLogic.attribution(session.items.first { $0.model != nil }?.model) + ". Only from what you've read. AI can make mistakes."
+        (session.loadError == nil ? "" : "Your server can't be reached; these are the answers kept on this device. ")
+            + AskLogic.attribution(session.items.first { $0.model != nil }?.model) + ". Only from what you've read. AI can make mistakes."
     }
 
     @ViewBuilder private func row(_ item: LibraryAnswer) -> some View {

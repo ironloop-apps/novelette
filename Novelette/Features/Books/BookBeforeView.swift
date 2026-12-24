@@ -12,6 +12,8 @@ final class BeforeSession {
     private(set) var message: String?
     private(set) var offline = false
     private(set) var working = false
+    /// The server has no such thing (too old, or no AI): there is nothing to offer.
+    private(set) var unsupported = false
 
     init(bookId: String, api: APIClient, store: OfflineStore) {
         self.bookId = bookId
@@ -22,7 +24,12 @@ final class BeforeSession {
 
     /// For the row: what is there already, with nothing asked for.
     func look() async {
-        if let found = try? await api.before(publicationId: bookId, write: false) { take(found) }
+        do {
+            take(try await api.before(publicationId: bookId, write: false))
+            unsupported = false
+        } catch APIError.status(let code) where code == 404 || code == 501 {
+            unsupported = before == nil
+        } catch {}
     }
 
     /// The sheet is open: has it written if it isn't, and waits for it.

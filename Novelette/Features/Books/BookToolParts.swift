@@ -3,6 +3,58 @@ import SwiftUI
 // Pieces the newer book tools share: an answer with its passages, the question field, and the
 // ways in from a book's page.
 
+/// The tools with a sheet of their own, over the page or from the book's page.
+enum BookTool: String, Identifiable {
+    case talk, theories, timeline
+    var id: String { rawValue }
+}
+
+/// The tools of a book already begun, in one line on its page: a row each would push the
+/// description off the screen.
+struct BookToolStrip: View {
+    let tools: [BookTool]
+    let open: (BookTool) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(tools) { tool in
+                    Button { open(tool) } label: {
+                        Label(tool.title, systemImage: tool.icon)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .glassSurface(in: Capsule())
+                    .accessibilityIdentifier("bookdetail.\(tool.rawValue)")
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .scrollIndicators(.hidden)
+        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+    }
+}
+
+extension BookTool {
+    var title: String {
+        switch self {
+        case .talk: return "Talk About It"
+        case .theories: return "My Theories"
+        case .timeline: return "Timeline"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .talk: return "bubble.left.and.bubble.right"
+        case .theories: return "lightbulb"
+        case .timeline: return "calendar.day.timeline.left"
+        }
+    }
+}
+
 /// An answer whose [1] marks open the passage they name.
 struct CitedText: View {
     let segments: [AskLogic.Segment]

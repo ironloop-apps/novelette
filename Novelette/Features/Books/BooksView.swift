@@ -136,6 +136,12 @@ struct BookDetailView: View {
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
     @State private var afterword: BriefSession?
+    @State private var talk: TalkSession?
+    @State private var theories: TheorySession?
+    @State private var timeline: TimelineSession?
+    @State private var before: BeforeSession?
+    @State private var tool: BookTool?
+    @State private var showBefore = false
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
@@ -188,6 +194,15 @@ struct BookDetailView: View {
                 if app.ai.on(.tags), !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
                     BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel)
                         .listRowSeparator(.hidden)
+                }
+            }
+            if !tools.isEmpty {
+                Section { BookToolStrip(tools: tools) { tool = $0 } }
+            }
+            if offersBefore {
+                Section {
+                    BookToolRow(title: "Before You Start", detail: BeforeLogic.subtitle(before?.before), icon: "sparkles.rectangle.stack",
+                                id: "bookdetail.before") { showBefore = true }
                 }
             }
             // Before the description: on a later volume, catching up comes before reading about it.
@@ -251,11 +266,68 @@ struct BookDetailView: View {
             if let series { SeriesStoryView(recap: series).environment(app) }
         }
         .sheet(isPresented: $showAfterword) {
-            if let afterword { BriefSheet(session: afterword) { afterword.startAfterword(book.id) } }
+            if let afterword {
+                BriefSheet(session: afterword, start: { afterword.startAfterword(book.id) },
+                           theories: app.ai.on(.theories) ? theories.map { AfterwordTheories(session: $0, label: sectionLabel, jump: lookAt) } : nil)
+            }
         }
-        .onAppear { if afterword == nil { afterword = .afterword(book.id, app: app) } }
-        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadCastMap() } }
-        .refreshable { await reload(); await loadCastMap() }
+        .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
+                              title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
+                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
+        .onAppear(perform: makeSessions)
+        .task(id: "\(book.finished == true) \(offersBefore) \(app.ai.on(.timeline)) \(readingOrder.count)") {
+            if offersBefore { await before?.look() }
+            await loadTimeline()
+        }
+        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadCastMap(); await loadTimeline() } }
+        .refreshable { await reload(); await loadCastMap(); await loadTimeline() }
+    }
+
+    // MARK: The book's tools
+
+    private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
+    private var offersBefore: Bool { app.ai.on(.before) && BeforeLogic.offered(book) && before?.unsupported != true }
+
+    /// What the page offers of a book begun; the Timeline only where the book jumps in time.
+    private var tools: [BookTool] {
+        guard started else { return [] }
+        var list: [BookTool] = []
+        if app.ai.on(.talk) { list.append(.talk) }
+        if app.ai.on(.timeline), timeline?.isReady == true { list.append(.timeline) }
+        if app.ai.on(.theories) { list.append(.theories) }
+        return list
+    }
+
+    private func makeSessions() {
+        if afterword == nil { afterword = .afterword(book.id, app: app) }
+        guard talk == nil else { return }
+        let id = book.id, app = self.app
+        talk = TalkSession(bookId: id, api: app.api, store: app.store) {
+            let shelf = app.publications.first { $0.id == id }
+            return (app.store.read(Int.self, key: "book-section:\(id)"), shelf?.finished == true)
+        }
+        theories = TheorySession(bookId: id, finished: book.finished == true, api: app.api, store: app.store)
+        timeline = TimelineSession(bookId: id, api: app.api, store: app.store)
+        before = BeforeSession(bookId: id, api: app.api, store: app.store)
+    }
+
+    private func loadTimeline() async {
+        guard app.ai.on(.timeline), started else { return }
+        let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
+        await timeline?.load(position: position, revision: book.activeRevisionId)
+    }
+
+    private func sectionLabel(_ position: Int) -> String? { readingOrder.first { $0.position == position }?.navigationTitle }
+
+    /// Opens the book at a passage as a look-up: the place it is being read at stays.
+    private func lookAt(_ locator: PublicationLocator?, _ position: Int?) {
+        if let locator { return app.open(book: book, at: locator, visit: true) }
+        guard let position, let resource = readingOrder.first(where: { $0.position == position })?.resource.id else { return }
+        app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, progression: 0), visit: true)
+    }
+
+    private func openEarlier(_ id: String) {
+        if let earlier = app.publications.first(where: { $0.id == id }) { app.open(book: earlier) }
     }
 
     @ViewBuilder private var offlineStatus: some View {
@@ -735,6 +807,26 @@ final class BookReaderModel {
     var lost: BriefSession?
     var afterword: BriefSession?
     @ObservationIgnored private var lostPlace = ""
+
+    var offerTalk: Bool { offers(.talk) && talk != nil }
+    var offerTheories: Bool { offers(.theories) && theories != nil }
+    var offerTimeline: Bool { offers(.timeline) && timeline?.isReady == true }
+    var talk: TalkSession?
+    var theories: TheorySession?
+    var timeline: TimelineSession?
+
+    /// The section the book is being read at: on a page only looked at, the one left behind.
+    var placePosition: Int? {
+        guard visiting else { return currentPosition }
+        return visit?.home.flatMap { home in items.first { $0.resource.id == home.resourceId }?.position }
+    }
+
+    /// `moved`: another section, so what an earlier one had is put away until the new answer.
+    func loadTimeline(moved: Bool = false) async {
+        guard offers(.timeline), let timeline else { return }
+        if moved { timeline.forget() }
+        await timeline.load(position: finished ? .max : placePosition, revision: revision)
+    }
 
     /// Asks about the page on screen. The server goes by the saved place too, so that goes first.
     func askWhereAmI() {
@@ -1837,6 +1929,8 @@ struct BookReaderView: View {
     @State private var showFind = false
     @State private var showLost = false
     @State private var showAfterword = false
+    @State private var tool: BookTool?
+    @State private var timelineSection: Int?
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1925,6 +2019,10 @@ struct BookReaderView: View {
             )
             .readerPanelScheme(palette)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let model, model.offerTalk, let talk = model.talk, let unseen = talk.unseen {
+            AskAnswerBanner(question: unseen.question, view: { talk.dismissBanner(); tool = .talk }, close: { talk.dismissBanner() })
+                .readerPanelScheme(palette)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -1985,7 +2083,14 @@ struct BookReaderView: View {
             .onChange(of: model?.currentPosition) { _, position in
                 if let model { model.ai?.moved(to: position, revision: model.revision) }
                 // The book's page tells from it, offline, what is safe to show.
-                if let position { app.store.write(position, key: "book-section:\(request.book.id)") }
+                if position != nil, let model, let own = model.placePosition {
+                    app.store.write(own, key: "book-section:\(request.book.id)")
+                    if own != timelineSection {
+                        let back = own < (timelineSection ?? 0)
+                        timelineSection = own
+                        Task { await model.loadTimeline(moved: back) }
+                    }
+                }
             }
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
             .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
@@ -1998,6 +2103,8 @@ struct BookReaderView: View {
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
                 model?.ask?.close()
+                model?.talk?.close()
+                model?.theories?.close()
                 model?.closing()
                 app.readerClosed += 1
             }
@@ -2021,7 +2128,7 @@ struct BookReaderView: View {
     }
 
     private var bookPanelOpen: Bool {
-        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword
+        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword || tool != nil
     }
 
     private var panelOpen: Bool {
@@ -2080,7 +2187,9 @@ struct BookReaderView: View {
                         .readerSheetSurface(palette)
                 }
             }
-            .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword))
+            .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword,
+                                  jump: { jumpTo(locator: $0, position: $1) }))
+            .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
@@ -2103,6 +2212,9 @@ struct BookReaderView: View {
         m.find = BookFindSession(publicationId: request.book.id, api: app.api)
         m.lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
         m.afterword = .afterword(request.book.id, app: app)
+        m.talk = TalkSession(bookId: request.book.id, api: app.api, store: app.store) { [weak m] in (m?.placePosition, m?.finished ?? false) }
+        m.theories = TheorySession(bookId: request.book.id, finished: m.finished, api: app.api, store: app.store)
+        m.timeline = TimelineSession(bookId: request.book.id, api: app.api, store: app.store)
         model = m
         m.close = { close() }
         await m.load(palette: palette, jump: request.jump, visit: request.visit)
@@ -2111,6 +2223,13 @@ struct BookReaderView: View {
                   neverRead: lastRead == nil && request.jump == nil,
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
         Task { await ask.resume() }
+        Task {
+            // On a first launch the server hasn't said yet what it has.
+            await app.ai.refreshStatus()
+            if m.timeline?.timeline == nil { await m.loadTimeline() }
+            if m.offerTalk { await m.talk?.resume() }
+            if m.offerTheories { await m.theories?.resume() }
+        }
         // For the tours: the card a selected name opens, as the simulator can't select one reliably.
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-whoDemo"), i + 1 < ProcessInfo.processInfo.arguments.count {
             let name = ProcessInfo.processInfo.arguments[i + 1]
@@ -2170,9 +2289,13 @@ struct BookReaderView: View {
             items: { AnyView(BookAIMenuItems(session: ai, lost: model.offerLost && !wide ? { showLost = true } : nil,
                                              ask: askOffered ? { showAsk = true } : nil,
                                              newAnswer: model.ask?.hasNewAnswer ?? false,
+                                             talk: model.offerTalk ? { tool = .talk } : nil,
+                                             newReply: model.talk?.unseen != nil,
                                              find: { showFind = true },
                                              previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
+                                             timeline: model.offerTimeline ? { tool = .timeline } : nil,
                                              story: { showStory = true },
+                                             theories: model.offerTheories ? { tool = .theories } : nil,
                                              afterword: model.offerAfterword ? { showAfterword = true } : nil)) },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
@@ -2219,6 +2342,7 @@ private struct BriefSheets: ViewModifier {
     let palette: ReaderPalette
     @Binding var showLost: Bool
     @Binding var showAfterword: Bool
+    let jump: (PublicationLocator?, Int?) -> Void
 
     func body(content: Content) -> some View {
         content
@@ -2231,7 +2355,10 @@ private struct BriefSheets: ViewModifier {
             }
             .sheet(isPresented: $showAfterword, onDismiss: { model?.presentPending() }) {
                 if let model, let afterword = model.afterword {
-                    BriefSheet(session: afterword, start: { model.askAfterword() }, markFinished: { model.finishThenAskAfterword() })
+                    BriefSheet(session: afterword, start: { model.askAfterword() }, markFinished: { model.finishThenAskAfterword() },
+                               theories: model.offerTheories ? model.theories.map { session in
+                                   AfterwordTheories(session: session, label: { model.sectionLabel(position: $0) }, jump: jump)
+                               } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -2242,6 +2369,78 @@ private struct BriefSheets: ViewModifier {
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
+            }
+    }
+}
+
+/// Talk About the Book, My Theories and Timeline over the page.
+private struct ToolSheets: ViewModifier {
+    let model: BookReaderModel?
+    let palette: ReaderPalette
+    @Binding var tool: BookTool?
+    let jump: (PublicationLocator?, Int?) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $tool, onDismiss: { model?.presentPending() }) { tool in
+            sheet(tool)
+                .readerPanelScheme(palette)
+                .readerSheetSurface(palette)
+                // Each speaks of the book as far as the server knows it was read.
+                .onAppear { model?.save() }
+        }
+    }
+
+    @ViewBuilder private func sheet(_ tool: BookTool) -> some View {
+        if let model {
+            switch tool {
+            case .talk:
+                if let talk = model.talk {
+                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) }) { jump($0.locator, $0.position) }
+                }
+            case .theories:
+                if let theories = model.theories {
+                    BookTheoriesView(session: theories, sectionLabel: { model.sectionLabel(position: $0) }, jump: jump)
+                }
+            case .timeline:
+                if let timeline = model.timeline {
+                    BookTimelineView(session: timeline, reload: { await model.loadTimeline() }) { event in
+                        if let resource = event.resourceId { model.look(at: resource) } else { jump(nil, event.position) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same from the book's page, and Before You Start.
+private struct DetailTools: ViewModifier {
+    @Binding var tool: BookTool?
+    @Binding var showBefore: Bool
+    let talk: TalkSession?
+    let theories: TheorySession?
+    let timeline: TimelineSession?
+    let before: BeforeSession?
+    let title: String
+    let label: (Int) -> String?
+    let look: (PublicationLocator?, Int?) -> Void
+    let loadTimeline: () async -> Void
+    let openBook: (String) -> Void
+    let read: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $tool) { tool in
+                switch tool {
+                case .talk:
+                    if let talk { BookTalkView(session: talk, sectionLabel: label) { look($0.locator, $0.position) } }
+                case .theories:
+                    if let theories { BookTheoriesView(session: theories, sectionLabel: label, jump: look) }
+                case .timeline:
+                    if let timeline { BookTimelineView(session: timeline, reload: loadTimeline) { look(nil, $0.position) } }
+                }
+            }
+            .sheet(isPresented: $showBefore) {
+                if let before { BookBeforeView(title: title, session: before, openBook: openBook, read: read) }
             }
     }
 }

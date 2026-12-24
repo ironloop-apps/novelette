@@ -29,11 +29,15 @@ final class TheorySession {
         draft = store.read(String.self, key: "theory-draft:\(bookId)") ?? ""
     }
 
+    /// The book is open: guesses written offline go up.
+    func resume() async { if items.contains(where: \.isLocal) { await load() } }
+
     /// Unsent guesses first go up, then the list is the server's.
     func load() async {
         guard !busy, !closed else { return }
         busy = true
         defer { busy = false }
+        var refused = false
         if items.contains(where: \.isLocal) { do {
             // One whose answer got lost on the way back is there already.
             let there = Set((try await api.theories(publicationId: bookId).items ?? []).map(\.text))
@@ -43,12 +47,13 @@ final class TheorySession {
                 if let i = items.firstIndex(where: { $0.id == waiting.id }) { items[i] = made }
             }
         } catch APIError.status(409) {
-            // Finished meanwhile: it stays here, unsent, to read.
+            // Finished meanwhile, or the book is full: it stays here, unsent, to read.
+            refused = true
         } catch {} }
         do {
             apply(try await api.theories(publicationId: bookId))
             loaded = true
-            error = nil
+            error = refused && !finished ? TheoryLogic.message(for: .status(409)) : nil
         } catch is CancellationError {
         } catch {
             self.error = TheoryLogic.message(for: (error as? APIError) ?? .status(500))
@@ -347,14 +352,21 @@ struct SheetOverPage: ViewModifier {
 /// After the Last Page, below the ending: the reader's guesses and how they turned out.
 struct AfterwordTheories: View {
     let session: TheorySession
+    @Environment(\.dismiss) private var dismiss
     let label: (Int) -> String?
     let jump: (PublicationLocator?, Int?) -> Void
+
+    init(session: TheorySession, label: @escaping (Int) -> String?, jump: @escaping (PublicationLocator?, Int?) -> Void) {
+        self.session = session
+        self.label = label
+        self.jump = jump
+    }
 
     var body: some View {
         if !session.items.isEmpty {
             Section {
                 ForEach(session.items) { theory in
-                    TheoryRow(theory: theory, finished: true, label: label, jump: jump, again: { Task { await session.check(theory) } })
+                    TheoryRow(theory: theory, finished: true, label: label, jump: { dismiss(); jump($0, $1) }, again: { Task { await session.check(theory) } })
                 }
             } header: {
                 Text("Your Theories").textCase(nil).accessibilityIdentifier("afterword.theories")

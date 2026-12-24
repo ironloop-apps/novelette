@@ -9,11 +9,11 @@ enum SampleBriefs {
     private static var count = 0
     private static var finished: Set<String> = ["b-2"]
     private static var enabled = true
-    /// `-aiOff connections` starts with that switch off.
+    /// `-aiOff connections` starts with that switch off; several go with commas.
     private static var features: [String: Bool] = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-aiOff"), i + 1 < args.count else { return [:] }
-        return [args[i + 1]: false]
+        return Dictionary(uniqueKeysWithValues: args[i + 1].split(separator: ",").map { (String($0), false) })
     }()
     private static var refreshPolls = -1
     /// How often the recommendations were made anew: odd ones show the other books.
@@ -37,7 +37,7 @@ enum SampleBriefs {
         lock.lock(); defer { lock.unlock() }
         if let on = body?["enabled"] as? Bool { enabled = on }
         for (name, on) in body?["features"] as? [String: Bool] ?? [:] { features[name] = on }
-        return ["enabled": enabled, "features": features]
+        return ["enabled": enabled, "features": ["libraryAsk": true].merging(features) { $1 }]
     }
 
     // MARK: The three texts

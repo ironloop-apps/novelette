@@ -16,6 +16,8 @@ final class AppModel {
     let ai: BookAIService
     /// Saved words go to the server for AI explanations, which are kept here.
     let wordbankSync: WordbankSync
+    /// Practising those words, offline too.
+    let practice: WordPractice
     /// The Books shelf's recommendation shelves and "Get it" requests.
     let shelves: BookShelves
     let isUITesting: Bool
@@ -167,6 +169,7 @@ final class AppModel {
     func refreshIfStale() async {
         // Back in the app: words saved elsewhere go up, explanations written meanwhile come down.
         Task { await wordbankSync.sync() }
+        if ai.on(.wordPractice) { Task { await practice.sync() } }
         // A tool switched off on another device goes here too.
         Task { await ai.syncSwitches() }
         if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
@@ -331,10 +334,15 @@ final class AppModel {
         self.wordbank = Wordbank(store: store)
         self.ai = BookAIService(api: api, store: store, defaults: defaults)
         self.wordbankSync = WordbankSync(api: api, store: store)
+        self.practice = WordPractice(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
         wordbankSync.wordbank = wordbank
-        wordbank.onEdit = { [weak wordbankSync] deleted in wordbankSync?.edited(deleted: deleted) }
+        wordbank.onEdit = { [weak wordbankSync, weak practice] deleted in
+            wordbankSync?.edited(deleted: deleted)
+            practice?.forget(deleted)
+        }
+        practice.deleted = { [weak wordbankSync] in Set(wordbankSync?.state.pendingDeletes ?? []) }
         shelves.app = self
         ai.changed = { [weak shelves] in shelves?.switchesChanged() }
         if !testing {
@@ -368,6 +376,7 @@ final class AppModel {
             novelPages = [:]
             ai.reset()
             wordbankSync.reset()
+            practice.reset()
             shelves.reset()
             updatesFeed = nil; historyFeed = nil; updatesStamp = nil; historyStamp = nil; sourceNames = [:]
             CoverCache.shared.clear()
@@ -388,6 +397,7 @@ final class AppModel {
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
         Task { await wordbankSync.sync() }
+        if ai.on(.wordPractice) { Task { await practice.sync() } }
         Task { await ai.refreshStatus() }
         Task { await push.carryOver() }
         Task { if let sources = try? await api.sources() { noteSources(sources) } }

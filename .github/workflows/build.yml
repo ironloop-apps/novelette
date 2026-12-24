@@ -99,6 +99,8 @@ jobs:
         include:
           - { tours: BookAIFeatureTours, device: iphone }
           - { tours: BookAIFeatureTours, device: ipad }
+          - { tours: BookToolTours, device: iphone }
+          - { tours: BookToolTours, device: ipad }
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
