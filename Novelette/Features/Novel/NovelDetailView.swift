@@ -701,7 +701,7 @@ struct NovelDetailPage: View {
                     Menu {
                         Button { downloadAhead(10) } label: { Label("Next 10 Chapters", systemImage: "arrow.down.circle") }
                         Button { downloadAhead(25) } label: { Label("Next 25 Chapters", systemImage: "arrow.down.circle") }
-                        Button { download(chapters.filter { !$0.isRead }) } label: { Label("Unread Chapters", systemImage: "circle") }
+                        Button { downloadAhead(.max) } label: { Label("Unread Chapters", systemImage: "circle") }
                         Button { download(chapters) } label: { Label("All Chapters", systemImage: "arrow.down.circle.dotted") }
                         // A submenu asks first, as the library button's Remove does.
                         Menu {

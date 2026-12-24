@@ -7,15 +7,29 @@ import UIKit
 enum ScreenAwake {
     private static let patience: TimeInterval = 600
     private static var timer: Timer?
+    private static var lastTouched = Date.distantPast
 
     /// A page was opened or turned.
     static func touched(on: Bool) {
-        timer?.invalidate()
-        timer = nil
         if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
-        guard on else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: patience, repeats: false) { _ in
-            Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = false }
+        guard on else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        // Scrolling comes here every frame: the timer is left alone and looks at this when it goes off.
+        lastTouched = Date()
+        if timer == nil { wait(patience) }
+    }
+
+    private static func wait(_ seconds: TimeInterval) {
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                timer = nil
+                // At most `patience`, should the clock have been set back.
+                let left = min(patience, patience - Date().timeIntervalSince(lastTouched))
+                if left > 1 { wait(left) } else { UIApplication.shared.isIdleTimerDisabled = false }
+            }
         }
     }
 

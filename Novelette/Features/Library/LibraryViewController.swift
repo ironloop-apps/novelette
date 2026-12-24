@@ -1403,7 +1403,7 @@ final class LibraryViewController: UIViewController {
         var downloads: [UIMenuElement] = [UIMenu(title: "Download", image: UIImage(systemName: "arrow.down.circle"), children: [
             UIAction(title: "Next 10 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 10) },
             UIAction(title: "Next 25 Chapters", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in self?.download(novel, ahead: 25) },
-            UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { [weak self] _ in self?.download(novel, unreadOnly: true) },
+            UIAction(title: "Unread Chapters", image: UIImage(systemName: "circle")) { [weak self] _ in self?.download(novel, ahead: .max) },
             UIAction(title: "All Chapters", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in self?.download(novel) },
         ])]
         if downloaded.contains(novel.id) {
@@ -1461,13 +1461,13 @@ final class LibraryViewController: UIViewController {
     }
 
     /// Device downloads need the chapter list, which the Library feed does not carry.
-    private func download(_ novel: LibraryNovel, unreadOnly: Bool = false, ahead: Int? = nil) {
+    private func download(_ novel: LibraryNovel, ahead: Int? = nil) {
         Task {
             do {
                 let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
                 let downloads = app.downloads
                 let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-                let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? (unreadOnly ? chapters.filter { !$0.isRead } : chapters)
+                let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? chapters
                 let chosen = wanted.filter { !held.contains($0.id) }
                 let queue: @MainActor () -> Void = { [weak self] in
                     self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
