@@ -69,6 +69,14 @@ enum ReadMarks {
         return list.filter { order($0) > order(last) }.min { order($0) < order($1) } ?? last
     }
 
+    /// The chapter after this one, or before it.
+    static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return nil }
+        return forward ? list.filter { order($0) > here }.min { order($0) < order($1) }
+            : list.filter { order($0) < here }.max { order($0) < order($1) }
+    }
+
     /// The fewest marks that say the same: one for a whole novel or all of it up to a chapter, else
     /// one a chapter. Only reading has an "up to": the server's opposite takes the same end back.
     static func marks(for chosen: [ChapterSummary], of all: [ChapterSummary], novel: String, read: Bool) -> [ReadMark] {

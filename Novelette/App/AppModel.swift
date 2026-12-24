@@ -576,10 +576,9 @@ final class AppModel {
 
     // MARK: Read marks
 
-    /// Marks a chapter here at once and on the server when it can be reached. `known`: the reader's
-    /// chapter list, for a novel whose page was never opened.
-    func markChapter(_ chapter: String, novel: String, read: Bool, known: [ChapterSummary] = []) {
-        mark([.chapter(chapter, novel: novel, read: read)], novel: novel, known: known)
+    /// Marks a chapter here at once and on the server when it can be reached.
+    func markChapter(_ chapter: String, novel: String, read: Bool) {
+        mark([.chapter(chapter, novel: novel, read: read)], novel: novel)
         if read { updateLibraryNovel(novel) { $0.lastReadAt = ReadMark.stamp() } }
     }
 
@@ -599,15 +598,14 @@ final class AppModel {
     }
 
     /// The one way a read mark is made: kept until the server has it, and shown everywhere now.
-    private func mark(_ marks: [ReadMark], novel: String, known: [ChapterSummary] = []) {
+    private func mark(_ marks: [ReadMark], novel: String) {
         outbox.enqueue(marks)
         prepareNovel(novel)
-        let saved = novelPages[novel]?.chapters ?? []
-        let before = saved.isEmpty ? known : saved
+        let before = novelPages[novel]?.chapters ?? []
         var after = before
         ReadMarks.apply(marks, to: &after)
-        if !saved.isEmpty { updateChapters(novel) { $0 = after } }
         if !after.isEmpty {
+            updateChapters(novel) { $0 = after }
             progress[novel] = Self.resume(progress[novel], novel: novel, in: after)
             if var entry = novelPages[novel] {
                 entry.resume = Self.resume(entry.resume, novel: novel, in: after)

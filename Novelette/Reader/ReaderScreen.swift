@@ -116,8 +116,8 @@ struct ReaderScreen: View {
             copy: app.reader.showCopyButton ? copyChapter : nil,
             readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged,
                                             rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft)),
-            canGoPrevious: model.current?.previousChapter != nil,
-            canGoNext: model.current?.nextChapter != nil,
+            canGoPrevious: model.current != nil && model.previous(before: model.currentId) != nil,
+            canGoNext: model.current != nil && model.next(after: model.currentId) != nil,
             // Clears the request that presents the reader, the same path the system's swipe down
             // takes, rather than the environment's dismiss, which a close while loading sometimes missed.
             close: leave,
@@ -429,7 +429,17 @@ struct ChapterListSheet: View {
                               clear: surface != nil,
                               onTap: { id in Task { await model.open(id) } })
                 .ignoresSafeArea(.container, edges: .bottom)
-                .overlay { if model.chapters.isEmpty { ProgressView() } }
+                .overlay {
+                    if model.chapters.isEmpty {
+                        if let error = model.chaptersError {
+                            ContentUnavailableView {
+                                Label("Chapter List Unavailable", systemImage: "list.bullet")
+                            } description: { Text(error) } actions: {
+                                Button("Try Again") { Task { await model.loadChapters() } }
+                            }
+                        } else { ProgressView() }
+                    }
+                }
                 .readerSurfaceInside()
                 .navigationTitle("Chapters")
                 .navigationBarTitleDisplayMode(.inline)
