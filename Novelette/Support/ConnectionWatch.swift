@@ -10,7 +10,7 @@ final class ConnectionWatch {
     init(back: @escaping @MainActor () -> Void) {
         monitor.pathUpdateHandler = { [weak self] path in
             let now = path.status == .satisfied
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 // The first report is how things are now; only a change to connected is news.
                 let news = now && self.connected == false
