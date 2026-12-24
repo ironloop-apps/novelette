@@ -35,6 +35,9 @@ struct SampleTransport: Transport {
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
             switch true {
+            case path.hasPrefix("/api/v1/admin/mark-read/"):
+                SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
+                return empty
             case path == "/api/v1/admin/library/bulk":
                 let ids = body["novelIds"] as? [String] ?? []
                 return ok(["action": body["action"] ?? "", "requested": ids.count, "applied": ids.count, "failed": [J]()])
@@ -202,13 +205,13 @@ struct SampleTransport: Transport {
         case path == "/api/v1/admin/categories":
             return ok(["items": Sample.categories])
         case path == "/api/v1/admin/reading-progress":
-            return ok(["items": Sample.novels.prefix(5).map { n -> J in ["novelId": n.id, "resumeChapterId": "\(n.id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3] }])
+            return ok(["items": Sample.novels.prefix(5).map { n -> J in SampleReads.place(n.id) }])
         case path.hasPrefix("/api/v1/admin/reading-progress/"):
             let id = String(path.split(separator: "/").last ?? "")
-            return ok(["novelId": id, "resumeChapterId": "\(id)-c3", "resumeChapter": "Chapter 3", "resumeChapterNumber": 3])
+            return ok(SampleReads.place(id))
         case path == "/api/v1/home":
             return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
-                Sample.summaryJSON(n, extra: ["unreadCount": [3, 1, 12, 2][i], "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
+                Sample.summaryJSON(n, extra: ["unreadCount": SampleReads.unread(n.id, [3, 1, 12, 2][i]), "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
             }])
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
@@ -269,6 +272,37 @@ struct SampleTransport: Transport {
             break
         }
         return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+/// What the tours mark read, kept as the server keeps it. Every novel starts with its first two
+/// chapters read.
+enum SampleReads {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var changed: [String: Set<Int>] = [:]
+
+    static func isRead(_ novel: String, _ number: Int) -> Bool { lock.withLock { changed[novel]?.contains(number) ?? (number < 3) } }
+
+    static func mark(path: String, through: String?, read: Bool) {
+        let id = String(path.split(separator: "/").last ?? "")
+        let parts = id.components(separatedBy: "-c")
+        let novel = path.contains("/chapter/") ? parts[0] : id
+        let one = path.contains("/chapter/") ? Int(parts.last ?? "") : nil
+        let last = through?.components(separatedBy: "-c").last.flatMap { Int($0) } ?? Sample.chapters(in: novel)
+        let numbers = one.map { $0...$0 } ?? 1...max(1, last)
+        lock.withLock {
+            let now = changed[novel] ?? [1, 2]
+            changed[novel] = read ? now.union(numbers) : now.subtracting(numbers)
+        }
+    }
+
+    private static func furthest(_ novel: String) -> Int { lock.withLock { changed[novel].map { $0.max() ?? 0 } ?? 2 } }
+
+    static func unread(_ novel: String, _ atFirst: Int) -> Int { max(0, atFirst - (furthest(novel) - 2)) }
+
+    static func place(_ novel: String) -> J {
+        let next = min(furthest(novel) + 1, Sample.chapters(in: novel))
+        return ["novelId": novel, "resumeChapterId": "\(novel)-c\(next)", "resumeChapter": "Chapter \(next)", "resumeChapterNumber": next]
     }
 }
 
@@ -383,7 +417,7 @@ enum Sample {
             "lastReadAt": index < 5 ? iso(hoursAgo: Double(index * 7 + 1)) as Any : NSNull() as Any,
             "notifyNewChapters": index % 2 == 0, "autoDownloadNewChapters": index == 1,
             "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
-            "unreadCount": index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9,
+            "unreadCount": SampleReads.unread(n.id, index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9),
         ])
     }
 
@@ -393,7 +427,7 @@ enum Sample {
             "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)", "number": number,
             "publishedAt": iso(hoursAgo: Double((chapterCount - number) * 30)),
         ]
-        if number < 3 { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
+        if SampleReads.isRead(novel, number) { json["lastReadAt"] = iso(hoursAgo: Double(50 - number)) }
         if number == 20 { json["hasImages"] = true }
         if number == 20 || number == 19 { json["cached"] = true }
         return json

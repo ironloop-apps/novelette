@@ -230,7 +230,7 @@ final class ReaderModel {
     func markRead(_ id: String) {
         guard !markedRead.contains(id) else { return }
         markedRead.insert(id)
-        app.markChapter(id, novel: novelId, read: true)
+        app.markChapter(id, novel: novelId, read: true, known: chapters)
         if let i = chapters.firstIndex(where: { $0.id == id }) {
             chapters[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
         }

@@ -1135,8 +1135,8 @@ final class LibraryViewController: UIViewController {
         let chosen = Set(ids)
         let picked = app.library.filter { chosen.contains($0.id) }
         let mark: [UIMenuElement] = [
-            UIAction(title: "Mark Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: ids)) },
-            UIAction(title: "Mark Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: ids)) },
+            UIAction(title: "Mark Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.markAll(ids, read: true) },
+            UIAction(title: "Mark Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.markAll(ids, read: false) },
         ]
         // Each switch is offered only where it would change something.
         var settings: [UIMenuElement] = [UIAction(title: "Edit Categories", image: UIImage(systemName: "folder")) { [weak self] _ in
@@ -1191,6 +1191,14 @@ final class LibraryViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.popoverPresentationController?.sourceItem = item
         presenter.present(alert, animated: true)
+    }
+
+    /// Through the read marks' queue, not the server's bulk call: it works offline, and stays in
+    /// order with the marks made before and after it.
+    private func markAll(_ ids: [String], read: Bool) {
+        app.markNovels(ids, read: read)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if isEditing { setEditing(false, animated: true) }
     }
 
     private func bulk(_ request: LibraryBulkRequest) {
@@ -1281,8 +1289,8 @@ final class LibraryViewController: UIViewController {
             })
         }
         top.append(UIMenu(title: "Mark All", image: UIImage(systemName: "checkmark.circle"), children: [
-            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.bulk(.init(action: "mark-read", novelIds: [novel.id])) },
-            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.bulk(.init(action: "mark-unread", novelIds: [novel.id])) },
+            UIAction(title: "Read", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.markAll([novel.id], read: true) },
+            UIAction(title: "Unread", image: UIImage(systemName: "circle")) { [weak self] _ in self?.markAll([novel.id], read: false) },
         ]))
         let count = (novel.categoryIds ?? []).count
         let settings: [UIMenuElement] = [

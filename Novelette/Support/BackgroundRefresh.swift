@@ -82,6 +82,8 @@ enum BackgroundRefresh {
         let creds = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
         guard creds.isComplete else { return false }
         let api = APIClient(transport: URLSessionTransport(), credentials: creds)
+        // First, so that the unread counts fetched next know of them.
+        await ReadOutbox.shared(for: store).drain(using: api)
         do {
             async let lib = api.library()
             async let cats = api.categories()
@@ -90,7 +92,6 @@ enum BackgroundRefresh {
                                                     progress: (try? await prog) ?? [])
             guard !Task.isCancelled else { return false }
             store.write(snapshot, key: "library")
-            await ReadOutbox(store: store).drain(using: api)
             if preferences.backgroundDownloads, onWiFi {
                 let queue = DownloadQueue(store: store)
                 queue.api = api

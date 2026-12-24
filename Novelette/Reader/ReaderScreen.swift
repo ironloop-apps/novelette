@@ -67,7 +67,7 @@ struct ReaderScreen: View {
             model.close()
             // It holds this screen, which holds the model.
             model.leave = nil
-            app.readerClosed += 1
+            app.novelReaderClosed()
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })

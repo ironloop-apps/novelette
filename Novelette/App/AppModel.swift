@@ -99,7 +99,13 @@ final class AppModel {
         var resume: ReadingProgress?
         var fetchedAt: Date?
         var error: String?
+        /// The request its contents came from (see `requests`).
+        var request = 0
     }
+
+    /// Counts requests for the Library and for novels, so an answer overtaken by a newer one is dropped.
+    @ObservationIgnored private var requests = 0
+    @ObservationIgnored private var libraryRequest = 0
 
     var novelPages: [String: NovelEntry] = [:]
 
@@ -121,16 +127,32 @@ final class AppModel {
 
     /// Refreshes a novel's page when it is stale (or when forced by pull-to-refresh).
     func loadNovel(_ id: String, force: Bool = false) async {
-        var entry = novelEntry(id)
-        if !force, let fetched = entry.fetchedAt, Date().timeIntervalSince(fetched) < Self.freshFor { return }
+        if !force, let fetched = novelEntry(id).fetchedAt, Date().timeIntervalSince(fetched) < Self.freshFor { return }
+        requests += 1
+        let request = requests
+        let ticket = outbox.ticket()
+        let server = credentials.baseURL
+        var entry = NovelEntry()
         do {
             async let detail = api.novel(id)
             async let list = api.chapters(id)
             async let resume = api.readingProgress(novel: id)
             let (d, l) = try await (detail, list)
+            let place = try? await resume
+            guard server == credentials.baseURL else { return }
+            // As it is now, not as it was before the wait; and a slower, older answer changes nothing.
+            entry = novelEntry(id)
+            guard request > entry.request else { return }
+            entry.request = request
             entry.detail = d
             entry.chapters = l.sorted { $0.number < $1.number }
-            entry.resume = (try? await resume) ?? entry.resume
+            entry.resume = place ?? entry.resume
+            // What was marked here and the server may not have counted yet stays marked.
+            let marks = outbox.marks(since: ticket).filter { $0.novelId == id || $0.novelId == nil }
+            if !marks.isEmpty {
+                ReadMarks.apply(marks, to: &entry.chapters)
+                entry.resume = Self.resume(entry.resume, novel: id, in: entry.chapters)
+            }
             entry.fetchedAt = Date()
             entry.error = nil
             store.write(d, key: "novel:\(id)")
@@ -138,6 +160,8 @@ final class AppModel {
         } catch is CancellationError {
             return
         } catch {
+            guard server == credentials.baseURL else { return }
+            entry = novelEntry(id)
             entry.error = error.localizedDescription
             if entry.resume == nil { entry.resume = progress[id] }
         }
@@ -152,15 +176,28 @@ final class AppModel {
         store.write(entry.chapters, key: "chapters:\(novel)")
     }
 
-    /// The reader moved on: record the resume point without refetching the page.
+    /// The reader moved on: record the resume point without refetching anything. The Library's
+    /// Continue Reading goes by `progress`, the novel's page by its own.
     func noteResume(novel: String, chapter: ChapterSummary?) {
-        guard let chapter, var entry = novelPages[novel] else { return }
-        var resume = entry.resume ?? ReadingProgress(novelId: novel)
-        resume.resumeChapterId = chapter.id
-        resume.resumeChapter = chapter.title
-        resume.resumeChapterNumber = chapter.number
-        entry.resume = resume
+        guard let chapter else { return }
+        progress[novel] = Self.resume(progress[novel], novel: novel, at: chapter)
+        guard var entry = novelPages[novel] else { return }
+        entry.resume = Self.resume(entry.resume, novel: novel, at: chapter)
         novelPages[novel] = entry
+    }
+
+    private static func resume(_ old: ReadingProgress?, novel: String, at chapter: ChapterSummary) -> ReadingProgress {
+        var place = old ?? ReadingProgress(novelId: novel)
+        place.resumeChapterId = chapter.id
+        place.resumeChapter = chapter.title
+        place.resumeChapterNumber = chapter.number
+        return place
+    }
+
+    private static func resume(_ old: ReadingProgress?, novel: String, in list: [ChapterSummary]) -> ReadingProgress? {
+        // Nothing read any more: from the start, whatever place was kept.
+        guard let next = ReadMarks.resume(in: list) else { return nil }
+        return resume(old, novel: novel, at: next)
     }
 
     /// Called when the app returns to the foreground.
@@ -324,7 +361,7 @@ final class AppModel {
         self.customColumnsPhone = defaults.object(forKey: "grid.custom.phone") as? Int ?? 3
         self.customColumnsPad = defaults.object(forKey: "grid.custom.pad") as? Int ?? 5
         self.push = PushManager(defaults: defaults)
-        self.outbox = ReadOutbox(store: store)
+        self.outbox = ReadOutbox.shared(for: store)
         self.downloads = downloads
         self.books = books
         self.dictionaries = dictionaries
@@ -362,6 +399,7 @@ final class AppModel {
             downloads.cancelAll()
             books.removeAll()
             store.wipe()
+            outbox.reset()
             downloads.reset()
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
@@ -435,6 +473,7 @@ final class AppModel {
     /// carries none). Also kept on disk for offline launches.
     func fetchUpdates() async throws -> [NovelSummary] {
         let reads = readerClosed
+        let ticket = outbox.ticket()
         let server = credentials.baseURL
         var updates = try await api.home().updates ?? []
         let progress = Dictionary(((try? await api.readingProgress()) ?? []).map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
@@ -443,6 +482,9 @@ final class AppModel {
         }
         // The server was changed meanwhile: these belong to the old one.
         guard server == credentials.baseURL else { throw CancellationError() }
+        for (id, count) in ownCounts(since: ticket) {
+            if let i = updates.firstIndex(where: { $0.id == id }) { updates[i].unreadCount = count }
+        }
         store.write(updates, key: "updates")
         updatesFeed = updates
         updatesStamp = FeedStamp(at: Date(), reads: reads)
@@ -458,33 +500,67 @@ final class AppModel {
     func loadLibrary() async {
         guard credentials.isComplete else { libraryLoaded = true; return }
         if !libraryLoaded, let cached = store.read(LibrarySnapshot.self, key: "library") {
-            apply(cached)
+            // Saved before the marks still waiting were made, perhaps.
+            apply(cached, ticket: outbox.ticket())
             showingCachedLibrary = true
         }
+        requests += 1
+        let request = requests
+        let ticket = outbox.ticket()
+        let server = credentials.baseURL
         do {
             async let lib = api.library()
             async let cats = api.categories()
             async let prog = api.readingProgress()
             let snapshot = LibrarySnapshot(library: try await lib, categories: (try? await cats) ?? categories,
                                            progress: (try? await prog) ?? Array(progress.values))
-            apply(snapshot)
-            store.write(snapshot, key: "library")
+            guard server == credentials.baseURL, request > libraryRequest else { return }
+            libraryRequest = request
+            apply(snapshot, ticket: ticket)
+            saveLibrary()
             libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
             clearOldDownloads()
-            Task { await outbox.drain(using: api) }
+            // Counted here so far; once the server has them, it counts with what came out since.
+            Task { if await outbox.drain(using: api) { await loadLibrary() } }
         } catch is CancellationError {
         } catch {
+            guard server == credentials.baseURL else { return }
             libraryError = error.localizedDescription
         }
         libraryLoaded = true
     }
 
-    private func apply(_ s: LibrarySnapshot) {
-        library = s.library
+    private func apply(_ s: LibrarySnapshot, ticket: ReadOutbox.Ticket) {
+        var novels = s.library
+        var places = Dictionary(s.progress.map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
+        // What was read here and the server may not have counted yet.
+        let counts = ownCounts(since: ticket)
+        for i in novels.indices { if let count = counts[novels[i].id] { novels[i].unreadCount = count } }
+        for id in counts.keys {
+            let list = novelEntry(id).chapters
+            if !list.isEmpty { places[id] = Self.resume(places[id], novel: id, in: list) }
+        }
+        library = novels
         categories = s.categories.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
-        progress = Dictionary(s.progress.map { ($0.novelId, $0) }, uniquingKeysWith: { a, _ in a })
+        progress = places
+    }
+
+    private func saveLibrary() {
+        store.write(LibrarySnapshot(library: library, categories: categories, progress: Array(progress.values)), key: "library")
+    }
+
+    /// Unread counts by this device's own marks, for novels with marks the server may not have
+    /// counted when it was asked. The saved chapter lists have those marks in them already.
+    private func ownCounts(since ticket: ReadOutbox.Ticket) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for (id, marks) in Dictionary(grouping: outbox.marks(since: ticket), by: { $0.novelId ?? "" }) where !id.isEmpty {
+            let list = novelEntry(id).chapters
+            if !list.isEmpty { counts[id] = ReadMarks.unread(in: list) }
+            else if let last = marks.last, last.chapterId == nil, last.throughId == nil, last.read { counts[id] = 0 }
+        }
+        return counts
     }
 
     func inLibrary(_ id: String) -> LibraryNovel? { library.first { $0.id == id } }
@@ -494,16 +570,66 @@ final class AppModel {
         change(&library[i])
     }
 
-    /// Optimistic local read-mark plus a durable queued request.
-    func markChapter(_ chapter: String, novel: String, read: Bool) {
-        outbox.enqueue(chapterId: chapter, read: read)
-        let stamp = read ? ISO8601DateFormatter().string(from: Date()) : nil
-        if novelPages[novel] != nil {
-            updateChapters(novel) { list in
-                if let i = list.firstIndex(where: { $0.id == chapter }) { list[i].lastReadAt = stamp }
+    // MARK: Read marks
+
+    /// Marks a chapter here at once and on the server when it can be reached. `known`: the reader's
+    /// chapter list, for a novel whose page was never opened.
+    func markChapter(_ chapter: String, novel: String, read: Bool, known: [ChapterSummary] = []) {
+        mark([.chapter(chapter, novel: novel, read: read)], novel: novel, known: known)
+        if read { updateLibraryNovel(novel) { $0.lastReadAt = ReadMark.stamp() } }
+    }
+
+    /// Any number of a novel's chapters together, from its page.
+    func markChapters(_ chosen: [ChapterSummary], novel: String, read: Bool) {
+        guard !chosen.isEmpty else { return }
+        mark(ReadMarks.marks(for: chosen, of: novelEntry(novel).chapters, novel: novel, read: read), novel: novel)
+        saveLibrary()
+    }
+
+    /// Whole novels, from the Library: all of their chapters, those not seen here yet too.
+    func markNovels(_ ids: [String], read: Bool) {
+        for id in ids { mark([.novel(id, through: nil, read: read)], novel: id) }
+        saveLibrary()
+        // How many there are to read again, only the server knows of a novel never opened here.
+        Task { if await outbox.drain(using: api) { await loadLibrary() } }
+    }
+
+    /// The one way a read mark is made: kept until the server has it, and shown everywhere now.
+    private func mark(_ marks: [ReadMark], novel: String, known: [ChapterSummary] = []) {
+        outbox.enqueue(marks)
+        prepareNovel(novel)
+        let saved = novelPages[novel]?.chapters ?? []
+        let before = saved.isEmpty ? known : saved
+        var after = before
+        ReadMarks.apply(marks, to: &after)
+        if !saved.isEmpty { updateChapters(novel) { $0 = after } }
+        if !after.isEmpty {
+            progress[novel] = Self.resume(progress[novel], novel: novel, in: after)
+            if var entry = novelPages[novel] {
+                entry.resume = Self.resume(entry.resume, novel: novel, in: after)
+                novelPages[novel] = entry
             }
         }
-        if read { updateLibraryNovel(novel) { $0.lastReadAt = ISO8601DateFormatter().string(from: Date()) } }
+        let wholeRead = marks.last.map { $0.chapterId == nil && $0.throughId == nil && $0.read } ?? false
+        // By the difference: the server may know of newer chapters than the list saved here.
+        let fewer = ReadMarks.unread(in: before) - ReadMarks.unread(in: after)
+        func count(_ old: Int?) -> Int? { wholeRead ? 0 : old.map { max(0, $0 - fewer) } }
+        updateLibraryNovel(novel) { $0.unreadCount = count($0.unreadCount) }
+        if var feed = updatesFeed, let i = feed.firstIndex(where: { $0.id == novel }) {
+            feed[i].unreadCount = count(feed[i].unreadCount)
+            updatesFeed = feed
+        }
         Task { await outbox.drain(using: api) }
+    }
+
+    /// The novel reader closed. The marks go first, so what the screens showing progress then ask
+    /// for has them counted; until it comes, they show what was marked here.
+    func novelReaderClosed() {
+        saveLibrary()
+        Task {
+            await outbox.drain(using: api)
+            readerClosed += 1
+            await loadLibrary()
+        }
     }
 }

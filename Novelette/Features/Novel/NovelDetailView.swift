@@ -681,18 +681,7 @@ struct NovelDetailPage: View {
     }
 
     private func setRead(_ list: [ChapterSummary], read: Bool) {
-        let ids = Set(list.map(\.id))
-        let stamp = read ? ISO8601DateFormatter().string(from: Date()) : nil
-        app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].lastReadAt = stamp } }
-        let sortedIds = chapters.map(\.id)
-        let isPrefix = read && Array(sortedIds.prefix(list.count)) == list.sorted { $0.number < $1.number }.map(\.id)
-        if list.count > 1, list.count == chapters.count || isPrefix, let last = list.max(by: { $0.number < $1.number }) {
-            // "Read up to here" and "all" are one server call each.
-            let through: String? = list.count == chapters.count ? nil : last.id
-            Task { try? await app.api.markNovel(novelId, read: read, through: through) }
-        } else {
-            for c in list { app.markChapter(c.id, novel: novelId, read: read) }
-        }
+        app.markChapters(list, novel: novelId, read: read)
     }
 
     private func toggleLibrary() async {
