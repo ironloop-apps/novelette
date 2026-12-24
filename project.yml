@@ -23,7 +23,7 @@ targets:
     info:
       path: Novelette/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Novelette+
+        CFBundleDisplayName: Novelette
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

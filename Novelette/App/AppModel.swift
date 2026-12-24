@@ -253,7 +253,15 @@ final class AppModel {
         } else {
             defaults = .standard
             store = OfflineStore()
-            creds = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
+            var saved = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
+            // Installed over the old app: stay signed in, and keep its alerts on.
+            if !saved.isComplete, let old = LegacyApp.signIn() {
+                saved = old
+                Keychain.set(old.baseURL, for: "baseURL")
+                Keychain.set(old.apiKey, for: "apiKey")
+                defaults.set(true, forKey: "push.carryOver")
+            }
+            creds = saved
             transport = URLSessionTransport()
             settings = ReaderSettings.load(defaults)
         }
@@ -290,7 +298,11 @@ final class AppModel {
         wordbankSync.wordbank = wordbank
         wordbank.onEdit = { [weak wordbankSync] deleted in wordbankSync?.edited(deleted: deleted) }
         shelves.app = self
-        if !testing { wordbank.importLegacyIfPresent() }
+        if !testing {
+            wordbank.importLegacyIfPresent()
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            Task.detached(priority: .background) { LegacySignIn.removeLeftovers(in: documents) }
+        }
     }
 
     func saveCredentials(_ new: Credentials) {
@@ -332,6 +344,7 @@ final class AppModel {
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
         Task { await wordbankSync.sync() }
+        Task { await push.carryOver() }
         Task { if let sources = try? await api.sources() { noteSources(sources) } }
         let reads = readerClosed
         async let updates = try? fetchUpdates()

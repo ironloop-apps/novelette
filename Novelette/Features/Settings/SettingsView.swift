@@ -262,16 +262,20 @@ struct ConnectionSettingsView: View {
 
 struct NotificationSettingsView: View {
     @Environment(AppModel.self) private var app
+    @State private var needsProject = false
     @State private var permission: UNAuthorizationStatus?
 
     var body: some View {
         @Bindable var push = app.push
         Form {
-            Section {
-                TextField("Push project id", text: $push.projectId)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            } footer: {
-                Text("The server sends new-chapter alerts through Expo's push service. Paste the project id used by the server's push setup. Alerts only arrive when this app is signed with a push-enabled profile.")
+            // Only when the server doesn't give the id itself.
+            if needsProject {
+                Section {
+                    TextField("Push project id", text: $push.projectId)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: {
+                    Text("The server sends new-chapter alerts through Expo's push service. Paste the project id used by the server's push setup.")
+                }
             }
             Section {
                 if app.push.isRegistered {
@@ -300,6 +304,10 @@ struct NotificationSettingsView: View {
         .navigationTitle("Notifications")
         .themedBackground()
         .task { permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
+        .task {
+            await app.push.findProject()
+            needsProject = app.push.projectId.isEmpty
+        }
     }
 }
 

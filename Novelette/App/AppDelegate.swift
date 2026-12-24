@@ -8,8 +8,8 @@ import UserNotifications
 ///
 /// Push: the server delivers through Expo's push service, which takes an Expo token.
 /// A native app can still get one by exchanging its raw APNs token over HTTPS, so the
-/// server side needs no change. The Expo project id is device configuration (Settings →
-/// Notifications), never part of this repository.
+/// server side needs no change. The Expo project id comes from the server (or Settings →
+/// Notifications when it doesn't say), never from this repository.
 @main
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// The one app model, made at launch (also a background launch, as the SwiftUI App made it
@@ -66,6 +66,7 @@ final class PushManager {
     var isRegistered: Bool { registeredToken != nil }
 
     func enable() async {
+        await findProject()
         guard !projectId.trimmingCharacters(in: .whitespaces).isEmpty else {
             status = "Add the push project id first."
             return
@@ -74,6 +75,23 @@ final class PushManager {
         guard granted else { status = "Notifications are turned off for Novelette in iOS Settings."; return }
         status = "Registering…"
         UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    /// Asks the server for the project id, unless one is known already.
+    func findProject() async {
+        guard projectId.trimmingCharacters(in: .whitespaces).isEmpty, let app else { return }
+        if let id = try? await app.api.pushProjectId() { projectId = id }
+    }
+
+    /// The old app had alerts allowed: register again without asking. Tried at each launch
+    /// until it works.
+    func carryOver() async {
+        guard defaults.bool(forKey: "push.carryOver") else { return }
+        if !isRegistered {
+            guard await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return }
+            return await enable()
+        }
+        defaults.removeObject(forKey: "push.carryOver")
     }
 
     func disable() async {
@@ -95,10 +113,14 @@ final class PushManager {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(Body(
-                deviceId: UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString,
+                deviceId: (LegacyApp.pushDeviceID ?? UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString).lowercased(),
                 projectId: projectId.trimmingCharacters(in: .whitespaces),
                 appId: Bundle.main.bundleIdentifier ?? "", deviceToken: token))
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                status = "The push service refused this device. Try again later."
+                return
+            }
             let expo = try JSONDecoder().decode(Reply.self, from: data).data.expoPushToken
             try await app.api.registerDevice(token: expo)
             registeredToken = expo

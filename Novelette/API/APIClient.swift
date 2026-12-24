@@ -249,6 +249,12 @@ final class APIClient: @unchecked Sendable {
     func dictionaries() async throws -> [DictionaryCatalogEntry] { try await get("/api/v1/dictionaries", as: DictionaryCatalog.self).dictionaries ?? [] }
     func dictionaryRequest(_ id: String) throws -> URLRequest { authorizedRequest(try makeURL("/api/v1/dictionaries/\(esc(id))")) }
 
+    /// The push project the server's alerts go through, or nil when it doesn't say.
+    func pushProjectId() async throws -> String? {
+        struct Reply: Decodable { let expoProjectId: String? }
+        let id = try await get("/api/v1/devices", as: Reply.self).expoProjectId ?? ""
+        return id.isEmpty ? nil : id
+    }
     func registerDevice(token: String) async throws { try await raw("POST", "/api/v1/devices", body: ["token": token, "platform": "ios"]) }
     func unregisterDevice(token: String) async throws { try await raw("DELETE", "/api/v1/devices/\(esc(token))") }
 
