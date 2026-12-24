@@ -4,6 +4,7 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppModel.self) private var app
     @State private var confirmDeleteAll = false
+    @State private var deleting: NovelGroup?
     /// Size on disk, measured off the main thread whenever downloads change.
     @State private var diskSize: Int64 = 0
 
@@ -87,7 +88,8 @@ struct DownloadsView: View {
                         }
                     }
                     .swipeActions {
-                        Button(role: .destructive) { app.downloads.deleteNovel(group.id) } label: { Label("Delete", systemImage: "trash") }
+                        // Not the destructive role, which takes the row away before the answer.
+                        Button { deleting = group } label: { Label("Delete", systemImage: "trash") }.tint(.red)
                     }
                     .accessibilityIdentifier("downloads.novel.\(group.id)")
                 }
@@ -108,6 +110,10 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
+        .alert("Delete all downloads?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { group in
+            Button("Delete", role: .destructive) { app.downloads.deleteNovel(group.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("The downloaded chapters of \($0.title) will be deleted from this device.") }
         .themedBackground()
         .task(id: app.downloads.revision) {
             let store = app.store

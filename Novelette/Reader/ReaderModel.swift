@@ -159,6 +159,7 @@ final class ReaderModel {
                 return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record)
             } catch {
                 self.failures[id] = error.localizedDescription
+                self.outOfReach = (error as? APIError)?.isOffline == true
                 return nil
             }
         }
@@ -298,6 +299,8 @@ final class ReaderModel {
 
     /// Set once the reader closes: a chapter still loading then doesn't open behind it.
     private var closed = false
+    /// Whether the last failed load was for want of a connection.
+    private var outOfReach = false
     /// Bumped by each open: only the latest choice opens when slow loads finish out of order.
     private var openGeneration = 0
 
@@ -320,7 +323,8 @@ final class ReaderModel {
         guard generation == openGeneration, !closed else { return }
         guard let detail = loaded else {
             isLoading = false
-            notice = app.store.hasChapter(id) ? nil : "That chapter isn't available offline."
+            notice = app.store.hasChapter(id) ? nil
+                : outOfReach ? "That chapter isn't available offline." : failures[id] ?? "That chapter could not be loaded."
             return
         }
         if id != currentId { left(currentId, for: id) }

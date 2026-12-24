@@ -177,4 +177,30 @@ final class NovelEveningTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(title, 6), "the page of the novel tapped is in view")
         snap("91-notification-while-reading")
     }
+
+    /// Deleting a novel's downloads asks, also from a swipe all the way across.
+    func testDeletingDownloadsAsks() {
+        launch()
+        openFirstNovel()
+        wait("novel.more").tap()
+        let menu = app.buttons["Download"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
+        let next = app.buttons["Next 10 Chapters"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 3))
+        next.tap()
+        tab("Settings").tap()
+        scrollTo("settings.downloads").tap()
+        let row = wait("downloads.novel.n-ember", 10)
+        row.swipeLeft(velocity: .fast)
+        if !app.alerts.firstMatch.waitForExistence(timeout: 2) { app.buttons["Delete"].firstMatch.tap() }
+        XCTAssertTrue(app.alerts.buttons["Delete"].waitForExistence(timeout: 3), "it asks first")
+        snap("92-delete-downloads")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(element("downloads.novel.n-ember").waitForExistence(timeout: 3), "Cancel keeps them")
+        row.swipeLeft(velocity: .fast)
+        if !app.alerts.firstMatch.waitForExistence(timeout: 2) { app.buttons["Delete"].firstMatch.tap() }
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(element("downloads.novel.n-ember").waitForNonExistence(timeout: 5), "Delete deletes them")
+    }
 }

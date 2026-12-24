@@ -47,6 +47,12 @@ final class LibraryQueryTests: XCTestCase {
         XCTAssertEqual(query.activeFilters, 0)
     }
 
+    func testSourceSortsByTheNameShown() {
+        let query = NovelShelfQuery(sort: .source)
+        XCTAssertEqual(ids(query), ["ember", "lamp", "tide"])
+        XCTAssertEqual(query.apply(to: library, sourceNames: ["a": "Zenith", "b": "Attic"]).map(\.id), ["tide", "ember", "lamp"])
+    }
+
     func testFiltersSurviveStorage() {
         let filters = [2: 1, NovelShelfQuery.uncategorized: -1]
         XCTAssertEqual(NovelShelfQuery.decodeFilters(NovelShelfQuery.encodeFilters(filters)), filters)

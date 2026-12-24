@@ -136,10 +136,16 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     override var keyCommands: [UIKeyCommand]? {
         // Not under a reader or a sheet, where the tab would change unseen.
         guard presentedViewController == nil else { return nil }
-        return Tab.allCases.map { tab in
+        var commands = Tab.allCases.map { tab in
             UIKeyCommand(title: tab.title, action: #selector(openTab(_:)), input: "\(tab.rawValue + 1)", modifierFlags: .command)
         }
+        if selectedViewController === library, library.topViewController === library.library {
+            commands.append(UIKeyCommand(title: "Search Library", action: #selector(findInLibrary), input: "f", modifierFlags: .command))
+        }
+        return commands
     }
+
+    @objc private func findInLibrary() { library.library?.findInLibrary() }
 
     @objc private func openTab(_ command: UIKeyCommand) {
         guard let number = command.input.flatMap(Int.init), let tab = Tab(rawValue: number - 1) else { return }

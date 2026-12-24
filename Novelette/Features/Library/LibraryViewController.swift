@@ -31,6 +31,7 @@ final class LibraryViewController: UIViewController {
         static let update = "library.filter.updates", status = "library.filter.status", source = "library.filter.source"
         static let sourceExclude = "library.filter.sourceExclude", categories = "library.filter.categories"
         static let bookSort = "books.sort", bookView = "books.view", bookSource = "books.filter.source"
+        static let bookReversed = "books.sort.reversed"
     }
 
     private var novels: [LibraryNovel] = []
@@ -39,7 +40,7 @@ final class LibraryViewController: UIViewController {
     /// What each list was last worked out from: it is worked out again only when one of these changes.
     private var novelInputs: NovelInputs?
     private var bookInputs: BookInputs?
-    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery }
+    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery; var sources: [String: String] }
     private struct BookInputs: Equatable { var books: [Publication]; var query: BookShelfQuery }
     private var downloaded: Set<String> = []
     private var downloadRevision = -1
@@ -122,7 +123,8 @@ final class LibraryViewController: UIViewController {
         books.sort = BookShelfQuery.Sort(rawValue: d.string(forKey: Keys.bookSort) ?? "") ?? .lastRead
         books.view = BookShelfQuery.ViewAs(rawValue: d.string(forKey: Keys.bookView) ?? "") ?? .books
         books.source = d.string(forKey: Keys.bookSource) ?? ""
-        books.reversed = novels.oldestFirst
+        // Its own direction; until one is chosen, the one both shelves used to share.
+        books.reversed = d.object(forKey: Keys.bookReversed) as? Bool ?? novels.oldestFirst
         bookQuery = books
         usesList = d.bool(forKey: Keys.list)
         super.init(nibName: nil, bundle: nil)
@@ -435,7 +437,7 @@ final class LibraryViewController: UIViewController {
         withObservationTracking {
             _ = app.credentials
             _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
-            _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush
+            _ = app.sourceNames; _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
             _ = app.shelves.revision
@@ -520,6 +522,7 @@ final class LibraryViewController: UIViewController {
     private func saveBookQuery(old: BookShelfQuery) {
         let new = bookQuery
         if new.sort != old.sort { defaults.set(new.sort.rawValue, forKey: Keys.bookSort) }
+        if new.reversed != old.reversed { defaults.set(new.reversed, forKey: Keys.bookReversed) }
         if new.view != old.view { defaults.set(new.view.rawValue, forKey: Keys.bookView) }
         if new.source != old.source { defaults.set(new.source, forKey: Keys.bookSource) }
     }
@@ -553,12 +556,12 @@ final class LibraryViewController: UIViewController {
     }
 
     private func updateNovels() {
-        let inputs = NovelInputs(library: app.library, query: novelQuery)
+        let inputs = NovelInputs(library: app.library, query: novelQuery, sources: app.sourceNames)
         guard inputs != novelInputs else { return }
         novelInputs = inputs
         PerfProbe.shared.begin("library.update")
-        let query = novelQuery, library = app.library
-        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library) }
+        let query = novelQuery, library = app.library, names = app.sourceNames
+        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library, sourceNames: names) }
         // Ends once the main thread is free again: the cost of the grid taking the change.
         DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
     }
@@ -939,12 +942,11 @@ final class LibraryViewController: UIViewController {
         apply(sections, reload: true)
     }
 
-    /// The sort's direction, shared by both shelves and named for what is being sorted.
-    private func directionElements(_ names: (String, String)) -> UIMenu {
+    /// The sort's direction, named for what is being sorted. Each shelf has its own.
+    private func directionElements(_ names: (String, String), reversed: Bool, choose: @escaping (Bool) -> Void) -> UIMenu {
         UIMenu(options: .displayInline, children: [false, true].map { oldest in
-            UIAction(title: oldest ? names.1 : names.0, state: novelQuery.oldestFirst == oldest ? .on : .off) { [weak self] _ in
-                self?.novelQuery.oldestFirst = oldest
-                self?.bookQuery.reversed = oldest
+            UIAction(title: oldest ? names.1 : names.0, state: reversed == oldest ? .on : .off) { [weak self] _ in
+                choose(oldest)
                 self?.refresh(animated: true)
             } as UIMenuElement
         })
@@ -959,7 +961,9 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: novelQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements(novelQuery.sort.directions)])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(novelQuery.sort.directions, reversed: novelQuery.oldestFirst) { [weak self] in
+                          self?.novelQuery.oldestFirst = $0
+                      }])
     }
 
     /// Filters keep the menu open while they are chosen, as in Aidoku; the open menu is redrawn
@@ -1061,7 +1065,9 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: bookQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements(bookQuery.sort.directions)])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(bookQuery.sort.directions, reversed: bookQuery.reversed) { [weak self] in
+                          self?.bookQuery.reversed = $0
+                      }])
     }
 
     private func bookViewMenu() -> UIMenu {
@@ -1346,7 +1352,7 @@ final class LibraryViewController: UIViewController {
         ])]
         if downloaded.contains(novel.id) {
             downloads.append(UIAction(title: "Delete All Downloads", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-                self?.app.downloads.deleteNovel(novel.id)
+                self?.confirmDeleteDownloads(novel)
             })
         }
         let remove = UIAction(title: "Remove from Library", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
@@ -1362,6 +1368,20 @@ final class LibraryViewController: UIViewController {
     }
 
     /// From a long-press menu: centred, as there is no button left to point at.
+    private func confirmDeleteDownloads(_ novel: LibraryNovel) {
+        let alert = UIAlertController(title: "Delete all downloads?", message: "The downloaded chapters of \(novel.title) will be deleted from this device.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in self?.app.downloads.deleteNovel(novel.id) })
+        presenter.present(alert, animated: true)
+    }
+
+    /// ⌘F.
+    func findInLibrary() {
+        navigationItem.searchController?.isActive = true
+        DispatchQueue.main.async { [weak self] in self?.navigationItem.searchController?.searchBar.becomeFirstResponder() }
+    }
+
     private func confirmRemove(_ novel: LibraryNovel) {
         let alert = UIAlertController(title: "Remove this novel from your Library?",
                                       message: "\(novel.title) will be removed. Reading history and device downloads are kept.", preferredStyle: .alert)

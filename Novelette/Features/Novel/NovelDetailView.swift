@@ -25,7 +25,16 @@ struct NovelDetailPage: View {
     let novelId: String
     let initialTitle: String
     /// Called with the new copy's id after a source migration.
-    var migrated: (String) -> Void = { _ in }
+    var migrated: (String) -> Void
+
+    init(novelId: String, initialTitle: String, migrated: @escaping (String) -> Void = { _ in }) {
+        self.novelId = novelId
+        self.initialTitle = initialTitle
+        self.migrated = migrated
+        _readFilter = AppStorage(wrappedValue: .any, "novel.filter.read." + novelId)
+        _downloadFilter = AppStorage(wrappedValue: .any, "novel.filter.download." + novelId)
+        _cacheFilter = AppStorage(wrappedValue: .any, "novel.filter.cache." + novelId)
+    }
 
     /// The page renders from the app's cache; loading only refreshes it.
     private var entry: AppModel.NovelEntry { app.novelPages[novelId] ?? AppModel.NovelEntry() }
@@ -40,9 +49,10 @@ struct NovelDetailPage: View {
     private var error: String? { entry.error }
     @State private var loading = true
     @AppStorage("novel.newestFirst") private var newestFirst = true
-    @AppStorage("novel.filter.read") private var readFilter = ReadFilter.any
-    @AppStorage("novel.filter.download") private var downloadFilter = DownloadFilter.any
-    @AppStorage("novel.filter.cache") private var cacheFilter = CacheFilter.any
+    // Kept for each novel: one shown as Unread only must not hide the chapters of the next.
+    @AppStorage private var readFilter: ReadFilter
+    @AppStorage private var downloadFilter: DownloadFilter
+    @AppStorage private var cacheFilter: CacheFilter
     @State private var expanded = false
     @State private var busy = false
     /// Counts mark read / unread actions from the selection bar, to key the haptic on.

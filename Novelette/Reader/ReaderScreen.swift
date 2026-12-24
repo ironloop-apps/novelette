@@ -259,8 +259,11 @@ struct ReaderSettingsForm: View {
                     Stepper(value: $app.reader.widthPortrait, in: 0.5...1, step: 0.05) {
                         LabeledContent("Text width, portrait", value: "\(Int(app.reader.widthPortrait * 100))%")
                     }
-                    Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
-                        LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
+                    // The iPhone app is portrait only.
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
+                            LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
+                        }
                     }
                 }
                 Section {
@@ -310,6 +313,7 @@ struct ReaderSettingsForm: View {
                     Section("Scrolling") {
                         Toggle("Progress bar", isOn: $app.reader.scrollProgress)
                         Toggle("Mark read at the bottom", isOn: $app.reader.markReadAtBottom)
+                        Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
                     }
                 }
                 Section("Behaviour") {
