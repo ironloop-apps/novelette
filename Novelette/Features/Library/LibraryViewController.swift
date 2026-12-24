@@ -1374,10 +1374,12 @@ final class LibraryViewController: UIViewController {
             do {
                 let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
                 let downloads = app.downloads
-                func held(_ id: String) -> Bool { downloads.isDownloaded(id) || downloads.isQueued(id) }
-                let chosen = (ahead.map { ReadMarks.ahead($0, in: chapters, held: held) } ?? (unreadOnly ? chapters.filter { !$0.isRead } : chapters))
-                    .filter { !held($0.id) }
-                func queue() { showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title))) }
+                let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
+                let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? (unreadOnly ? chapters.filter { !$0.isRead } : chapters)
+                let chosen = wanted.filter { !held.contains($0.id) }
+                let queue: @MainActor () -> Void = { [weak self] in
+                    self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
+                }
                 guard chosen.count > DownloadQueue.askAbove else { return queue() }
                 let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
                                               preferredStyle: .alert)

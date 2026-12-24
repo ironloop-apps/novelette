@@ -100,6 +100,15 @@ final class ReaderModel {
         details[id]?.previousChapter?.id ?? ReadMarks.neighbour(of: id, forward: false, in: chapters)?.id
     }
 
+    /// What the button under a scrolled chapter opens; nil at the latest one.
+    var nextTitle: String? {
+        guard let current, let id = next(after: current.id) else { return nil }
+        let listed = chapters.first { $0.id == id }
+        let title = listed?.title ?? current.nextChapter?.title ?? ""
+        guard title.isEmpty else { return title }
+        return (listed?.number ?? current.nextChapter?.number).map { "Chapter \($0.chapterLabel)" } ?? "Next Chapter"
+    }
+
     static let atLatest = "This is the latest chapter."
     var settings: ReaderSettings { app.reader }
 

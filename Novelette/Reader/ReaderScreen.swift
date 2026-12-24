@@ -88,7 +88,7 @@ struct ReaderScreen: View {
                     if model.shownMode == .paged {
                         PagedReaderView(model: model, key: key, jump: model.jump)
                     } else {
-                        ScrollReaderView(model: model, key: key, jump: model.jump)
+                        ScrollReaderView(model: model, key: key, jump: model.jump, next: model.nextTitle)
                     }
                 }
                 .id(model.shownMode)

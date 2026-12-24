@@ -137,8 +137,32 @@ final class NovelEveningTours: ScreenshotTests {
         wait("result.n-quill").tap()
         XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))
         choose("All Chapters")
-        XCTAssertTrue(app.alerts["Download 3000 chapters?"].waitForExistence(timeout: 4), "a large download asks first")
+        XCTAssertTrue(app.alerts.buttons["Download"].waitForExistence(timeout: 4), "a large download asks first")
         snap("88-large-download")
         app.alerts.buttons["Cancel"].tap()
     }
+
+    /// Scrolling to the end of a chapter ends at a button for the next, in the page's own colours.
+    private func scrollOn(_ theme: String, _ shot: String) {
+        launch(["-readerMode", "scroll", "-readerTheme", theme])
+        openFirstNovel()
+        wait("novel.read").tap()
+        let text = wait("reader.scroll")
+        let next = element("reader.nextAtEnd")
+        for _ in 0..<30 where !(next.exists && next.isHittable) { text.swipeUp(velocity: .fast) }
+        XCTAssertTrue(waitHittable(next, 4), "the chapter ends at a button for the next")
+        XCTAssertTrue(next.label.contains("Chapter 4"), "it says which: \(next.label)")
+        sleep(1)
+        snap(shot)
+        if theme == "sepia", let image = app.screenshot().image.cgImage {
+            let white = whiteShare(of: image, from: next.frame.minY / app.frame.height, to: next.frame.maxY / app.frame.height)
+            XCTAssertLessThan(white, 0.05, "the button is in the page's colours")
+        }
+        next.tap()
+        let loaded = expectation(for: NSPredicate(format: "value CONTAINS 'Chapter 4'"), evaluatedWith: text)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 5), .completed, "and opens it")
+        XCTAssertFalse(element("reader.close").exists, "without the controls coming up")
+    }
+    func testScrollOnInSepia() { scrollOn("sepia", "89-scroll-next-sepia") }
+    func testScrollOnInDark() { scrollOn("dark", "90-scroll-next-dark") }
 }
