@@ -242,6 +242,14 @@ struct ReaderSurfaceInside: ViewModifier {
     }
 }
 
+/// A search or question field's bar at a sheet's edge.
+struct ReaderFieldBar: ViewModifier {
+    @Environment(\.readerSurface) private var surface
+    func body(content: Content) -> some View {
+        content.background(surface.map(AnyShapeStyle.init) ?? AnyShapeStyle(.bar))
+    }
+}
+
 struct ReaderCards: ViewModifier {
     @Environment(\.readerCard) private var card
     func body(content: Content) -> some View { content.listRowBackground(card) }
@@ -270,6 +278,9 @@ extension View {
 
     /// The rows of a list a reader presents, on the page's own shade; the system's elsewhere.
     func readerCards() -> some View { modifier(ReaderCards()) }
+
+    /// The bar behind a field pinned to a sheet's edge: the page's colour, or the system's bar.
+    func readerFieldBar() -> some View { modifier(ReaderFieldBar()) }
 
     /// Inside the navigation stack of anything a reader presents as a sheet.
     func readerSurfaceInside() -> some View { modifier(ReaderSurfaceInside()) }

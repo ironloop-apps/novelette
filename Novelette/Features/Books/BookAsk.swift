@@ -604,7 +604,7 @@ struct AskBookView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .readerFieldBar()
     }
 
     private func send() {
