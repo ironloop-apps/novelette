@@ -15,6 +15,9 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         var moving: UIView
         /// True when `moving` leaves (forward); false when it arrives over the page (back).
         var outgoing: Bool
+        /// Nothing lies beyond (the ends of a book): the page gives a little and comes back,
+        /// whether the turn counts or not. `outgoing` says which way it was going.
+        var stops = false
         /// Called once the motion has settled: true if the turn happened, false if undone.
         var done: (Bool) -> Void
     }
@@ -79,6 +82,8 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
             if turn != nil { apply() }
         case .ended, .cancelled, .failed:
             let v = g.state == .ended ? g.velocity(in: host).x : 0
+            // Taken over by the system: not the reader's turn, however far it had come.
+            if g.state != .ended { dx = 0 }
             if turn != nil { settle(velocity: v) } else if preparing { endedVelocity = v }
         default: break
         }
@@ -127,6 +132,10 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         let w = max(host.bounds.width, 1)
         // In left-to-right reading the leaving page goes left and the arriving one comes from the left.
         let s: CGFloat = rightToLeft ? -1 : 1
+        if turn.stops {
+            let x = turn.outgoing ? s * min(0, s * dx) / 3 : s * max(0, s * dx) / 3
+            return (x, abs(x) / w)
+        }
         if turn.outgoing {
             let x = s * min(0, s * dx)
             return (x, abs(x) / w)
@@ -140,24 +149,23 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         let (x, progress) = offset(for: dx)
         turn.moving.transform = CGAffineTransform(translationX: x, y: 0)
         // The page underneath is shaded where the moving page still covers it.
-        dim.alpha = turn.outgoing ? Self.dimAlpha * (1 - progress) : Self.dimAlpha * progress
+        dim.alpha = turn.stops ? 0 : turn.outgoing ? Self.dimAlpha * (1 - progress) : Self.dimAlpha * progress
     }
 
     private func settle(velocity: CGFloat, forceCommit: Bool = false) {
         guard let turn, let host else { return }
         let w = max(host.bounds.width, 1)
-        let (_, progress) = offset(for: dx)
         let s: CGFloat = rightToLeft ? -1 : 1
         // Velocity along the turn: positive means toward completing it.
         let along = turn.outgoing ? -s * velocity : s * velocity
-        let commit = forceCommit || (along > 300) || (progress > 0.4 && along > -300)
-        let target: CGFloat = turn.outgoing ? (commit ? -s * w : 0) : (commit ? 0 : -s * w)
+        let commit = forceCommit || PageTurn.commits(dx: dx, velocity: velocity, width: w, toLeft: turn.outgoing != rightToLeft)
+        let target: CGFloat = turn.stops ? 0 : turn.outgoing ? (commit ? -s * w : 0) : (commit ? 0 : -s * w)
         let remaining = max(abs(target - turn.moving.transform.tx), 1)
         let spring = min(max(abs(along) / remaining, 0), 8)
         UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: spring,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             turn.moving.transform = CGAffineTransform(translationX: target, y: 0)
-            self.dim.alpha = (turn.outgoing == commit) ? 0 : Self.dimAlpha
+            self.dim.alpha = turn.stops ? 0 : (turn.outgoing == commit) ? 0 : Self.dimAlpha
         } completion: { _ in
             turn.moving.layer.shadowOpacity = 0
             self.dim.removeFromSuperview()

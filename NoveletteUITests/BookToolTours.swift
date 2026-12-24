@@ -311,6 +311,12 @@ final class BookToolTours: ScreenshotTests {
         for _ in 0..<20 where !onLast() { pageForward() }
         XCTAssertTrue(onLast())
         let last = page()
+        // At once, with no picture there yet: letting go still leaves everything as it was.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(2)
+        XCTAssertEqual(page(), last, "no picture, no turn")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].exists)
         // The page over the edge is pictured in the quiet after a turn.
         sleep(6)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4))

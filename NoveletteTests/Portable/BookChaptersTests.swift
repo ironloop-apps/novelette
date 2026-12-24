@@ -17,7 +17,7 @@ final class BookChaptersTests: XCTestCase {
     func testChaptersInsideOneFileAreTheirOwn() {
         let book = BookChapters(navigation: [item("p", "Part One", "a", nil, [item("1", "One", "a"), item("2", "Two", "a", "two")]), item("3", "Three", "b")],
                                 order: order("a", "b"))
-        XCTAssertEqual(book.marks.map(\.title), ["Part One", "Two", "Three"], "the same spot twice is one place")
+        XCTAssertEqual(book.marks.map(\.title), ["One", "Two", "Three"], "the same spot twice is one place")
         XCTAssertEqual(book.chapter(section: 0, report: ChapterReport(mark: 1)), 1, "the page knows best")
         XCTAssertEqual(book.chapter(section: 1, report: ChapterReport(mark: nil)), 1, "the last to begin before it runs on")
     }
@@ -74,7 +74,7 @@ final class BookChaptersTests: XCTestCase {
         XCTAssertNil(end(["One", "Two"]), "it simply ends")
         XCTAssertNil(end(["Notes", "Index"]), "nothing but notes")
         XCTAssertNil(end(["One", "Preview", "Index"], lengths: [10, 100, 5]), "most of the book can't come after its end")
-        for title in ["The Interview Room", "Extraction", "Cover of Night", "Notes from the Dark", "Copyrighted"] {
+        for title in ["The Interview Room", "Extraction", "Cover of Night", "Notes from the Dark", "Copyrighted", "More from Less", "Praise for the Dead"] {
             XCTAssertFalse(BookChapters.isBackMatter(title), title)
         }
     }

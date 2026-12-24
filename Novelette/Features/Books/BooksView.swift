@@ -940,14 +940,14 @@ final class BookReaderModel {
     var offerWho: Bool { offers(.who) }
     var offerLost: Bool { offers(.lost) }
     /// The ending only for someone who has reached it; the server checks again.
-    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true || nearEnd) }
+    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true || pastEnd) }
     private func offers(_ feature: AIFeature) -> Bool { (ai?.offered ?? false) && app.ai.on(feature) }
 
     /// I'm Lost and After the Last Page, kept while the book is open.
     var lost: BriefSession?
     var afterword: BriefSession?
     @ObservationIgnored private var lostPlace = ""
-    @ObservationIgnored private var lostShown = false
+    @ObservationIgnored private var lostShown: Date?
 
     var offerTalk: Bool { offers(.talk) && talk != nil }
     var offerTheories: Bool { offers(.theories) && theories != nil }
@@ -973,7 +973,9 @@ final class BookReaderModel {
     func askWhereAmI() {
         guard let lost, let locator else { return }
         // The sheet is opening on an answer already asked for.
-        if lostShown { lostShown = false; return }
+        let shown = lostShown
+        lostShown = nil
+        if let shown, Date().timeIntervalSince(shown) < 5 { return }
         if placeKey != lostPlace { lost.reset() }
         lostPlace = placeKey
         save()
@@ -993,7 +995,7 @@ final class BookReaderModel {
         let api = app.api
         lost.reset()
         lostPlace = placeKey
-        lostShown = true
+        lostShown = Date()
         lost.start { try await api.brief(id: id) }
     }
 
@@ -1112,8 +1114,9 @@ final class BookReaderModel {
     @ObservationIgnored private var lastChapter: Int?
     @ObservationIgnored private var movedOn = Date.distantPast
     @ObservationIgnored private var storyEnded = false
-    /// So close to the end that nothing after it is left to spoil.
-    private var nearEnd = false
+    /// Past the story, so nothing is left to spoil. Not merely close to it: the last pages are
+    /// where the ending is.
+    private var pastEnd = false
 
     /// The reader turned from the story's last page into what the publisher put after it: the book
     /// is over for them here, not after the last advertisement.
@@ -1121,8 +1124,8 @@ final class BookReaderModel {
         guard visit == nil, let now = chapterIndex else { return }
         let before = lastChapter
         lastChapter = now
-        let over = storyEnd.map { now > $0 } ?? false
-        if nearEnd != (over || total >= 0.97) { nearEnd = over || total >= 0.97 }
+        let past = storyEnd.map { now > $0 } ?? (total >= 0.99)
+        if pastEnd != past { pastEnd = past }
         guard let storyEnd, !storyEnded, before == storyEnd, now == storyEnd + 1, Date().timeIntervalSince(movedOn) < 5 else { return }
         storyEnded = true
         ai?.offerEnd(place: placeKey)
@@ -1420,6 +1423,8 @@ final class BookReaderModel {
     // MARK: Turning across a section's edge
 
     @ObservationIgnored private var edges = EdgePictures<UIImage>()
+    @ObservationIgnored private var edgeRound = 0
+    private func dropEdges() { edges.clear(); edgeRound += 1 }
     /// What the next page to load is covered with until it is ready; asked for once.
     @ObservationIgnored private var arriving: UIImage?
     func takeArriving() -> UIImage? {
@@ -1436,6 +1441,9 @@ final class BookReaderModel {
         return sectionIndex + direction
     }
 
+    /// Whether there is anything over that edge.
+    func hasSection(_ direction: Int) -> Bool { over(direction) != nil }
+
     func edgeStamp(size: CGSize, insets: UIEdgeInsets, dark: Bool) -> EdgeStamp {
         EdgeStamp(revision: revision, settings: app.reader, dark: dark,
                   frame: [size.width, size.height, insets.top, insets.bottom, insets.left, insets.right].map { Double($0) })
@@ -1446,31 +1454,42 @@ final class BookReaderModel {
     }
 
     /// A section to picture ahead of a turn: only from the page before an edge, or on it.
-    struct EdgeWork { var direction: Int; var section: Int; var resource: String; var html: String; var highlights: String }
-    func edgeWork(stamp: EdgeStamp) -> EdgeWork? {
-        guard let page, let pageCount, let lastPalette else { return nil }
-        for direction in [1, -1] where direction > 0 ? page >= pageCount - 1 : page == 1 {
+    struct EdgeWork {
+        var direction: Int
+        var section: Int
+        var resource: String
+        /// What was painted or thrown away while the picture was being taken makes it worthless.
+        var round: Int
+    }
+    /// Asked at every report of the page's place, so it only looks; the page is written later.
+    func edgeWork(stamp: EdgeStamp, not failed: Set<Int> = []) -> EdgeWork? {
+        guard let page, let pageCount else { return nil }
+        for direction in [1, -1] where !failed.contains(direction) && (direction > 0 ? page >= pageCount - 1 : page == 1) {
             guard let section = over(direction), edges.image(of: section, direction: direction, stamp: stamp) == nil,
                   (items[section].resource.textLength ?? 0) <= Self.longestPictured else { continue }
-            return EdgeWork(direction: direction, section: section, resource: items[section].resource.id,
-                            html: document(section: section, palette: lastPalette), highlights: highlightList)
+            return EdgeWork(direction: direction, section: section, resource: items[section].resource.id, round: edgeRound)
         }
         return nil
     }
 
+    func edgeDocument(_ work: EdgeWork) -> (html: String, highlights: String)? {
+        guard let lastPalette, items.indices.contains(work.section) else { return nil }
+        return (document(section: work.section, palette: lastPalette), highlightList)
+    }
+
     func keepEdge(_ image: UIImage, for work: EdgeWork, stamp: EdgeStamp) {
-        guard over(work.direction) == work.section else { return }
+        guard over(work.direction) == work.section, work.round == edgeRound else { return }
         edges.keep(image, of: work.section, direction: work.direction, stamp: stamp)
     }
 
     /// The picture has slid in: now the section behind it loads, under the same picture. The page
     /// left is the picture for turning back.
-    func cross(_ direction: Int, showing image: UIImage, leaving: UIImage?, stamp: EdgeStamp) {
+    func cross(_ direction: Int, showing image: UIImage?, leaving: UIImage?, stamp: EdgeStamp) {
         let left = sectionIndex
         arriving = image
         boundary(direction)
         guard sectionIndex != left else { arriving = nil; return }
-        trace += " slid=\(left)>\(sectionIndex)"
+        if image != nil { trace += " slid=\(left)>\(sectionIndex)" }
         edges.clear()
         if let leaving { edges.keep(leaving, of: left, direction: -direction, stamp: stamp) }
     }
@@ -1758,7 +1777,7 @@ final class BookReaderModel {
                                        publicationTitle: book.title, resourceId: s.resource, progression: s.progression,
                                        quoteBefore: s.before, quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
         // Pictures taken before don't have it.
-        edges.clear()
+        dropEdges()
         paintHighlights()
     }
 
@@ -1771,7 +1790,7 @@ final class BookReaderModel {
 
     func removeHighlight(_ entry: WordbankEntry) {
         app.wordbank.delete(entry.id)
-        edges.clear()
+        dropEdges()
         run("unpaint(\(BookHTML.js(entry.id.uuidString)))")
     }
 }
@@ -1938,16 +1957,20 @@ enum BookHTML {
             document.body.style.transform = 'translateX(' + (base + shift) + 'px)';
           }, { passive: false });
           const end = e => {
+            // Taken over by the system: not the reader's turn, however far it had come.
+            const cancelled = e.type === 'touchcancel';
             if (!dragging) return;
             dragging = false;
             const dx = (e.changedTouches[0] ? e.changedTouches[0].clientX : lastX) - sx;
             let dir = 0;
-            if (dx < -W() / 2 || (v < -0.3 && dx < 0)) dir = 1;
+            if (cancelled) dir = 0;
+            else if (dx < -W() / 2 || (v < -0.3 && dx < 0)) dir = 1;
             else if (dx > W() / 2 || (v > 0.3 && dx > 0)) dir = -1;
             // The settle always animates, as the chapter pager's does, Instant included.
             document.body.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)';
             setTimeout(() => { document.body.style.transition = ''; }, 300);
             const p = page + dir;
+            if (dir !== 0) post({ type: 'turned' });
             if (dir !== 0 && (p < 0 || p >= pageCount())) { scrollToPage(page, true); post({ type: 'boundary', dir }); return; }
             scrollToPage(p, true);
           };
@@ -2107,6 +2130,13 @@ enum BookHTML {
           void body.offsetWidth; body.style.transition = '';
           return true;
         }
+        // Whether that way lies another section, or nothing. Only a page that is laid out can say.
+        function atEdge(dir) {
+          const p = page + dir;
+          return paged && sections().length > 0 && (p < 0 || p >= pageCount());
+        }
+        // The turn a peek was for has happened: now it counts.
+        function keepPeek() { peeked = 0; held = null; locate(); }
         // Back to the page the pictures started from, whatever happened to the page count
         // meanwhile. A count the app doesn't know about is reported.
         function peekBack(expected) {
@@ -2191,6 +2221,8 @@ enum BookHTML {
           flashTimer = setTimeout(() => CSS.highlights.delete('nv-cited'), 4500);
         }
         function goTo(resource, fragment, progression, quote, mark) {
+          // A turn under way is off: there is no page to put back.
+          peeked = 0;
           const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(resource) + '"]');
           if (!s) { locate(); return; }
           let target = null;
@@ -2723,6 +2755,8 @@ struct BookReaderView: View {
         model = m
         m.close = { close() }
         await m.load(palette: palette, jump: request.jump, visit: request.visit)
+        // No page to open an answer over: not one that turns up over another book later.
+        if m.html == nil, app.answerToShow?.publicationId == request.book.id { app.answerToShow = nil }
         ai.opened(position: m.currentPosition, revision: m.revision,
                   returning: RecapLogic.shouldOfferPreviously(lastRead: lastRead, jumped: request.jump != nil),
                   neverRead: lastRead == nil && request.jump == nil,
@@ -3180,6 +3214,8 @@ struct BookWebView: UIViewRepresentable {
         weak var web: WKWebView?
         var lastCommand = 0
         var loaded = false
+        /// The page is where the reader left it, not still loading or on its way there.
+        private var placed = false
         var queued: [String] = []
         private var lastHighlightTap = Date.distantPast
         /// A finger is down on a highlight; its tap belongs to the highlight sheet.
@@ -3236,10 +3272,11 @@ struct BookWebView: UIViewRepresentable {
             case "boundary":
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "dragTurn":
-                // A finger drag turning the page: same as a swipe or tap turn.
+                // A finger drags the page; it may still let go of it.
                 model.userNavigated = true
-                model.notePageTurn()
                 if model.chrome { model.chrome = false }
+            case "turned":
+                model.notePageTurn()
             case "selection":
                 setSelection((body["active"] as? Bool) ?? false)
             case "highlightTouch":
@@ -3309,6 +3346,7 @@ struct BookWebView: UIViewRepresentable {
         /// then returns to the saved place.
         func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
             loaded = false
+            placed = false
             setSelection(false)
             highlightDown = false
             model.switching = false
@@ -3328,6 +3366,7 @@ struct BookWebView: UIViewRepresentable {
                 } else {
                     _ = try? await web.evaluateJavaScript("locate()")
                 }
+                placed = true
                 model.paintHighlights()
                 for script in queued { _ = try? await web.evaluateJavaScript(script) }
                 queued = []
@@ -3338,6 +3377,8 @@ struct BookWebView: UIViewRepresentable {
                     arguments: [:], in: nil, contentWorld: .page)
                 revealPage()
                 model.pageShown()
+                // Opened right at an edge: its first report came before it was in place.
+                pictureEdges()
                 // The keyboard's keys go to the page, unless a panel is open over it.
                 if model.activeView == ObjectIdentifier(self), !model.keysTaken { model.focusPage?() }
             }
@@ -3393,8 +3434,6 @@ struct BookWebView: UIViewRepresentable {
         @objc func swiped(_ swipe: UISwipeGestureRecognizer) {
             guard let web else { return }
             let forward = (swipe.direction == .left) != model.app.reader.rightToLeft
-            model.userNavigated = true
-            model.notePageTurn()
             turnPage(forward ? 1 : -1)
         }
 
@@ -3407,9 +3446,9 @@ struct BookWebView: UIViewRepresentable {
             case .page(let dir), .line(let dir):
                 guard loaded, !model.switching else { return }
                 model.ai?.dismissCard()
-                model.userNavigated = true
-                model.notePageTurn()
                 if case .line = key, model.app.reader.mode != .paged {
+                    model.userNavigated = true
+                    model.notePageTurn()
                     if model.chrome { model.chrome = false }
                     web?.evaluateJavaScript("nudge(\(dir))", completionHandler: nil)
                 } else {
@@ -3427,15 +3466,18 @@ struct BookWebView: UIViewRepresentable {
         /// the same page curl the chapter reader uses.
         func turnPage(_ dir: Int) {
             guard let web else { return }
+            model.userNavigated = true
             // Turning hides the controls, as in the chapter reader.
             if model.chrome { model.chrome = false }
             let settings = model.app.reader
             if settings.mode == .paged, settings.turn == .curl {
+                // Curl and Slide count the turn themselves, once it has happened.
                 if bookCurl?.turn(dir) != true { Task { await curl(dir, in: web) } }
             } else if settings.mode == .paged, settings.turn == .slide {
                 if stack == nil { setUpStack(on: web) }
                 stack?.animateTurn(forward: dir > 0)
             } else {
+                model.notePageTurn()
                 web.evaluateJavaScript("turn(\(dir))")
             }
         }
@@ -3459,9 +3501,9 @@ struct BookWebView: UIViewRepresentable {
             made.began = { [weak self] in
                 guard let self else { return }
                 self.model.userNavigated = true
-                self.model.notePageTurn()
                 if self.model.chrome { self.model.chrome = false }
             }
+            made.turned = { [weak self] in self?.model.notePageTurn() }
             bookCurl = made
         }
 
@@ -3507,25 +3549,41 @@ struct BookWebView: UIViewRepresentable {
         private func beginStackTurn(forward: Bool, web: WKWebView) async -> PageStack.Turn? {
             let dir = forward ? 1 : -1
             model.userNavigated = true
-            model.notePageTurn()
             if model.chrome { model.chrome = false }
+            // Still finding its place: it can't say where its edges are yet.
+            guard placed, !model.switching else { return nil }
+            // The last turn's picture may still lie over the page, which is there by now.
+            self.cover?.removeFromSuperview()
+            self.cover = nil
             guard let host = web.superview, let cover = await picture(of: web) else { return nil }
             cover.frame = web.frame
             host.insertSubview(cover, aboveSubview: web)
-            guard await stepQuietly(dir, in: web) else {
-                if let turn = edgeTurn(dir, cover: cover, web: web, host: host) { return turn }
-                // At a section edge the neighbouring section loads instead.
+            // Unseen and unsaid: the page reports the new place only once the turn has happened. One
+            // let go of must leave no trace, neither in the saved place nor on the server.
+            switch await BookPageStep.peek(dir, in: web) {
+            case .moved: break
+            case .edge: return edgeTurn(dir, cover: cover, web: web, host: host)
+            case .failed:
+                _ = try? await web.evaluateJavaScript("peekBack(pageCount())")
                 cover.removeFromSuperview()
-                model.boundary(dir)
                 return nil
             }
-            let undo: (@escaping () -> Void) -> Void = { [weak self, weak web] then in
-                guard let self, let web else { then(); return }
-                Task { _ = await self.stepQuietly(-dir, in: web); then() }
+            let keep = { [weak self, weak web] in
+                self?.model.notePageTurn()
+                web?.evaluateJavaScript("keepPeek()", completionHandler: nil)
+            }
+            let undo: (@escaping () -> Void) -> Void = { [weak web] then in
+                guard let web else { then(); return }
+                Task {
+                    _ = try? await web.callAsyncJavaScript(
+                        "peekBack(pageCount()); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+                        arguments: [:], in: nil, contentWorld: .page)
+                    then()
+                }
             }
             if forward {
                 return PageStack.Turn(moving: cover, outgoing: true) { turned in
-                    if turned { cover.removeFromSuperview() } else { undo { cover.removeFromSuperview() } }
+                    if turned { keep(); cover.removeFromSuperview() } else { undo { cover.removeFromSuperview() } }
                 }
             }
             // The picture of the previous page must not be this page again. If WebKit hands
@@ -3539,6 +3597,7 @@ struct BookWebView: UIViewRepresentable {
             }
             // Still the same picture: no slide rather than the wrong page; the live page is already back.
             guard let arriving, let shown = arriving.image, let old = cover.image, !Self.samePicture(shown, old) else {
+                keep()
                 cover.removeFromSuperview()
                 return nil
             }
@@ -3548,7 +3607,7 @@ struct BookWebView: UIViewRepresentable {
             host.insertSubview(arriving, aboveSubview: cover)
             return PageStack.Turn(moving: arriving, outgoing: false) { turned in
                 let clear = { arriving.removeFromSuperview(); cover.removeFromSuperview() }
-                if turned { clear() } else { undo(clear) }
+                if turned { keep(); clear() } else { undo(clear) }
             }
         }
 
@@ -3557,11 +3616,25 @@ struct BookWebView: UIViewRepresentable {
         }
 
         /// A turn over the section's edge, between two pictures: this page's and the one waiting
-        /// there. The live page stays as it is under them, so letting go puts everything back.
-        private func edgeTurn(_ dir: Int, cover: UIImageView, web: WKWebView, host: UIView) -> PageStack.Turn? {
+        /// there, or a plain one while there is none. The live page stays as it is under them, so
+        /// letting go puts everything back.
+        private func edgeTurn(_ dir: Int, cover: UIImageView, web: WKWebView, host: UIView) -> PageStack.Turn {
             let stamp = edgeStamp(web)
-            guard let image = model.edgePicture(dir, stamp: stamp) else { return nil }
+            let image = model.edgePicture(dir, stamp: stamp)
             let page = UIImageView(image: image)
+            guard model.hasSection(dir) else {
+                // The ends of the book. Past the last page the end card comes up.
+                page.frame = web.frame
+                page.backgroundColor = cover.backgroundColor
+                host.insertSubview(page, belowSubview: cover)
+                return PageStack.Turn(moving: cover, outgoing: dir > 0, stops: true) { [weak self] turned in
+                    cover.removeFromSuperview()
+                    page.removeFromSuperview()
+                    guard turned, let self else { return }
+                    self.model.notePageTurn()
+                    self.model.boundary(dir)
+                }
+            }
             page.frame = web.frame
             page.backgroundColor = cover.backgroundColor
             if dir > 0 {
@@ -3575,6 +3648,7 @@ struct BookWebView: UIViewRepresentable {
             return PageStack.Turn(moving: dir > 0 ? cover : page, outgoing: dir > 0) { [weak self] turned in
                 cover.removeFromSuperview()
                 guard turned, let self else { page.removeFromSuperview(); return }
+                self.model.notePageTurn()
                 self.model.cross(dir, showing: image, leaving: leaving, stamp: stamp)
                 // The new page comes with the same picture over it; this one goes with the old page.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { page.removeFromSuperview() }
@@ -3582,13 +3656,19 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private var picturing = false
+        /// Edges whose picture didn't come out. Not tried at every page after that: only once the
+        /// page has another shape, or another section is open.
+        private var failedEdges: Set<Int> = []
+        private var failedStamp: EdgeStamp?
 
         /// Near a section's edge, and once the page has been still for a moment, the neighbouring
         /// section is laid out unseen behind the page, pictured at that edge, and thrown away.
         private func pictureEdges() {
             let settings = model.app.reader
-            guard !picturing, loaded, settings.mode == .paged, settings.turn == .slide, model.windowed, let web, web.window != nil,
-                  model.edgeWork(stamp: edgeStamp(web)) != nil else { return }
+            guard !picturing, placed, settings.mode == .paged, settings.turn == .slide, model.windowed, let web, web.window != nil else { return }
+            let now = edgeStamp(web)
+            if failedStamp != now { failedEdges = [] }
+            guard model.edgeWork(stamp: now, not: failedEdges) != nil else { return }
             picturing = true
             Task { [weak self] in
                 defer { self?.picturing = false }
@@ -3599,8 +3679,15 @@ struct BookWebView: UIViewRepresentable {
                     guard let self, let web = self.web, web.window != nil, let host = web.superview, !self.model.chrome, !self.model.switching,
                           self.stack?.isBusy != true, UIApplication.shared.applicationState == .active else { return }
                     let stamp = self.edgeStamp(web)
-                    guard let work = self.model.edgeWork(stamp: stamp),
-                          let image = await self.picture(of: work, behind: web, in: host) else { return }
+                    if self.failedStamp != stamp { self.failedEdges = [] }
+                    guard let work = self.model.edgeWork(stamp: stamp, not: self.failedEdges) else { return }
+                    guard let image = await self.picture(of: work, behind: web, in: host) else {
+                        // Given up because the reader moved on or the bars came up: that says nothing.
+                        guard !self.model.switching, web.window != nil, self.edgeStamp(web) == stamp else { return }
+                        self.failedStamp = stamp
+                        self.failedEdges.insert(work.direction)
+                        continue
+                    }
                     guard self.web === web, self.edgeStamp(web) == stamp else { return }
                     self.model.keepEdge(image, for: work, stamp: stamp)
                 }
@@ -3608,6 +3695,7 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private func picture(of work: BookReaderModel.EdgeWork, behind web: WKWebView, in host: UIView) async -> UIImage? {
+            guard let document = model.edgeDocument(work) else { return nil }
             let config = WKWebViewConfiguration()
             config.setURLSchemeHandler(BookAssetHandler(api: model.app.api, packageRoot: model.app.books.assetRoot), forURLScheme: "novelette-book")
             // It reports its place like any page. Nobody listens.
@@ -3625,7 +3713,7 @@ struct BookWebView: UIViewRepresentable {
                 config.userContentController.removeScriptMessageHandler(forName: "reader")
                 spare.removeFromSuperview()
             }
-            spare.loadHTMLString(work.html, baseURL: URL(string: "novelette-book://book/"))
+            spare.loadHTMLString(document.html, baseURL: URL(string: "novelette-book://book/"))
             var ready = false
             for _ in 0..<60 where !ready {
                 try? await Task.sleep(nanoseconds: 100_000_000)
@@ -3634,7 +3722,7 @@ struct BookWebView: UIViewRepresentable {
                 ready = (try? await spare.evaluateJavaScript("document.readyState === 'complete' && typeof goTo === 'function'")) as? Bool ?? false
             }
             guard ready else { return nil }
-            _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(work.highlights)); true")
+            _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(document.highlights)); true")
             _ = try? await spare.callAsyncJavaScript(
                 "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 250)); return true;",
                 arguments: [:], in: nil, contentWorld: .page)
@@ -3682,6 +3770,7 @@ struct BookWebView: UIViewRepresentable {
             guard !curling, let host = web.superview else { return }
             curling = true
             defer { if curlPager == nil { curling = false } }
+            model.notePageTurn()
             guard let before = try? await web.takeSnapshot(configuration: nil) else {
                 web.evaluateJavaScript("turn(\(dir))", completionHandler: nil); return
             }
@@ -3696,7 +3785,8 @@ struct BookWebView: UIViewRepresentable {
             guard moved, let after = try? await web.takeSnapshot(configuration: nil) else {
                 // At a section edge the next section loads instead; that has its own transition.
                 cover.removeFromSuperview()
-                web.evaluateJavaScript("turn(\(dir))", completionHandler: nil)
+                // Moved but not pictured: it is there already.
+                if !moved { web.evaluateJavaScript("turn(\(dir))", completionHandler: nil) }
                 return
             }
             let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
@@ -3730,8 +3820,8 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { model.chrome = false; return }
             let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
             switch action {
-            case .previous: model.userNavigated = true; model.notePageTurn(); turnPage(-1)
-            case .next: model.userNavigated = true; model.notePageTurn(); turnPage(1)
+            case .previous: turnPage(-1)
+            case .next: turnPage(1)
             case .chrome: model.chrome = true
             }
         }

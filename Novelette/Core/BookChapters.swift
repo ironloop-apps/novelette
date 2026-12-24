@@ -37,17 +37,24 @@ struct BookChapters: Equatable {
         sections = order.count
         let index = Dictionary(order.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         var found: [Mark] = []
-        var seen: Set<String> = []
-        func collect(_ list: [PublicationNavigationItem]) {
+        // Where each spot is in `found`, and how deep in the contents its entry lies.
+        var seen: [String: (at: Int, depth: Int)] = [:]
+        func collect(_ list: [PublicationNavigationItem], depth: Int = 0) {
             for item in list {
                 if let resource = item.resourceId, let section = index[resource] {
                     let fragment = item.fragment.flatMap { $0.isEmpty ? nil : $0 }
-                    // "Part One" and "Chapter 1" at the very same spot are one place.
-                    if seen.insert(resource + "#" + (fragment ?? "")).inserted {
-                        found.append(Mark(id: item.id, title: item.title, section: section, resource: resource, fragment: fragment))
+                    let mark = Mark(id: item.id, title: item.title, section: section, resource: resource, fragment: fragment)
+                    let spot = resource + "#" + (fragment ?? "")
+                    // "Part One" and "Chapter 1" at the very same spot are one place, and the
+                    // chapter is what is being read there.
+                    if let known = seen[spot] {
+                        if depth > known.depth { found[known.at] = mark; seen[spot] = (known.at, depth) }
+                    } else {
+                        seen[spot] = (found.count, depth)
+                        found.append(mark)
                     }
                 }
-                collect(item.children ?? [])
+                collect(item.children ?? [], depth: depth + 1)
             }
         }
         collect(navigation)
@@ -75,15 +82,16 @@ struct BookChapters: Equatable {
         "notes", "endnotes", "footnotes", "bibliography", "references", "sources", "index", "glossary", "copyright", "credits", "permissions",
         "colophon", "newsletter", "newsletters", "excerpt", "extract", "preview", "bonus chapter", "interview", "backlist", "contents",
         "table of contents", "cover", "back cover", "back ad", "advertisement", "imprint", "dramatis personae", "further reading",
-        "discover more", "coming soon", "landmarks", "afterword",
+        "discover more", "coming soon", "landmarks", "afterword", "keep reading", "also from the publisher", "more from the publisher",
+        "praise", "books by the author", "more by the author",
     ]
     private static let phrases: [String] = [
         "acknowledg", "about the author", "about the publisher", "about the translator", "about the type", "about this book", "also by",
-        "also from", "other books by", "other titles by", "books by", "more by", "more from", "by the same author", "author's note",
+        "other books by", "other titles by", "by the same author", "author's note",
         "a note from the author", "a note on the", "note on the", "translator's note", "appendix", "appendices", "copyright page",
-        "sign up for", "keep reading", "excerpt from", "an excerpt from", "extract from", "an extract from", "preview of", "a preview of",
+        "sign up for", "excerpt from", "an excerpt from", "extract from", "an extract from", "preview of", "a preview of",
         "sneak peek", "a sneak peek", "reading group", "discussion questions", "questions for discussion", "a conversation with",
-        "an interview with", "interview with", "cast of characters", "list of characters", "praise for", "enjoyed this book",
+        "an interview with", "interview with", "cast of characters", "list of characters", "enjoyed this book",
     ]
 
     static func isBackMatter(_ title: String) -> Bool {

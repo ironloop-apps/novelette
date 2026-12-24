@@ -22,8 +22,12 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     var step: (Int) async -> Bool = { _ in false }
     /// Past the first or last page of a section: the neighbouring section loads.
     var boundary: (Int) -> Void = { _ in }
-    /// A turn began, by drag or tap.
+    /// A turn began, by drag or tap. It may still be let go of.
     var began: () -> Void = {}
+    /// The turn happened; called before the live page moves.
+    var turned: () -> Void = {}
+    /// The edge a drag is pulling at.
+    private var edgePull = 0
 
     private var current: UIImage?
     private var next: UIImage?
@@ -118,11 +122,17 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         for dir in [1, -1] {
             if dir > 0, next != nil || nextIsEdge { continue }
             if dir < 0, previous != nil || previousIsEdge { continue }
-            guard await peek(dir, in: web) else {
-                // Refused at an edge, or cut off after it had moved.
-                _ = await peekBack(in: web, count: place.count)
+            switch await BookPageStep.peek(dir, in: web) {
+            case .moved: break
+            case .edge:
                 if dir > 0 { nextIsEdge = true } else { previousIsEdge = true }
                 continue
+            case .failed:
+                // Cut off, perhaps after it had moved. Only the page itself says where its edges
+                // are; the pictures are made again when it next reports its place.
+                _ = await peekBack(in: web, count: place.count)
+                preparedFor = nil
+                return
             }
             let picture = try? await web.takeSnapshot(configuration: nil)
             // The page count changed under the pictures (fonts, a new size) or the page didn't
@@ -138,13 +148,6 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         }
         preparedFor = (place.page, place.count, size)
         pager.setViewControllers([page(current, step: 0)], direction: .forward, animated: false)
-    }
-
-    /// Moves the live page by one without telling anyone, and waits until it has drawn.
-    private func peek(_ dir: Int, in web: WKWebView) async -> Bool {
-        (try? await web.callAsyncJavaScript(
-            "if (!peekStep(dir)) return false; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
-            arguments: ["dir": dir], in: nil, contentWorld: .page)) as? Bool ?? false
     }
 
     /// Returns to the page the peek left, and says whether the page count is still `count`.
@@ -180,8 +183,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     /// A tap turn, curled through; false when the pictures aren't ready (the caller curls the old way).
     func turn(_ dir: Int) -> Bool {
         guard ready, !turning else { return false }
-        if dir > 0, nextIsEdge { boundary(1); return true }
-        if dir < 0, previousIsEdge { boundary(-1); return true }
+        if dir > 0 ? nextIsEdge : previousIsEdge { turned(); boundary(dir); return true }
         guard let image = dir > 0 ? next : previous else { return false }
         began()
         turning = true
@@ -194,13 +196,26 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         return true
     }
 
-    /// A drag at a section's first or last page loads the neighbouring section; anywhere else
-    /// UIKit's curl takes it (see `willTransitionTo`).
+    /// A drag at a section's first or last page loads the neighbouring section once it is let go of
+    /// far enough on; anywhere else UIKit's curl takes it (see `willTransitionTo`).
     @objc private func dragged(_ g: UIPanGestureRecognizer) {
-        guard g.state == .began, ready, !turning else { return }
-        let dir = ((g.velocity(in: g.view).x < 0) != rightToLeft) ? 1 : -1
-        if dir > 0, nextIsEdge { boundary(1) }
-        if dir < 0, previousIsEdge { boundary(-1) }
+        switch g.state {
+        case .began:
+            edgePull = 0
+            guard ready, !turning else { return }
+            let dir = ((g.velocity(in: g.view).x < 0) != rightToLeft) ? 1 : -1
+            if dir > 0 ? nextIsEdge : previousIsEdge { edgePull = dir; began() }
+        case .ended:
+            let dir = edgePull
+            edgePull = 0
+            guard dir != 0, !turning, let view = g.view,
+                  PageTurn.commits(dx: g.translation(in: view).x, velocity: g.velocity(in: view).x, width: view.bounds.width,
+                                   toLeft: (dir > 0) != rightToLeft) else { return }
+            turned()
+            boundary(dir)
+        case .cancelled, .failed: edgePull = 0
+        default: break
+        }
     }
 
     func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
@@ -238,6 +253,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     /// The curl landed: the live page moves on under the pictures, then they go.
     private func land(_ dir: Int) async {
         defer { turning = false; pendingStep = 0 }
+        turned()
         let moved = await step(dir)
         if moved {
             // Keep the pictures that are still right: the page left behind is the new neighbour.
