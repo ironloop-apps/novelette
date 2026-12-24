@@ -571,8 +571,9 @@ final class BookAIFeatureTours: ScreenshotTests {
         launch()
         openBookPage()
         openReader()
+        let settled = expectation(for: NSPredicate(format: "value CONTAINS 'shown=1'"), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, "page should settle after fonts load")
         func page() -> String { element("book.page").label }
-        sleep(2)
         let first = page()
         app.typeKey(.rightArrow, modifierFlags: [])
         sleep(2)

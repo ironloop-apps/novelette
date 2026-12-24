@@ -167,4 +167,18 @@ final class BookRecapsTests: XCTestCase {
         XCTAssertFalse(RecapLogic.cacheUsable(cachedBoundary: 1, cachedRevision: "r0", wanted: 5, revision: "r1"),
                        "positions from another revision of the book mean other sections")
     }
+
+    func testWhoFindsNamesWithoutMatchingBareTitles() {
+        let items: [PublicationWho.Item] = [
+            .init(name: "Wren Halloway", mentions: 2),
+            .init(name: "The clerk", mentions: 2),
+            .init(name: "The cold city", mentions: 2),
+            .init(name: "The lower-town bells", mentions: 1),
+        ]
+        XCTAssertEqual(WhoLogic.find("Halloway", in: items), .found([items[0]]))
+        XCTAssertEqual(WhoLogic.find("The clerk", in: items), .found([items[1]]))
+        XCTAssertEqual(WhoLogic.find("The harbour master", in: items), .unknown)
+        XCTAssertEqual(WhoLogic.find("The", in: items), .unknown)
+        XCTAssertEqual(WhoLogic.find("Mr unknown", in: items), .unknown)
+    }
 }

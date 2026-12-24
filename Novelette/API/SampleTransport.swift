@@ -49,6 +49,10 @@ struct SampleTransport: Transport {
                 return ok(["accepted": (body["words"] as? [J])?.count ?? 0, "queued": 0])
             case path == "/api/v1/ai/switches":
                 return ok(SampleBriefs.switches(body))
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress") && method == "PUT":
+                var loc = body
+                loc["updatedAt"] = Sample.iso(hoursAgo: 0)
+                return ok(["locator": loc])
             case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/finish"):
                 SampleBriefs.setFinished(String(path.split(separator: "/")[3]), method == "PUT")
                 return empty

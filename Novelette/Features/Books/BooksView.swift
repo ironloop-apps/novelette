@@ -847,6 +847,7 @@ final class BookReaderModel {
     @ObservationIgnored private var closed = false
     /// When the first page appeared.
     @ObservationIgnored private var shownAt: Date?
+    private(set) var isShown = false
     @ObservationIgnored private var leftAt: Date?
 
     /// Back on screen after something covered the whole reader.
@@ -855,7 +856,10 @@ final class BookReaderModel {
         if remoteCheck == .failed { recheck() }
     }
 
-    func pageShown() { if shownAt == nil { shownAt = Date() } }
+    func pageShown() {
+        if shownAt == nil { shownAt = Date() }
+        isShown = true
+    }
 
     /// Nobody has moved the page since the book opened, so there is no reading to keep.
     private var untouched: Bool {
@@ -1609,6 +1613,7 @@ final class BookReaderModel {
 
     func render(palette: ReaderPalette) {
         lastPalette = palette
+        isShown = false
         html = document(section: sectionIndex, palette: palette)
     }
 
@@ -2591,7 +2596,7 @@ struct BookReaderView: View {
             let label: String = "Page \(model.page ?? 1) of \(model.pageCount ?? 1)"
             Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
                 .accessibilityLabel(label)
-                .accessibilityValue(model.trace + " | " + model.debug)
+                .accessibilityValue(model.trace + " | " + model.debug + (model.isShown ? " shown=1" : ""))
                 .accessibilityIdentifier("book.page")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .allowsHitTesting(false)
@@ -3122,6 +3127,11 @@ final class BookWKWebView: WKWebView {
     override var safeAreaInsets: UIEdgeInsets { window?.safeAreaInsets ?? super.safeAreaInsets }
 
     override func buildMenu(with builder: UIMenuBuilder) {
+        if builder.system == .main {
+            builder.remove(menu: .find)
+            super.buildMenu(with: builder)
+            return
+        }
         let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.onMenu?("define") }
         let highlight = UIAction(title: "Highlight", image: UIImage(systemName: "highlighter")) { [weak self] _ in self?.onMenu?("highlight") }
         var children = [define, highlight]
@@ -3407,9 +3417,9 @@ struct BookWebView: UIViewRepresentable {
                 for script in queued { _ = try? await web.evaluateJavaScript(script) }
                 queued = []
                 // Fonts arriving reflow the text and the place is found again; show the page
-                // once that has happened (at most a second on), so it appears already in place.
+                // once that has happened (at most two seconds on), so it appears already in place.
                 _ = try? await web.callAsyncJavaScript(
-                    "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 120)); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
+                    "const late = new Promise(r => setTimeout(r, 2000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 150)); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
                     arguments: [:], in: nil, contentWorld: .page)
                 revealPage()
                 model.pageShown()
@@ -3760,7 +3770,7 @@ struct BookWebView: UIViewRepresentable {
             guard ready else { return nil }
             _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(document.highlights)); true")
             _ = try? await spare.callAsyncJavaScript(
-                "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 250)); return true;",
+                "const late = new Promise(r => setTimeout(r, 2000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 250)); return true;",
                 arguments: [:], in: nil, contentWorld: .page)
             guard web.window != nil, spare.frame == web.frame, spare.safeAreaInsets == web.safeAreaInsets,
                   let image = try? await spare.takeSnapshot(configuration: nil), !Self.isBlank(image) else { return nil }

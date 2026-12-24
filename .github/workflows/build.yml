@@ -6,6 +6,10 @@ on:
     paths-ignore: [".github/workflows/profile.yml", "scripts/profile-summary.py"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      tours:
+        description: "Only these UI tours, such as: iphone:ReaderTours ipad:BookAITours (empty: all)"
+        default: ""
 
 concurrency:
   group: build-${{ github.ref }}
@@ -86,6 +90,8 @@ jobs:
       # Off main nothing is released, so the tours follow on the machine already held.
       - name: UI tours
         if: github.ref != 'refs/heads/main'
+        env:
+          TOURS: ${{ inputs.tours }}
         run: scripts/ui-tours.sh "$BUILD_NUMBER"
 
       - uses: actions/upload-artifact@v4

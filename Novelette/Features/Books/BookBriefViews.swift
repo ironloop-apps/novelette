@@ -517,6 +517,9 @@ struct WhoIsThisSheet: View {
     /// For someone the list doesn't have yet; nil where these aren't offered.
     var explainThis: (() -> Void)? = nil
     var ask: (() -> Void)? = nil
+    /// Room for someone new: a few lines and the two buttons under them.
+    private static let low = PresentationDetent.height(380)
+    @State private var detent = low
 
     var body: some View {
         let match = WhoLogic.find(selection.text, in: ai.who?.items ?? [])
@@ -567,7 +570,7 @@ struct WhoIsThisSheet: View {
             }
             .task { await ai.loadRelations() }
         }
-        .presentationDetents([.height(320), .large])
+        .presentationDetents([Self.low, .large], selection: $detent)
     }
 
     private func isFound(_ match: WhoLogic.Match) -> Bool {
@@ -608,6 +611,7 @@ struct WhoIsThisSheet: View {
             if let relations = ai.relations, RelationsLogic.hasConnections(for: person.name, in: relations) {
                 NavigationLink {
                     CharacterConnectionsView(person: person.name, relations: relations, label: label, surface: surface)
+                        .onAppear { detent = .large }
                 } label: {
                     Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
                 }

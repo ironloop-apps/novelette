@@ -136,6 +136,7 @@ final class ReaderPresenter {
         }
         let controller = ReaderHostingController(requestId: id, rootView: content)
         controller.modalPresentationStyle = .fullScreen
+        controller.removeFindMenu = kind == .book
         // Sepia and Light read light, Dark and Black dark, System follows the app.
         controller.style = { [weak app = self.app] in
             guard let app, app.reader.theme != .system else { return .unspecified }
@@ -186,6 +187,8 @@ final class ReaderHostingController: UIHostingController<AnyView> {
     /// `.preferredColorScheme` no longer reaches what it presents, so popovers, sheets, the
     /// card over the page and the keyboard went dark over a sepia page in a dark app.
     var style: (() -> UIUserInterfaceStyle)?
+    /// Removes the system Find menu (⌘F) while a book is open so BookWKWebView handles it.
+    var removeFindMenu = false
 
     /// Applies the style, and again whenever the reader's theme changes.
     func followStyle() {
@@ -211,11 +214,24 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         PerfProbeView.install(in: view)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if removeFindMenu { UIMenuSystem.main.setNeedsRebuild() }
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        if removeFindMenu, builder.system == .main {
+            builder.remove(menu: .find)
+        }
+        super.buildMenu(with: builder)
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // Gone for good (not just covered by something it presented): the close button's dismiss,
         // or the system's swipe down, which a cancelled swipe never reaches.
         guard isBeingDismissed || presentingViewController == nil else { return }
+        if removeFindMenu { UIMenuSystem.main.setNeedsRebuild() }
         let closed = onClosed
         onClosed = nil
         closed?()
