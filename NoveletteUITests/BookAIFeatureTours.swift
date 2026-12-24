@@ -29,7 +29,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.close")
     }
 
-    private func item(_ title: String) -> XCUIElement {
+    private func menuItem(_ title: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
@@ -41,7 +41,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     private func openLost() {
         showControls()
         if !pad { wait("book.more").tap() }
-        let lost = pad ? wait("book.lost") : item("I'm Lost")
+        let lost = pad ? wait("book.lost") : menuItem("I'm Lost")
         XCTAssertTrue(lost.waitForExistence(timeout: 4), "the reader offers I'm Lost")
         lost.tap()
     }
@@ -145,7 +145,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(element("whois.done").waitForNonExistence(timeout: 5))
         showControls()
         wait("book.more").tap()
-        item("After the Last Page").tap()
+        menuItem("After the Last Page").tap()
         wait("brief.part.0", 20)
         checkSepia("After the Last Page", done: "brief.done")
     }
@@ -159,8 +159,8 @@ final class BookAIFeatureTours: ScreenshotTests {
         openReader()
         showControls()
         wait("book.more").tap()
-        XCTAssertTrue(item("Find in Book").waitForExistence(timeout: 3))
-        XCTAssertFalse(item("After the Last Page").exists, "nor in its menu")
+        XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3))
+        XCTAssertFalse(menuItem("After the Last Page").exists, "nor in its menu")
         tapAt(0.5, 0.8)
         sleep(1)
         showControls()
@@ -226,7 +226,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         snap("five-14-shelf-new")
         wait("shelf.discover.menu").tap()
-        XCTAssertTrue(item("New Recommendations").waitForExistence(timeout: 3), "the shelf's own menu has it too")
+        XCTAssertTrue(menuItem("New Recommendations").waitForExistence(timeout: 3), "the shelf's own menu has it too")
         snap("five-15-shelf-menu")
     }
 
@@ -285,9 +285,9 @@ final class BookAIFeatureTours: ScreenshotTests {
         showControls()
         XCTAssertFalse(element("book.lost").exists)
         wait("book.more").tap()
-        XCTAssertTrue(item("Previously On").waitForExistence(timeout: 3), "what is still on stays")
-        XCTAssertTrue(item("Find in Book").exists)
-        for gone in ["I'm Lost", "Ask the Book", "Who's Who"] { XCTAssertFalse(item(gone).exists, "\(gone) is gone from the menu") }
+        XCTAssertTrue(menuItem("Previously On").waitForExistence(timeout: 3), "what is still on stays")
+        XCTAssertTrue(menuItem("Find in Book").exists)
+        for gone in ["I'm Lost", "Ask the Book", "Who's Who"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
         snap("five-21-reader-menu-some-off")
         tapAt(0.5, 0.8)
         sleep(1)
@@ -322,8 +322,8 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertFalse(element("previously.card").exists, "no card after a break")
         showControls()
         wait("book.more").tap()
-        XCTAssertTrue(item("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
-        for gone in ["I'm Lost", "Ask the Book", "Who's Who", "Previously On"] { XCTAssertFalse(item(gone).exists, "\(gone) is gone") }
+        XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
+        for gone in ["I'm Lost", "Ask the Book", "Who's Who", "Previously On"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
         snap("five-24-menu-only-find")
     }
 }
