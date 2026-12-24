@@ -93,7 +93,7 @@ actor LiveUpdates {
         let waiting = waiters.filter { $0.value.id == event.id }.map(\.key)
         if waiting.isEmpty {
             missed.append(event.id)
-            missed = missed.suffix(20)
+            missed = Array(missed.suffix(20))
         }
         waiting.forEach(finish)
     }
