@@ -5,21 +5,21 @@ import Foundation
 
 /// One tool with its own switch. The raw value is the server's name for it.
 enum AIFeature: String, CaseIterable, Codable, Hashable {
-    case previously, who, connections, lost, ask, explain, words
+    case previously, who, connections, timeline, lost, ask, talk, theories, explain, words, wordPractice
     case afterword, series, year
-    case nextRead, mood, recommendations, tags
+    case libraryAsk, before, nextRead, mood, recommendations, tags
 
     enum Group: String, CaseIterable, Identifiable {
-        case reading = "While Reading", finished = "After a Book", choosing = "Choosing a Book"
+        case reading = "While Reading", finished = "After a Book", choosing = "Your Library"
         var id: String { rawValue }
         var features: [AIFeature] { AIFeature.allCases.filter { $0.group == self } }
     }
 
     var group: Group {
         switch self {
-        case .previously, .who, .connections, .lost, .ask, .explain, .words: return .reading
+        case .previously, .who, .connections, .timeline, .lost, .ask, .talk, .theories, .explain, .words, .wordPractice: return .reading
         case .afterword, .series, .year: return .finished
-        case .nextRead, .mood, .recommendations, .tags: return .choosing
+        case .libraryAsk, .before, .nextRead, .mood, .recommendations, .tags: return .choosing
         }
     }
 
@@ -28,13 +28,19 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .previously: return "Previously On"
         case .who: return "Who's Who"
         case .connections: return "Character Connections"
+        case .timeline: return "Timeline"
         case .lost: return "I'm Lost"
         case .ask: return "Ask the Book"
+        case .talk: return "Talk About the Book"
+        case .theories: return "My Theories"
         case .explain: return "Explain"
         case .words: return "Word Explanations"
+        case .wordPractice: return "Word Practice"
         case .afterword: return "After the Last Page"
         case .series: return "The Story So Far"
         case .year: return "Year in Books Summary"
+        case .libraryAsk: return "Ask Your Library"
+        case .before: return "Before You Start"
         case .nextRead: return "What to Read Next"
         case .mood: return "Pick by Mood"
         case .recommendations: return "Recommendations"
@@ -48,13 +54,19 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .previously: return "Recaps of the parts you've finished."
         case .who: return "Everyone named so far, and Who Is This? on a selected name."
         case .connections: return "How the people in Who's Who know each other, and the Cast Map."
+        case .timeline: return "What happened when, in books that jump in time."
         case .lost: return "Explains the scene you're in: where, who, and what led here."
         case .ask: return "Answers questions from what you've read."
+        case .talk: return "A conversation about a book, only as far as you've read."
+        case .theories: return "Your guesses, checked once you finish the book."
         case .explain: return "Explains a passage you select."
         case .words: return "What a saved word means in its sentence."
+        case .wordPractice: return "Your saved words again, just before you'd forget them."
         case .afterword: return "The ending explained, once you've finished."
         case .series: return "Earlier books in a series, before you start the next."
         case .year: return "A few written lines about your reading year."
+        case .libraryAsk: return "Answers from everything you've read, in all your books."
+        case .before: return "What kind of read an unopened book is."
         case .nextRead: return "Compares the unread books you own."
         case .mood: return "Finds a book in your library for a mood."
         case .recommendations: return "Picks from your library, and new books you might like."
@@ -63,7 +75,13 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
     }
 
     /// The tool this one is opened from: off without it.
-    var parent: AIFeature? { self == .connections ? .who : nil }
+    var parent: AIFeature? {
+        switch self {
+        case .connections: return .who
+        case .wordPractice: return .words
+        default: return nil
+        }
+    }
 }
 
 /// GET and PUT /api/v1/ai/switches. A tool the server doesn't name is on.

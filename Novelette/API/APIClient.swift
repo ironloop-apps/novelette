@@ -125,7 +125,8 @@ final class APIClient: @unchecked Sendable {
         }
         guard (200..<300).contains(response.statusCode) else {
             DiagnosticLog.shared.record("\(method) \(path) → \(response.statusCode)", level: "warn")
-            if response.statusCode == 401 || response.statusCode == 403 { throw APIError.unauthorized }
+            // A wrong key is a 401; a 403 is a tool the reader has switched off.
+            if response.statusCode == 401 { throw APIError.unauthorized }
             throw APIError.status(response.statusCode)
         }
         return data
@@ -347,6 +348,48 @@ final class APIClient: @unchecked Sendable {
         try await send("POST", "/api/v1/recommendations/next", body: ["again": again])
     }
     func brief(id: String) async throws -> BookBrief { try await get("/api/v1/briefs/\(esc(id))") }
+
+    // Before You Start and Timeline
+    /// `write`: have it written now if it isn't yet.
+    func before(publicationId: String, write: Bool) async throws -> BookBefore {
+        let path = "/api/v1/publications/\(esc(publicationId))/before"
+        return write ? try await send("POST", path, body: [String: String]()) : try await get(path)
+    }
+    func timeline(publicationId: String) async throws -> BookTimeline { try await get("/api/v1/publications/\(esc(publicationId))/timeline") }
+
+    // Talk About the Book
+    func talk(publicationId: String) async throws -> TalkThread { try await get("/api/v1/publications/\(esc(publicationId))/talk") }
+    func say(publicationId: String, question: String) async throws -> TalkTurn {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/talk", body: ["question": question])
+    }
+    func deleteTalk(publicationId: String) async throws { try await raw("DELETE", "/api/v1/publications/\(esc(publicationId))/talk") }
+    func talkTurn(id: String) async throws -> TalkTurn { try await get("/api/v1/talk/\(esc(id))") }
+    func retryTalk(id: String) async throws -> TalkTurn { try await send("POST", "/api/v1/talk/\(esc(id))/retry", body: [String: String]()) }
+    func deleteTalkTurn(id: String) async throws { try await raw("DELETE", "/api/v1/talk/\(esc(id))") }
+
+    // My Theories
+    func theories(publicationId: String) async throws -> TheoryList { try await get("/api/v1/publications/\(esc(publicationId))/theories") }
+    func addTheory(publicationId: String, text: String) async throws -> BookTheory {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/theories", body: ["text": text])
+    }
+    func editTheory(id: String, text: String) async throws -> BookTheory { try await send("PUT", "/api/v1/theories/\(esc(id))", body: ["text": text]) }
+    func deleteTheory(id: String) async throws { try await raw("DELETE", "/api/v1/theories/\(esc(id))") }
+    /// Asks how the guesses turned out; `id` asks for that one again.
+    func checkTheories(publicationId: String, id: String? = nil) async throws -> TheoryList {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/theories/check", body: id.map { ["id": $0] } ?? [:])
+    }
+
+    // Word practice
+    func practice(limit: Int = 100) async throws -> PracticeDeck { try await get("/api/v1/wordbank/practice", query: ["limit": String(limit)]) }
+    func answerWord(id: String, answer: String, answerId: String) async throws -> PracticeCard {
+        try await send("POST", "/api/v1/wordbank/words/\(esc(id))/answer", body: ["answer": answer, "answerId": answerId])
+    }
+    func undoWordAnswer() async throws -> PracticeCard { try await send("POST", "/api/v1/wordbank/practice/undo", body: [String: String]()) }
+
+    // Ask Your Library
+    func askLibrary(question: String) async throws -> LibraryAnswer { try await send("POST", "/api/v1/ask", body: ["question": question]) }
+    func libraryAnswer(id: String) async throws -> LibraryAnswer { try await get("/api/v1/asks/\(esc(id))") }
+    func libraryAnswers() async throws -> [LibraryAnswer] { try await get("/api/v1/ask", query: ["limit": "30"], as: Items<LibraryAnswer>.self).items ?? [] }
 
     // Which AI tools are on, kept by the server for every device.
     func aiSwitches() async throws -> AISwitches { try await get("/api/v1/ai/switches") }
