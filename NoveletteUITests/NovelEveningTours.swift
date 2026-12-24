@@ -82,4 +82,33 @@ final class NovelEveningTours: ScreenshotTests {
         XCTAssertTrue(app.buttons["Retry Failed"].waitForExistence(timeout: 4), "it can be tried again")
         snap("84-download-failed")
     }
+
+    /// Three thousand chapters: one tap to the one being read, and any other by its number or title.
+    func testFindChapterInLongList() {
+        launch(["-largeLibrary"])
+        tab("Browse").tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("quill\n")
+        wait("result.n-quill").tap()
+        XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))
+        wait("novel.goToCurrent").tap()
+        XCTAssertTrue(waitHittable(element("chapter.n-quill-c3"), 5), "the chapter being read is in view")
+        snap("85-current-chapter")
+        for _ in 0..<3 { app.swipeUp() }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        wait("result.n-quill").tap()
+        wait("novel.findChapter").tap()
+        let field = wait("novel.search")
+        field.typeText("1207")
+        XCTAssertTrue(waitHittable(element("chapter.n-quill-c1207"), 5), "a number finds its chapter")
+        XCTAssertFalse(element("chapter.n-quill-c1206").exists, "and leaves the others out")
+        snap("86-find-chapter")
+        wait("novel.search.cancel").tap()
+        XCTAssertTrue(waitHittable(element("novel.findChapter"), 4), "Cancel brings the whole list back")
+        wait("novel.findChapter").tap()
+        wait("novel.search").typeText("zzz")
+        XCTAssertTrue(app.staticTexts["No chapters found for “zzz”."].waitForExistence(timeout: 4), "nothing found is said")
+    }
 }

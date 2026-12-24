@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+struct ChapterJump: Equatable { var id: String; var token = UUID() }
+
 /// A novel's page as Apple's apps build long lists: one UICollectionView with native list
 /// rows for the chapters (reused, diffed, only changed rows reconfigured), a pinned section
 /// header, and the SwiftUI cover header and shelves hosted as the first and last cells.
@@ -22,6 +24,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     /// The filter and sort in effect: when it changes, the top of the chapter list is
     /// brought into view (as in Mail), instead of staying anchored to whatever was visible.
     var orderKey: AnyHashable
+    /// A chapter to bring into view, once for each token.
+    var jump: ChapterJump? = nil
     var header: () -> Header
     var chapterHeader: () -> ChapterHeader
     var footer: () -> Footer
@@ -39,6 +43,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         let view = UICollectionView(frame: .zero, collectionViewLayout: coordinator.makeLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .onDrag
         view.delegate = coordinator
         let refresh = UIRefreshControl()
         refresh.addTarget(coordinator, action: #selector(Coordinator.refresh(_:)), for: .valueChanged)
@@ -71,6 +76,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private var lastIds: [String] = []
         private var lastShowChapters = false
         private var lastOrderKey: AnyHashable?
+        private var lastJump: UUID?
         /// The filter or sort changed; its new rows arrive in a later update.
         private var revealPending = false
         private weak var collectionView: UICollectionView?
@@ -195,6 +201,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             defer { self.transaction = Transaction() }
             let started = CFAbsoluteTimeGetCurrent()
             defer { PerfProbe.shared.record("list.apply", CFAbsoluteTimeGetCurrent() - started) }
+            defer { jumpIfAsked() }
             // The hosted parts are rebuilt only if what they show changed.
             // Only parts already on screen once; the rest are built when first shown.
             for kind in ["header", "footer", "bar"] where boxes[kind] != nil { refresh(kind) }
@@ -251,6 +258,22 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                     dataSource.apply(snapshot, animatingDifferences: false)
                 }
             }
+        }
+
+        private func jumpIfAsked() {
+            guard let jump = parent.jump, jump.token != lastJump, dataSource?.indexPath(for: jump.id) != nil else { return }
+            lastJump = jump.token
+            revealPending = false
+            centre(jump.id)
+            // Rows above it were only estimated until it was scrolled to; now it lands exactly.
+            DispatchQueue.main.async { [weak self] in self?.centre(jump.id) }
+        }
+
+        private func centre(_ id: String) {
+            guard let view = collectionView, let path = dataSource?.indexPath(for: id),
+                  path.section < view.numberOfSections, path.item < view.numberOfItems(inSection: path.section) else { return }
+            view.layoutIfNeeded()
+            view.scrollToItem(at: path, at: .centeredVertically, animated: false)
         }
 
         /// If the list was scrolled past the "Chapters" row, put that row back at the top.

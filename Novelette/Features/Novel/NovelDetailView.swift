@@ -78,13 +78,14 @@ struct NovelDetailPage: View {
     private struct ListKey: Equatable {
         var count: Int; var fetchedAt: Date?; var readCount: Int; var cachedCount: Int; var downloads: Int
         var read: ReadFilter; var download: DownloadFilter; var cache: CacheFilter; var sort: SortMode; var newestFirst: Bool
+        var term: String
     }
 
     private var listKey: ListKey {
         ListKey(count: chapters.count, fetchedAt: entry.fetchedAt, readCount: chapters.reduce(0) { $0 + ($1.isRead ? 1 : 0) },
                 cachedCount: chapters.reduce(0) { $0 + ($1.cached == true ? 1 : 0) },
                 downloads: downloadFilter == .any ? 0 : app.downloads.revision,
-                read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst)
+                read: readFilter, download: downloadFilter, cache: cacheFilter, sort: sortMode, newestFirst: newestFirst, term: term)
     }
 
     private func computeShown() -> [ChapterSummary] {
@@ -109,8 +110,28 @@ struct NovelDetailPage: View {
         case .source: list.sort { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }
         case .added: list.sort { ($0.discoveredAt ?? "", $0.number) < ($1.discoveredAt ?? "", $1.number) }
         }
-        return newestFirst ? list.reversed() : list
+        return ChapterSearch.find(term, in: newestFirst ? list.reversed() : list)
     }
+
+    // MARK: Finding a chapter
+
+    @State private var searching = false
+    @State private var term = ""
+    @State private var jump: ChapterJump?
+    private var noMatch: Bool { shownChapters.isEmpty && !chapters.isEmpty && (!term.isEmpty || activeFilterCount > 0) }
+    /// The chapter reading goes on at, if the list as filtered has it.
+    private var currentShown: String? {
+        guard let id = continueTarget?.id, resume?.resumeChapterId != nil || chapters.contains(where: \.isRead) else { return nil }
+        return !term.isEmpty || shownChapters.contains { $0.id == id } ? id : nil
+    }
+
+    private func goToCurrent() {
+        guard let id = currentShown else { return }
+        endSearch()
+        jump = ChapterJump(id: id)
+    }
+
+    private func endSearch() { searching = false; term = "" }
 
     /// Resume point: the server's, else the first unread chapter, else the first chapter.
     private var continueTarget: ChapterSummary? {
@@ -137,11 +158,13 @@ struct NovelDetailPage: View {
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
                                  linked: linked, related: related, similar: similar, wide: wide),
-            barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting)],
+            barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
+                     AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated),
+                                 hydrated: novel?.chaptersHydrated, noMatch: noMatch),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
-                       AnyHashable(sortMode), AnyHashable(newestFirst)],
+                       AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
+            jump: jump,
             header: { pageHeader.modifier(HostedAppStyle(app: app)) },
             chapterHeader: { chapterHeader.modifier(HostedAppStyle(app: app)) },
             footer: { pageFooter.modifier(HostedAppStyle(app: app)) },
@@ -248,7 +271,7 @@ struct NovelDetailPage: View {
         var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
     }
     private struct FooterKey: Hashable {
-        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var noMatch: Bool
     }
 
     private var pageHeader: some View {
@@ -311,6 +334,9 @@ struct NovelDetailPage: View {
 
     private var pageFooter: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if noMatch {
+                Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
+            }
             if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
                 Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
                     .foregroundStyle(.secondary)
@@ -417,18 +443,35 @@ struct NovelDetailPage: View {
     }
 
     private var chapterHeader: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
-            if activeFilterCount > 0 {
-                Text("\(shownChapters.count) of \(chapters.count)").font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: searching ? .center : .firstTextBaseline, spacing: 18) {
+            if searching {
+                ChapterSearchField(term: $term, cancel: endSearch)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Chapters").font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                    if activeFilterCount > 0 {
+                        Text("\(shownChapters.count) of \(chapters.count)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                // Only where there is something to look for: a short list is all in view.
+                if chapters.count > 20 {
+                    if currentShown != nil, !selecting {
+                        Button(action: goToCurrent) { Image(systemName: "bookmark") }
+                            .accessibilityLabel("Go to Current Chapter")
+                            .accessibilityIdentifier("novel.goToCurrent")
+                    }
+                    Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel("Find Chapter")
+                        .accessibilityIdentifier("novel.findChapter")
+                }
+                Button(selecting ? "Done" : "Select") {
+                    withAnimation { selecting.toggle(); selected = [] }
+                }
+                .accessibilityIdentifier("novel.select")
             }
-            Spacer()
-            Button(selecting ? "Done" : "Select") {
-                withAnimation { selecting.toggle(); selected = [] }
-            }
-            .font(.subheadline)
-            .accessibilityIdentifier("novel.select")
         }
+        .font(.subheadline)
         .padding(.top, 12).padding(.bottom, 6)
         .padding(.horizontal, 20)
     }
@@ -603,6 +646,9 @@ struct NovelDetailPage: View {
             // into submenus, so the whole menu fits on screen (flat, it ran to 17 rows).
             Menu {
                 Section {
+                    if currentShown != nil {
+                        Button(action: goToCurrent) { Label("Go to Current Chapter", systemImage: "bookmark") }
+                    }
                     Button { withAnimation { selecting = true } } label: { Label("Select Chapters", systemImage: "checklist") }
                     Button { checkSource(asked: true) } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
                     if let url = novel?.url, let link = URL(string: url) {
@@ -734,6 +780,37 @@ struct NovelDetailPage: View {
             // The page is already showing, so the error goes in an alert, not the empty-page message.
             notice = error.localizedDescription
         }
+    }
+}
+
+/// The field that takes the place of the Chapters row's title and buttons while searching.
+private struct ChapterSearchField: View {
+    @Binding var term: String
+    let cancel: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Number or title", text: $term)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("novel.search")
+                if !term.isEmpty {
+                    Button { term = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                }
+            }
+            .font(.body)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color(.secondarySystemFill), in: Capsule())
+            Button("Cancel", action: cancel).accessibilityIdentifier("novel.search.cancel")
+        }
+        .onAppear { focused = true }
     }
 }
 
