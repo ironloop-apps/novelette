@@ -777,6 +777,10 @@ final class LibraryViewController: UIViewController {
                                actions: failed ? [.init(title: "Try Again") { [weak self] in Task { await self?.app.loadPublications(force: true) } }] : [])
             } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.text.isEmpty {
                 showNoResults(bookQuery.text)
+            } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.source.isEmpty {
+                // The chosen source has no books left: the filter is remembered, so say so.
+                emptyView.show(image: "line.3.horizontal.decrease.circle", title: "No Matches", text: "No books match the current filter.",
+                               actions: [.init(title: "Clear Filters") { [weak self] in self?.bookQuery.source = ""; self?.refresh(animated: true) }])
             } else {
                 emptyView.hide()
             }
@@ -919,10 +923,10 @@ final class LibraryViewController: UIViewController {
         apply(sections, reload: true)
     }
 
-    /// Newest first or oldest first, shared by both shelves.
-    private func directionElements() -> UIMenu {
+    /// The sort's direction, shared by both shelves and named for what is being sorted.
+    private func directionElements(_ names: (String, String)) -> UIMenu {
         UIMenu(options: .displayInline, children: [false, true].map { oldest in
-            UIAction(title: oldest ? "Oldest First" : "Newest First", state: novelQuery.oldestFirst == oldest ? .on : .off) { [weak self] _ in
+            UIAction(title: oldest ? names.1 : names.0, state: novelQuery.oldestFirst == oldest ? .on : .off) { [weak self] _ in
                 self?.novelQuery.oldestFirst = oldest
                 self?.bookQuery.reversed = oldest
                 self?.refresh(animated: true)
@@ -939,7 +943,7 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: novelQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements()])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(novelQuery.sort.directions)])
     }
 
     /// Filters keep the menu open while they are chosen, as in Aidoku; the open menu is redrawn
@@ -1041,7 +1045,7 @@ final class LibraryViewController: UIViewController {
         }
         return UIMenu(title: "Sort By", subtitle: bookQuery.sort.rawValue, image: UIImage(systemName: "arrow.up.arrow.down"),
                       identifier: UIMenu.Identifier("library.sort"),
-                      children: [UIMenu(options: .displayInline, children: methods), directionElements()])
+                      children: [UIMenu(options: .displayInline, children: methods), directionElements(bookQuery.sort.directions)])
     }
 
     private func bookViewMenu() -> UIMenu {

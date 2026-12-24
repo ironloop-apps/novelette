@@ -40,6 +40,38 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertTrue(visit.reached(0.44))
     }
 
+    func testANoteBeyondHomeDoesNotEndTheVisit() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.1), "a search result early in the book")
+        visit.followedLink()
+        XCTAssertFalse(visit.reached(0.95), "its note at the end of the book")
+        visit.turned()
+        XCTAssertFalse(visit.reached(0.96), "reading the notes")
+        visit.followedLink()
+        XCTAssertFalse(visit.reached(0.1), "back to the search result")
+    }
+
+    func testANotesLinkBackEndsTheVisit() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.95), "the note")
+        var scrolled = visit
+        visit.followedLink()
+        XCTAssertTrue(visit.reached(0.42, samePage: true), "back on the page left")
+        scrolled.followedLink()
+        XCTAssertTrue(scrolled.reached(0.422), "scrolling lands on the number, just below the top")
+    }
+
+    func testSkippingPastTheReadersSectionIsNotReadingUpToIt() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.3))
+        visit.turned()
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.6), "the next section's start")
+    }
+
     func testAnUnknownHomeIsNeverReached() {
         var visit = PlaceVisit(home: nil)
         visit.jumped()
@@ -64,6 +96,17 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.remote(place("res-0", at: "2026-12-24T09:00:00Z"), local: mine, moved: false, shownFor: 0), .ignore)
         XCTAssertEqual(PlaceLogic.remote(place("res-0"), local: mine, moved: false, shownFor: 0), .ignore, "undated")
         XCTAssertEqual(PlaceLogic.remote(place("res-1", 0.31, at: "2026-12-24T12:00:00Z"), local: mine, moved: false, shownFor: 0), .ignore, "the same place")
+    }
+
+    func testTheBooksPageShowsThePlaceJustRead() {
+        func book(_ total: Double?, _ read: String?) -> Publication {
+            Publication(id: "b", title: "B", activeRevisionId: "r", totalProgression: total, lastReadAt: read)
+        }
+        let old = book(0.42, "2026-12-24T10:00:00.123456Z"), here = book(0.5, "2026-12-24T11:00:00Z")
+        XCTAssertEqual(ShelfLogic.withLatestPlace(old, here: here).totalProgression, 0.5, "the last save has not arrived yet")
+        XCTAssertEqual(ShelfLogic.withLatestPlace(here, here: old).totalProgression, 0.5, "read further elsewhere")
+        XCTAssertNil(ShelfLogic.withLatestPlace(book(nil, nil), here: book(nil, "2026-12-24T11:00:00Z")).totalProgression, "started over")
+        XCTAssertEqual(ShelfLogic.withLatestPlace(old, here: nil), old)
     }
 
     // MARK: Readout and next volume

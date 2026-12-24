@@ -14,6 +14,8 @@ struct PlaceVisit: Equatable {
     private var moved = false
     /// Where the page has been seen since the last jump, against home.
     private var seen: Side?
+    /// The last jump was a link in the text, which may be a note's way back to the page left.
+    private var followed = false
 
     init(home: PublicationLocator?) { self.home = home }
 
@@ -21,6 +23,16 @@ struct PlaceVisit: Equatable {
     mutating func jumped() {
         moved = false
         seen = nil
+        followed = false
+    }
+
+    /// A link in the text while looking something up: a note, or the note's link back. It ends
+    /// the visit only by landing at home; landing on the far side of it (the notes at the end of
+    /// the book) is not reading up to it.
+    mutating func followedLink() {
+        moved = true
+        seen = nil
+        followed = true
     }
 
     /// The reader turned a page or scrolled.
@@ -31,7 +43,10 @@ struct PlaceVisit: Equatable {
     /// page the reader left; a jump to words lower down on it reports a place just past its top.
     mutating func reached(_ total: Double, samePage: Bool = false) -> Bool {
         guard let homeTotal = home?.totalProgression else { return samePage && moved }
-        let slack = 0.0001
+        // A link back lands on the note's number, a little below the top of the page left
+        // (scrolling has no pages to compare).
+        let slack = followed ? 0.005 : 0.0001
+        followed = false
         let side: Side = samePage || abs(total - homeTotal) <= slack ? .at : total < homeTotal ? .before : .after
         guard moved, let seen else {
             self.seen = side
@@ -79,6 +94,19 @@ enum PlaceLogic {
     /// The page readout. With one section open at a time the numbers are the section's, and say so.
     static func pageReadout(page: Int, count: Int, section: Bool) -> String {
         "Page \(page) of \(count)" + (section ? " in section" : "")
+    }
+}
+
+extension ShelfLogic {
+    /// A book as the server has it, with this device's place where that is the later one: the
+    /// page asks as the reader closes, often before the last save has arrived.
+    static func withLatestPlace(_ fresh: Publication, here: Publication?) -> Publication {
+        guard let here, here.id == fresh.id, let mine = PlaceLogic.date(here.lastReadAt),
+              mine > PlaceLogic.date(fresh.lastReadAt) ?? .distantPast else { return fresh }
+        var book = fresh
+        book.totalProgression = here.totalProgression
+        book.lastReadAt = here.lastReadAt
+        return book
     }
 }
 
