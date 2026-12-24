@@ -165,4 +165,16 @@ final class NovelEveningTours: ScreenshotTests {
     }
     func testScrollOnInSepia() { scrollOn("sepia", "89-scroll-next-sepia") }
     func testScrollOnInDark() { scrollOn("dark", "90-scroll-next-dark") }
+
+    /// A new-chapter notification tapped while reading: the reader closes and that novel is there.
+    func testNotificationWhileReading() {
+        launch(["-novelTapped", "n-tide"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3", timeout: 8)
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 25), "the reader makes way")
+        let title = app.staticTexts.matching(NSPredicate(format: "identifier == 'novel.title' AND label == 'Tidewright'")).firstMatch
+        XCTAssertTrue(waitHittable(title, 6), "the page of the novel tapped is in view")
+        snap("91-notification-while-reading")
+    }
 }

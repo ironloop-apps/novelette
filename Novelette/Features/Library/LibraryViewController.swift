@@ -187,6 +187,10 @@ final class LibraryViewController: UIViewController {
         track()
         // A notification tap can ask for a novel before this screen existed.
         DispatchQueue.main.async { [weak self] in self?.openRequestedNovel() }
+        // For the tours: a notification about this novel is tapped a while after the start.
+        if app.isUITesting, let novel = UserDefaults.standard.string(forKey: "novelTapped") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.app.openNovelFromPush = novel }
+        }
         // The Books shelf shows its saved list at once and refreshes when stale.
         Task { await app.loadPublications() }
         Task { await app.shelves.load() }
@@ -452,13 +456,25 @@ final class LibraryViewController: UIViewController {
     private func openRequestedNovel() {
         guard let id = app.openNovelFromPush else { return }
         app.openNovelFromPush = nil
+        // It would open unseen under a reader or a sheet: those close first. A reader keeps its
+        // place, as from its close button.
+        if app.readerRequest != nil || app.bookRequest != nil {
+            app.readerRequest = nil
+            app.bookRequest = nil
+        } else if let tabs = navigation?.tabBarController, tabs.presentedViewController != nil {
+            tabs.dismiss(animated: true)
+        }
         // A page opened over Select mode would keep its toolbar and the hidden tab bar.
         if isEditing { setEditing(false, animated: false) }
         // The Library tab comes forward, from whichever tab was showing.
         if let navigation, let tabs = navigation.tabBarController, tabs.selectedViewController !== navigation {
             tabs.selectedViewController = navigation
         }
+        app.prepareNovel(id)
         navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
+        // The chapter it is about came out since the list was fetched, however lately that was.
+        let app = self.app
+        Task { await app.loadNovel(id, force: true) }
     }
 
     private func modelChanged() {
