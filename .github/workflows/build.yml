@@ -38,7 +38,7 @@ jobs:
   build:
     needs: number
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.ref == 'refs/heads/main' && 30 || 270 }}
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
@@ -83,22 +83,28 @@ jobs:
           path: build/Novelette.ipa
           retention-days: 7
 
+      # Off main nothing is released, so the tours follow on the machine already held.
+      - name: UI tours
+        if: github.ref != 'refs/heads/main'
+        run: scripts/ui-tours.sh "$BUILD_NUMBER"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref != 'refs/heads/main'
+        with:
+          name: screenshots-${{ github.run_number }}
+          path: |
+            build/tours
+          retention-days: 14
+          if-no-files-found: warn
+
+  # On main the tours run after the build, so they never hold up the release. All of them share one
+  # machine: GitHub hands out macOS machines slowly, and a job left waiting is dropped after
+  # 15 minutes.
   ui:
-    # After the build: with one machine free, a tour took it and the build was dropped unbuilt.
     needs: [number, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: xcode-27
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      # One tour job at a time: the org gets only a couple of macOS machines at once, and
-      # jobs left waiting for one are dropped after 15 minutes.
-      max-parallel: 1
-      matrix:
-        tours: [LibraryTours, NovelTours, ReaderTours, AppTours, BookAITours]
-        # The newer book tools on iPad too: it is where books are read, and its sheets and bar differ.
-        include:
-          - { tours: BookAIFeatureTours, device: iphone }
-          - { tours: BookAIFeatureTours, device: ipad }
+    timeout-minutes: 240
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
@@ -115,62 +121,15 @@ jobs:
           brew install xcodegen >/dev/null
           xcodegen generate
 
-      - name: Pick simulator
-        id: sim
-        run: echo "udid=$(DEVICE="${{ matrix.device || 'iphone' }}" scripts/pick-sim.sh)" >> "$GITHUB_OUTPUT"
-
-      - name: Boot simulator
-        # A cold simulator sometimes times out launching the app on the first test.
-        run: |
-          xcrun simctl boot "${{ steps.sim.outputs.udid }}" || true
-          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
-
-      - name: UI tests and screenshots
-        run: |
-          mkdir -p build
-          set +e
-          # Release, so the timings the tours check are the ones the phone sees.
-          xcodebuild test -configuration Release \
-            -project Novelette.xcodeproj -scheme NoveletteUITours \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NoveletteUITests/${{ matrix.tours }} \
-            -retry-tests-on-failure -test-iterations 2 \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
-            -resultBundlePath build/Test.xcresult \
-            CURRENT_PROJECT_VERSION=$BUILD_NUMBER > build/test.log 2>&1
-          status=$?
-          set -e
-          grep -E "error:|Test Case .*(passed|failed)|Executed [0-9]+ test|SLOW:" build/test.log | sed 's#^/Users/runner/work/[^ ]*/##' | head -n 200 || true
-          tail -n 25 build/test.log
-          exit $status
-
-      - name: Failure messages
-        if: failure()
-        run: |
-          xcrun xcresulttool get test-results tests --path build/Test.xcresult > build/tests.json || exit 0
-          python3 - <<'PY'
-          import json
-          def walk(n, path=""):
-              name = n.get("name", "")
-              if n.get("nodeType") == "Failure Message":
-                  print(f"FAIL {path}: {name}")
-              for c in n.get("children", []):
-                  walk(c, name if n.get("nodeType") == "Test Case" else path)
-          for t in json.load(open("build/tests.json")).get("testNodes", []):
-              walk(t)
-          PY
-
-      - name: Export screenshots
-        if: always()
-        run: scripts/export-shots.sh build/Test.xcresult build/shots
+      - name: UI tours
+        run: scripts/ui-tours.sh "$BUILD_NUMBER"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots-${{ github.run_number }}-${{ matrix.tours }}${{ matrix.device == 'ipad' && '-ipad' || '' }}
+          name: screenshots-${{ github.run_number }}
           path: |
-            build/shots
-            build/test.log
+            build/tours
           retention-days: 14
           if-no-files-found: warn
 
