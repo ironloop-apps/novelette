@@ -56,8 +56,9 @@ final class AppModel {
             publicationsLoaded = true
             return
         }
+        await sendFinished()
         do {
-            let fresh = try await api.publications()
+            let fresh = finishQueue.applied(to: try await api.publications())
             if fresh != publications { publications = fresh }
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
@@ -83,14 +84,45 @@ final class AppModel {
 
     /// Marks a book finished, or not, on the server and then the shelf.
     func setFinished(_ id: String, _ finished: Bool) async throws {
-        try await api.setPublicationFinished(id, finished)
-        if let i = publications.firstIndex(where: { $0.id == id }) { publications[i].finished = finished }
+        do {
+            try await api.setPublicationFinished(id, finished)
+            changeFinishQueue { $0.drop(id) }
+        } catch {
+            guard FinishQueue.shouldWait(error) else { throw error }
+            changeFinishQueue { $0.want(id, finished) }
+        }
+        if let i = publications.firstIndex(where: { $0.id == id }) {
+            publications[i].finished = finished
+            store.write(publications, key: "books")
+        }
+    }
+
+    private var finishQueue: FinishQueue { store.read(FinishQueue.self, key: "finish-queue") ?? FinishQueue() }
+    private func changeFinishQueue(_ change: (inout FinishQueue) -> Void) {
+        var queue = finishQueue
+        let before = queue
+        change(&queue)
+        if queue != before { store.write(queue, key: "finish-queue") }
+    }
+
+    private func sendFinished() async {
+        for (id, finished) in finishQueue.wanted {
+            do {
+                try await api.setPublicationFinished(id, finished)
+                changeFinishQueue { $0.sent(id, finished) }
+            } catch {
+                // The server's own no: the book is gone, or can't be marked. Not asked for again.
+                if !FinishQueue.shouldWait(error), !(error is CancellationError), !Task.isCancelled { changeFinishQueue { $0.sent(id, finished) } }
+                else { return }
+            }
+        }
     }
 
     /// Clears the saved place. The server's first: cleared only here, the book would reopen at
     /// the server's, and cleared only there, this device would send its own back.
     func startOver(_ id: String) async throws {
         try await api.deletePublicationProgress(id)
+        changeFinishQueue { $0.drop(id) }
         store.remove(folder: "cache", key: "book-position:\(id)")
         store.remove(folder: "cache", key: "book-section:\(id)")
         store.remove(folder: "cache", key: "book-place-note:\(id)")
@@ -186,6 +218,8 @@ final class AppModel {
     func notePublicationProgress(_ id: String, total: Double) {
         guard let i = publications.firstIndex(where: { $0.id == id }) else { return }
         publications[i].totalProgression = total
+        // As the server counts it.
+        if total >= 0.99 { publications[i].finished = true }
         publications[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
     }
     var progress: [String: ReadingProgress] = [:]

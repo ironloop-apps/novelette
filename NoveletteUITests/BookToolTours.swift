@@ -25,6 +25,12 @@ final class BookToolTours: ScreenshotTests {
         wait("book.close")
     }
 
+    private func pageForward() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)))
+        usleep(900_000)
+    }
+
     private func openMenu() {
         showControls()
         wait("book.more").tap()
@@ -288,6 +294,25 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20))
         sleep(2)
         XCTAssertEqual(element("book.page").label, page, "back on the very page")
+    }
+
+    /// The story is over before the file is: turning into the thanks brings up the end.
+    func testTheEndComesWhereTheStoryEnds() {
+        launch(["-splitBook", "-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
+        XCTAssertTrue(wait("afterword.offer").exists, "turning past the story's last page offers it")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].exists, "on the thanks' first page")
+        assertSepia(under: element("afterword.offer"), "the end card")
+        snap("six-43-story-end")
+        XCTAssertTrue(element("end.close").exists)
+        pageForward()
+        XCTAssertFalse(element("afterword.offer").exists, "reading the thanks puts it away")
+        showControls()
+        wait("book.prev").tap()
+        sleep(3)
+        XCTAssertFalse(element("afterword.offer").exists, "and it is offered once")
     }
 
     // MARK: Notifications

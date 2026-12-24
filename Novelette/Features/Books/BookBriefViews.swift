@@ -235,6 +235,9 @@ struct EndCard: View {
     let model: BookReaderModel
     let read: () -> Void
     let next: (Publication) -> Void
+    /// What to Read Next, where no next volume is waiting; nil when it isn't offered.
+    var choose: (() -> Void)? = nil
+    let leave: () -> Void
     let close: () -> Void
 
     var body: some View {
@@ -260,12 +263,15 @@ struct EndCard: View {
                 }
                 if let volume {
                     wide("Read Next: \(volume.title)", id: "end.next") { next(volume) }.glassButton()
+                } else if let choose {
+                    wide(BriefKind.nextRead.title, id: "end.choose", action: choose).glassButton()
                 }
                 if model.offerAfterword {
                     Text("The ending explained, the hints that led to it, and what's left open.")
                         .font(.footnote).foregroundStyle(.secondary)
                     wide(BriefKind.afterword.title, id: "afterword.read", action: read).glassButton()
                 }
+                wide("Close the Book", id: "end.close", action: leave).glassButton()
             }
             .padding(.leading, 20)
             .padding(.trailing, 12)
@@ -310,15 +316,28 @@ struct CardCloseButton: View {
 
 // MARK: What to read next
 
+private struct CardsInReader: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.readerCards() } else { content } }
+}
+
+private struct SurfaceInReader: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.readerSurfaceInside() } else { content.themedBackground() } }
+}
+
 struct NextReadSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
+    /// Over a page: the page's colours, not the app's.
+    var inReader = false
     var openBook: ((Publication) -> Void)? = nil
 
     var body: some View {
         let session = app.shelves.nextRead
         NavigationStack {
             List {
+                Group {
                 if let brief = session.brief {
                     if session.working {
                         Section {
@@ -341,13 +360,15 @@ struct NextReadSheet: View {
                         BriefFooter(brief: brief, kind: .nextRead)
                     }
                 }
+                }
+                .modifier(CardsInReader(on: inReader))
             }
             .accessibilityIdentifier("next.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: { app.shelves.compareNext() }) } }
             .answersOnScreen(BriefKind.nextRead.serverName)
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
-            .themedBackground()
+            .modifier(SurfaceInReader(on: inReader))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }

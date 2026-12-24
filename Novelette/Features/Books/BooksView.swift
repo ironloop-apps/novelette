@@ -879,7 +879,7 @@ final class BookReaderModel {
     var offerWho: Bool { offers(.who) }
     var offerLost: Bool { offers(.lost) }
     /// The ending only for someone who has reached it; the server checks again.
-    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true) }
+    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true || nearEnd) }
     private func offers(_ feature: AIFeature) -> Bool { (ai?.offered ?? false) && app.ai.on(feature) }
 
     /// I'm Lost and After the Last Page, kept while the book is open.
@@ -952,6 +952,7 @@ final class BookReaderModel {
     /// One turn can pass through here twice (the tap, then the turn it starts).
     @ObservationIgnored private var lastTurn = Date.distantPast
     func notePageTurn() {
+        movedOn = Date()
         visit?.turned()
         // Turning pages while looking something up doesn't answer the other device's offer.
         guard visit == nil, otherDevice != nil, Date().timeIntervalSince(lastTurn) > 0.35 else { return }
@@ -963,6 +964,7 @@ final class BookReaderModel {
     /// A finger moved the page (scrolling mode).
     func noteScroll() {
         if !userNavigated { userNavigated = true }
+        movedOn = Date()
         visit?.turned()
         if visit == nil, otherDevice != nil { turnsSinceOffer = max(turnsSinceOffer, 1) }
     }
@@ -1037,6 +1039,28 @@ final class BookReaderModel {
     private var chapterPlace: ChapterPlace?
     private struct ChapterPlace: Equatable { var page: Int; var count: Int }
     @ObservationIgnored private var chapterPages = ChapterPages()
+    /// The last chapter of the story, where thanks or notes follow it.
+    @ObservationIgnored private var storyEnd: Int?
+    /// The chapter last read in, to notice the story ending; and when the reader last moved on by
+    /// turning or scrolling rather than by jumping.
+    @ObservationIgnored private var lastChapter: Int?
+    @ObservationIgnored private var movedOn = Date.distantPast
+    @ObservationIgnored private var storyEnded = false
+    /// So close to the end that nothing after it is left to spoil.
+    private var nearEnd = false
+
+    /// The reader turned from the story's last page into what the publisher put after it: the book
+    /// is over for them here, not after the last advertisement.
+    private func noticeStoryEnd(total: Double) {
+        guard visit == nil, let now = chapterIndex else { return }
+        let before = lastChapter
+        lastChapter = now
+        let over = storyEnd.map { now > $0 } ?? false
+        if nearEnd != (over || total >= 0.97) { nearEnd = over || total >= 0.97 }
+        guard let storyEnd, !storyEnded, before == storyEnd, now == storyEnd + 1, Date().timeIntervalSince(movedOn) < 5 else { return }
+        storyEnded = true
+        ai?.offerEnd(place: placeKey)
+    }
 
     /// The chapter on screen, among `chapters.marks`.
     private var chapterIndex: Int? { currentIndex.flatMap { chapters.chapter(section: $0, report: chapterReport) } }
@@ -1057,6 +1081,7 @@ final class BookReaderModel {
         guard let i = neighbour(direction) else { return }
         let mark = chapters.marks[i]
         if direction > 0, visit == nil, let chapterPlace, chapterPlace.page >= chapterPlace.count {
+            movedOn = Date()
             pick(mark.resource, fragment: mark.fragment)
         } else {
             look(at: mark.resource, fragment: mark.fragment)
@@ -1070,6 +1095,7 @@ final class BookReaderModel {
 
     private func setUpChapters() {
         chapters = BookChapters(navigation: navigation, order: items.map { ($0.resource.id, $0.navigationTitle) })
+        storyEnd = chapters.storyEnd(lengths: textLengths)
     }
 
     func load(palette: ReaderPalette, jump: PublicationLocator?, visit: Bool = false) async {
@@ -1436,6 +1462,7 @@ final class BookReaderModel {
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
+        noticeStoryEnd(total: total)
         if visit != nil {
             let samePage = page != nil && pageKey(resource, page, count) == visitPage
             var here = total, home = visit?.home?.totalProgression
@@ -2215,6 +2242,7 @@ struct BookReaderView: View {
     @State private var showFind = false
     @State private var showLost = false
     @State private var showAfterword = false
+    @State private var showNext = false
     @State private var tool: BookTool?
     @State private var timelineSection: Int?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -2291,7 +2319,8 @@ struct BookReaderView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, let ai = model.ai, ai.endOffer {
             EndCard(model: model, read: { _ = ai.dismissCard(); showAfterword = true },
-                    next: { model.save(); app.open(book: $0) }, close: { _ = ai.dismissCard() })
+                    next: { model.save(); app.open(book: $0) },
+                    choose: app.shelves.shows(.nextRead) ? { showNext = true } : nil, leave: close, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if askOffered, let ask = model?.ask, let unseen = ask.unseen {
@@ -2414,7 +2443,7 @@ struct BookReaderView: View {
         Task {
             if panelOpen {
                 (showSettings, showContents, showWho, showStory, showAsk) = (false, false, false, false, false)
-                (showFind, showLost, showAfterword, tool) = (false, false, false, nil)
+                (showFind, showLost, showAfterword, showNext, tool) = (false, false, false, false, nil)
                 (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
                 // One sheet can't open while another is still going.
                 try? await Task.sleep(nanoseconds: 700_000_000)
@@ -2450,7 +2479,7 @@ struct BookReaderView: View {
     }
 
     private var bookPanelOpen: Bool {
-        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword || tool != nil
+        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword || showNext || tool != nil
     }
 
     private var panelOpen: Bool {
@@ -2509,7 +2538,7 @@ struct BookReaderView: View {
                         .readerSheetSurface(palette)
                 }
             }
-            .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword,
+            .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword, showNext: $showNext,
                                   jump: { jumpTo(locator: $0, position: $1) }))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
@@ -2666,10 +2695,12 @@ struct BookReaderView: View {
 
 /// The reader's newer AI sheets, apart from the others so the type checker can keep up.
 private struct BriefSheets: ViewModifier {
+    @Environment(AppModel.self) private var app
     let model: BookReaderModel?
     let palette: ReaderPalette
     @Binding var showLost: Bool
     @Binding var showAfterword: Bool
+    @Binding var showNext: Bool
     let jump: (PublicationLocator?, Int?) -> Void
 
     func body(content: Content) -> some View {
@@ -2680,6 +2711,16 @@ private struct BriefSheets: ViewModifier {
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
+            }
+            .sheet(isPresented: $showNext, onDismiss: { model?.presentPending() }) {
+                NextReadSheet(inReader: true) { book in
+                    model?.save()
+                    // The other book can't come up while this sheet is still going.
+                    Task { try? await Task.sleep(nanoseconds: 600_000_000); app.open(book: book) }
+                }
+                .environment(app)
+                .readerPanelScheme(palette)
+                .readerSheetSurface(palette)
             }
             .sheet(isPresented: $showAfterword, onDismiss: { model?.presentPending() }) {
                 if let model, let afterword = model.afterword {
