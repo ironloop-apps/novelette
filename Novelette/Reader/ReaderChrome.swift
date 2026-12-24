@@ -46,6 +46,8 @@ struct ReaderToolbar: ToolbarContent {
     let previous: () -> Void
     let next: () -> Void
     var popovers: Popovers?
+    /// "I'm Lost" in the book reader, where the bar has room for it.
+    var lost: (() -> Void)?
     var more: More?
 
     private var tint: Color { Color(palette.text) }
@@ -81,6 +83,13 @@ struct ReaderToolbar: ToolbarContent {
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
                 popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
+            }
+            if let lost {
+                Button(action: lost) {
+                    Label(BriefKind.lost.title, systemImage: "signpost.right")
+                }
+                .tint(tint)
+                .accessibilityIdentifier("book.lost")
             }
             if let more {
                 Menu {

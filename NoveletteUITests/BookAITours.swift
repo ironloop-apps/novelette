@@ -176,42 +176,6 @@ final class BookAITours: ScreenshotTests {
         }
     }
 
-    /// The sheet's own surface, read off the screen in its left margin, is warm (red well over
-    /// blue), as sepia is; white and glass are not.
-    private func assertSepia(under bar: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
-        let white = whiteShare(of: image, below: bar.frame.minY / app.frame.height)
-        XCTAssertLessThan(white, 0.08, "\(what): \(Int(white * 100))% of it is white, not the page's colour", file: file, line: line)
-        let scale = CGFloat(image.width) / app.frame.width
-        let bottom = min(bar.frame.maxY + 160, app.frame.maxY - 60)
-        for y in [bar.frame.midY, bottom] {
-            let spot = CGRect(x: (bar.frame.minX + 11) * scale, y: y * scale, width: 2, height: 2)
-            var rgba = [UInt8](repeating: 0, count: 4)
-            guard let cut = image.cropping(to: spot) else { return XCTFail("no pixel", file: file, line: line) }
-            rgba.withUnsafeMutableBytes { buffer in
-                let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-                context?.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            }
-            XCTAssertGreaterThan(Int(rgba[0]) - Int(rgba[2]), 15, "\(what) is sepia at y \(Int(y)), not \(rgba)", file: file, line: line)
-        }
-    }
-
-    /// How much of the screen below a height is plain white (a selected segment is; a card must not be).
-    private func whiteShare(of image: CGImage, below top: CGFloat) -> Double {
-        let side = 100
-        var bytes = [UInt8](repeating: 0, count: side * side * 4)
-        bytes.withUnsafeMutableBytes { buffer in
-            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-        }
-        let first = min(side - 1, max(0, Int(top * CGFloat(side))))
-        var white = 0
-        for i in stride(from: first * side * 4, to: bytes.count, by: 4) where bytes[i] > 248 && bytes[i + 1] > 248 && bytes[i + 2] > 246 { white += 1 }
-        return Double(white) / Double((side - first) * side)
-    }
-
     /// The chapter reader's own sheets: the chapter list and the reading settings.
     func testChapterReaderSheetsStaySepia() throws {
         launch(["-readerTheme", "sepia"])

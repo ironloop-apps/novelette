@@ -334,6 +334,24 @@ final class APIClient: @unchecked Sendable {
     }
     func explanation(id: String) async throws -> BookExplanation { try await get("/api/v1/explains/\(esc(id))") }
 
+    // I'm Lost, After the Last Page, What to Read Next
+    func lost(publicationId: String, resourceId: String, progression: Double) async throws -> BookBrief {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/lost",
+                       body: LostRequestBody(locator: .init(resourceId: resourceId, progression: progression)))
+    }
+    func afterword(publicationId: String) async throws -> BookBrief {
+        try await send("POST", "/api/v1/publications/\(esc(publicationId))/afterword", body: [String: String]())
+    }
+    /// `again`: other suggestions than the last ones.
+    func nextRead(again: Bool) async throws -> BookBrief {
+        try await send("POST", "/api/v1/recommendations/next", body: ["again": again])
+    }
+    func brief(id: String) async throws -> BookBrief { try await get("/api/v1/briefs/\(esc(id))") }
+
+    // Which AI tools are on, kept by the server for every device.
+    func aiSwitches() async throws -> AISwitches { try await get("/api/v1/ai/switches") }
+    func setAISwitches(_ change: AISwitchChange) async throws -> AISwitches { try await send("PUT", "/api/v1/ai/switches", body: change) }
+
     // Word bank sync and AI enrichment
     func syncWords(_ words: [SyncWord]) async throws { try await raw("POST", "/api/v1/wordbank/words", body: ["words": words]) }
     func syncedWords(since: String?, limit: Int = 500) async throws -> [RemoteWord] {
@@ -352,6 +370,11 @@ final class APIClient: @unchecked Sendable {
     func catalogBooks(limit: Int = 200) async throws -> [DiscoverBook] {
         try await get("/api/v1/catalog/books", query: ["limit": String(limit)], as: RecommendationList<DiscoverBook>.self).items ?? []
     }
+    /// Both recommendation lists ranked again now; joins a request already under way.
+    func refreshRecommendations() async throws -> RecommendationsRefresh {
+        try await send("POST", "/api/v1/recommendations/refresh", body: [String: String]())
+    }
+    func recommendationsRefresh() async throws -> RecommendationsRefresh { try await get("/api/v1/recommendations/refresh") }
     func dismissRecommendation(publicationId: String) async throws {
         try await raw("POST", "/api/v1/recommendations/dismiss", body: ["publicationId": publicationId])
     }
@@ -399,6 +422,8 @@ struct ExplainRequestBody: Encodable {
     var selectedText: String
     var locator: Locator
 }
+
+struct LostRequestBody: Encodable { var locator: ExplainRequestBody.Locator }
 
 struct AnyEncodable: Encodable {
     let value: Encodable

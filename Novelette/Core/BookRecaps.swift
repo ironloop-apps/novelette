@@ -46,6 +46,8 @@ struct PublicationWho: Codable, Hashable {
         var firstAppearance: Appearance?
         /// How many finished sections name it.
         var mentions: Int?
+        /// Other names the same person goes by, up to the same place.
+        var aliases: [String]?
     }
 
     var publicationId: String?

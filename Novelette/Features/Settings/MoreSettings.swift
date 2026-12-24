@@ -329,7 +329,7 @@ struct WordbankView: View {
 
     /// The word's AI meaning in its sentence, once written.
     private func meaning(_ entry: WordbankEntry) -> String? {
-        guard case .ready(let e) = app.wordbankSync.display(entry.id) else { return nil }
+        guard app.ai.on(.words), case .ready(let e) = app.wordbankSync.display(entry.id) else { return nil }
         let text = e.meaning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? nil : text
     }

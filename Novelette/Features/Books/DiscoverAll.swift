@@ -33,6 +33,9 @@ struct DiscoverAllView: View {
         // Unfiltered, the picks lead and the rest follow without repeating them.
         let rest = filtering ? matches : matches.filter { !pickIds.contains($0.hardcoverId) }
         List {
+            if !filtering {
+                Section { RecommendationsRefreshRow(refresher: app.shelves.refresher) }
+            }
             if !filtering && !picks.isEmpty {
                 Section {
                     ForEach(picks, id: \.hardcoverId) { book in row(book, note: ShelfLogic.discoverSubtitle(book)) }
@@ -70,7 +73,9 @@ struct DiscoverAllView: View {
         .navigationBarTitleDisplayMode(.inline)
         .themedBackground()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { filterMenu } }
-        .task { if !loaded { await load() } }
+        .task { if !loaded { await load() }; await app.shelves.refresher.check() }
+        // A new list came in while this page was open: the picks change by themselves, the rest here.
+        .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
     }
 

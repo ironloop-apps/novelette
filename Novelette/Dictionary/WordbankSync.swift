@@ -113,7 +113,7 @@ struct WordDetailView: View {
                 }
                 .listRowBackground(Color.clear)
             }
-            explanation(display)
+            if app.ai.on(.words) { explanation(display) }
             Section("Where You Read It") {
                 if !entry.sentence.isEmpty {
                     Text(entry.sentence).font(.body).italic().textSelection(.enabled)

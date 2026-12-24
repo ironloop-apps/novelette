@@ -101,6 +101,8 @@ struct BookDetailView: View {
     /// A later volume's story so far (the earlier books' recaps), if this book continues a series.
     @State private var series: SeriesRecap?
     @State private var showStory = false
+    @State private var showAfterword = false
+    @State private var afterword: BriefSession?
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
@@ -149,16 +151,19 @@ struct BookDetailView: View {
                     .accessibilityIdentifier("bookdetail.goto")
                 }
                 .listRowSeparator(.hidden)
-                if app.ai.enabled, !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
+                if app.ai.on(.tags), !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
                     BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel)
                         .listRowSeparator(.hidden)
                 }
             }
             // Before the description: on a later volume, catching up comes before reading about it.
-            if app.ai.enabled, let series, SeriesLogic.state(series) != .none {
+            if app.ai.on(.series), let series, SeriesLogic.state(series) != .none {
                 Section {
                     StorySoFarRow(recap: series) { showStory = true }
                 }
+            }
+            if app.ai.on(.afterword), book.finished == true {
+                Section { AfterwordRow { showAfterword = true } }
             }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
@@ -189,7 +194,7 @@ struct BookDetailView: View {
             }
         }
         .sheet(isPresented: $showContents) {
-            ContentsSheet(items: navigation, order: app.ai.enabled ? readingOrder : []) { item in
+            ContentsSheet(items: navigation, order: app.ai.on(.previously) ? readingOrder : []) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
@@ -204,6 +209,10 @@ struct BookDetailView: View {
         .sheet(isPresented: $showStory) {
             if let series { SeriesStoryView(recap: series).environment(app) }
         }
+        .sheet(isPresented: $showAfterword) {
+            if let afterword { BriefSheet(session: afterword) { afterword.startAfterword(book.id) } }
+        }
+        .onAppear { if afterword == nil { afterword = .afterword(book.id, app: app) } }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation() } }
         .refreshable { await reload() }
     }
@@ -228,7 +237,7 @@ struct BookDetailView: View {
 
     /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
     private func loadSeries() async {
-        guard app.ai.enabled else { return }
+        guard app.ai.on(.series) else { return }
         if series == nil { series = app.store.read(SeriesRecap.self, key: "series:\(book.id)") }
         if let fresh = try? await app.api.seriesRecap(book.id) {
             series = fresh
@@ -427,6 +436,7 @@ final class BookReaderModel {
     private var pendingSelection: BookSelection?
     private var pendingHighlight: WordbankEntry?
     private var pendingExplain: BookSelection?
+    private var pendingWho: BookSelection?
 
     func lookUp(_ selection: BookSelection) {
         if panelOpen { pendingSelection = selection; closePanels += 1 } else { self.selection = selection }
@@ -434,6 +444,10 @@ final class BookReaderModel {
 
     func explain(_ selection: BookSelection) {
         if panelOpen { pendingExplain = selection; closePanels += 1 } else { explainSelection = selection }
+    }
+
+    func whoIs(_ selection: BookSelection) {
+        if panelOpen { pendingWho = selection; closePanels += 1 } else { whoSelection = selection }
     }
 
     func showHighlight(_ entry: WordbankEntry) {
@@ -445,6 +459,7 @@ final class BookReaderModel {
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
         if let e = pendingExplain { pendingExplain = nil; explainSelection = e }
+        if let w = pendingWho { pendingWho = nil; whoSelection = w }
     }
     var offline = false
     /// Layout numbers from the page, exposed to UI tests.
@@ -454,6 +469,7 @@ final class BookReaderModel {
     var navigation: [PublicationNavigationItem] = []
     var selection: BookSelection?
     var explainSelection: BookSelection?
+    var whoSelection: BookSelection?
     var tappedHighlight: WordbankEntry?
     /// JavaScript the web view should run next (navigation, highlights), keyed by a token.
     var command: Command?
@@ -479,7 +495,46 @@ final class BookReaderModel {
     var ask: BookAskSession?
     /// Find in Book session, kept while the book stays open.
     var find: BookFindSession?
-    var offerExplain: Bool { (ai?.offered ?? false) && !(ask?.featureDisabled ?? false) }
+    /// Ask and Explain, unless switched off or missing from the server.
+    var offerAsk: Bool { offers(.ask) && !(ask?.featureDisabled ?? false) }
+    var offerExplain: Bool { offers(.explain) && !(ask?.featureDisabled ?? false) }
+    var offerWho: Bool { offers(.who) }
+    var offerLost: Bool { offers(.lost) }
+    /// The ending only for someone who has reached it; the server checks again.
+    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true) }
+    private func offers(_ feature: AIFeature) -> Bool { (ai?.offered ?? false) && app.ai.on(feature) }
+
+    /// I'm Lost and After the Last Page, kept while the book is open.
+    var lost: BriefSession?
+    var afterword: BriefSession?
+    @ObservationIgnored private var lostPlace = ""
+
+    /// Asks about the page on screen. The server goes by the saved place too, so that goes first.
+    func askWhereAmI() {
+        guard let lost, let locator else { return }
+        if placeKey != lostPlace { lost.reset() }
+        lostPlace = placeKey
+        save()
+        let api = app.api, id = book.id
+        lost.start {
+            try? await api.savePublicationProgress(id, locator)
+            return try await api.lost(publicationId: id, resourceId: locator.resourceId, progression: locator.progression ?? 0)
+        }
+    }
+
+    func askAfterword() {
+        save()
+        afterword?.startAfterword(book.id)
+    }
+
+    /// The reader says so themselves: a last page can fall short of what counts as the end.
+    func finishThenAskAfterword() {
+        let api = app.api, id = book.id
+        afterword?.start {
+            try await api.setPublicationFinished(id, true)
+            return try await api.afterword(publicationId: id)
+        }
+    }
     func notePageTurn() { ask?.notePageTurn() }
 
     /// The spine position of the section on screen: the place the AI tools are asked about.
@@ -633,6 +688,12 @@ final class BookReaderModel {
 
     /// Moves to the next or previous section when reading one section at a time.
     func boundary(_ direction: Int, atStart: Bool = false) {
+        // Past the last page of the last section: the book is over.
+        if direction > 0, !atStart, !switching, !windowed || sectionIndex == items.count - 1 {
+            save()
+            ai?.offerAfterword(place: placeKey)
+            return
+        }
         guard windowed, !switching else { return }
         let target = sectionIndex + direction
         guard items.indices.contains(target) else { return }
@@ -1362,6 +1423,8 @@ struct BookReaderView: View {
     @State private var showStory = false
     @State private var showAsk = false
     @State private var showFind = false
+    @State private var showLost = false
+    @State private var showAfterword = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -1408,6 +1471,10 @@ struct BookReaderView: View {
                 SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showStory = true },
                                 close: { _ = ai.dismissCard() })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let ai = model?.ai, ai.endOffer {
+                AfterwordOffer(read: { _ = ai.dismissCard(); showAfterword = true }, close: { _ = ai.dismissCard() })
+                    .readerPanelScheme(palette)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let ask = model?.ask, let unseen = ask.unseen {
                 AskAnswerBanner(
                     question: unseen.question,
@@ -1429,11 +1496,11 @@ struct BookReaderView: View {
         }
     }
 
-    private var askOffered: Bool { model?.offerExplain == true }
+    private var askOffered: Bool { model?.offerAsk == true }
 
     @ViewBuilder private var page: some View {
         if let model, let html = model.html {
-            BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot, offerExplain: askOffered)
+            BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot, offerExplain: model.offerExplain, offerWho: model.offerWho)
                 .ignoresSafeArea()
                 .id(html.hashValue)
         } else {
@@ -1476,7 +1543,7 @@ struct BookReaderView: View {
             .task { await load() }
             // A panel closing, or the page arriving, starts the wait again.
             .task(id: [chromeOn, panelOpen, model?.html != nil]) { await autoHide() }
-            .onChange(of: showSettings || showContents || showWho || showStory || showAsk || showFind) { _, open in
+            .onChange(of: bookPanelOpen) { _, open in
                 model?.panelOpen = open
                 // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
@@ -1516,9 +1583,12 @@ struct BookReaderView: View {
         if await ReaderAutoHide.wait(app.reader.autoHide), !panelOpen { model.chrome = false }
     }
 
+    private var bookPanelOpen: Bool {
+        showSettings || showContents || showWho || showStory || showAsk || showFind || showLost || showAfterword
+    }
+
     private var panelOpen: Bool {
-        showSettings || showContents || showWho || showStory || showAsk || showFind
-            || model?.explainSelection != nil || model?.selection != nil || model?.tappedHighlight != nil
+        bookPanelOpen || model?.explainSelection != nil || model?.whoSelection != nil || model?.selection != nil || model?.tappedHighlight != nil
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -1573,6 +1643,7 @@ struct BookReaderView: View {
                         .readerSheetSurface(palette)
                 }
             }
+            .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
@@ -1593,6 +1664,8 @@ struct BookReaderView: View {
         m.ai = ai
         m.ask = ask
         m.find = BookFindSession(publicationId: request.book.id, api: app.api)
+        m.lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
+        m.afterword = .afterword(request.book.id, app: app)
         model = m
         await m.load(palette: palette, jump: request.jump)
         ai.opened(position: m.currentPosition, revision: m.revision,
@@ -1600,6 +1673,12 @@ struct BookReaderView: View {
                   neverRead: lastRead == nil && request.jump == nil,
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
         Task { await ask.resume() }
+        // For the tours: the card a selected name opens, as the simulator can't select one reliably.
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-whoDemo"), i + 1 < ProcessInfo.processInfo.arguments.count {
+            let name = ProcessInfo.processInfo.arguments[i + 1]
+            while ai.whoState == .loading { try? await Task.sleep(nanoseconds: 200_000_000) }
+            m.whoIs(BookSelection(text: name, sentence: name, before: "", after: "", resource: m.currentResource ?? "res-1", progression: 0.3))
+        }
         if ProcessInfo.processInfo.arguments.contains("-explainDemo") {
             await app.ai.refreshStatus()
             if m.offerExplain {
@@ -1640,6 +1719,8 @@ struct BookReaderView: View {
                 contents: { AnyView(contentsPanel.environment(app)) },
                 settingsShown: $showSettings,
                 settings: { AnyView(ReaderSettingsSheet().environment(app)) }) : nil,
+            // On iPad there is room for it in the bar, one tap away; on iPhone it leads the menu.
+            lost: wide && model?.offerLost == true ? { showLost = true } : nil,
             more: aiMenu)
     }
 
@@ -1648,11 +1729,13 @@ struct BookReaderView: View {
         guard let model, let ai = model.ai, ai.offered else { return nil }
         return ReaderToolbar.More(
             id: "book.more",
-            items: { AnyView(BookAIMenuItems(session: ai, ask: askOffered ? { showAsk = true } : nil,
+            items: { AnyView(BookAIMenuItems(session: ai, lost: model.offerLost && !wide ? { showLost = true } : nil,
+                                             ask: askOffered ? { showAsk = true } : nil,
                                              newAnswer: model.ask?.hasNewAnswer ?? false,
                                              find: { showFind = true },
                                              previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
-                                             story: { showStory = true })) },
+                                             story: { showStory = true },
+                                             afterword: model.offerAfterword ? { showAfterword = true } : nil)) },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
     }
@@ -1688,7 +1771,7 @@ struct BookReaderView: View {
 
     private var contentsPanel: some View {
         ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource,
-                      order: app.ai.enabled ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
+                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
             showContents = false
             if let resource = item.resourceId { model?.userNavigated = true; model?.go(to: resource, fragment: item.fragment) }
         }
@@ -1699,6 +1782,39 @@ struct BookReaderView: View {
         guard let options = model?.availableReadouts, !options.isEmpty else { return }
         let at = options.firstIndex(of: app.reader.readout) ?? -1
         app.reader.readout = options[(at + 1) % options.count]
+    }
+}
+
+/// The reader's newer AI sheets, apart from the others so the type checker can keep up.
+private struct BriefSheets: ViewModifier {
+    let model: BookReaderModel?
+    let palette: ReaderPalette
+    @Binding var showLost: Bool
+    @Binding var showAfterword: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showLost, onDismiss: { model?.presentPending() }) {
+                if let model, let lost = model.lost {
+                    BriefSheet(session: lost) { model.askWhereAmI() }
+                        .readerPanelScheme(palette)
+                        .readerSheetSurface(palette)
+                }
+            }
+            .sheet(isPresented: $showAfterword, onDismiss: { model?.presentPending() }) {
+                if let model, let afterword = model.afterword {
+                    BriefSheet(session: afterword, start: { model.askAfterword() }, markFinished: { model.finishThenAskAfterword() })
+                        .readerPanelScheme(palette)
+                        .readerSheetSurface(palette)
+                }
+            }
+            .sheet(item: Binding(get: { model?.whoSelection }, set: { model?.whoSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
+                if let model, let ai = model.ai {
+                    WhoIsThisSheet(selection: selection, ai: ai, label: { model.sectionLabel(position: $0) }, surface: Color(palette.background))
+                        .readerPanelScheme(palette)
+                        .readerSheetSurface(palette)
+                }
+            }
     }
 }
 
@@ -1726,6 +1842,7 @@ private struct BookProgressLine: View {
 final class BookWKWebView: WKWebView {
     var onMenu: ((String) -> Void)?
     var offerExplain = false
+    var offerWho = false
 
     /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
     /// reader's bars: they come and go over the page and must not reflow the book.
@@ -1738,6 +1855,10 @@ final class BookWKWebView: WKWebView {
         if offerExplain {
             let explain = UIAction(title: "Explain", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.onMenu?("explain") }
             children.append(explain)
+        }
+        if offerWho {
+            let who = UIAction(title: "Who Is This?", image: UIImage(systemName: "person.crop.circle.badge.questionmark")) { [weak self] _ in self?.onMenu?("who") }
+            children.append(who)
         }
         let menu = UIMenu(title: "", options: .displayInline, children: children)
         if builder.menu(for: .standardEdit) != nil {
@@ -1755,6 +1876,7 @@ struct BookWebView: UIViewRepresentable {
     let api: APIClient
     let packageRoot: URL
     let offerExplain: Bool
+    let offerWho: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -1764,6 +1886,7 @@ struct BookWebView: UIViewRepresentable {
         config.userContentController.add(WeakHandler(context.coordinator), name: "reader")
         let web = BookWKWebView(frame: .zero, configuration: config)
         web.offerExplain = offerExplain
+        web.offerWho = offerWho
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -1820,6 +1943,7 @@ struct BookWebView: UIViewRepresentable {
         if let bookWeb = web as? BookWKWebView, bookWeb.offerExplain != offerExplain {
             bookWeb.offerExplain = offerExplain
         }
+        if let bookWeb = web as? BookWKWebView, bookWeb.offerWho != offerWho { bookWeb.offerWho = offerWho }
         if let command = model.command, command.token != context.coordinator.lastCommand {
             context.coordinator.lastCommand = command.token
             context.coordinator.bookCurl?.invalidate()
@@ -1868,7 +1992,9 @@ struct BookWebView: UIViewRepresentable {
                 let bounds = scroll.bounds.size
                 MainActor.assumeIsolated {
                     // Scrolling on is reading on: the Previously card goes.
-                    if scroll.isTracking { self?.model.ai?.dismissCard() }
+                    // Except the offer at the very end, which pulling past the last line brings up.
+                    let atEnd = self?.model.ai?.endOffer == true && offset.y >= size.height - bounds.height - 1
+                    if scroll.isTracking, !atEnd { self?.model.ai?.dismissCard() }
                     guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking else { return }
                     if self.model.app.reader.mode != .paged {
                         if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
@@ -2021,6 +2147,7 @@ struct BookWebView: UIViewRepresentable {
                 switch action {
                 case "highlight": model.saveHighlight(selection)
                 case "explain": model.explain(selection)
+                case "who": model.whoIs(selection)
                 default: model.lookUp(selection)
                 }
                 _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")

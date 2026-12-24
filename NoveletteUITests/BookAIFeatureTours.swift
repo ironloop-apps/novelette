@@ -1,0 +1,329 @@
+import XCTest
+
+/// Who Is This?, I'm Lost, After the Last Page, What to Read Next, New Recommendations and the
+/// Book AI switches. Runs on iPhone and iPad: the reader's bar and its sheets differ there.
+final class BookAIFeatureTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    private func showBooksShelf() {
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+    }
+
+    private func openBookPage(_ id: String = "b-1") {
+        showBooksShelf()
+        scrollTo("book.\(id)").tap()
+        wait("bookdetail.title")
+        sleep(1)
+    }
+
+    private func openReader() {
+        wait("bookdetail.read").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 40), "book content should render")
+        wait("book.page")
+        sleep(2)
+    }
+
+    private func showControls() {
+        if !element("book.close").exists { tapAt(0.5, 0.3) }
+        wait("book.close")
+    }
+
+    private func item(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
+    private func text(containing words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    /// In the bar on iPad, first in the menu on iPhone.
+    private func openLost() {
+        showControls()
+        if !pad { wait("book.more").tap() }
+        let lost = pad ? wait("book.lost") : item("I'm Lost")
+        XCTAssertTrue(lost.waitForExistence(timeout: 4), "the reader offers I'm Lost")
+        lost.tap()
+    }
+
+    /// The sheet is the page's sepia as it opens, and on iPhone pulled to full height too.
+    private func checkSepia(_ title: String, done: String) {
+        let bar = app.navigationBars[title]
+        let name = title.filter(\.isLetter)
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(title) opens")
+        sleep(1)
+        snap("five-sepia-\(name)-open")
+        assertSepia(under: bar, "\(title) as it opens")
+        if !pad {
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.04)))
+            sleep(2)
+            XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.2, "\(title) is at full height")
+            snap("five-sepia-\(name)-full")
+            assertSepia(under: bar, "\(title) at full height")
+        }
+        wait(done).tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "\(title) closes")
+    }
+
+    private func pageForward() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)))
+        usleep(900_000)
+    }
+
+    // MARK: Reader
+
+    func testImLost() {
+        launch()
+        openBookPage()
+        openReader()
+        openLost()
+        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20), "the scene is explained")
+        XCTAssertTrue(text(containing: "harbour wall").exists)
+        XCTAssertTrue(text(containing: "Wren Halloway").exists, "and who is in it")
+        sleep(1)
+        snap("five-01-lost")
+        scrollTo("brief.model")
+        XCTAssertTrue(element("brief.model").label.contains("Claude"), "it names its writer")
+        wait("brief.done").tap()
+        XCTAssertTrue(element("brief.done").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("book.page").exists, "back on the page")
+    }
+
+    func testImLostOffline() {
+        launch(["-aiState", "offline"])
+        openBookPage()
+        openReader()
+        openLost()
+        XCTAssertTrue(element("brief.retry").waitForExistence(timeout: 10), "it says why, with a way to try again")
+        XCTAssertTrue(text(containing: "Can't reach the server").exists)
+        snap("five-02-lost-offline")
+    }
+
+    func testWhoIsThis() {
+        launch(["-whoDemo", "Halloway"])
+        openBookPage()
+        openReader()
+        XCTAssertTrue(wait("whois.person.Wren Halloway", 15).label.contains("mapmaker"), "a part of a name finds the person")
+        sleep(1)
+        snap("five-03-who-is-this")
+        let ties = element("whois.connections.Wren Halloway")
+        XCTAssertTrue(ties.waitForExistence(timeout: 5), "with their connections")
+        ties.tap()
+        XCTAssertTrue(element("connections.row.The clerk").waitForExistence(timeout: 5))
+        snap("five-04-who-connections")
+    }
+
+    /// Someone who only appears in the part being read isn't told about.
+    func testWhoIsThisSomeoneNotMetYet() {
+        launch(["-whoDemo", "The harbour master"])
+        openBookPage()
+        openReader()
+        XCTAssertTrue(wait("whois.unknown", 15).label.contains("isn't in the parts you've finished"))
+        XCTAssertFalse(element("whois.person.The harbour master").exists)
+        sleep(1)
+        snap("five-05-who-unknown")
+    }
+
+    func testNewSheetsStaySepia() {
+        launch(["-readerTheme", "sepia", "-whoDemo", "Wren"])
+        openBookPage()
+        openReader()
+        wait("whois.person.Wren Halloway", 15)
+        checkSepia("Who Is This?", done: "whois.done")
+        openLost()
+        wait("brief.part.0", 20)
+        checkSepia("I'm Lost", done: "brief.done")
+        showControls()
+        wait("book.close").tap()
+        sleep(1)
+        app.navigationBars.buttons.firstMatch.tap()
+        openBookPage("b-2")
+        openReader()
+        wait("whois.done", 15).tap() // the launch argument opens it in every book
+        XCTAssertTrue(element("whois.done").waitForNonExistence(timeout: 5))
+        showControls()
+        wait("book.more").tap()
+        item("After the Last Page").tap()
+        wait("brief.part.0", 20)
+        checkSepia("After the Last Page", done: "brief.done")
+    }
+
+    /// Nothing about the ending until the reader has turned past it; then it is offered, and an
+    /// unfinished book has to be marked finished first.
+    func testAfterTheLastPage() {
+        launch()
+        openBookPage()
+        XCTAssertFalse(element("bookdetail.afterword").exists, "not on the page of a book still being read")
+        openReader()
+        showControls()
+        wait("book.more").tap()
+        XCTAssertTrue(item("Find in Book").waitForExistence(timeout: 3))
+        XCTAssertFalse(item("After the Last Page").exists, "nor in its menu")
+        tapAt(0.5, 0.8)
+        sleep(1)
+        showControls()
+        wait("book.contents").tap()
+        wait("contents.nav-2").tap()
+        sleep(4)
+        for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
+        XCTAssertTrue(wait("afterword.offer").exists, "turning past the last page offers it")
+        sleep(1)
+        snap("five-06-the-end")
+        wait("afterword.read").tap()
+        XCTAssertTrue(wait("brief.finish", 10).exists, "the server still counts the book as unfinished")
+        snap("five-07-not-finished")
+        wait("brief.finish").tap()
+        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20))
+        sleep(1)
+        snap("five-08-afterword")
+    }
+
+    func testAfterTheLastPageFromTheBooksPage() {
+        launch()
+        openBookPage("b-2")
+        wait("bookdetail.afterword").tap()
+        XCTAssertTrue(element("brief.part.2").waitForExistence(timeout: 20))
+        sleep(1)
+        snap("five-09-afterword-from-page")
+    }
+
+    // MARK: Shelf
+
+    func testWhatToReadNext() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        wait("shelf.tools.next", 10).tap()
+        XCTAssertTrue(wait("next.book.b-3", 20).label.contains("About 5 hours"), "each book has its reading time")
+        XCTAssertTrue(element("next.verdict").exists)
+        sleep(1)
+        snap("five-10-next")
+        wait("next.again").tap()
+        XCTAssertTrue(wait("next.working").exists, "the old suggestions stay while new ones are made")
+        XCTAssertTrue(element("next.book.b-3").exists)
+        XCTAssertTrue(wait("next.book.b-5", 20).exists, "then other books come")
+        XCTAssertFalse(element("next.book.b-3").exists)
+        snap("five-11-next-again")
+        element("next.book.b-5").tap()
+        XCTAssertTrue(wait("bookdetail.title").label.contains("Quiet Hours"), "a suggestion opens its book")
+    }
+
+    func testNewRecommendations() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        wait("shelf.discover.all", 10).tap()
+        XCTAssertTrue(wait("discover.updated").label.contains("Updated"), "the page says how old the list is")
+        sleep(1)
+        snap("five-12-discover-updated")
+        wait("discover.refresh").tap()
+        XCTAssertTrue(wait("discover.working").exists)
+        snap("five-13-discover-working")
+        // It goes on without the page.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(wait("shelf.discover.104", 25).exists, "new books arrive on the shelf")
+        XCTAssertFalse(element("shelf.discover.101").exists)
+        sleep(1)
+        snap("five-14-shelf-new")
+        wait("shelf.discover.menu").tap()
+        XCTAssertTrue(item("New Recommendations").waitForExistence(timeout: 3), "the shelf's own menu has it too")
+        snap("five-15-shelf-menu")
+    }
+
+    func testNewRecommendationsFail() {
+        launch(["-aiBooks", "-refreshState", "failed"])
+        showBooksShelf()
+        wait("shelf.discover.all", 10).tap()
+        wait("discover.refresh").tap()
+        XCTAssertTrue(wait("discover.refresh.error", 25).label.contains("unchanged"), "a failure is said plainly")
+        XCTAssertTrue(element("discover.row.101").exists, "and the old list stays")
+        snap("five-16-discover-failed")
+    }
+
+    // MARK: Switches
+
+    private func flip(_ id: String, to on: Bool) {
+        let row = scrollTo(id)
+        let inner = row.switches.firstMatch
+        if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+        let want = on ? "1" : "0"
+        let deadline = Date().addingTimeInterval(4)
+        while (element(id).value as? String) != want, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertEqual(element(id).value as? String, want, "\(id) is \(on ? "on" : "off")")
+    }
+
+    private func openSwitches() {
+        tab("Settings").tap()
+        let page = app.navigationBars["Book AI"]
+        if !page.exists { scrollTo("settings.ai").tap() }
+        XCTAssertTrue(page.waitForExistence(timeout: 5), "the Book AI settings open")
+    }
+
+    func testTurningToolsOffHidesThemEverywhere() {
+        launch(["-aiBooks"])
+        showBooksShelf()
+        wait("shelf.next", 10)
+        openSwitches()
+        sleep(1)
+        snap("five-17-book-ai-settings")
+        for name in ["who", "lost", "ask"] { flip("ai.switch.\(name)", to: false) }
+        XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "Connections go with Who's Who")
+        snap("five-18-settings-some-off")
+        for name in ["nextRead", "mood", "recommendations", "tags"] { flip("ai.switch.\(name)", to: false) }
+        snap("five-19-settings-choosing-off")
+
+        tab("Library").tap()
+        XCTAssertTrue(wait("shelf.tools.search").exists, "searching inside books isn't AI and stays")
+        for gone in ["shelf.tools.next", "shelf.tools.mood", "shelf.next", "shelf.discover"] {
+            XCTAssertTrue(element(gone).waitForNonExistence(timeout: 4), "\(gone) is gone")
+        }
+        sleep(1)
+        snap("five-20-shelf-tools-off")
+        openBookPage()
+        XCTAssertFalse(element("bookdetail.tags").exists, "no tags")
+        openReader()
+        showControls()
+        XCTAssertFalse(element("book.lost").exists)
+        wait("book.more").tap()
+        XCTAssertTrue(item("Previously On").waitForExistence(timeout: 3), "what is still on stays")
+        XCTAssertTrue(item("Find in Book").exists)
+        for gone in ["I'm Lost", "Ask the Book", "Who's Who"] { XCTAssertFalse(item(gone).exists, "\(gone) is gone from the menu") }
+        snap("five-21-reader-menu-some-off")
+        tapAt(0.5, 0.8)
+        sleep(1)
+        showControls()
+        wait("book.close").tap()
+        sleep(1)
+
+        // The one switch for everything, and back: each tool's own choice is kept.
+        openSwitches()
+        scrollTo("ai.enabled", up: true)
+        flip("ai.enabled", to: false)
+        flip("ai.enabled", to: true)
+        flip("ai.switch.recommendations", to: true)
+        XCTAssertEqual(scrollTo("ai.switch.mood", up: true).value as? String, "0", "Pick by Mood is still off")
+        tab("Library").tap()
+        if !element("shelf.tools.search").exists { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(wait("shelf.discover", 10).exists, "the recommendations are back at once")
+        XCTAssertFalse(element("shelf.tools.mood").exists)
+        snap("five-22-back-on")
+    }
+
+    func testEverythingOffLeavesOnlyFind() {
+        launch(["-aiGap"])
+        openSwitches()
+        flip("ai.enabled", to: false)
+        snap("five-23-all-off")
+        tab("Library").tap()
+        openBookPage()
+        XCTAssertFalse(element("bookdetail.tags").exists)
+        openReader()
+        sleep(3)
+        XCTAssertFalse(element("previously.card").exists, "no card after a break")
+        showControls()
+        wait("book.more").tap()
+        XCTAssertTrue(item("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
+        for gone in ["I'm Lost", "Ask the Book", "Who's Who", "Previously On"] { XCTAssertFalse(item(gone).exists, "\(gone) is gone") }
+        snap("five-24-menu-only-find")
+    }
+}

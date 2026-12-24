@@ -114,7 +114,7 @@ struct YearInBooksSheet: View {
                 .padding(.top, 40)
             } else {
                 heroCard(finished: finished)
-                summaryCard(wrapped.summary)
+                if app.ai.on(.year) { summaryCard(wrapped.summary) }
                 statsGrid(wrapped)
                 highlightsCard(wrapped)
                 authorsCard(wrapped.topAuthors)

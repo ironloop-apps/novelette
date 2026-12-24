@@ -45,7 +45,7 @@ struct SettingsView: View {
         SettingsPage("display", "Display & Theme", "paintpalette.fill", .purple,
                      ["Blur sensitive covers", "Resume from the History Tab", "Library grid", "Columns", "Appearance", "Dark mode", "Accent", "Text colour", "Background colour"]) { DisplaySettingsView() },
         SettingsPage("categories", "Categories", "folder.fill", .teal) { CategoriesSettingsView() },
-        SettingsPage("ai", "AI Recaps", "sparkles", .indigo, ["Recaps, Who's Who and Tags", "Previously On After a Break"]) { BookAISettingsView() },
+        SettingsPage("ai", "Book AI", "sparkles", .indigo, AIFeature.allCases.map(\.title) + ["AI Recaps", "Show It After a Break"]) { BookAISettingsView() },
     ]
     private static let words: [SettingsPage] = [
         SettingsPage("dictionaries", "Dictionaries", "character.book.closed.fill", .brown, ["Look up a word", "Define"]) { DictionariesSettingsView() },

@@ -140,6 +140,8 @@ final class AppModel {
     func refreshIfStale() async {
         // Back in the app: words saved elsewhere go up, explanations written meanwhile come down.
         Task { await wordbankSync.sync() }
+        // A tool switched off on another device goes here too.
+        Task { await ai.syncSwitches() }
         if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
         if let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadPublications(force: true) }
         await refreshFeedsIfStale()
@@ -299,6 +301,7 @@ final class AppModel {
         wordbankSync.wordbank = wordbank
         wordbank.onEdit = { [weak wordbankSync] deleted in wordbankSync?.edited(deleted: deleted) }
         shelves.app = self
+        ai.changed = { [weak shelves] in shelves?.switchesChanged() }
         if !testing {
             wordbank.importLegacyIfPresent()
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -345,6 +348,7 @@ final class AppModel {
     func preloadFeeds() async {
         guard credentials.isComplete else { return }
         Task { await wordbankSync.sync() }
+        Task { await ai.refreshStatus() }
         Task { await push.carryOver() }
         Task { if let sources = try? await api.sources() { noteSources(sources) } }
         let reads = readerClosed

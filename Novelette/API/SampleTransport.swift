@@ -46,6 +46,23 @@ struct SampleTransport: Transport {
                 if method == "DELETE" { SampleExtras.forget(String(path.split(separator: "/").last ?? "")); return ok(["ok": true]) }
                 SampleExtras.store(words: body["words"] as? [J] ?? [])
                 return ok(["accepted": (body["words"] as? [J])?.count ?? 0, "queued": 0])
+            case path == "/api/v1/ai/switches":
+                return ok(SampleBriefs.switches(body))
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/finish"):
+                SampleBriefs.setFinished(String(path.split(separator: "/")[3]), method == "PUT")
+                return empty
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/lost"):
+                if SampleAI.state == "offline" { throw URLError(.notConnectedToInternet) }
+                let (status, payload) = SampleBriefs.lost(book: String(path.split(separator: "/")[3]))
+                return json(status, payload)
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/afterword"):
+                let (status, payload) = SampleBriefs.afterword(book: String(path.split(separator: "/")[3]))
+                return json(status, payload)
+            case path == "/api/v1/recommendations/next":
+                let (status, payload) = SampleBriefs.nextRead(again: body["again"] as? Bool ?? false)
+                return json(status, payload)
+            case path == "/api/v1/recommendations/refresh":
+                return ok(SampleBriefs.refresh(start: true))
             case path == "/api/v1/recommendations/dismiss":
                 return ok(["ok": true])
             case path == "/api/v1/get/search":
@@ -110,6 +127,13 @@ struct SampleTransport: Transport {
             return json(status, payload)
         case path == "/api/v1/wordbank/words":
             return ok(["items": SampleExtras.words()])
+        case path == "/api/v1/ai/switches":
+            return ok(SampleBriefs.switches())
+        case path.hasPrefix("/api/v1/briefs/"):
+            let (status, payload) = SampleBriefs.get(String(path.split(separator: "/")[3]))
+            return json(status, payload)
+        case path == "/api/v1/recommendations/refresh":
+            return ok(SampleBriefs.refresh(start: false))
         case path == "/api/v1/recommendations/books":
             return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.nextBooks()])
         case path == "/api/v1/recommendations/discover":
@@ -615,7 +639,12 @@ enum SampleExtras {
 
     static func discover() -> [J] {
         guard enabled, SampleAI.state == "full" else { return [] }
-        return [
+        guard SampleBriefs.showsOtherPicks else { return firstPicks }
+        return otherBooks.enumerated().map { i, b in b.merging(["rank": i + 1, "reason": "something you haven't been shown", "model": model]) { $1 } }
+    }
+
+    private static var firstPicks: [J] {
+        [
             ["hardcoverId": 101, "slug": "the-glass-lantern", "url": "https://hardcover.app/books/the-glass-lantern", "title": "The Glass Lantern",
              "author": "Ilse Marrow", "year": 2019, "cover": "sample://d-101", "rating": 4.21, "tags": ["Fantasy", "Slow Burn", "Maritime"],
              "source": "want-to-read", "rank": 1, "reason": "on your Want to Read list, and the same patient seaside mood", "model": model,
@@ -630,7 +659,11 @@ enum SampleExtras {
     /// The whole pool: the picks plus books found by author, series and genre.
     static func catalog() -> [J] {
         guard enabled, SampleAI.state == "full" else { return [] }
-        let more: [J] = [
+        return firstPicks.map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + otherBooks
+    }
+
+    private static var otherBooks: [J] {
+        [
             ["hardcoverId": 104, "title": "Salt and Signal", "author": "Ilse Marrow", "year": 2022, "cover": "sample://d-104", "rating": 4.1,
              "tags": ["Fantasy", "Maritime"], "source": "author", "vibe": "Storm-lit and tender: a radio operator hears a ship that sank a century ago."],
             ["hardcoverId": 105, "title": "The Ninth Bell", "author": "Petra Lune", "year": 2025, "cover": "sample://d-105", "rating": 3.8,
@@ -638,7 +671,6 @@ enum SampleExtras {
             ["hardcoverId": 106, "title": "Orchard Year", "author": "Corin Vale", "year": 2018, "cover": "sample://d-106", "rating": 4.3,
              "tags": ["Literary Fiction", "Slow Burn"], "source": "genre-popular"],
         ]
-        return discover().map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + more
     }
 
     // MARK: Get it

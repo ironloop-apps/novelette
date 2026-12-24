@@ -20,8 +20,47 @@ final class BookAIService {
     private(set) var server: Server? = nil
     private(set) var model: String? = nil
 
-    /// The reader's own switch for every AI tool.
-    var enabled: Bool { didSet { defaults.set(enabled, forKey: "ai.enabled") } }
+    /// Which tools the reader has on, and what the server still has to be told.
+    private(set) var state: AISwitchState { didSet { store.write(state, key: "ai-switches") } }
+    /// Called when a tool goes on or off, here or on another device.
+    @ObservationIgnored var changed: (() -> Void)?
+    @ObservationIgnored private var sending = false
+
+    /// The switch for every AI tool at once.
+    var enabled: Bool { state.shown.enabled }
+    /// A change the server hasn't got yet.
+    var hasUnsent: Bool { !state.unsent.isEmpty }
+
+    /// Whether a tool may show: its switch, the one for all of them, and the server's own setting.
+    func on(_ feature: AIFeature) -> Bool {
+        state.shown.on(feature) && server != .off && server != .unsupported
+    }
+    /// The tool's own switch, for Settings.
+    func chosen(_ feature: AIFeature) -> Bool { state.shown.chosen(feature) }
+
+    func set(enabled: Bool) { change { $0.set(enabled: enabled) } }
+    func set(_ feature: AIFeature, _ on: Bool) { change { $0.set(feature, on) } }
+
+    private func change(_ edit: (inout AISwitchState) -> Void) {
+        edit(&state)
+        changed?()
+        Task { await syncSwitches() }
+    }
+
+    /// Sends what changed here, or asks what changed elsewhere. A change made offline waits.
+    func syncSwitches() async {
+        guard api.credentials.isComplete, !sending else { return }
+        sending = true
+        defer { sending = false }
+        let before = state.shown
+        repeat {
+            let sent = state.unsent
+            guard let answer = try? await (sent.isEmpty ? api.aiSwitches() : api.setAISwitches(sent)) else { return }
+            state.apply(answer, sent: sent)
+        } while hasUnsent
+        if state.shown != before { changed?() }
+    }
+
     /// "Previously On" by itself when a book is opened after a break.
     var previouslyOnReturn: Bool { didSet { defaults.set(previouslyOnReturn, forKey: "ai.previouslyOnReturn") } }
 
@@ -29,7 +68,14 @@ final class BookAIService {
         self.api = api
         self.store = store
         self.defaults = defaults
-        self.enabled = defaults.object(forKey: "ai.enabled") as? Bool ?? true
+        var state = store.read(AISwitchState.self, key: "ai-switches") ?? AISwitchState()
+        // The one switch there was before the server kept them: off here means off, once.
+        if defaults.object(forKey: "ai.enabled") as? Bool == false {
+            state.set(enabled: false)
+            store.write(state, key: "ai-switches")
+        }
+        defaults.removeObject(forKey: "ai.enabled")
+        self.state = state
         self.previouslyOnReturn = defaults.object(forKey: "ai.previouslyOnReturn") as? Bool ?? true
         if let saved = store.read(Saved.self, key: "ai-status") {
             // The model isn't kept: the server may have changed writers since, and an old name is wrong.
@@ -38,18 +84,19 @@ final class BookAIService {
     }
 
     /// Whether a book's AI tools are offered at all. A server that never answered (offline since
-    /// install) still gets them if this book has saved answers.
+    /// install) still gets them if this book has saved answers. With every tool switched off the
+    /// menu stays for Find in Book, which isn't AI.
     func offered(hasData: Bool) -> Bool {
-        guard enabled else { return false }
         switch server {
         case .on: return true
         case .off, .unsupported: return false
-        case nil: return hasData
+        case nil: return hasData || !enabled
         }
     }
 
     /// Asks the server at most every ten minutes; a failure keeps the last answer.
     func refreshStatus(force: Bool = false) async {
+        await syncSwitches()
         if !force, let checkedAt, Date().timeIntervalSince(checkedAt) < 600 { return }
         do {
             let status = try await api.aiStatus()
@@ -71,6 +118,7 @@ final class BookAIService {
         server = nil
         model = nil
         checkedAt = nil
+        state = AISwitchState()
     }
 }
 
@@ -97,6 +145,10 @@ final class BookAISession {
     private(set) var seriesOffer: SeriesRecap? = nil
     /// Opened for the first time: the offer speaks of starting, not of returning.
     private(set) var neverRead = false
+    /// The reader turned past the last page: After the Last Page is offered there.
+    private(set) var endOffer = false
+    /// They have been at the end while the book was open, so the menu has it too.
+    private(set) var reachedEnd = false
 
     @ObservationIgnored private var position: Int?
     @ObservationIgnored private var revision = ""
@@ -162,12 +214,14 @@ final class BookAISession {
             return
         }
         let api = self.api, id = bookId
-        async let p = Self.attempt { try await api.publicationPreviously(id, before: position) }
-        async let w = Self.attempt { try await api.publicationWho(id, upto: position - 1) }
+        // What is switched off isn't asked for, nor shown from before.
+        let wantsPreviously = service.on(.previously), wantsWho = service.on(.who)
+        async let p = wantsPreviously ? Self.attempt { try await api.publicationPreviously(id, before: position) } : nil
+        async let w = wantsWho ? Self.attempt { try await api.publicationWho(id, upto: position - 1) } : nil
         let (previouslyResult, whoResult) = await (p, w)
         // Once per opening: the earlier volumes don't change with the place in this one.
         var seriesResult: Result<SeriesRecap, APIError>? = nil
-        if !seriesFetched { seriesResult = await Self.attempt { try await api.seriesRecap(id) } }
+        if !seriesFetched, service.on(.series) { seriesResult = await Self.attempt { try await api.seriesRecap(id) } }
         guard !Task.isCancelled, self.position == position else { return }
 
         switch seriesResult {
@@ -238,7 +292,7 @@ final class BookAISession {
     }
 
     /// The reader's menu entry for the story so far, or nil when this book has no earlier volume.
-    var seriesState: SeriesState { SeriesLogic.state(series) }
+    var seriesState: SeriesState { service.on(.series) ? SeriesLogic.state(series) : .none }
 
     /// nil when the request was cancelled (a newer place took over).
     nonisolated private static func attempt<T>(_ operation: @escaping @Sendable () async throws -> T) async -> Result<T, APIError>? {
@@ -247,15 +301,23 @@ final class BookAISession {
         catch { return nil }
     }
 
-    /// Character Connections stay out of the app until the server's rebuilt relations are judged
-    /// good; without them Who's Who is the plain list. The tours still cover the screens.
-    private static let connectionsReady = ProcessInfo.processInfo.arguments.contains("-uiTesting")
-
+    /// The people and their ties as far as the reader has finished; kept for offline as Who's Who is.
     func loadRelations() async {
-        guard Self.connectionsReady, service.enabled, service.server != .off, service.server != .unsupported else { return }
+        guard service.on(.connections) else { relations = nil; return }
         if let existing = relations, let who, existing.upto == who.upto { return }
-        guard let fetched = try? await api.publicationRelations(bookId) else { return }
-        relations = fetched
+        let asked = position, revision = self.revision, key = "ai-relations:\(bookId)"
+        do {
+            let fetched = try await api.publicationRelations(bookId)
+            // The reader went back while it loaded: it could be from further on.
+            guard asked == position else { return }
+            relations = fetched
+            store.write(Cached(revision: revision, boundary: fetched.upto, value: fetched), key: key)
+        } catch {
+            guard asked == position, let asked, let saved = store.read(Cached<PublicationRelations>.self, key: key),
+                  RecapLogic.cacheUsable(cachedBoundary: saved.boundary, cachedRevision: saved.revision, wanted: asked - 1, revision: revision)
+            else { return }
+            relations = saved.value
+        }
     }
 
     /// A request that failed (server down, no network) is tried again, as when the reader
@@ -277,15 +339,23 @@ final class BookAISession {
     /// Closes the card; false when there was none (the tap then does what it normally does).
     @discardableResult
     func dismissCard() -> Bool {
-        guard card != nil || seriesOffer != nil else { return false }
+        guard card != nil || seriesOffer != nil || endOffer else { return false }
         cardPlace = nil
-        withAnimation(.snappy) { card = nil; seriesOffer = nil }
+        withAnimation(.snappy) { card = nil; seriesOffer = nil; endOffer = false }
         return true
+    }
+
+    /// The reader turned past the last page. `place`: that page, so going back closes the card.
+    func offerAfterword(place: String) {
+        guard service.on(.afterword), !endOffer else { return }
+        reachedEnd = true
+        cardPlace = place
+        withAnimation(.snappy) { endOffer = true }
     }
 
     /// The page moved: a card opened from the menu goes once the reader reads on.
     func pageChanged(to place: String) {
-        guard card != nil || seriesOffer != nil, let cardPlace, place != cardPlace else { return }
+        guard card != nil || seriesOffer != nil || endOffer, let cardPlace, place != cardPlace else { return }
         dismissCard()
     }
 }
@@ -386,38 +456,62 @@ struct PreviouslyCard: View {
 /// with a short line saying why, so the tools can be found before they have anything.
 struct BookAIMenuItems: View {
     let session: BookAISession
+    /// nil where it has a button of its own in the bar (iPad).
+    var lost: (() -> Void)? = nil
     var ask: (() -> Void)? = nil
     var newAnswer = false
     var find: (() -> Void)? = nil
     let previously: () -> Void
     let who: () -> Void
     var story: () -> Void = {}
+    /// Only once the book is finished.
+    var afterword: (() -> Void)? = nil
 
     var body: some View {
-        Section(session.attribution) {
-            if let ask {
-                Button(action: ask) {
-                    Label("Ask the Book", systemImage: "text.bubble")
-                    if newAnswer { Text("New answer") }
-                }
-                .accessibilityIdentifier("book.ask")
+        // Without a recap or a name list there is no writer to credit here.
+        if session.service.on(.previously) || session.service.on(.who) {
+            Section(session.attribution) { entries }
+        } else {
+            entries
+        }
+    }
+
+    @ViewBuilder private var entries: some View {
+        let service = session.service
+        if let lost {
+            Button(action: lost) { Label(BriefKind.lost.title, systemImage: "signpost.right") }
+                .accessibilityIdentifier("book.lost")
+        }
+        if let ask {
+            Button(action: ask) {
+                Label("Ask the Book", systemImage: "text.bubble")
+                if newAnswer { Text("New answer") }
             }
-            if let find {
-                Button(action: find) {
-                    Label("Find in Book", systemImage: "text.magnifyingglass")
-                }
-                .accessibilityIdentifier("book.find")
+            .accessibilityIdentifier("book.ask")
+        }
+        if let find {
+            Button(action: find) {
+                Label("Find in Book", systemImage: "text.magnifyingglass")
             }
+            .accessibilityIdentifier("book.find")
+        }
+        if service.on(.previously) {
             entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
+        }
+        if service.on(.who) {
             entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
-            // Only for a later volume of a series; never anything about this book itself.
-            if session.seriesState != .none {
-                Button(action: story) {
-                    Label("Story So Far", systemImage: "books.vertical")
-                    if session.seriesState == .pending { Text("Being written…") }
-                }
-                .disabled(session.seriesState != .ready)
+        }
+        // Only for a later volume of a series; never anything about this book itself.
+        if session.seriesState != .none {
+            Button(action: story) {
+                Label("Story So Far", systemImage: "books.vertical")
+                if session.seriesState == .pending { Text("Being written…") }
             }
+            .disabled(session.seriesState != .ready)
+        }
+        if let afterword {
+            Button(action: afterword) { Label(BriefKind.afterword.title, systemImage: "text.book.closed") }
+                .accessibilityIdentifier("book.afterword")
         }
     }
 
@@ -624,24 +718,46 @@ struct BookAISettingsView: View {
             Section {
                 LabeledContent("Server", value: serverText(ai.server))
                     .accessibilityIdentifier("ai.server")
-            } footer: {
-                if ai.server == .off { Text("AI recaps are turned off on the server.") }
-                else if ai.server == .unsupported { Text("This server doesn't write AI recaps.") }
-            }
-            Section {
-                Toggle("Recaps, Who's Who and Tags", isOn: $ai.enabled)
+                Toggle("Book AI", isOn: Binding(get: { ai.enabled }, set: { ai.set(enabled: $0) }))
+                    .disabled(unavailable)
                     .accessibilityIdentifier("ai.enabled")
-                Toggle("Previously On After a Break", isOn: $ai.previouslyOnReturn)
-                    .disabled(!ai.enabled)
             } footer: {
-                Text("Written on your server by \(RecapLogic.modelName(ai.model) ?? "AI") from the parts of a book you've finished, so they never give away what comes next. After two days away, a book opens with a short Previously On. AI summaries can be wrong.")
+                if ai.server == .off { Text("AI is turned off on the server.") }
+                else if ai.server == .unsupported { Text("This server doesn't write AI texts.") }
+                else if ai.hasUnsent { Text("Saved on this device. Your server gets it when it can be reached.").accessibilityIdentifier("ai.unsent") }
+                else { Text("The same on all your devices. Turning something off hides it and stops new writing for it; what is already written is kept.") }
             }
-            .disabled(unavailable)
+            ForEach(AIFeature.Group.allCases) { group in
+                Section(group.rawValue) {
+                    ForEach(group.features, id: \.self) { feature in
+                        row(feature, ai: ai)
+                        if feature == .previously {
+                            // This device's own: whether it opens by itself.
+                            Toggle(isOn: $ai.previouslyOnReturn) {
+                                Text("Show It After a Break")
+                                Text("When you open a book after two days away.")
+                            }
+                            .disabled(!ai.chosen(.previously))
+                            .accessibilityIdentifier("ai.return")
+                        }
+                    }
+                }
+                .disabled(unavailable || !ai.enabled)
+            }
         }
-        .navigationTitle("AI Recaps")
+        .navigationTitle("Book AI")
         .navigationBarTitleDisplayMode(.inline)
         .themedBackground()
         .task { await ai.refreshStatus(force: true) }
+    }
+
+    private func row(_ feature: AIFeature, ai: BookAIService) -> some View {
+        Toggle(isOn: Binding(get: { ai.chosen(feature) && (feature.parent.map(ai.chosen) ?? true) }, set: { ai.set(feature, $0) })) {
+            Text(feature.title)
+            Text(feature.line)
+        }
+        .disabled(feature.parent.map { !ai.chosen($0) } ?? false)
+        .accessibilityIdentifier("ai.switch.\(feature.rawValue)")
     }
 
     private func serverText(_ server: BookAIService.Server?) -> String {
