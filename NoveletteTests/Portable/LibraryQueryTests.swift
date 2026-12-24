@@ -85,6 +85,9 @@ final class LibraryQueryTests: XCTestCase {
     func testBooksSearchSourceAndProgress() {
         let books = [book("a", author: "Ann", progress: 0.2, source: "x"), book("b", author: "Bo", progress: 0.9, source: "y")]
         XCTAssertEqual(BookShelfQuery(text: "bo").shown(books).map(\.id), ["b"], "search covers authors")
+        XCTAssertEqual(BookShelfQuery(text: "tides").shown([book("c", series: "The Tides", index: 1)] + books).map(\.id), ["c"], "and series")
+        XCTAssertEqual(BookShelfQuery.Sort.title.directions.1, "Z to A")
+        XCTAssertEqual(NovelShelfQuery.Sort.latest.directions.0, "Newest First")
         XCTAssertEqual(BookShelfQuery(source: "x").shown(books).map(\.id), ["a"])
         XCTAssertEqual(BookShelfQuery(sort: .progress).shown(books).map(\.id), ["b", "a"])
         XCTAssertEqual(BookShelfQuery(sort: .progress, reversed: true).shown(books).map(\.id), ["a", "b"])

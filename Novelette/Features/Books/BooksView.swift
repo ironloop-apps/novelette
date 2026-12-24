@@ -273,7 +273,10 @@ struct BookDetailView: View {
     }
 
     private func reload() async {
-        if let fresh = try? await app.api.publication(book.id) { book = fresh }
+        // The shelf has the reader's last page already, and is all there is offline.
+        func here() -> Publication? { app.publications.first { $0.id == book.id } }
+        book = ShelfLogic.withLatestPlace(book, here: here())
+        if let fresh = try? await app.api.publication(book.id) { book = ShelfLogic.withLatestPlace(fresh, here: here()) }
     }
 
     /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
@@ -606,7 +609,8 @@ final class BookReaderModel {
     /// the page left, not another jump.
     func followNote(to resource: String, fragment: String?) {
         guard visit != nil else { return look(at: resource, fragment: fragment) }
-        visit?.turned()
+        visit?.followedLink()
+        userNavigated = true
         go(to: resource, fragment: fragment)
     }
 
@@ -623,6 +627,8 @@ final class BookReaderModel {
     /// Stay Here: the page on screen becomes the reader's place.
     func stayHere() {
         endVisit()
+        // Chosen: another device's place arriving now is offered, not jumped to.
+        userNavigated = true
         save()
     }
 
@@ -637,9 +643,16 @@ final class BookReaderModel {
     @ObservationIgnored private var turnsSinceOffer = 0
     /// This device's place as the book opened.
     @ObservationIgnored private var opening: PublicationLocator?
+    /// The place the server's is compared with, and when that was saved.
+    @ObservationIgnored private var compared: PublicationLocator?
+    @ObservationIgnored private var rechecking = false
+    @ObservationIgnored private var closed = false
     /// When the first page appeared.
     @ObservationIgnored private var shownAt: Date?
     @ObservationIgnored private var leftAt: Date?
+
+    /// Back on screen after something covered the whole reader.
+    func appeared() { closed = false }
 
     func pageShown() { if shownAt == nil { shownAt = Date() } }
 
@@ -689,13 +702,13 @@ final class BookReaderModel {
         leftAt = nil
         guard Date().timeIntervalSince(left) > 60, remoteCheck == .settled || remoteCheck == .failed,
               let mine = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)") else { return }
-        remoteCheck = .pending
-        Task { await checkOtherDevice(over: mine, opening: false) }
+        startRemoteCheck(over: mine, opening: false)
     }
 
     /// The book is closing. Someone who read on past the offer has answered it.
     func closing() {
         if otherDevice != nil, turnsSinceOffer > 0 { stayOnThisDevice() } else { save() }
+        closed = true
     }
 
     init(book: Publication, app: AppModel) { self.book = book; self.app = app }
@@ -846,6 +859,8 @@ final class BookReaderModel {
         guard let i = currentIndex, items.indices.contains(i + direction) else { return }
         userNavigated = true
         notePageTurn()
+        // Skipping over the reader's own section isn't reading up to their page.
+        visit?.jumped()
         if windowed { boundary(direction, atStart: true) } else { go(to: items[i + direction].resource.id) }
     }
 
@@ -884,11 +899,22 @@ final class BookReaderModel {
                 // place (another device) is checked once the page is up.
                 locator = local.revisionId == revision ? local : rebase(local)
                 opening = locator
-                if offline { remoteCheck = .failed } else { startRemoteCheck(over: local) }
+                if offline { remoteCheck = .failed; compared = locator ?? local } else { startRemoteCheck(over: locator ?? local) }
             } else {
                 // Never read here: the server's place is the only one, so wait for it.
                 let progressStart = CFAbsoluteTimeGetCurrent()
-                if !offline, let remote = try? await app.api.publicationProgress(book.id) { locator = remote }
+                var unknown = offline
+                if !offline {
+                    do { locator = try await app.api.publicationProgress(book.id) } catch { unknown = true }
+                }
+                if unknown, let first = items.first {
+                    // The server may hold a place this device has never seen. The book opens at its
+                    // start, which must not be sent over it before that is known.
+                    remoteCheck = .failed
+                    opening = PublicationLocator(revisionId: revision, resourceId: first.resource.id, progression: 0)
+                    compared = opening
+                    compared?.updatedAt = "1970-01-01T00:00:00Z"
+                }
                 await MainActor.run { PerfProbe.shared.record("book.progress", CFAbsoluteTimeGetCurrent() - progressStart) }
                 if let old = locator, old.revisionId != revision { locator = rebase(old) }
             }
@@ -921,31 +947,57 @@ final class BookReaderModel {
         guard home != nil || !known else { return }
         trace += " visit=\(home?.resourceId ?? "?")"
         beginVisit(home)
-        if let local, !offline { startRemoteCheck(over: local) }
+        if let local, !offline { startRemoteCheck(over: local.revisionId == revision ? local : rebase(local) ?? local) }
     }
 
-    private func startRemoteCheck(over local: PublicationLocator) {
+    private func startRemoteCheck(over local: PublicationLocator, opening: Bool = true) {
         remoteCheck = .pending
-        Task { await checkOtherDevice(over: local, opening: true) }
+        compared = local
+        Task { await checkOtherDevice(over: local, opening: opening) }
+    }
+
+    /// The server couldn't be asked before. It is asked again before anything is sent over its place.
+    private func recheck() {
+        guard !rechecking, let compared else { return }
+        rechecking = true
+        Task {
+            await checkOtherDevice(over: compared, opening: false)
+            rechecking = false
+        }
     }
 
     /// Compares the server's saved place with this device's (see PlaceLogic.remote). Right after
     /// opening, before the reader has done anything, a later one is gone to; after that it is
     /// offered, so the page never jumps out from under someone who has started reading.
     private func checkOtherDevice(over local: PublicationLocator, opening: Bool) async {
-        guard var remote = try? await app.api.publicationProgress(book.id) else {
-            remoteCheck = .failed
+        var fetched: PublicationLocator?
+        do {
+            fetched = try await app.api.publicationProgress(book.id)
+        } catch {
+            // Out of reach (or a Wi-Fi's sign-in page answering for it): kept here only, and asked
+            // again at the next save. A server that answers with an error has no place to protect.
+            var answered = false
+            if case .status? = error as? APIError { answered = true }
+            if !answered {
+                remoteCheck = .failed
+                if !closed, visit == nil, !untouched, let locator { keep(locator) }
+                return
+            }
+        }
+        if let place = fetched, place.revisionId != revision { fetched = rebase(place) }
+        guard let remote = fetched else {
+            if closed, !isLatestHere { return }
+            remoteCheck = .settled
             save()
             return
         }
-        if remote.revisionId != revision {
-            guard var moved = rebase(remote) else { remoteCheck = .settled; save(); return }
-            moved.updatedAt = remote.updatedAt
-            moved.totalProgression = remote.totalProgression
-            remote = moved
-        }
         let choice = PlaceLogic.remote(remote, local: local, moved: userNavigated || !opening,
                                        shownFor: shownAt.map { Date().timeIntervalSince($0) })
+        if closed {
+            // Closed while this was on its way. A later place elsewhere waits for the next opening.
+            if choice == .ignore, isLatestHere { remoteCheck = .settled; save() }
+            return
+        }
         if choice != .ignore, visit != nil {
             // Looking something up: the other device's place is the one to go back to.
             visit?.home = remote
@@ -974,8 +1026,8 @@ final class BookReaderModel {
     /// section's file name; the fraction through it is kept. Unknown sections start over.
     private func rebase(_ old: PublicationLocator) -> PublicationLocator? {
         guard let href = old.href, let item = items.first(where: { $0.resource.href == href }) else { return nil }
-        return PublicationLocator(revisionId: revision, resourceId: item.resource.id, href: href,
-                                  progression: old.progression, highlight: old.highlight)
+        return PublicationLocator(revisionId: revision, resourceId: item.resource.id, href: href, progression: old.progression,
+                                  totalProgression: old.totalProgression, highlight: old.highlight, updatedAt: old.updatedAt)
     }
 
     var windowed: Bool { !app.reader.wholeBook && items.count > 1 }
@@ -1123,11 +1175,9 @@ final class BookReaderModel {
         guard visit == nil, let locator, locator != lastSent else { return }
         if remoteCheck != .settled, untouched { return }
         lastSaved = Date()
-        if let total = locator.totalProgression { app.notePublicationProgress(book.id, total: total) }
-        var stored = locator
-        stored.updatedAt = ISO8601DateFormatter().string(from: Date())
-        app.store.write(stored, key: "book-position:\(book.id)")
-        guard remoteCheck == .settled || remoteCheck == .failed else { return }
+        keep(locator)
+        if remoteCheck == .failed { recheck() }
+        guard remoteCheck == .settled else { return }
         lastSent = locator
         let api = app.api
         let id = book.id
@@ -1136,6 +1186,22 @@ final class BookReaderModel {
             do { try await api.savePublicationProgress(id, locator) }
             catch { if self?.lastSent == locator { self?.lastSent = nil } }
         }
+    }
+
+    /// Saves a place on this device. While another device's later place is still unanswered it
+    /// keeps the time it had, or it would count as the later one when the book is next opened.
+    private func keep(_ locator: PublicationLocator) {
+        if let total = locator.totalProgression { app.notePublicationProgress(book.id, total: total) }
+        var stored = locator
+        let unanswered = remoteCheck == .pending || (remoteCheck == .offered && turnsSinceOffer == 0)
+        stored.updatedAt = unanswered ? compared?.updatedAt : ISO8601DateFormatter().string(from: Date())
+        app.store.write(stored, key: "book-position:\(book.id)")
+    }
+
+    /// Whether this device's saved place is still this one, not one from a later opening.
+    private var isLatestHere: Bool {
+        let stored = app.store.read(PublicationLocator.self, key: "book-position:\(book.id)")
+        return stored?.resourceId == locator?.resourceId && stored?.progression == locator?.progression
     }
 
     /// Set by the web view once it exists; scripts before that wait for the page to load.
@@ -1918,7 +1984,10 @@ struct BookReaderView: View {
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
             .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake }
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = app.reader.keepAwake
+                model?.appeared()
+            }
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false

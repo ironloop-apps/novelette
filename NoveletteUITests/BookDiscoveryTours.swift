@@ -72,7 +72,7 @@ final class BookDiscoveryTours: ScreenshotTests {
         sleep(1)
         if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
         // On and back, so a short section never runs on into the reader's own page.
-        for _ in 0..<3 { tapAt(0.92, 0.5); usleep(900_000); tapAt(0.5, 0.88); usleep(900_000) }
+        for _ in 0..<3 { tapAt(0.92, 0.5); usleep(900_000); tapAt(0.5, 0.75); usleep(900_000) }
         XCTAssertTrue(wait("ask.back").exists, "the way back stays after six turns")
         XCTAssertTrue(element("ask.stay").exists)
         showBookControls()

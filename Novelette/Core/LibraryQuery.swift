@@ -1,5 +1,12 @@
 import Foundation
 
+/// Names for a sort's direction: "Newest First" says nothing about a list of titles.
+enum SortDirection {
+    static let dates = ("Newest First", "Oldest First")
+    static let amounts = ("Most First", "Least First")
+    static let names = ("A to Z", "Z to A")
+}
+
 /// The Library's two shelves.
 enum LibraryShelf: String, CaseIterable { case novels = "Novels", books = "Books" }
 
@@ -9,6 +16,15 @@ struct NovelShelfQuery: Equatable {
     enum Sort: String, CaseIterable {
         case latest = "Latest Chapter", lastRead = "Last Read", added = "Date Added", updated = "Updated",
              unread = "Unread Count", title = "Title", source = "Source"
+
+        /// What the two directions are called, the usual one first.
+        var directions: (String, String) {
+            switch self {
+            case .latest, .lastRead, .added, .updated: return SortDirection.dates
+            case .unread: return SortDirection.amounts
+            case .title, .source: return SortDirection.names
+            }
+        }
     }
     enum UpdateFilter: String, CaseIterable { case all = "All", updates = "Has Unread", caughtUp = "Caught Up" }
     enum StatusFilter: String, CaseIterable { case any = "Any", completed = "Completed", ongoing = "Not Completed" }
@@ -110,6 +126,15 @@ struct BookShelfQuery: Equatable {
     enum Sort: String, CaseIterable {
         case lastRead = "Last Read", progress = "Progress", series = "Series", updated = "Updated", added = "Date Added",
              title = "Title", author = "Author", source = "Source"
+
+        /// What the two directions are called, the usual one first.
+        var directions: (String, String) {
+            switch self {
+            case .lastRead, .updated, .added: return SortDirection.dates
+            case .progress: return SortDirection.amounts
+            case .series, .title, .author, .source: return SortDirection.names
+            }
+        }
     }
     enum ViewAs: String, CaseIterable { case books = "All Books", authors = "By Author", series = "By Series" }
 
@@ -125,6 +150,7 @@ struct BookShelfQuery: Equatable {
     func shown(_ books: [Publication]) -> [Publication] {
         var list = text.isEmpty ? books : books.filter {
             $0.title.localizedCaseInsensitiveContains(text) || ($0.author ?? "").localizedCaseInsensitiveContains(text)
+                || ($0.seriesTitle ?? "").localizedCaseInsensitiveContains(text)
         }
         if !source.isEmpty { list = list.filter { $0.source == source } }
         func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }

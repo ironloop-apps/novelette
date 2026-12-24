@@ -21,10 +21,11 @@ enum LegacyApp {
     }
 
     static func forgetSignIn() {
-        SecItemDelete([
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: Data("wna_credentials_v2".utf8),
-        ] as CFDictionary)
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 
     /// Expo stores the account name as data, under a service that varies by version.

@@ -831,7 +831,7 @@ struct OtherDeviceCard: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 10) {
-                Label("Continue From Your Other Device?", systemImage: "macbook.and.iphone").font(.headline)
+                Label("Continue From Your Other Device?", systemImage: "ipad.and.iphone").font(.headline)
                 Text(place.isEmpty ? "You've read this book there since." : "You've read this book there since, up to \(place).")
                     .font(.callout)
                 HStack(spacing: 10) {
