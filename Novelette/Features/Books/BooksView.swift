@@ -338,6 +338,11 @@ struct BookDetailView: View {
 
     private func loadTimeline() async {
         guard app.ai.on(.timeline), started else { return }
+        // The server would still tell the whole story.
+        if app.unfinishWaits(book.id) {
+            await app.sendFinished()
+            if app.unfinishWaits(book.id) { timeline?.forget(); return }
+        }
         let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
         await timeline?.load(position: position, revision: book.activeRevisionId)
     }
@@ -376,7 +381,9 @@ struct BookDetailView: View {
         // The shelf has the reader's last page already, and is all there is offline.
         func here() -> Publication? { app.publications.first { $0.id == book.id } }
         book = ShelfLogic.withLatestPlace(book, here: here())
-        if let fresh = try? await app.api.publication(book.id) { book = ShelfLogic.withLatestPlace(fresh, here: here()) }
+        // Finished, or not any more, is on the shelf at once, sent or not.
+        if let mine = here() { book.finished = mine.finished }
+        if let fresh = try? await app.api.publication(book.id) { book = ShelfLogic.withLatestPlace(app.heard(fresh), here: here()) }
     }
 
     /// Finished, unfinished or started over: what was shown up to the old place goes before the
@@ -407,13 +414,19 @@ struct BookDetailView: View {
         guard app.ai.on(.connections) else { castMap = nil; return }
         let id = book.id, revision = book.activeRevisionId
         let api = app.api
+        // Until the server knows the book isn't finished any more, its answer is about all of it.
+        if app.unfinishWaits(id) {
+            await app.sendFinished()
+            guard request == castRequest else { return }
+        }
+        let whole = app.unfinishWaits(id)
         let relationsKey = "castmap-relations:\(id)", whoKey = "castmap-who:\(id)"
         async let r = try? api.publicationRelations(id)
         async let w = try? api.publicationWho(id, upto: nil)
         var (relations, who) = await (r, w)
         // One asked for before the book was started over says nothing about it now.
         guard !Task.isCancelled, request == castRequest else { return }
-        if let relations, let who {
+        if !whole, let relations, let who {
             app.store.write(BookAISession.Cached(revision: revision, boundary: relations.upto, value: relations), key: relationsKey)
             app.store.write(BookAISession.Cached(revision: revision, boundary: who.upto, value: who), key: whoKey)
         } else {
@@ -445,6 +458,8 @@ struct BookDetailView: View {
             if readingOrder.isEmpty {
                 readingOrder = (package.content.items ?? []).map { var item = $0; item.resource.contentHtml = nil; return item }
             }
+            // The chapters have their names: the Cast Map needn't wait for the server's list.
+            if !readingOrder.isEmpty { navigationTried = true }
         }
         if let manifest = try? await app.api.publicationManifest(book.id) {
             navigation = manifest.navigation ?? navigation

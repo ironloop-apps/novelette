@@ -56,9 +56,13 @@ final class AppModel {
             publicationsLoaded = true
             return
         }
-        await sendFinished()
+        // Beside the fetch, not before it: on a bad connection the shelf would wait for both.
+        // What was waiting as it began counts still, as the list may be from just before.
+        let waiting = finishQueue
+        if !waiting.isEmpty { Task { await sendFinished() } }
         do {
-            let fresh = finishQueue.applied(to: try await api.publications())
+            let fetched = try await api.publications()
+            let fresh = finishQueue.applied(to: waiting.applied(to: fetched))
             if fresh != publications { publications = fresh }
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
@@ -105,15 +109,33 @@ final class AppModel {
         if queue != before { store.write(queue, key: "finish-queue") }
     }
 
-    private func sendFinished() async {
+    /// Whether the server still counts a book as finished that no longer is here: what it tells
+    /// about the book may give the ending away.
+    func unfinishWaits(_ id: String) -> Bool { finishQueue.wanted[id] == false }
+
+    /// A book as the server has it now, with a mark still to be sent; the shelf hears of it too.
+    func heard(_ fresh: Publication) -> Publication {
+        let book = finishQueue.applied(to: fresh)
+        if let i = publications.firstIndex(where: { $0.id == book.id }), publications[i].finished != book.finished {
+            publications[i].finished = book.finished
+            store.write(publications, key: "books")
+        }
+        return book
+    }
+
+    private var sendingFinished = false
+    /// Whatever was marked while the server was out of reach.
+    func sendFinished() async {
+        guard !sendingFinished else { return }
+        sendingFinished = true
+        defer { sendingFinished = false }
         for (id, finished) in finishQueue.wanted {
             do {
                 try await api.setPublicationFinished(id, finished)
                 changeFinishQueue { $0.sent(id, finished) }
             } catch {
-                // The server's own no: the book is gone, or can't be marked. Not asked for again.
-                if !FinishQueue.shouldWait(error), !(error is CancellationError), !Task.isCancelled { changeFinishQueue { $0.sent(id, finished) } }
-                else { return }
+                guard FinishQueue.isRefused(error) else { return }
+                changeFinishQueue { $0.sent(id, finished) }
             }
         }
     }
@@ -122,11 +144,15 @@ final class AppModel {
     /// the server's, and cleared only there, this device would send its own back.
     func startOver(_ id: String) async throws {
         try await api.deletePublicationProgress(id)
-        changeFinishQueue { $0.drop(id) }
         store.remove(folder: "cache", key: "book-position:\(id)")
         store.remove(folder: "cache", key: "book-section:\(id)")
         store.remove(folder: "cache", key: "book-place-note:\(id)")
-        if let i = publications.firstIndex(where: { $0.id == id }) { publications[i].totalProgression = nil }
+        if let i = publications.firstIndex(where: { $0.id == id }) {
+            publications[i].totalProgression = nil
+            // Kept too: opened again offline, the old progress would count as read on another device,
+            // and every answer about the book would show.
+            store.write(publications, key: "books")
+        }
     }
 
     // MARK: Novel pages

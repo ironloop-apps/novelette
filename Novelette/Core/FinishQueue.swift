@@ -21,6 +21,16 @@ struct FinishQueue: Codable, Equatable {
         }
     }
 
+    /// How a book now fetched should read here: a mark still waiting to be sent comes first.
+    func applied(to book: Publication) -> Publication { applied(to: [book])[0] }
+
+    /// Whether the server, asked again later, said no for good: the book is gone, or can't be
+    /// marked. A key it refuses or an error of its own can pass.
+    static func isRefused(_ error: Error) -> Bool {
+        guard case .status(let code)? = error as? APIError else { return false }
+        return (400..<500).contains(code) && ![401, 403, 408, 429].contains(code)
+    }
+
     /// Whether a failure means "later" rather than "no": out of reach, or the server restarting.
     static func shouldWait(_ error: Error) -> Bool {
         if let error = error as? URLError { return error.code != .cancelled }
