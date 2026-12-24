@@ -142,3 +142,66 @@ final class ReaderPageBreakTests: XCTestCase {
         XCTAssertEqual(next, text.length)
     }
 }
+
+/// The background slice and the open app work on the same queue, one at a time.
+@MainActor
+final class DownloadQueueTests: XCTestCase {
+    /// Answers with a chapter after a moment, or not in time.
+    private final class ChapterTransport: Transport, @unchecked Sendable {
+        var asked: [String] = []
+        var slow = Set<String>()
+        var underway = 0
+        var most = 0
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let id = request.url!.lastPathComponent
+            asked.append(id)
+            underway += 1
+            most = max(most, underway)
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            underway -= 1
+            if slow.contains(id) { throw URLError(.timedOut) }
+            let body = #"{"id":"\#(id)","novelId":"n","title":"\#(id)","number":1,"contentParagraphs":["text"]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    private func make(_ count: Int) -> (DownloadQueue, ChapterTransport, [ChapterSummary]) {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let queue = DownloadQueue(store: store)
+        let transport = ChapterTransport()
+        let list = (1...count).map { ChapterSummary(id: "c\($0)", novelId: "n", title: "c\($0)", number: Double($0)) }
+        // As left behind by an app that was closed.
+        store.write(list.map { DownloadQueue.Job(id: $0.id, novelId: "n", title: $0.title) }, key: "download-queue")
+        queue.api = APIClient(transport: transport, credentials: Credentials(baseURL: "https://x.example.invalid", apiKey: "k"))
+        return (queue, transport, list)
+    }
+
+    private func settle(_ queue: DownloadQueue, until done: () -> Bool) async {
+        for _ in 0..<250 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    func testOpeningTheAppDuringABackgroundSlice() async {
+        let (queue, transport, list) = make(6)
+        async let slice = queue.drain(limit: 3)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        queue.resume()
+        let done = await slice
+        XCTAssertEqual(done, 3)
+        await settle(queue) { queue.pendingCount == 0 }
+        XCTAssertEqual(transport.most, 1, "never two at once")
+        XCTAssertEqual(transport.asked, list.map(\.id), "each once, in order")
+        XCTAssertEqual(queue.downloaded.count, 6)
+        XCTAssertTrue(queue.failed.isEmpty)
+    }
+
+    func testASlowChapterLetsTheOthersPass() async {
+        let (queue, transport, _) = make(3)
+        transport.slow = ["c1"]
+        queue.resume()
+        await settle(queue) { queue.waiting }
+        XCTAssertEqual(Array(transport.asked.prefix(3)), ["c1", "c2", "c3"])
+        XCTAssertEqual(queue.downloaded, ["c2", "c3"])
+        XCTAssertEqual(queue.pendingCount, 1, "still to come")
+        queue.cancelAll()
+    }
+}

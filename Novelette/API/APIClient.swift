@@ -21,6 +21,10 @@ enum APIError: LocalizedError, Equatable {
     }
 
     var isOffline: Bool { if case .network = self { return true }; return false }
+
+    /// No answer in time. It counts as offline, but may be about this one request: a chapter its
+    /// source is slow to give keeps the server that long too.
+    static let timedOut = APIError.network("The request timed out.")
 }
 
 /// Anything that turns a request into bytes. Production uses URLSession; UI tests use
@@ -137,6 +141,7 @@ final class APIClient: @unchecked Sendable {
             throw CancellationError()
         } catch {
             DiagnosticLog.shared.record("\(method) \(path) failed: \(error.localizedDescription)", level: "error")
+            if (error as? URLError)?.code == .timedOut { throw APIError.timedOut }
             throw APIError.network(error.localizedDescription)
         }
         if etag != nil, response.statusCode == 304 { return (Data(), etag, true) }
@@ -216,11 +221,12 @@ final class APIClient: @unchecked Sendable {
             .filter { $0.target == id }.max { $0.id < $1.id }
     }
 
-    func markChapter(_ id: String, read: Bool) async throws {
-        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/chapter/\(esc(id))")
+    /// `at`: when a mark that comes late was made. A server that doesn't know it counts it as now.
+    func markChapter(_ id: String, read: Bool, at: String? = nil) async throws {
+        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/chapter/\(esc(id))", query: ["at": at])
     }
-    func markNovel(_ id: String, read: Bool, through chapterId: String?) async throws {
-        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/novel/\(esc(id))", query: ["chapter": chapterId])
+    func markNovel(_ id: String, read: Bool, through chapterId: String?, at: String? = nil) async throws {
+        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/novel/\(esc(id))", query: ["chapter": chapterId, "at": at])
     }
 
     func search(_ q: String, source: String? = nil, page: Int = 1) async throws -> SearchResponse {

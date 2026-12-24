@@ -3,7 +3,7 @@ import XCTest
 
 final class DownloadRetryTests: XCTestCase {
     func testWithoutAServerEverythingWaits() {
-        for error in [APIError.network("offline"), .unauthorized, .notConfigured] {
+        for error in [APIError.network("offline"), .unauthorized, .notConfigured, .status(403)] {
             XCTAssertEqual(DownloadRetry.after(error, tried: 9), .wait)
         }
     }
@@ -14,6 +14,14 @@ final class DownloadRetryTests: XCTestCase {
         XCTAssertEqual(DownloadRetry.after(APIError.status(502), tried: DownloadRetry.tries), .giveUp)
         XCTAssertEqual(DownloadRetry.after(APIError.status(404), tried: 1), .giveUp)
         XCTAssertEqual(DownloadRetry.after(APIError.decode("odd"), tried: 1), .giveUp)
+    }
+
+    func testASlowChapterIsGivenUpInTheEnd() {
+        XCTAssertTrue(APIError.timedOut.isOffline, "saved copies still show")
+        XCTAssertEqual(DownloadRetry.after(APIError.timedOut, tried: DownloadRetry.tries), .later)
+        XCTAssertEqual(DownloadRetry.after(APIError.timedOut, tried: DownloadRetry.timeoutTries), .giveUp)
+        XCTAssertFalse(DownloadRetry.pauses(timeoutsInARow: 1), "the others go on")
+        XCTAssertTrue(DownloadRetry.pauses(timeoutsInARow: 2))
     }
 
     func testWaitsGrowToFiveMinutes() {

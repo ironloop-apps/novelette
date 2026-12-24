@@ -118,10 +118,11 @@ final class ModelTests: XCTestCase {
 /// Fails every request until `online` is set.
 final class FlakyTransport: Transport, @unchecked Sendable {
     var online = false
+    var failure = URLError(.notConnectedToInternet)
     var calls: [String] = []
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         calls.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
-        guard online else { throw URLError(.notConnectedToInternet) }
+        guard online else { throw failure }
         return (Data(), HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!)
     }
 }

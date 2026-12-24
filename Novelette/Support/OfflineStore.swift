@@ -35,8 +35,11 @@ final class OfflineStore: @unchecked Sendable {
 
     func write<T: Encodable>(_ value: T, folder: String = "cache", key: String) {
         let target = url(folder, key)
-        guard let data = try? encoder.encode(value) else { return }
-        queue.async { try? data.write(to: target, options: .atomic) }
+        // Encoded there too: a long chapter list takes a while, and most writes come from the main thread.
+        queue.async { [encoder] in
+            guard let data = try? encoder.encode(value) else { return }
+            try? data.write(to: target, options: .atomic)
+        }
     }
 
     func read<T: Decodable>(_ type: T.Type, folder: String = "cache", key: String) -> T? {
@@ -270,7 +273,11 @@ final class ReadOutbox {
     // MARK: Chapters opened offline
 
     /// What the server needs to count a novel as read lately, as it does when it sends the chapter.
-    struct Opened: Codable, Equatable { var novelId: String; var chapterId: String; var etag: String? }
+    struct Opened: Codable, Equatable {
+        var novelId: String; var chapterId: String; var etag: String?
+        /// How often the server gave no answer in time.
+        var tried: Int?
+    }
     /// The last one of each novel, the latest novel at the end. Apart from the marks, which must
     /// never wait for a chapter its source is slow to give.
     private(set) var opened: [Opened]
@@ -303,6 +310,8 @@ final class ReadOutbox {
 
     /// The server has something it hadn't: its feeds have changed.
     var onSent: (() -> Void)?
+    /// The server refused marks for good: they were shown here, but it will never have them.
+    var onRefused: ((Int) -> Void)?
 
     /// Sends what is waiting; a second caller waits for the same run. True if the server took any.
     @discardableResult
@@ -316,41 +325,55 @@ final class ReadOutbox {
 
     private func send(using api: APIClient) async -> Bool {
         var sent = false
+        var refused = 0
         // With the last look at what is waiting, so a mark made after it starts a run of its own.
         defer {
             running = nil
             if sent { onSent?() }
+            if refused > 0 { onRefused?(refused) }
         }
-        while let next = pending.first {
-            do {
-                if let chapter = next.chapterId {
-                    try await api.markChapter(chapter, read: next.read)
-                } else if let novel = next.novelId {
-                    try await api.markNovel(novel, read: next.read, through: next.throughId)
+        while true {
+            while let next = pending.first {
+                do {
+                    if let chapter = next.chapterId {
+                        try await api.markChapter(chapter, read: next.read, at: next.lateTime())
+                    } else if let novel = next.novelId {
+                        try await api.markNovel(novel, read: next.read, through: next.throughId, at: next.lateTime())
+                    }
+                    sent = true
+                } catch {
+                    // The server will never take it (the chapter is gone): it must not hold up the rest.
+                    // Anything else can pass, so it waits, and so does everything after it.
+                    guard case .status(let code)? = error as? APIError,
+                          (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else { return sent }
+                    refused += 1
                 }
-                sent = true
-            } catch {
-                // The server will never take it (the chapter is gone): it must not hold up the rest.
-                // Anything else can pass, so it waits, and so does everything after it.
-                guard case .status(let code)? = error as? APIError,
-                      (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else { return sent }
+                // It may have been replaced by a newer mark meanwhile, which is still to be sent.
+                if pending.first == next { pending.removeFirst() } else { pending.removeAll { $0 == next } }
+                save()
             }
-            // It may have been replaced by a newer mark meanwhile, which is still to be sent.
-            if pending.first == next { pending.removeFirst() } else { pending.removeAll { $0 == next } }
-            save()
-        }
-        while let next = opened.first {
+            // One at a time, and marks made while it is asked for go before the next.
+            guard var next = opened.first else { return sent }
             do {
                 try await api.openedChapter(next.chapterId, etag: next.etag)
                 sent = true
             } catch let error as APIError {
                 // Out of reach still. Any other answer is the last word on it: a chapter opened is
                 // not worth asking for again and again.
+                if error == .timedOut {
+                    // Its source may be slow: behind the others, and not for ever.
+                    guard let i = opened.firstIndex(of: next) else { return sent }
+                    opened.remove(at: i)
+                    next.tried = (next.tried ?? 0) + 1
+                    if next.tried! < 3 { opened.append(next) }
+                    saveOpened()
+                    if pending.isEmpty { return sent }
+                    continue
+                }
                 if error.isOffline || error == .unauthorized || error == .notConfigured { return sent }
             } catch { return sent }
             opened.removeAll { $0 == next }
             saveOpened()
         }
-        return sent
     }
 }

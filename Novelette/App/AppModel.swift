@@ -123,12 +123,18 @@ final class AppModel {
         return book
     }
 
-    private var sendingFinished = false
-    /// Whatever was marked while the server was out of reach.
+    @ObservationIgnored private var sendingFinished: Task<Void, Never>?
+    /// Whatever was marked while the server was out of reach. A second caller waits for the same
+    /// run: what it asks next depends on the server knowing.
     func sendFinished() async {
-        guard !sendingFinished else { return }
-        sendingFinished = true
-        defer { sendingFinished = false }
+        if let sendingFinished { return await sendingFinished.value }
+        let task = Task { await sendFinishedNow() }
+        sendingFinished = task
+        await task.value
+    }
+
+    private func sendFinishedNow() async {
+        defer { sendingFinished = nil }
         for (id, finished) in finishQueue.wanted {
             do {
                 try await api.setPublicationFinished(id, finished)
@@ -472,6 +478,10 @@ final class AppModel {
         self.practice = WordPractice(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
+        outbox.onRefused = { [weak self] count in
+            self?.notice = (count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
+                + " The server no longer has \(count == 1 ? "that chapter" : "those chapters")."
+        }
         outbox.onSent = { [weak self] in
             // Read offline, perhaps: Updates and History have something new when next looked at.
             self?.updatesStamp = nil

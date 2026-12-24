@@ -22,6 +22,13 @@ struct ReadMark: Codable, Equatable {
 
     static func stamp() -> String { ISO8601DateFormatter().string(from: Date()) }
 
+    /// Its own time, for one that waited: read on a train on Monday is Monday in History. One sent
+    /// at once goes by the server's clock, as this device's may be off.
+    func lateTime(now: Date = Date()) -> String? {
+        guard let at, let made = ISO8601DateFormatter().date(from: at), now.timeIntervalSince(made) > 120 else { return nil }
+        return at
+    }
+
     /// Whether this mark, coming after `earlier`, leaves nothing of it.
     func replaces(_ earlier: ReadMark) -> Bool {
         if let chapterId { return earlier.chapterId == chapterId }

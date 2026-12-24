@@ -156,15 +156,26 @@ final class DownloadQueue {
     /// A bounded slice for a background task: at most `limit` chapters, then stop.
     func drain(limit: Int) async -> Int {
         restore()
-        guard worker == nil, active == nil else { return 0 }
+        guard worker == nil, active == nil, !draining else { return 0 }
+        draining = true
         var done = 0
         while done < limit, !queue.isEmpty, !Task.isCancelled {
             guard await fetchNext() == .saved else { break }
             done += 1
         }
         persist()
+        draining = false
+        // The app was opened meanwhile, or something added: on with the rest.
+        if startAfterDraining {
+            startAfterDraining = false
+            start()
+        }
         return done
     }
+    /// A background slice is at work. Only one of the two may be, or both would take chapters
+    /// from the queue and each lose track of the other's.
+    @ObservationIgnored private var draining = false
+    @ObservationIgnored private var startAfterDraining = false
 
     private func save(_ chapter: ChapterDetail, _ job: Job) {
         store.saveChapter(chapter)
@@ -184,6 +195,7 @@ final class DownloadQueue {
     // MARK: Working through it
 
     private func start() {
+        if draining { startAfterDraining = true; return }
         guard worker == nil, !queue.isEmpty, !outOfTime, !waiting else { return }
         keepTime()
         worker = Task { [weak self] in
@@ -219,6 +231,7 @@ final class DownloadQueue {
             // Cancelled, or its novel's downloads deleted, while it was on its way.
             guard active?.id == job.id else { return .dropped }
             active = nil
+            timeouts = 0
             save(chapter, job)
             persistSoon()
             return .saved
@@ -228,6 +241,7 @@ final class DownloadQueue {
             defer { persist() }
             // Stopped by the system, not by the reader: first in line when the app is back.
             if error is CancellationError { queue.insert(job, at: 0); return .wait }
+            timeouts = error as? APIError == .timedOut ? timeouts + 1 : 0
             let tried = (job.tried ?? 0) + 1
             switch DownloadRetry.after(error, tried: tried) {
             case .wait:
@@ -236,7 +250,7 @@ final class DownloadQueue {
             case .later:
                 job.tried = tried
                 queue.append(job)
-                return .later
+                return DownloadRetry.pauses(timeoutsInARow: timeouts) ? .wait : .later
             case .giveUp:
                 job.tried = tried
                 failed.append(job)
@@ -248,6 +262,8 @@ final class DownloadQueue {
     // MARK: Waiting for the server
 
     @ObservationIgnored private var waits = 0
+    /// In a row, whichever the chapter.
+    @ObservationIgnored private var timeouts = 0
     @ObservationIgnored private var monitor: NWPathMonitor?
 
     /// Goes on as soon as the device has a connection again; a server that is down behind a good

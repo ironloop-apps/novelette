@@ -170,6 +170,80 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertTrue(box.opened.isEmpty)
     }
 
+    func testAMarkMadeWhileAnOpenedChapterIsToldIsSentToo() async {
+        let (box, _) = outbox()
+        let transport = HeldTransport()
+        box.opened("a1", novel: "a", etag: nil)
+        box.opened("b1", novel: "b", etag: "x")
+        transport.during = { box.enqueue([.chapter("c1", novel: "n", read: true)]) }
+        await box.drain(using: client(transport))
+        XCTAssertEqual(transport.calls, ["GET /api/v1/chapters/a1?prefetch=0", "POST /chapter/c1", "GET /api/v1/chapters/b1?prefetch=0"])
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testASlowOpenedChapterStopsNothingAndIsLetGo() async {
+        let (box, _) = outbox()
+        let transport = FlakyTransport()
+        transport.failure = URLError(.timedOut)
+        box.opened("a1", novel: "a", etag: nil)
+        box.opened("b1", novel: "b", etag: nil)
+        await box.drain(using: client(transport))
+        XCTAssertEqual(box.opened.map(\.chapterId), ["b1", "a1"])
+        for _ in 0..<5 { await box.drain(using: client(transport)) }
+        XCTAssertTrue(box.opened.isEmpty)
+        // A mark waits as long as it takes.
+        box.enqueue([.chapter("c1", novel: "n", read: true)])
+        for _ in 0..<8 { await box.drain(using: client(transport)) }
+        XCTAssertEqual(box.pending.count, 1)
+    }
+
+    func testAMarkThatWaitedSaysWhenItWasMade() async {
+        var mark = ReadMark.chapter("c1", novel: "n", read: true)
+        XCTAssertNil(mark.lateTime(), "sent at once, the server's clock counts")
+        XCTAssertEqual(mark.lateTime(now: Date(timeIntervalSinceNow: 600)), mark.at)
+        mark.at = "2026-01-02T03:04:05Z"
+        var through = ReadMark.novel("n", through: "c3", read: true)
+        through.at = mark.at
+        var old = ReadMark.novel("n", through: nil, read: false)
+        old.at = nil
+        XCTAssertNil(old.lateTime(), "stored by an earlier version")
+        let (box, _) = outbox()
+        let transport = HeldTransport()
+        box.enqueue([through, mark])
+        await box.drain(using: client(transport))
+        XCTAssertEqual(transport.calls.last, "POST /chapter/c1?at=2026-01-02T03:04:05Z")
+        XCTAssertEqual(transport.calls.first.map { Set($0.split(separator: "?")[1].split(separator: "&")) },
+                       ["chapter=c3", "at=2026-01-02T03:04:05Z"])
+    }
+
+    func testRefusedMarksAreToldOnceARun() async {
+        let (box, _) = outbox()
+        var told: [Int] = []
+        box.onRefused = { told.append($0) }
+        let transport = HeldTransport()
+        transport.status = 502
+        box.enqueue([.chapter("c1", novel: "n", read: true), .chapter("c2", novel: "n", read: true)])
+        await box.drain(using: client(transport))
+        XCTAssertEqual(told, [])
+        transport.status = 404
+        await box.drain(using: client(transport))
+        XCTAssertEqual(told, [2])
+    }
+
+    func testUnreadChaptersAreThoseAfterTheFurthestRead() {
+        XCTAssertEqual(ReadMarks.ahead(.max, in: list(6, read: [1, 4]), held: { _ in false }).map(\.id), ["c5", "c6"])
+    }
+
+    func testAWriteKeepsTheValueItWasGiven() {
+        let (_, store) = outbox()
+        var values = Array(0..<2000)
+        store.write(values, key: "k")
+        values.removeAll()
+        XCTAssertEqual(store.read([Int].self, key: "k")?.count, 2000)
+        store.write(values, key: "k")
+        XCTAssertEqual(store.read([Int].self, key: "k"), [])
+    }
+
     func testOneOutboxForAFolder() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(ReadOutbox.shared(for: OfflineStore(root: root)) === ReadOutbox.shared(for: OfflineStore(root: root)))
