@@ -161,18 +161,60 @@ enum WhoLogic {
 
         let exact = items.filter { names($0).contains(all) }
         if !exact.isEmpty { return .found(exact) }
+        // "Mrs Halloway" is not the Mr Halloway already met.
+        let given = Set(all).intersection(titles)
+        let items = items.filter { item in !names(item).contains { titlesConflict(given, Set($0)) } }
+        // "Doctor Brandt" is the doctor before it is his sister.
+        func titledFirst(_ found: [PublicationWho.Item]) -> [PublicationWho.Item] {
+            let titled = found.filter { names($0).contains { !given.isDisjoint(with: Set($0).subtracting(articles)) } }
+            return titled + found.filter { !titled.contains($0) }
+        }
         let untitled = items.filter { names($0).contains { bare($0) == wanted } }
-        if !untitled.isEmpty { return .found(untitled) }
+        if !untitled.isEmpty { return .found(titledFirst(untitled)) }
         let part = items.filter { names($0).contains { Set(wanted).isSubset(of: Set($0)) } }
-        if !part.isEmpty { return .found(Array(ranked(part).prefix(4))) }
-        let inside = items.filter { names($0).contains { Set(bare($0)).isSubset(of: Set(wanted)) } }
+        if !part.isEmpty { return .found(Array(titledFirst(ranked(part)).prefix(4))) }
+        let capitals = capitalised(selection)
+        let inside = items.filter { item in
+            ([item.name] + (item.aliases ?? [])).contains { name in
+                let parts = Set(bare(words(name)))
+                guard parts.isSubset(of: Set(wanted)) else { return false }
+                // "the rose garden" is not Rose.
+                guard parts.intersection(capitalised(name)).isSubset(of: capitals) else { return false }
+                // "Anna Jones" is not the Anna already met; "Then Anna" is.
+                return parts.count > 1 || !wanted.dropFirst().contains { capitals.contains($0) && !parts.contains($0) }
+            }
+        }
         // "said Wren", "asked Halloway about the Hall": each capitalised run by itself.
         var hits = ranked(inside)
         for run in capitalisedRuns(selection) where words(run) != all {
             if case .found(let more) = find(run, in: items) { hits += more.filter { !hits.contains($0) } }
         }
         if !hits.isEmpty { return .found(Array(hits.prefix(4))) }
+        // "the Brandts": the family.
+        if wanted.count == 1, let name = wanted.first, name.count > 3, name.hasSuffix("s"), capitals.contains(name) {
+            let family = items.filter { names($0).contains { $0.contains(String(name.dropLast())) } }
+            if !family.isEmpty { return .found(Array(ranked(family).prefix(4))) }
+        }
         return all.count > 6 ? .notAName : .unknown
+    }
+
+    private static let articles: Set<String> = ["the", "a", "an", "and", "of"]
+    private static let men: Set<String> = ["mr", "sir", "lord", "king", "prince", "monsieur", "m", "uncle"]
+    private static let women: Set<String> = ["mrs", "ms", "miss", "lady", "queen", "princess", "madame", "mademoiselle", "mme", "mlle", "aunt"]
+    private static let royals: Set<String> = ["king", "queen", "prince", "princess"]
+
+    /// Titles that can't both be the same person's: Mr and Mrs, King and Prince.
+    private static func titlesConflict(_ a: Set<String>, _ b: Set<String>) -> Bool {
+        if !a.isDisjoint(with: men), !b.isDisjoint(with: women), a.isDisjoint(with: women), b.isDisjoint(with: men) { return true }
+        if !a.isDisjoint(with: women), !b.isDisjoint(with: men), a.isDisjoint(with: men), b.isDisjoint(with: women) { return true }
+        let mine = a.intersection(royals), theirs = b.intersection(royals)
+        return !mine.isEmpty && !theirs.isEmpty && mine.isDisjoint(with: theirs)
+    }
+
+    /// The words written with a capital, folded like `words`.
+    private static func capitalised(_ text: String) -> Set<String> {
+        Set(text.split(whereSeparator: { $0.isWhitespace }).filter { $0.first(where: \.isLetter)?.isUppercase == true }
+            .flatMap { words(String($0)) })
     }
 
     private static func ranked(_ items: [PublicationWho.Item]) -> [PublicationWho.Item] {
