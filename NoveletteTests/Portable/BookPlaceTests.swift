@@ -123,6 +123,15 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, moved: true, shownFor: 9, near: PlaceLogic.near(textLength: 20_000)), .ignore)
         XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, moved: true, shownFor: 9, near: PlaceLogic.near(textLength: 800_000)), .offer)
         XCTAssertEqual(PlaceLogic.near(textLength: nil), 0.02)
+        let read = place("res-1", 0.315, at: "2026-12-24T11:00:00Z"), other = place("res-1", 0.307, at: "2026-12-24T12:00:00Z")
+        XCTAssertEqual(PlaceLogic.remote(other, local: read, known: mine, moved: false, shownFor: 0, near: PlaceLogic.near(textLength: 800_000)),
+                       .offer, "eight pages read here are not nothing")
+    }
+
+    func testASaveSecondsLaterElsewhereCounts() {
+        let mine = place(at: "2026-12-24T10:00:00.1Z")
+        XCTAssertEqual(PlaceLogic.remote(place("res-2", at: "2026-12-24T10:00:02Z"), local: mine, moved: false, shownFor: 0), .adopt)
+        XCTAssertEqual(PlaceLogic.remote(place("res-2", at: "2026-12-24T10:00:00.1Z"), local: mine, moved: false, shownFor: 0), .ignore)
     }
 
     func testAPlaceIsFoundByHowFarThroughTheBookItIs() throws {

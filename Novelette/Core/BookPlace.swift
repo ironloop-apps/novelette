@@ -88,9 +88,9 @@ enum PlaceLogic {
         if same(remote, local, near: near) || same(remote, base, near: near) { return .ignore }
         if unsure.contains(where: { same(remote, $0, near: 0.0005) }) { return .ignore }
         if let heard = date(base.updatedAt) {
-            guard let theirs = date(remote.updatedAt), theirs > heard.addingTimeInterval(5) else { return .ignore }
+            guard let theirs = date(remote.updatedAt), theirs > heard else { return .ignore }
         }
-        return !moved && (shownFor ?? 0) < 3 && same(local, base) ? .adopt : .offer
+        return !moved && (shownFor ?? 0) < 3 && same(local, base, near: near) ? .adopt : .offer
     }
 
     static func same(_ a: PublicationLocator, _ b: PublicationLocator, near: Double = 0.02) -> Bool {

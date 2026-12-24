@@ -98,6 +98,26 @@ final class BookAIFeaturesTests: XCTestCase {
         XCTAssertEqual(who("said M. Leroy", [("Monsieur Leroy", nil, nil)]), ["Monsieur Leroy"])
     }
 
+    func testSurnameFirstNames() {
+        XCTAssertEqual(who("Kirigaya Suguha", [("Kazuto", nil, ["Kirigaya Kazuto"]), ("Suguha", nil, nil)]), ["Suguha"])
+        XCTAssertEqual(who("Lin Feng", [("Lin Mei", nil, nil), ("Feng", nil, nil)]), ["Feng"])
+    }
+
+    func testShortTitlesAreTheSameTitle() {
+        XCTAssertEqual(who("Doctor Brandt", [("Mrs Brandt", nil, nil), ("Dr Brandt", nil, nil)]).first, "Dr Brandt")
+        XCTAssertEqual(who("Prof. Lind", [("Anna Lind", nil, nil), ("Professor Otto Lind", nil, nil)]).first, "Professor Otto Lind")
+        XCTAssertEqual(who("Captain Reyes", [("Ana Reyes", nil, nil), ("Capt. Reyes", nil, nil)]).first, "Capt. Reyes")
+        XCTAssertEqual(who("Mister Marlow", [("Mrs Marlow", nil, nil), ("Mr Marlow", nil, nil)]), ["Mr Marlow"])
+    }
+
+    func testANameEndingInSIsNotAFamily() {
+        XCTAssertEqual(who("Lucas", [("Luca", nil, nil)]), [])
+        XCTAssertEqual(who("Elias", [("Elia Brandt", nil, nil)]), [])
+        XCTAssertEqual(who("Brandts", [("Elia Brandt", nil, nil)]), ["Elia Brandt"])
+        XCTAssertEqual(who("the Brandts", [("Brandt", nil, nil)]), ["Brandt"])
+        XCTAssertEqual(who("the Lins", [("Lin Mei", nil, nil)]), ["Lin Mei"])
+    }
+
     func testNamesThatMustKeepMatching() {
         XCTAssertEqual(who("the captain", [("the Captain", nil, nil)]), ["the Captain"])
         XCTAssertEqual(who("O'Neil", [("Jack O’Neil", nil, nil)]), ["Jack O’Neil"])
