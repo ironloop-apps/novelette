@@ -1382,15 +1382,10 @@ final class BookReaderModel {
 
     var windowed: Bool { !app.reader.wholeBook && items.count > 1 }
 
-    private var windowItems: [PublicationReadingOrderItem] {
-        guard windowed, items.indices.contains(sectionIndex) else { return items }
-        return [items[sectionIndex]]
-    }
-
     /// Moves to the next or previous section when reading one section at a time.
-    func boundary(_ direction: Int, atStart: Bool = false) {
+    func boundary(_ direction: Int) {
         // Past the last page of the last section: the book is over.
-        if direction > 0, !atStart, !switching, !windowed || sectionIndex == items.count - 1 {
+        if direction > 0, !switching, !windowed || sectionIndex == items.count - 1 {
             save()
             ai?.offerEnd(place: placeKey)
             return
@@ -1403,8 +1398,66 @@ final class BookReaderModel {
         chapterReport = nil
         chapterPlace = nil
         sectionIndex = target
-        locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 || atStart ? 0 : 1)
+        locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 ? 0 : 1)
         if let lastPalette { render(palette: lastPalette) }
+    }
+
+    // MARK: Turning across a section's edge
+
+    @ObservationIgnored private var edges = EdgePictures<UIImage>()
+    /// What the next page to load is covered with until it is ready; asked for once.
+    @ObservationIgnored private var arriving: UIImage?
+    func takeArriving() -> UIImage? {
+        defer { arriving = nil }
+        return arriving
+    }
+
+    /// Longer sections take too much memory and time to lay out a second time for a picture.
+    private static let longestPictured = 300_000
+
+    /// The section over that edge; nil at the ends of the book.
+    private func over(_ direction: Int) -> Int? {
+        guard windowed, !switching, items.indices.contains(sectionIndex + direction) else { return nil }
+        return sectionIndex + direction
+    }
+
+    func edgeStamp(size: CGSize, insets: UIEdgeInsets, dark: Bool) -> EdgeStamp {
+        EdgeStamp(revision: revision, settings: app.reader, dark: dark,
+                  frame: [size.width, size.height, insets.top, insets.bottom, insets.left, insets.right].map { Double($0) })
+    }
+
+    func edgePicture(_ direction: Int, stamp: EdgeStamp) -> UIImage? {
+        over(direction).flatMap { edges.image(of: $0, direction: direction, stamp: stamp) }
+    }
+
+    /// A section to picture ahead of a turn: only from the page before an edge, or on it.
+    struct EdgeWork { var direction: Int; var section: Int; var resource: String; var html: String; var highlights: String }
+    func edgeWork(stamp: EdgeStamp) -> EdgeWork? {
+        guard let page, let pageCount, let lastPalette else { return nil }
+        for direction in [1, -1] where direction > 0 ? page >= pageCount - 1 : page == 1 {
+            guard let section = over(direction), edges.image(of: section, direction: direction, stamp: stamp) == nil,
+                  (items[section].resource.textLength ?? 0) <= Self.longestPictured else { continue }
+            return EdgeWork(direction: direction, section: section, resource: items[section].resource.id,
+                            html: document(section: section, palette: lastPalette), highlights: highlightList)
+        }
+        return nil
+    }
+
+    func keepEdge(_ image: UIImage, for work: EdgeWork, stamp: EdgeStamp) {
+        guard over(work.direction) == work.section else { return }
+        edges.keep(image, of: work.section, direction: work.direction, stamp: stamp)
+    }
+
+    /// The picture has slid in: now the section behind it loads, under the same picture. The page
+    /// left is the picture for turning back.
+    func cross(_ direction: Int, showing image: UIImage, leaving: UIImage?, stamp: EdgeStamp) {
+        let left = sectionIndex
+        arriving = image
+        boundary(direction)
+        guard sectionIndex != left else { arriving = nil; return }
+        trace += " slid=\(left)>\(sectionIndex)"
+        edges.clear()
+        if let leaving { edges.keep(leaving, of: left, direction: -direction, stamp: stamp) }
     }
 
     // MARK: Readouts
@@ -1494,9 +1547,14 @@ final class BookReaderModel {
 
     func render(palette: ReaderPalette) {
         lastPalette = palette
-        html = BookHTML.document(items: windowItems, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
-                                 previous: windowed && sectionIndex > 0 ? "Go Back" : nil,
-                                 next: windowed && sectionIndex < items.count - 1 ? boundaryTitle(sectionIndex + 1, otherwise: "Read On") : nil,
+        html = document(section: sectionIndex, palette: palette)
+    }
+
+    private func document(section: Int, palette: ReaderPalette) -> String {
+        let shown = windowed && items.indices.contains(section) ? [items[section]] : items
+        return BookHTML.document(items: shown, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
+                                 previous: windowed && section > 0 ? "Go Back" : nil,
+                                 next: windowed && section < items.count - 1 ? boundaryTitle(section + 1, otherwise: "Read On") : nil,
                                  chapters: chapters.marks)
     }
 
@@ -1669,18 +1727,23 @@ final class BookReaderModel {
     }
 
     func paintHighlights() {
+        run("paintHighlights(\(highlightList))")
+    }
+
+    private var highlightList: String {
         let list = app.wordbank.highlights(in: book.id).compactMap { e -> [String: String]? in
             guard let resource = e.resourceId else { return nil }
             return ["id": e.id.uuidString, "resource": resource, "text": e.quoteHighlight ?? e.word, "before": e.quoteBefore ?? ""]
         }
-        let json = (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        run("paintHighlights(\(json))")
+        return (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
     }
 
     func saveHighlight(_ s: BookSelection) {
         app.wordbank.add(WordbankEntry(kind: .passage, word: s.text, sentence: s.sentence, publicationId: book.id,
                                        publicationTitle: book.title, resourceId: s.resource, progression: s.progression,
                                        quoteBefore: s.before, quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
+        // Pictures taken before don't have it.
+        edges.clear()
         paintHighlights()
     }
 
@@ -1693,6 +1756,7 @@ final class BookReaderModel {
 
     func removeHighlight(_ entry: WordbankEntry) {
         app.wordbank.delete(entry.id)
+        edges.clear()
         run("unpaint(\(BookHTML.js(entry.id.uuidString)))")
     }
 }
@@ -3089,7 +3153,7 @@ struct BookWebView: UIViewRepresentable {
     /// WKUserContentController retains its handlers; this breaks the cycle.
     final class WeakHandler: NSObject, WKScriptMessageHandler {
         weak var target: WKScriptMessageHandler?
-        init(_ target: WKScriptMessageHandler) { self.target = target }
+        init(_ target: WKScriptMessageHandler?) { self.target = target }
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
             target?.userContentController(c, didReceive: message)
         }
@@ -3153,6 +3217,7 @@ struct BookWebView: UIViewRepresentable {
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue,
                              quote: body["quote"] as? String, screen: (body["screen"] as? NSNumber)?.doubleValue ?? 0,
                              chapter: (body["chapter"] as? [String: Any]).map(Self.chapter))
+                pictureEdges()
             case "boundary":
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "dragTurn":
@@ -3199,7 +3264,9 @@ struct BookWebView: UIViewRepresentable {
 
         /// A plain sheet in the page colour over the web view; it lets touches through.
         func coverPage(_ web: WKWebView) {
-            let sheet = cover ?? UIView()
+            // A turn across a section's edge has just slid this page's picture in: it stays up.
+            let picture = model.takeArriving().map { UIImageView(image: $0) }
+            let sheet = picture ?? cover ?? UIView()
             sheet.isUserInteractionEnabled = false
             sheet.backgroundColor = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
             sheet.frame = web.bounds
@@ -3431,6 +3498,7 @@ struct BookWebView: UIViewRepresentable {
             cover.frame = web.frame
             host.insertSubview(cover, aboveSubview: web)
             guard await stepQuietly(dir, in: web) else {
+                if let turn = edgeTurn(dir, cover: cover, web: web, host: host) { return turn }
                 // At a section edge the neighbouring section loads instead.
                 cover.removeFromSuperview()
                 model.boundary(dir)
@@ -3469,25 +3537,123 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
+        private func edgeStamp(_ web: WKWebView) -> EdgeStamp {
+            model.edgeStamp(size: web.bounds.size, insets: web.safeAreaInsets, dark: web.traitCollection.userInterfaceStyle == .dark)
+        }
+
+        /// A turn over the section's edge, between two pictures: this page's and the one waiting
+        /// there. The live page stays as it is under them, so letting go puts everything back.
+        private func edgeTurn(_ dir: Int, cover: UIImageView, web: WKWebView, host: UIView) -> PageStack.Turn? {
+            let stamp = edgeStamp(web)
+            guard let image = model.edgePicture(dir, stamp: stamp) else { return nil }
+            let page = UIImageView(image: image)
+            page.frame = web.frame
+            page.backgroundColor = cover.backgroundColor
+            if dir > 0 {
+                host.insertSubview(page, belowSubview: cover)
+            } else {
+                let width = web.bounds.width
+                page.transform = CGAffineTransform(translationX: model.app.reader.rightToLeft ? width : -width, y: 0)
+                host.insertSubview(page, aboveSubview: cover)
+            }
+            let leaving = cover.image
+            return PageStack.Turn(moving: dir > 0 ? cover : page, outgoing: dir > 0) { [weak self] turned in
+                cover.removeFromSuperview()
+                guard turned, let self else { page.removeFromSuperview(); return }
+                self.model.cross(dir, showing: image, leaving: leaving, stamp: stamp)
+                // The new page comes with the same picture over it; this one goes with the old page.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { page.removeFromSuperview() }
+            }
+        }
+
+        private var picturing = false
+
+        /// Near a section's edge, and once the page has been still for a moment, the neighbouring
+        /// section is laid out unseen behind the page, pictured at that edge, and thrown away.
+        private func pictureEdges() {
+            let settings = model.app.reader
+            guard !picturing, loaded, settings.mode == .paged, settings.turn == .slide, model.windowed, let web, web.window != nil,
+                  model.edgeWork(stamp: edgeStamp(web)) != nil else { return }
+            picturing = true
+            Task { [weak self] in
+                defer { self?.picturing = false }
+                // One for each edge: a section can be a single page.
+                for _ in 0..<2 {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    // With the controls up the page has other insets than when it is turned.
+                    guard let self, let web = self.web, web.window != nil, let host = web.superview, !self.model.chrome, !self.model.switching,
+                          self.stack?.isBusy != true, UIApplication.shared.applicationState == .active else { return }
+                    let stamp = self.edgeStamp(web)
+                    guard let work = self.model.edgeWork(stamp: stamp),
+                          let image = await self.picture(of: work, behind: web, in: host) else { return }
+                    guard self.web === web, self.edgeStamp(web) == stamp else { return }
+                    self.model.keepEdge(image, for: work, stamp: stamp)
+                }
+            }
+        }
+
+        private func picture(of work: BookReaderModel.EdgeWork, behind web: WKWebView, in host: UIView) async -> UIImage? {
+            let config = WKWebViewConfiguration()
+            config.setURLSchemeHandler(BookAssetHandler(api: model.app.api, packageRoot: model.app.books.assetRoot), forURLScheme: "novelette-book")
+            // It reports its place like any page. Nobody listens.
+            config.userContentController.add(WeakHandler(nil), name: "reader")
+            let spare = WKWebView(frame: web.frame, configuration: config)
+            spare.isOpaque = false
+            spare.backgroundColor = .clear
+            spare.scrollView.contentInsetAdjustmentBehavior = .never
+            spare.scrollView.isScrollEnabled = false
+            spare.isUserInteractionEnabled = false
+            spare.accessibilityElementsHidden = true
+            host.insertSubview(spare, belowSubview: web)
+            defer {
+                spare.stopLoading()
+                config.userContentController.removeScriptMessageHandler(forName: "reader")
+                spare.removeFromSuperview()
+            }
+            spare.loadHTMLString(work.html, baseURL: URL(string: "novelette-book://book/"))
+            var ready = false
+            for _ in 0..<60 where !ready {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                // Turned on or left meanwhile: the memory is wanted back.
+                guard web.window != nil, !model.switching else { return nil }
+                ready = (try? await spare.evaluateJavaScript("document.readyState === 'complete' && typeof goTo === 'function'")) as? Bool ?? false
+            }
+            guard ready else { return nil }
+            _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(work.highlights)); true")
+            _ = try? await spare.callAsyncJavaScript(
+                "const late = new Promise(r => setTimeout(r, 1000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 250)); return true;",
+                arguments: [:], in: nil, contentWorld: .page)
+            guard web.window != nil, spare.frame == web.frame, spare.safeAreaInsets == web.safeAreaInsets,
+                  let image = try? await spare.takeSnapshot(configuration: nil), !Self.isBlank(image) else { return nil }
+            return image
+        }
+
+        /// One flat colour: a page that hadn't drawn yet.
+        static func isBlank(_ image: UIImage) -> Bool {
+            guard let shades = thumb(image), let first = shades.first else { return true }
+            return shades.allSatisfy { $0 == first }
+        }
+
         /// Two pictures of the web view show the same page: compared as small grey thumbnails,
         /// which any change of page (different lines of text) tells apart.
         static func samePicture(_ a: UIImage, _ b: UIImage) -> Bool {
-            func thumb(_ image: UIImage) -> [UInt8]? {
-                guard let cg = image.cgImage else { return nil }
-                let side = 48
-                var bytes = [UInt8](repeating: 0, count: side * side)
-                let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-                    guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                                                  bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
-                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-                    context.interpolationQuality = .low
-                    context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-                    return true
-                }
-                return drawn ? bytes : nil
-            }
             guard let x = thumb(a), let y = thumb(b) else { return false }
             return x == y
+        }
+
+        private static func thumb(_ image: UIImage) -> [UInt8]? {
+            guard let cg = image.cgImage else { return nil }
+            let side = 48
+            var bytes = [UInt8](repeating: 0, count: side * side)
+            let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                              bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                context.interpolationQuality = .low
+                context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+                return true
+            }
+            return drawn ? bytes : nil
         }
 
         private var curling = false

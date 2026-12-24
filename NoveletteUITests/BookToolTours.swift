@@ -296,6 +296,43 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertEqual(element("book.page").label, page, "back on the very page")
     }
 
+    /// From one file of the book to the next the page slides like any other, and letting go halfway
+    /// puts it back.
+    func testPagesSlideAcrossASectionEdge() {
+        launch()
+        openBookPage()
+        openReader()
+        if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
+        func page() -> String { element("book.page").label }
+        func onLast() -> Bool {
+            let numbers = page().split(separator: " ").compactMap { Int($0) }
+            return numbers.count == 2 && numbers[0] == numbers[1]
+        }
+        for _ in 0..<20 where !onLast() { pageForward() }
+        XCTAssertTrue(onLast())
+        let last = page()
+        // The page over the edge is pictured in the quiet after a turn.
+        sleep(6)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(2)
+        XCTAssertEqual(page(), last, "let go of too early, the page goes back")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].exists)
+        pageForward()
+        snap("six-46-across-the-edge")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 20))
+        sleep(2)
+        XCTAssertTrue((element("book.page").value as? String ?? "").contains("slid=1>2"), "it slid")
+        XCTAssertTrue(page().hasPrefix("Page 1 "))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4)))
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20))
+        sleep(2)
+        XCTAssertEqual(page(), last, "back on the page before, not the section's start")
+        XCTAssertTrue((element("book.page").value as? String ?? "").contains("slid=2>1"))
+        snap("six-47-back-across")
+    }
+
     /// The story is over before the file is: turning into the thanks brings up the end.
     func testTheEndComesWhereTheStoryEnds() {
         launch(["-splitBook", "-readerTheme", "sepia"])
