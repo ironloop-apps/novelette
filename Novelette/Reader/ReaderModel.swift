@@ -183,9 +183,15 @@ final class ReaderModel {
     private func recordOpen(_ id: String) {
         guard !recorded.contains(id) else { return }
         recorded.insert(id)
-        let app = app, held = details[id]
+        let app = app, held = details[id], novel = novelId
         Task {
-            guard let fresh = try? await app.api.openedChapter(id, etag: held?.etag) else { return }
+            let fresh: ChapterDetail?
+            do { fresh = try await app.api.openedChapter(id, etag: held?.etag) } catch {
+                // Told once there is a connection again.
+                if (error as? APIError)?.isOffline == true { app.outbox.opened(id, novel: novel, etag: held?.etag) }
+                return
+            }
+            guard let fresh else { return }
             // Downloaded before its mark was kept, or before a chapter came after it: kept now, so
             // the next opening costs nothing. Its text stays the one downloaded.
             if var kept = app.store.chapter(id), kept.contentParagraphs == fresh.contentParagraphs {

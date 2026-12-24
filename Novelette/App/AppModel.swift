@@ -376,6 +376,11 @@ final class AppModel {
         self.wordbankSync = WordbankSync(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
+        outbox.onSent = { [weak self] in
+            // Read offline, perhaps: Updates and History have something new when next looked at.
+            self?.updatesStamp = nil
+            self?.historyStamp = nil
+        }
         wordbankSync.wordbank = wordbank
         wordbank.onEdit = { [weak wordbankSync] deleted in wordbankSync?.edited(deleted: deleted) }
         shelves.app = self

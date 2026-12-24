@@ -205,6 +205,7 @@ final class ReadOutbox {
     init(store: OfflineStore) {
         self.store = store
         pending = store.read([ReadMark].self, key: "outbox") ?? []
+        opened = store.read([Opened].self, key: "outbox-opened") ?? []
         journal = pending
     }
 
@@ -237,10 +238,28 @@ final class ReadOutbox {
     func reset() {
         pending = []
         journal = []
+        opened = []
         save()
+        saveOpened()
     }
 
     private func save() { store.write(pending, key: "outbox") }
+
+    // MARK: Chapters opened offline
+
+    /// What the server needs to count a novel as read lately, as it does when it sends the chapter.
+    struct Opened: Codable, Equatable { var novelId: String; var chapterId: String; var etag: String? }
+    /// The last one of each novel, the latest novel at the end. Apart from the marks, which must
+    /// never wait for a chapter its source is slow to give.
+    private(set) var opened: [Opened]
+
+    func opened(_ chapter: String, novel: String, etag: String?) {
+        opened.removeAll { $0.novelId == novel }
+        opened.append(Opened(novelId: novel, chapterId: chapter, etag: etag))
+        saveOpened()
+    }
+
+    private func saveOpened() { store.write(opened, key: "outbox-opened") }
 
     // MARK: Answers on their way
 
@@ -260,11 +279,14 @@ final class ReadOutbox {
 
     // MARK: Sending
 
+    /// The server has something it hadn't: its feeds have changed.
+    var onSent: (() -> Void)?
+
     /// Sends what is waiting; a second caller waits for the same run. True if the server took any.
     @discardableResult
     func drain(using api: APIClient) async -> Bool {
         if let running { return await running.value }
-        guard !pending.isEmpty else { return false }
+        guard !pending.isEmpty || !opened.isEmpty else { return false }
         let task = Task { await self.send(using: api) }
         running = task
         return await task.value
@@ -273,7 +295,10 @@ final class ReadOutbox {
     private func send(using api: APIClient) async -> Bool {
         var sent = false
         // With the last look at what is waiting, so a mark made after it starts a run of its own.
-        defer { running = nil }
+        defer {
+            running = nil
+            if sent { onSent?() }
+        }
         while let next = pending.first {
             do {
                 if let chapter = next.chapterId {
@@ -291,6 +316,18 @@ final class ReadOutbox {
             // It may have been replaced by a newer mark meanwhile, which is still to be sent.
             if pending.first == next { pending.removeFirst() } else { pending.removeAll { $0 == next } }
             save()
+        }
+        while let next = opened.first {
+            do {
+                try await api.openedChapter(next.chapterId, etag: next.etag)
+                sent = true
+            } catch let error as APIError {
+                // Out of reach still. Any other answer is the last word on it: a chapter opened is
+                // not worth asking for again and again.
+                if error.isOffline || error == .unauthorized || error == .notConfigured { return sent }
+            } catch { return sent }
+            opened.removeAll { $0 == next }
+            saveOpened()
         }
         return sent
     }

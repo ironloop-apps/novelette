@@ -151,6 +151,25 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(box.marks(since: box.ticket()).map(\.chapterId), ["c2"], "what the server took is in its next answer")
     }
 
+    func testChaptersOpenedOfflineAreToldAfterTheMarks() async {
+        let (box, store) = outbox()
+        let transport = FlakyTransport()
+        let api = client(transport)
+        box.opened("a1", novel: "a", etag: nil)
+        box.opened("b1", novel: "b", etag: nil)
+        box.opened("a2", novel: "a", etag: "x")
+        box.enqueue([.chapter("a1", novel: "a", read: true)])
+        await box.drain(using: api)
+        XCTAssertEqual(box.opened.map(\.chapterId), ["b1", "a2"], "the last of each novel")
+        store.flush()
+        XCTAssertEqual(ReadOutbox(store: store).opened, box.opened)
+        transport.online = true
+        transport.calls = []
+        await box.drain(using: api)
+        XCTAssertEqual(transport.calls, ["POST /api/v1/admin/mark-read/chapter/a1", "GET /api/v1/chapters/b1", "GET /api/v1/chapters/a2"])
+        XCTAssertTrue(box.opened.isEmpty)
+    }
+
     func testOneOutboxForAFolder() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(ReadOutbox.shared(for: OfflineStore(root: root)) === ReadOutbox.shared(for: OfflineStore(root: root)))
