@@ -202,7 +202,7 @@ final class BookAISession {
         task = Task { [weak self] in await self?.fetch(position: position, revision: revision) }
     }
 
-    private struct Cached<T: Codable>: Codable { var revision: String; var boundary: Int; var value: T }
+    struct Cached<T: Codable>: Codable { var revision: String; var boundary: Int; var value: T }
 
     private func fetch(position: Int, revision: String) async {
         loading = true
@@ -529,6 +529,8 @@ struct WhoIsWhoView: View {
     var ai: BookAISession? = nil
     var surface: Color? = nil
     @State private var query = ""
+    @State private var castMap: CastMapSource?
+    @State private var showCastMap = false
 
     var body: some View {
         let shown = RecapLogic.filter(who.items ?? [], query: query)
@@ -536,6 +538,9 @@ struct WhoIsWhoView: View {
         NavigationStack {
             List {
                 Group {
+                    if castMap != nil, query.isEmpty {
+                        Section { CastMapRow { showCastMap = true } }
+                    }
                     if !shown.isEmpty {
                     Section {
                         ForEach(shown, id: \.name) { item in row(item, relations: relations) }
@@ -566,7 +571,9 @@ struct WhoIsWhoView: View {
             }
             .task {
                 await ai?.loadRelations()
+                castMap = CastMapSource.make(relations: ai?.relations, who: who, label: label)
             }
+            .castMap(isPresented: $showCastMap, source: castMap)
         }
         .presentationDetents([.medium, .large])
     }

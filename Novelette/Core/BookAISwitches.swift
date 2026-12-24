@@ -47,7 +47,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         switch self {
         case .previously: return "Recaps of the parts you've finished."
         case .who: return "Everyone named so far, and Who Is This? on a selected name."
-        case .connections: return "How the people in Who's Who know each other."
+        case .connections: return "How the people in Who's Who know each other, and the Cast Map."
         case .lost: return "Explains the scene you're in: where, who, and what led here."
         case .ask: return "Answers questions from what you've read."
         case .explain: return "Explains a passage you select."

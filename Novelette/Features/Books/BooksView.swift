@@ -133,6 +133,8 @@ struct BookDetailView: View {
     @State private var series: SeriesRecap?
     @State private var showStory = false
     @State private var showAfterword = false
+    @State private var castMap: CastMapSource?
+    @State private var showCastMap = false
     @State private var afterword: BriefSession?
     @State private var showContents = false
     @State private var expanded = false
@@ -197,6 +199,9 @@ struct BookDetailView: View {
             if app.ai.on(.afterword), book.finished == true {
                 Section { AfterwordRow { showAfterword = true } }
             }
+            if app.ai.on(.connections), castMap != nil {
+                Section { CastMapRow { showCastMap = true } }
+            }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
                     VStack(alignment: .leading, spacing: 4) {
@@ -236,9 +241,12 @@ struct BookDetailView: View {
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await reload() } }
         .task { await loadNavigation() }
+        // Again once its switch is known to be on, and once the contents can name the sections.
+        .task(id: "\(app.ai.on(.connections)) \(readingOrder.count)") { await loadCastMap() }
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task { await reload(); await app.ai.refreshStatus() }
         .task { await loadSeries() }
+        .castMap(isPresented: $showCastMap, source: castMap)
         .sheet(isPresented: $showStory) {
             if let series { SeriesStoryView(recap: series).environment(app) }
         }
@@ -246,8 +254,8 @@ struct BookDetailView: View {
             if let afterword { BriefSheet(session: afterword) { afterword.startAfterword(book.id) } }
         }
         .onAppear { if afterword == nil { afterword = .afterword(book.id, app: app) } }
-        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation() } }
-        .refreshable { await reload() }
+        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadCastMap() } }
+        .refreshable { await reload(); await loadCastMap() }
     }
 
     @ViewBuilder private var offlineStatus: some View {
@@ -276,6 +284,39 @@ struct BookDetailView: View {
             series = fresh
             app.store.write(fresh, key: "series:\(book.id)")
         }
+    }
+
+    /// The people so far and their ties. Offline, what was last saved, if it goes no further
+    /// than the reader's place now: they may have started the book over since.
+    private func loadCastMap() async {
+        guard app.ai.on(.connections) else { castMap = nil; return }
+        let id = book.id, revision = book.activeRevisionId
+        let api = app.api
+        let relationsKey = "ai-relations:\(id)", whoKey = "ai-who:\(id)"
+        async let r = try? api.publicationRelations(id)
+        async let w = try? api.publicationWho(id, upto: nil)
+        var (relations, who) = await (r, w)
+        guard !Task.isCancelled else { return }
+        if let relations, let who {
+            app.store.write(BookAISession.Cached(revision: revision, boundary: relations.upto, value: relations), key: relationsKey)
+            app.store.write(BookAISession.Cached(revision: revision, boundary: who.upto, value: who), key: whoKey)
+        } else {
+            let place = app.store.read(PublicationLocator.self, key: "book-position:\(id)")
+            let position = readingOrder.first { $0.resource.id == place?.resourceId }?.position
+                ?? app.store.read(Int.self, key: "book-section:\(id)")
+            guard let wanted = book.finished == true ? Int.max : position.map({ $0 - 1 }) else { return }
+            func saved<T: Codable>(_ type: T.Type, _ key: String) -> T? {
+                guard let kept = app.store.read(BookAISession.Cached<T>.self, key: key),
+                      RecapLogic.cacheUsable(cachedBoundary: kept.boundary, cachedRevision: kept.revision, wanted: wanted, revision: revision)
+                else { return nil }
+                return kept.value
+            }
+            relations = saved(PublicationRelations.self, relationsKey)
+            who = saved(PublicationWho.self, whoKey)
+        }
+        var titles: [Int: String] = [:]
+        for item in readingOrder { titles[item.position] = item.navigationTitle }
+        castMap = CastMapSource.make(relations: relations, who: who) { [titles] in titles[$0] }
     }
 
     private func loadNavigation() async {
@@ -1871,6 +1912,8 @@ struct BookReaderView: View {
             // The AI tools follow the reader's section; reading on puts the Previously card away.
             .onChange(of: model?.currentPosition) { _, position in
                 if let model { model.ai?.moved(to: position, revision: model.revision) }
+                // The book's page tells from it, offline, what is safe to show.
+                if let position { app.store.write(position, key: "book-section:\(request.book.id)") }
             }
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
             .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }

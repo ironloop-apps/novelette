@@ -529,6 +529,7 @@ enum SampleAI {
     ]
 
     static func who(book: String, upto: Int) -> J {
+        if SampleCast.enabled, state == "full", book == "b-1" { return SampleCast.who(book: book, upto: upto) }
         var items: [J] = []
         if state == "full", book != "b-3" {
             for (name, description, position, mentions) in names where position <= upto {
@@ -1159,6 +1160,7 @@ enum SampleDiscovery {
         guard SampleAI.state == "full", book == "b-1" else {
             return ["publicationId": book, "upto": 0, "requestedUpto": 0, "nodes": [J](), "edges": [J]()]
         }
+        if SampleCast.enabled { return SampleCast.relations(book: book) }
         let part1: J = ["position": 0, "label": "Part 1"]
         let nodes: [J] = [
             ["name": "Wren Halloway", "description": "A mapmaker at Lantern Hall.", "firstAppearance": part1],

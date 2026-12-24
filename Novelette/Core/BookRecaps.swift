@@ -48,6 +48,8 @@ struct PublicationWho: Codable, Hashable {
         var mentions: Int?
         /// Other names the same person goes by, up to the same place.
         var aliases: [String]?
+        /// person, group, place, ship or term; missing from older servers.
+        var kind: String? = nil
     }
 
     var publicationId: String?

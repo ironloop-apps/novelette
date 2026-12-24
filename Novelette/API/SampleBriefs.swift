@@ -9,7 +9,12 @@ enum SampleBriefs {
     private static var count = 0
     private static var finished: Set<String> = ["b-2"]
     private static var enabled = true
-    private static var features: [String: Bool] = [:]
+    /// `-aiOff connections` starts with that switch off.
+    private static var features: [String: Bool] = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-aiOff"), i + 1 < args.count else { return [:] }
+        return [args[i + 1]: false]
+    }()
     private static var refreshPolls = -1
     /// How often the recommendations were made anew: odd ones show the other books.
     private static var refreshed = 0
