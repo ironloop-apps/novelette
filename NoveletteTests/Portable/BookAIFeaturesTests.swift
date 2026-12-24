@@ -51,11 +51,54 @@ final class BookAIFeaturesTests: XCTestCase {
         XCTAssertEqual(names("Mrs Marlow"), [])
         XCTAssertEqual(names("Marlow"), ["Mr Marlow"])
         XCTAssertEqual(names("Prince Aldric"), [])
-        XCTAssertEqual(names("Anna Jones"), [], "somebody else with the same first name")
+        XCTAssertEqual(names("Anna Jones"), ["Anna"], "nothing says she is somebody else")
         XCTAssertEqual(names("said Anna"), ["Anna"])
         XCTAssertEqual(names("Then Anna"), ["Anna"])
         XCTAssertEqual(names("the rose garden"), [])
         XCTAssertEqual(names("the Marlows"), ["Mr Marlow"], "the family")
+    }
+
+    private func who(_ selection: String, _ items: [(String, String?, [String]?)]) -> [String] {
+        let list = items.map { PublicationWho.Item(name: $0.0, description: $0.1, mentions: 1, aliases: $0.2) }
+        if case .found(let hits) = WhoLogic.find(selection, in: list) { return hits.map(\.name) }
+        return []
+    }
+
+    func testAFirstNameAloneMatchesTheFullName() {
+        let lena: [(String, String?, [String]?)] = [("Lena", "A diver.", nil), ("Mark", nil, nil)]
+        for text in ["Lena Brandt", "said Lena Brandt", "Lena. She", "Lena’s", "“Lena,” she", "Then Lena", "Lena M. Brandt", "Lena's Hall", "lena", "Miss Lena Brandt"] {
+            XCTAssertEqual(who(text, lena), ["Lena"], text)
+        }
+        XCTAssertEqual(who("Lena, Mark", lena).sorted(), ["Lena", "Mark"])
+        XCTAssertEqual(who("Lena Marlowe", [("Lena", nil, ["Lena Brandt"])]), [], "her surname is known")
+        XCTAssertEqual(who("Lena Marlowe", [("Lena", "Lena Brandt keeps the light.", nil)]), [])
+        XCTAssertEqual(who("Lena Brandt", [("Lena", "Lena Brandt keeps the light.", nil)]), ["Lena"])
+        XCTAssertEqual(who("Lizzy Bennet", [("Elizabeth Bennet", nil, ["Lizzy"])]), ["Elizabeth Bennet"])
+        XCTAssertEqual(who("Lizzy Jones", [("Elizabeth Bennet", nil, ["Lizzy"])]), [])
+    }
+
+    func testASurnameAloneIsNotTheRelativesFirstName() {
+        XCTAssertEqual(who("Anna Marlow", [("Mr Marlow", nil, nil), ("Anna", nil, nil)]), ["Anna"])
+        XCTAssertEqual(who("Anna Brandt", [("Brandt", nil, ["Émile Brandt"])]), [], "his first name is known")
+        XCTAssertEqual(who("said Émile Brandt", [("Brandt", nil, ["Émile Brandt"])]), ["Brandt"])
+        XCTAssertEqual(who("Charles Marlow", [("Mr Marlow", nil, nil)]), ["Mr Marlow"], "it may be him, so he is shown")
+        XCTAssertEqual(who("Then Marlow", [("Mr Marlow", nil, nil), ("Anna", nil, nil)]), ["Mr Marlow"])
+    }
+
+    func testOneOtherNameDoesNotHideAPerson() {
+        XCTAssertEqual(who("Prince Henry", [("Henry", nil, ["Prince Hal", "King Henry"])]), ["Henry"])
+        XCTAssertEqual(who("Mrs Smith", [("Mary M. Smith", nil, nil)]), ["Mary M. Smith"], "an initial, not Monsieur")
+        XCTAssertEqual(who("Mrs Leroy", [("M. Leroy", nil, nil)]), [])
+        XCTAssertEqual(who("said M. Leroy", [("Monsieur Leroy", nil, nil)]), ["Monsieur Leroy"])
+    }
+
+    func testNamesThatMustKeepMatching() {
+        XCTAssertEqual(who("the captain", [("the Captain", nil, nil)]), ["the Captain"])
+        XCTAssertEqual(who("O'Neil", [("Jack O’Neil", nil, nil)]), ["Jack O’Neil"])
+        XCTAssertEqual(who("Jean-Luc", [("Jean-Luc Picard", nil, nil)]), ["Jean-Luc Picard"])
+        XCTAssertEqual(who("d'Artagnan", [("d’Artagnan", nil, nil)]), ["d’Artagnan"])
+        XCTAssertEqual(who("van Beethoven", [("Ludwig van Beethoven", nil, nil)]), ["Ludwig van Beethoven"])
+        XCTAssertEqual(who("Анна", [("Анна Каренина", nil, nil)]), ["Анна Каренина"])
     }
 
     func testAnUnknownNameSaysSo() {

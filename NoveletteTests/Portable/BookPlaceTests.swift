@@ -98,6 +98,68 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.remote(place("res-1", 0.31, at: "2026-12-24T12:00:00Z"), local: mine, moved: false, shownFor: 0), .ignore, "the same place")
     }
 
+    func testOnlyAMissingBookMeansNoSavedPlace() {
+        XCTAssertTrue(PlaceLogic.meansNoPlace(APIError.status(404)))
+        XCTAssertTrue(PlaceLogic.meansNoPlace(APIError.status(410)))
+        for code in [400, 408, 429, 500, 502, 503, 504, 511] { XCTAssertFalse(PlaceLogic.meansNoPlace(APIError.status(code)), "\(code)") }
+        XCTAssertFalse(PlaceLogic.meansNoPlace(APIError.unauthorized))
+        XCTAssertFalse(PlaceLogic.meansNoPlace(APIError.decode("a sign-in page")))
+        XCTAssertFalse(PlaceLogic.meansNoPlace(APIError.network("")))
+        XCTAssertFalse(PlaceLogic.meansNoPlace(CancellationError()))
+    }
+
+    func testWhatWasReadHereSinceIsNeverDroppedUnasked() {
+        let known = place("res-1", at: "2026-12-21T10:00:00Z"), read = place("res-4", at: "2026-12-23T10:00:00Z")
+        let theirs = place("res-2", at: "2026-12-22T10:00:00Z")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: read, known: known, moved: false, shownFor: 0), .offer, "read on both")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: known, known: known, moved: false, shownFor: 0), .adopt, "read only there")
+        XCTAssertEqual(PlaceLogic.remote(known, local: read, known: known, moved: false, shownFor: 0), .ignore, "read only here")
+        XCTAssertEqual(PlaceLogic.remote(place("res-3", at: "2026-12-23T11:00:00Z"), local: read, known: known, unsure: [place("res-3")],
+                                         moved: false, shownFor: 0), .ignore, "this device's own save, never answered")
+    }
+
+    func testALongSectionIsNotOnePlace() {
+        let mine = place("res-1", 0.30, at: "2026-12-24T10:00:00Z"), theirs = place("res-1", 0.315, at: "2026-12-24T12:00:00Z")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, moved: true, shownFor: 9, near: PlaceLogic.near(textLength: 20_000)), .ignore)
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, moved: true, shownFor: 9, near: PlaceLogic.near(textLength: 800_000)), .offer)
+        XCTAssertEqual(PlaceLogic.near(textLength: nil), 0.02)
+    }
+
+    func testAPlaceIsFoundByHowFarThroughTheBookItIs() throws {
+        let found = try XCTUnwrap(PlaceLogic.section(at: 0.5, lengths: [100, 0, 200, 100]))
+        XCTAssertEqual(found.index, 2)
+        XCTAssertEqual(found.progression, 0.5, accuracy: 0.001)
+        XCTAssertEqual(PlaceLogic.section(at: 1, lengths: [100, 100, 0])?.index, 1)
+        XCTAssertNil(PlaceLogic.section(at: 0.5, lengths: [0, 0]))
+    }
+
+    func testThePlaceNoteSurvivesBeingStored() throws {
+        let note = PlaceNote(known: place(at: "2026-12-24T10:00:00Z"), unsure: [place("res-2")])
+        XCTAssertEqual(try JSONDecoder().decode(PlaceNote.self, from: JSONEncoder().encode(note)), note)
+    }
+
+    func testALinkBackMayLandAnywhereOnTheScreenLeft() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.95), "the note")
+        var far = visit, turned = visit
+        visit.followedLink()
+        XCTAssertTrue(visit.reached(0.45, screen: 0.04), "a short book: one screen is a lot of it")
+        far.followedLink()
+        XCTAssertFalse(far.reached(0.5, screen: 0.04), "further than a screen is another note")
+        turned.turned()
+        XCTAssertFalse(turned.reached(0.45, screen: 0.04), "only for a link")
+    }
+
+    func testAHomeWithoutATotalIsReachedByItsSection() {
+        var visit = PlaceVisit(home: place(total: nil))
+        visit.jumped()
+        XCTAssertFalse(visit.reached(0.1, home: 0.3))
+        visit.turned()
+        XCTAssertFalse(visit.reached(0.2, home: 0.3))
+        XCTAssertTrue(visit.reached(0.31, home: 0.3))
+    }
+
     func testTheBooksPageShowsThePlaceJustRead() {
         func book(_ total: Double?, _ read: String?) -> Publication {
             Publication(id: "b", title: "B", activeRevisionId: "r", totalProgression: total, lastReadAt: read)

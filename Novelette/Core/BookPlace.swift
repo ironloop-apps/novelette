@@ -41,19 +41,29 @@ struct PlaceVisit: Equatable {
     /// Whether the page, now `total` through the book, has been read up to (or past) home.
     /// A jump alone never counts, even one that lands beyond it. `samePage`: this is the very
     /// page the reader left; a jump to words lower down on it reports a place just past its top.
-    mutating func reached(_ total: Double, samePage: Bool = false) -> Bool {
-        guard let homeTotal = home?.totalProgression else { return samePage && moved }
-        // A link back lands on the note's number, a little below the top of the page left
+    /// `screen`: how much of the book one screen of scrolled text covers.
+    mutating func reached(_ total: Double, home place: Double? = nil, samePage: Bool = false, screen: Double = 0) -> Bool {
+        guard let homeTotal = place ?? home?.totalProgression else { return samePage && moved }
+        // A link back lands on the note's number, which was anywhere on the screen left
         // (scrolling has no pages to compare).
-        let slack = followed ? 0.005 : 0.0001
+        let above = followed ? 0.005 : 0.0001
+        let below = followed ? max(0.005, screen) : 0.0001
         followed = false
-        let side: Side = samePage || abs(total - homeTotal) <= slack ? .at : total < homeTotal ? .before : .after
+        let side: Side = samePage || (total >= homeTotal - above && total <= homeTotal + below) ? .at : total < homeTotal ? .before : .after
         guard moved, let seen else {
             self.seen = side
             return moved && side == .at
         }
         return seen == .at || side != seen
     }
+}
+
+/// Kept beside this device's place: what the server had when last heard from. A place read here is
+/// newer than that until the server has it, however often the book is closed in between.
+struct PlaceNote: Codable, Equatable {
+    var known: PublicationLocator?
+    /// Sent, but never answered. The server may have them.
+    var unsure: [PublicationLocator] = []
 }
 
 enum PlaceLogic {
@@ -68,14 +78,49 @@ enum PlaceLogic {
     }
 
     /// `shownFor`: seconds since the first page appeared, nil while it hasn't.
-    /// Only a place saved later than this device's (reading on another device) counts. An older
-    /// one is this device's own last save that never arrived, and would pull the reader back.
-    static func remote(_ remote: PublicationLocator, local: PublicationLocator, moved: Bool, shownFor: TimeInterval?) -> Remote {
-        if remote.resourceId == local.resourceId, abs((remote.progression ?? 0) - (local.progression ?? 0)) < 0.02 { return .ignore }
-        if let mine = date(local.updatedAt) {
-            guard let theirs = date(remote.updatedAt), theirs > mine.addingTimeInterval(5) else { return .ignore }
+    /// `known`: the server's place when this device last heard it (this device's own when nil).
+    /// Only a place saved later than that counts: it is another device's. One of `unsure` is this
+    /// device's own save that arrived without its answer, and would pull the reader back.
+    /// What was read here since is never dropped unasked.
+    static func remote(_ remote: PublicationLocator, local: PublicationLocator, known: PublicationLocator? = nil,
+                       unsure: [PublicationLocator] = [], moved: Bool, shownFor: TimeInterval?, near: Double = 0.02) -> Remote {
+        let base = known ?? local
+        if same(remote, local, near: near) || same(remote, base, near: near) { return .ignore }
+        if unsure.contains(where: { same(remote, $0, near: 0.0005) }) { return .ignore }
+        if let heard = date(base.updatedAt) {
+            guard let theirs = date(remote.updatedAt), theirs > heard.addingTimeInterval(5) else { return .ignore }
         }
-        return !moved && (shownFor ?? 0) < 3 ? .adopt : .offer
+        return !moved && (shownFor ?? 0) < 3 && same(local, base) ? .adopt : .offer
+    }
+
+    static func same(_ a: PublicationLocator, _ b: PublicationLocator, near: Double = 0.02) -> Bool {
+        a.resourceId == b.resourceId && abs((a.progression ?? 0) - (b.progression ?? 0)) < near
+    }
+
+    /// How near two places in a section count as one: about two pages. A fiftieth of a section is
+    /// many pages when the whole book is one.
+    static func near(textLength: Int?) -> Double {
+        guard let textLength, textLength > 0 else { return 0.02 }
+        return min(0.02, 4000 / Double(textLength))
+    }
+
+    /// Whether the server's answer means it holds no place. A server restarting (502, 503), a key
+    /// it refuses or a Wi-Fi's sign-in page says nothing about the place it holds.
+    static func meansNoPlace(_ error: Error) -> Bool {
+        guard case .status(let code)? = error as? APIError else { return false }
+        return code == 404 || code == 410
+    }
+
+    /// The section a fraction through the whole book falls in, and how far through it.
+    static func section(at total: Double, lengths: [Int]) -> (index: Int, progression: Double)? {
+        let sum = lengths.reduce(0, +)
+        guard sum > 0 else { return nil }
+        var left = min(max(total, 0), 1) * Double(sum)
+        for (i, length) in lengths.enumerated() where length > 0 {
+            if left < Double(length) { return (i, left / Double(length)) }
+            left -= Double(length)
+        }
+        return lengths.lastIndex { $0 > 0 }.map { ($0, 1) }
     }
 
     /// A saved place's time, as this app writes it or as the server sends it (with up to

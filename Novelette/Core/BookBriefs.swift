@@ -146,9 +146,18 @@ enum WhoLogic {
         }
     }
 
+    /// "M. Poirot" is Monsieur, "Mary M. Smith" is an initial.
+    private static func isTitle(_ words: [String], _ i: Int) -> Bool {
+        titles.contains(words[i]) && (words[i] != "m" || (i == 0 && words.count > 1))
+    }
+
     private static func bare(_ words: [String]) -> [String] {
-        let kept = words.filter { !titles.contains($0) }
+        let kept = words.indices.filter { !isTitle(words, $0) }.map { words[$0] }
         return kept.isEmpty ? words : kept
+    }
+
+    private static func titlesIn(_ words: [String]) -> Set<String> {
+        Set(words.indices.filter { isTitle(words, $0) }.map { words[$0] })
     }
 
     /// Finds who a selection names: the whole name or another name of theirs first, then a part of
@@ -162,31 +171,36 @@ enum WhoLogic {
         let exact = items.filter { names($0).contains(all) }
         if !exact.isEmpty { return .found(exact) }
         // "Mrs Halloway" is not the Mr Halloway already met.
-        let given = Set(all).intersection(titles)
-        let items = items.filter { item in !names(item).contains { titlesConflict(given, Set($0)) } }
+        // Someone who has been both, "Prince Hal" and "King Henry", is still the Prince Henry.
+        let given = titlesIn(all)
+        let items = items.filter { item in
+            let theirs = names(item).map(titlesIn)
+            return !theirs.contains { titlesConflict(given, $0) }
+                || theirs.contains { !given.isDisjoint(with: $0.subtracting(articles)) }
+        }
         // "Doctor Brandt" is the doctor before it is his sister.
         func titledFirst(_ found: [PublicationWho.Item]) -> [PublicationWho.Item] {
-            let titled = found.filter { names($0).contains { !given.isDisjoint(with: Set($0).subtracting(articles)) } }
+            let titled = found.filter { names($0).contains { !given.isDisjoint(with: titlesIn($0).subtracting(articles)) } }
             return titled + found.filter { !titled.contains($0) }
         }
         let untitled = items.filter { names($0).contains { bare($0) == wanted } }
         if !untitled.isEmpty { return .found(titledFirst(untitled)) }
         let part = items.filter { names($0).contains { Set(wanted).isSubset(of: Set($0)) } }
         if !part.isEmpty { return .found(Array(titledFirst(ranked(part)).prefix(4))) }
-        let capitals = capitalised(selection)
+        let capitals = capitalised(selection), runs = capitalisedRuns(selection)
         let inside = items.filter { item in
             ([item.name] + (item.aliases ?? [])).contains { name in
                 let parts = Set(bare(words(name)))
                 guard parts.isSubset(of: Set(wanted)) else { return false }
                 // "the rose garden" is not Rose.
                 guard parts.intersection(capitalised(name)).isSubset(of: capitals) else { return false }
-                // "Anna Jones" is not the Anna already met; "Then Anna" is.
-                return parts.count > 1 || !wanted.dropFirst().contains { capitals.contains($0) && !parts.contains($0) }
+                guard parts.count == 1, let only = parts.first, capitalised(name).contains(only) else { return true }
+                return runs.contains { run in mayBe(item, called: only, in: words(run), others: items.filter { $0 != item }) }
             }
         }
         // "said Wren", "asked Halloway about the Hall": each capitalised run by itself.
         var hits = ranked(inside)
-        for run in capitalisedRuns(selection) where words(run) != all {
+        for run in runs where words(run) != all {
             if case .found(let more) = find(run, in: items) { hits += more.filter { !hits.contains($0) } }
         }
         if !hits.isEmpty { return .found(Array(hits.prefix(4))) }
@@ -197,6 +211,41 @@ enum WhoLogic {
         }
         return all.count > 6 ? .notAName : .unknown
     }
+
+    /// Whether someone known here by one name can be the fuller name selected: "Lena" for "Lena
+    /// Brandt". Not when their other names or description give a different surname or first name,
+    /// nor when the first name is somebody else's ("Anna Marlow" is Anna, not Mr Marlow).
+    private static func mayBe(_ item: PublicationWho.Item, called name: String, in run: [String], others: [PublicationWho.Item]) -> Bool {
+        guard let at = run.firstIndex(of: name) else { return false }
+        func meant(_ i: Int) -> Bool { !isTitle(run, i) && run[i].count > 1 && !openers.contains(run[i]) }
+        let before = run.indices.last { $0 < at && meant($0) }.map { run[$0] }
+        let after = run.indices.first { $0 > at && meant($0) }.map { run[$0] }
+        let own = [item.name] + (item.aliases ?? [])
+        // Their full names: "Émile Brandt", not "the old sailor".
+        let full = own.map { text in bare(words(text)).filter(capitalised(text).contains) }.filter { $0.count > 1 }
+        let described = capitalisedRuns(item.description ?? "").map(words)
+        if let after, !full.contains(where: { $0.contains(after) }) {
+            let surnames = described.compactMap { run -> String? in
+                guard let i = run.firstIndex(of: name), i + 1 < run.count else { return nil }
+                return run[i + 1]
+            }
+            guard surnames.contains(after) || (surnames.isEmpty && full.isEmpty) else { return false }
+        }
+        if let before, !full.contains(where: { $0.contains(before) }) {
+            guard full.isEmpty, !others.contains(where: { other in
+                ([other.name] + (other.aliases ?? [])).contains { bare(words($0)).contains(before) }
+            }) else { return false }
+        }
+        return true
+    }
+
+    /// Words with a capital only because a sentence starts there, or that go before any name.
+    private static let openers: Set<String> = [
+        "then", "but", "when", "said", "asked", "if", "as", "so", "now", "yet", "while", "after", "before", "where", "why", "how",
+        "what", "who", "it", "he", "she", "they", "his", "her", "their", "this", "that", "there", "here", "not", "no", "yes", "oh",
+        "with", "for", "from", "to", "in", "on", "at", "by", "or", "nor", "like", "only", "even", "still", "perhaps", "poor", "old",
+        "young", "dear", "little", "good", "is", "was", "did", "had", "has", "does", "will", "would", "could", "once", "until",
+    ]
 
     private static let articles: Set<String> = ["the", "a", "an", "and", "of"]
     private static let men: Set<String> = ["mr", "sir", "lord", "king", "prince", "monsieur", "m", "uncle"]
@@ -221,10 +270,21 @@ enum WhoLogic {
         items.enumerated().sorted { ($0.element.mentions ?? 0, -$0.offset) > ($1.element.mentions ?? 0, -$1.offset) }.map(\.element)
     }
 
+    /// "Lena. She", "Lena, Mark" and "Lena's Hall" each name Lena alone; "Dr. Brandt" and "J. Brandt" go on.
+    private static func endsName(_ piece: Substring) -> Bool {
+        let text = piece.replacingOccurrences(of: "’", with: "'").lowercased()
+        if text.hasSuffix("'s") { return true }
+        guard let last = text.last, !last.isLetter, !last.isNumber else { return false }
+        let letters = text.filter(\.isLetter)
+        let abbreviated = last == "." && (letters.count == 1 || titles.contains(letters) || letters == "st" || text.dropLast().contains("."))
+        return !abbreviated
+    }
+
     private static func capitalisedRuns(_ text: String) -> [String] {
         var runs: [[Substring]] = [[]]
         for piece in text.split(whereSeparator: { $0.isWhitespace }) {
             if piece.first(where: \.isLetter)?.isUppercase == true { runs[runs.count - 1].append(piece) } else { runs.append([]) }
+            if endsName(piece) { runs.append([]) }
         }
         return runs.filter { !$0.isEmpty }.map { $0.joined(separator: " ") }
     }
