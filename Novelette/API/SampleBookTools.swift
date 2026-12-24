@@ -238,9 +238,11 @@ enum SampleBookTools {
         guard let i = asks.firstIndex(where: { $0["id"] as? String == id }) else { return (404, [:]) }
         if asks[i]["status"] as? String != "done", ready(id) {
             asks[i].merge(["status": "done", "model": SampleAI.model,
-                           "answer": "Two of them. The keeper lights a lamp nobody asked for [1], and in the other the orchard wall has one too [2].",
+                           "answer": "Two of them. The keeper lights a lamp nobody asked for [1], and in the other the orchard wall has one too [2]. A third is set by the sea [3].",
                            "citations": [passage(1, 0).merging(["publicationId": "b-1", "bookTitle": "Notes from a Lighthouse"]) { $1 },
-                                         passage(2, 1).merging(["publicationId": "b-2", "bookTitle": "The Patient Orchard"]) { $1 }]]) { $1 }
+                                         passage(2, 1).merging(["publicationId": "b-2", "bookTitle": "The Patient Orchard"]) { $1 },
+                                         ["number": 3, "publicationId": "b-4", "bookTitle": "The Salt Archive", "sectionLabel": "About the book",
+                                          "snippet": "A patient mystery by the sea."] as J]]) { $1 }
         }
         return (200, asks[i])
     }

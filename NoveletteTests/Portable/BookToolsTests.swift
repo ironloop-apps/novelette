@@ -144,6 +144,32 @@ final class BookToolsTests: XCTestCase {
         XCTAssertNil(state.undo())
     }
 
+    func testAnswersCarryWhenTheyWereGiven() throws {
+        var state = PracticeState()
+        state.merge(deck([card("a", due: -100)]), now: now)
+        state.answer("a", .again, answerId: "1", now: now)
+        state.answer("a", .good, answerId: "2", now: now.addingTimeInterval(700.25))
+        XCTAssertEqual(state.unsent.map(\.id), ["1", "2"], "in the order given")
+        XCTAssertEqual(state.unsent.map { PlaceLogic.date($0.at) }, [now, now.addingTimeInterval(700.25)])
+        let old = try decode(PracticeState.Unsent.self, #"{"id":"1","wordId":"a","answer":"good"}"#)
+        XCTAssertNil(old.at)
+    }
+
+    func testAnswersAreSentWithTheirTime() async throws {
+        final class Seen: Transport, @unchecked Sendable {
+            var body = Data()
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                body = request.httpBody ?? Data()
+                return (Data(#"{"id":"a","word":"a","meaning":"m"}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let seen = Seen()
+        let api = APIClient(transport: seen, credentials: Credentials(baseURL: "https://example.org", apiKey: "k"))
+        _ = try await api.answerWord(id: "a", answer: "good", answerId: "1", answeredAt: PlaceLogic.stamp(now))
+        XCTAssertEqual(try decode([String: String].self, String(decoding: seen.body, as: UTF8.self)),
+                       ["answer": "good", "answerId": "1", "answeredAt": PlaceLogic.stamp(now)])
+    }
+
     func testWordsAnsweredOrDeletedElsewhereGo() {
         var state = PracticeState()
         state.merge(deck([card("a", due: -100), card("b", due: -100)]), now: now)
@@ -176,6 +202,93 @@ final class BookToolsTests: XCTestCase {
         let answer = LibraryAnswer(id: "1", question: "q", status: "done", answer: "Yes [2], no [7].", citations: cites)
         XCTAssertTrue(LibraryAskLogic.segments(answer).contains(.citation(2)))
         XCTAssertFalse(LibraryAskLogic.segments(answer).contains(.citation(7)), "a mark without a passage isn't a link")
+    }
+
+    func testADescriptionIsNamedNotOpened() throws {
+        let answer = try decode(LibraryAnswer.self, """
+        {"id":"1","question":"q","status":"done","answer":"a [1] b [2]","createdAt":"2026-12-24T10:00:00Z","citations":[
+          {"number":1,"publicationId":"b-1","bookTitle":"T","position":3,"sectionLabel":"Part 4","snippet":"s","locator":{"revisionId":"r","resourceId":"x","progression":0.1}},
+          {"number":2,"publicationId":"b-2","bookTitle":"U","sectionLabel":"About the book","snippet":"s"}]}
+        """)
+        XCTAssertEqual(answer.citations?.map(\.opens), [true, false])
+        XCTAssertEqual(LibraryAskLogic.visible([answer]) { _ in 2 }.count, 1, "one section back hides nothing")
+        XCTAssertEqual(LibraryAskLogic.visible([answer]) { _ in 1 }.count, 0, "the book was started over")
+        XCTAssertEqual(LibraryAskLogic.visible([answer]) { $0 == "b-1" ? .max : -1 }.count, 1, "a description gives nothing away")
+    }
+
+    func testLibraryErrorsSayWhatHappened() {
+        XCTAssertTrue(LibraryAskLogic.message(for: .status(409)).contains("haven't read any"))
+        XCTAssertTrue(LibraryAskLogic.message(for: .status(429)).contains("Ask the Book included"))
+        XCTAssertTrue(LibraryAskLogic.message(for: .status(403)).contains("turned off"))
+    }
+
+    // MARK: Live answers
+
+    func testMessagesAndPushesAreRead() {
+        func message(_ json: String) -> LiveEvent? { LiveEvent.message(Data(json.utf8)) }
+        XCTAssertEqual(message(#"{"type":"ask_library","data":{"id":"a","status":"done","question":"q"}}"#),
+                       LiveEvent(type: "ask_library", id: "a", publicationId: nil, status: "done"))
+        XCTAssertNil(message(#"{"type":"log_history","data":[{"id":"a"}]}"#))
+        XCTAssertNil(message(#"{"type":"jobs","data":{"items":[]}}"#))
+        XCTAssertEqual(LiveEvent.push(["body": ["type": "lost", "id": "a", "publicationId": "b", "status": "failed"]]),
+                       LiveEvent(type: "lost", id: "a", publicationId: "b", status: "failed"))
+        XCTAssertNil(LiveEvent.push(["type": "ask_library", "id": "a", "publicationId": ""])?.publicationId)
+        XCTAssertNil(LiveEvent.push(["body": ["type": "novelUpdate", "novelId": "n"]]))
+    }
+
+    /// Hands over what the test sends; ends when closed.
+    private final class FakeSocket: LiveSocket, @unchecked Sendable {
+        let stream: AsyncStream<Data>
+        let feed: AsyncStream<Data>.Continuation
+        private var iterator: AsyncStream<Data>.Iterator
+        init() {
+            (stream, feed) = AsyncStream.makeStream()
+            iterator = stream.makeAsyncIterator()
+        }
+        func receive() async throws -> Data {
+            guard let next = await iterator.next() else { throw URLError(.networkConnectionLost) }
+            return next
+        }
+        func close() { feed.finish() }
+    }
+
+    private func took(_ work: () async -> Void) async -> TimeInterval {
+        let start = Date()
+        await work()
+        return Date().timeIntervalSince(start)
+    }
+
+    func testAnAnswerEndsTheWait() async {
+        let socket = FakeSocket()
+        let live = LiveUpdates { socket }
+        socket.feed.yield(Data(#"{"type":"log_history","data":[]}"#.utf8))
+        Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            socket.feed.yield(Data(#"{"type":"lost","data":{"id":"a","status":"running"}}"#.utf8))
+            socket.feed.yield(Data(#"{"type":"lost","data":{"id":"a","status":"done"}}"#.utf8))
+        }
+        let waited = await took { await live.wait(for: "a", polling: 5) }
+        XCTAssertLessThan(waited, 3)
+        XCTAssertGreaterThan(waited, 0.1, "news that it is under way isn't the answer")
+        // One that settled between two waits isn't waited for.
+        await live.received(LiveEvent(type: "lost", id: "b", publicationId: nil, status: "done"))
+        let missed = await took { await live.wait(for: "b", polling: 5) }
+        XCTAssertLessThan(missed, 1)
+    }
+
+    func testWithoutAConnectionItIsTimeToAsk() async {
+        let none = await took { await LiveUpdates().wait(for: "a", polling: 0.2) }
+        XCTAssertLessThan(none, 2)
+        // A line that breaks wakes everyone, as what came meanwhile was missed.
+        let socket = FakeSocket()
+        let live = LiveUpdates { socket }
+        socket.feed.yield(Data("{}".utf8))
+        await live.wait(for: "a", polling: 0.3)
+        let connected = await live.connected
+        XCTAssertTrue(connected)
+        Task { try? await Task.sleep(nanoseconds: 200_000_000); socket.feed.finish() }
+        let broken = await took { await live.wait(for: "a", polling: 0.3, connected: 10) }
+        XCTAssertLessThan(broken, 5)
     }
 
     // MARK: A tool switched off

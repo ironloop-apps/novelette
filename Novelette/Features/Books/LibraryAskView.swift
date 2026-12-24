@@ -13,6 +13,10 @@ final class LibraryAskSession {
     private(set) var error: String?
     private(set) var loadError: String?
     var draft = "" { didSet { if draft != oldValue { error = nil } } }
+    /// An answer opened from its notification: brought into view.
+    var focus: String?
+    /// How far each book has been read, for the kept copy.
+    @ObservationIgnored var reach: (String) -> Int = { _ in -1 }
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private var sent: Set<String> = []
 
@@ -30,6 +34,7 @@ final class LibraryAskSession {
             loadError = nil
         } catch is CancellationError {
         } catch {
+            set(LibraryAskLogic.visible(items, reach: reach), keep: false)
             loadError = LibraryAskLogic.message(for: (error as? APIError) ?? .status(500))
         }
         poll()
@@ -63,27 +68,29 @@ final class LibraryAskSession {
         loadError = nil
     }
 
-    private func set(_ list: [LibraryAnswer]) {
+    private func set(_ list: [LibraryAnswer], keep: Bool = true) {
         let sorted = LibraryAskLogic.sorted(list)
         guard sorted != items else { return }
         withAnimation(.snappy) { items = sorted }
-        store.write(sorted, key: "library-asks")
+        if keep { store.write(sorted, key: "library-asks") }
     }
 
     private func poll() {
         guard poller == nil, items.contains(where: \.isPending) else { return }
         poller = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled, let self else { return }
+                guard let self, let next = self.items.last(where: \.isPending) else { break }
+                // The server says when it is written; asking is for when that doesn't get through.
+                await self.api.live.wait(for: next.id, polling: 3)
+                guard !Task.isCancelled else { return }
                 let waiting = self.items.filter(\.isPending)
-                if waiting.isEmpty { break }
                 for item in waiting {
                     do {
                         let latest = try await self.api.libraryAnswer(id: item.id)
                         guard !Task.isCancelled else { return }
                         self.set(self.items.map { $0.id == latest.id ? latest : $0 })
-                    } catch APIError.status(404) {
+                    } catch APIError.status(let code) where code == 404 || code == 409 {
+                        // Gone, or from further on than the reader is now.
                         self.set(self.items.filter { $0.id != item.id })
                     } catch {}
                 }
@@ -102,23 +109,32 @@ struct LibraryAskView: View {
     var body: some View {
         @Bindable var session = app.shelves.libraryAsk
         NavigationStack {
-            List {
-                ForEach(session.items) { item in
-                    Section { row(item) }
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(session.items) { item in
+                        Section { row(item) }.id(item.id)
+                    }
+                    if !session.items.isEmpty {
+                        Section {} footer: { Text(footer(session)).accessibilityIdentifier("library.ask.model") }
+                    }
                 }
-                if !session.items.isEmpty {
-                    Section {} footer: { Text(footer(session)).accessibilityIdentifier("library.ask.model") }
+                .accessibilityIdentifier("library.ask.list")
+                .overlay { if session.items.isEmpty { empty(session) } }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ToolField(prompt: "Ask about anything you've read", text: $session.draft, limit: AskLogic.maxQuestionLength,
+                              busy: session.sending, error: session.error, id: "library.ask", focus: $typing) {
+                        typing = false
+                        Task { await session.send() }
+                    }
+                }
+                .task(id: "\(session.focus ?? "") \(session.items.contains { $0.id == session.focus })") {
+                    guard let id = session.focus, session.items.contains(where: { $0.id == id }) else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
+                    session.focus = nil
                 }
             }
-            .accessibilityIdentifier("library.ask.list")
-            .overlay { if session.items.isEmpty { empty(session) } }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                ToolField(prompt: "Ask about anything you've read", text: $session.draft, limit: AskLogic.maxQuestionLength,
-                          busy: session.sending, error: session.error, id: "library.ask", focus: $typing) {
-                    typing = false
-                    Task { await session.send() }
-                }
-            }
+            .answersOnScreen("ask_library")
             .themedBackground()
             .navigationTitle("Ask Your Library")
             .navigationBarTitleDisplayMode(.inline)
@@ -168,7 +184,7 @@ struct LibraryAskView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("library.ask.pending")
         } else if item.isDone {
-            CitedText(segments: LibraryAskLogic.segments(item)) { number in
+            CitedText(segments: LibraryAskLogic.segments(item), closed: Set((item.citations ?? []).filter { !$0.opens }.map(\.number))) { number in
                 if let cite = item.citations?.first(where: { $0.number == number }) { open(cite) }
             }
             .textSelection(.enabled)
@@ -197,7 +213,8 @@ struct LibraryAskView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 CitationChips(chips: book.citations.map { cite in
-                    CitationChips.Chip(number: cite.number, label: cite.sectionLabel.flatMap { $0.isEmpty ? nil : $0 } ?? "Passage \(cite.number)")
+                    CitationChips.Chip(number: cite.number, label: cite.sectionLabel.flatMap { $0.isEmpty ? nil : $0 } ?? "Passage \(cite.number)",
+                                       opens: cite.opens)
                 }, id: "library.ask") { number in
                     if let cite = book.citations.first(where: { $0.number == number }) { open(cite) }
                 }

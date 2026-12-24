@@ -68,6 +68,14 @@ final class APIClient: @unchecked Sendable {
     private let lock = NSLock()
     private var _credentials: Credentials
 
+    /// Settled answers, as the server tells of them. Polling alone until the app sets it up.
+    private(set) var live = LiveUpdates()
+
+    /// Before anything waits: the app's own client, talking to a real server.
+    func goLive() {
+        live = LiveUpdates { [weak self] in self.flatMap { ServerSocket(api: $0) } }
+    }
+
     init(transport: Transport, credentials: Credentials) {
         self.transport = transport
         self._credentials = credentials
@@ -381,8 +389,8 @@ final class APIClient: @unchecked Sendable {
 
     // Word practice
     func practice(limit: Int = 100) async throws -> PracticeDeck { try await get("/api/v1/wordbank/practice", query: ["limit": String(limit)]) }
-    func answerWord(id: String, answer: String, answerId: String) async throws -> PracticeCard {
-        try await send("POST", "/api/v1/wordbank/words/\(esc(id))/answer", body: ["answer": answer, "answerId": answerId])
+    func answerWord(id: String, answer: String, answerId: String, answeredAt: String?) async throws -> PracticeCard {
+        try await send("POST", "/api/v1/wordbank/words/\(esc(id))/answer", body: ["answer": answer, "answerId": answerId, "answeredAt": answeredAt].compactMapValues { $0 })
     }
     func undoWordAnswer() async throws -> PracticeCard { try await send("POST", "/api/v1/wordbank/practice/undo", body: [String: String]()) }
 

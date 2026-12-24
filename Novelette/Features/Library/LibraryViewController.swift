@@ -431,7 +431,7 @@ final class LibraryViewController: UIViewController {
         withObservationTracking {
             _ = app.credentials
             _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
-            _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush
+            _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush; _ = app.openAnswerFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
             _ = app.shelves.revision
@@ -454,15 +454,55 @@ final class LibraryViewController: UIViewController {
         app.openNovelFromPush = nil
         // A page opened over Select mode would keep its toolbar and the hidden tab bar.
         if isEditing { setEditing(false, animated: false) }
-        // The Library tab comes forward, from whichever tab was showing.
+        comeForward()
+        navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
+    }
+
+    /// The Library tab shows, from whichever tab was showing.
+    private func comeForward() {
         if let navigation, let tabs = navigation.tabBarController, tabs.selectedViewController !== navigation {
             tabs.selectedViewController = navigation
         }
-        navigation?.push(.novel(id: id, title: app.inLibrary(id)?.title ?? ""))
+    }
+
+    /// A notification about an answer was tapped.
+    private func openRequestedAnswer() {
+        guard let event = app.openAnswerFromPush, let navigation else { return }
+        // At a cold start the books are still on their way: this runs again when they are here.
+        if event.publicationId != nil, app.publications.isEmpty, !app.publicationsLoaded { return }
+        app.openAnswerFromPush = nil
+        let app = self.app
+        Task { await app.api.live.received(event) }
+        switch event.type {
+        case "ask_library" where app.shelves.shows(.libraryAsk):
+            let session = app.shelves.libraryAsk
+            session.focus = event.id
+            Task { await session.load() }
+            guard !AnswersOnScreen.shows(event.type) else { return }
+            comeForward()
+            // Once the tab is on screen: a sheet can't open from one that isn't.
+            DispatchQueue.main.async {
+                navigation.presentSheet(LibraryAskView { BookShelvesView.look(in: $0, app: app) })
+            }
+        case "next_read" where app.shelves.shows(.nextRead):
+            guard !AnswersOnScreen.shows(event.type) else { return }
+            comeForward()
+            DispatchQueue.main.async { [weak self] in
+                navigation.presentSheet(NextReadSheet { [weak self] book in self?.openBookPage(book) })
+            }
+        case "lost", "afterword":
+            // Both belong to a book, where they wait: on its page, or in the reader if it is open.
+            guard !AnswersOnScreen.shows(event.type), app.bookRequest == nil, let id = event.publicationId,
+                  let book = app.publications.first(where: { $0.id == id }) else { return }
+            comeForward()
+            openBookPage(book)
+        default: break
+        }
     }
 
     private func modelChanged() {
         openRequestedNovel()
+        openRequestedAnswer()
         let inputs = currentGridInputs()
         if inputs != gridInputs {
             gridInputs = inputs

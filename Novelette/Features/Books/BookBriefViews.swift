@@ -60,7 +60,7 @@ final class BriefSession {
             var latest = try await submit()
             let limit = Date().addingTimeInterval(600)
             while AskLogic.isPending(latest.status), !Task.isCancelled, Date() < limit {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await api.live.wait(for: latest.id, polling: 2)
                 guard !Task.isCancelled else { return }
                 do { latest = try await api.brief(id: latest.id) } catch let e as APIError where !e.isOffline {
                     throw e
@@ -130,6 +130,7 @@ struct BriefSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .answersOnScreen(session.kind.serverName)
         .onAppear(perform: start)
     }
 }
@@ -343,6 +344,7 @@ struct NextReadSheet: View {
             }
             .accessibilityIdentifier("next.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: { app.shelves.compareNext() }) } }
+            .answersOnScreen(BriefKind.nextRead.serverName)
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
             .themedBackground()

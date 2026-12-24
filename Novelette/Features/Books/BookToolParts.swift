@@ -58,6 +58,8 @@ extension BookTool {
 /// An answer whose [1] marks open the passage they name.
 struct CitedText: View {
     let segments: [AskLogic.Segment]
+    /// Numbers with nothing to open: plain text, not links.
+    var closed: Set<Int> = []
     let jump: (Int) -> Void
 
     var body: some View {
@@ -80,8 +82,12 @@ struct CitedText: View {
             case .citation(let number):
                 var mark = AttributedString("[\(number)]")
                 mark.font = .footnote.weight(.semibold)
-                mark.foregroundColor = .accentColor
-                mark.link = URL(string: "novelette-cite://\(number)")
+                if closed.contains(number) {
+                    mark.foregroundColor = .secondary
+                } else {
+                    mark.foregroundColor = .accentColor
+                    mark.link = URL(string: "novelette-cite://\(number)")
+                }
                 result.append(mark)
             }
         }
@@ -94,6 +100,8 @@ struct CitationChips: View {
     struct Chip: Identifiable {
         var number: Int
         var label: String
+        /// False: only named, there is no page to open.
+        var opens = true
         var id: Int { number }
     }
 
@@ -104,7 +112,8 @@ struct CitationChips: View {
     static func chips(_ citations: [BookAnswer.Citation], label: (Int) -> String?) -> [Chip] {
         citations.map { cite in
             let own = cite.sectionLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return Chip(number: cite.number, label: own.isEmpty ? cite.position.flatMap(label) ?? "Passage \(cite.number)" : own)
+            return Chip(number: cite.number, label: own.isEmpty ? cite.position.flatMap(label) ?? "Passage \(cite.number)" : own,
+                        opens: cite.locator != nil || cite.position != nil)
         }
     }
 
@@ -112,28 +121,42 @@ struct CitationChips: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(chips) { chip in
-                    Button { jump(chip.number) } label: {
-                        HStack(spacing: 5) {
-                            Text("\(chip.number)")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.18), in: Capsule())
-                            Text(chip.label).font(.caption.weight(.medium)).lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.14), in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Passage \(chip.number), \(chip.label)")
-                    .accessibilityIdentifier("\(id).cite.\(chip.number)")
+                    if chip.opens { button(chip) } else { name(chip) }
                 }
             }
         }
         .scrollIndicators(.hidden)
+    }
+
+    private func name(_ chip: Chip) -> some View {
+        Text("\(chip.number)  \(chip.label)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .accessibilityLabel("\(chip.label), source \(chip.number)")
+            .accessibilityIdentifier("\(id).source.\(chip.number)")
+    }
+
+    private func button(_ chip: Chip) -> some View {
+        Button { jump(chip.number) } label: {
+            HStack(spacing: 5) {
+                Text("\(chip.number)")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.18), in: Capsule())
+                Text(chip.label).font(.caption.weight(.medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.14), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Passage \(chip.number), \(chip.label)")
+        .accessibilityIdentifier("\(id).cite.\(chip.number)")
     }
 }
 
@@ -221,5 +244,21 @@ struct BookToolRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// Which kinds of answer have their sheet open: a notification about one of those has nothing to
+/// add. Counted, as one sheet can open while another of its kind is still closing.
+@MainActor
+enum AnswersOnScreen {
+    private static var open: [String: Int] = [:]
+    static func shows(_ type: String) -> Bool { (open[type] ?? 0) > 0 }
+    static func change(_ type: String, by n: Int) { open[type] = max(0, (open[type] ?? 0) + n) }
+}
+
+extension View {
+    func answersOnScreen(_ type: String) -> some View {
+        onAppear { AnswersOnScreen.change(type, by: 1) }
+            .onDisappear { AnswersOnScreen.change(type, by: -1) }
     }
 }

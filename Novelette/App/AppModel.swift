@@ -24,6 +24,8 @@ final class AppModel {
     let push: PushManager
     /// Set by a notification tap; the root switches to Library and opens the novel.
     var openNovelFromPush: String?
+    /// The same for an answer that was written: its sheet, or its book, opens.
+    var openAnswerFromPush: LiveEvent?
 
     var credentials: Credentials {
         didSet { api.credentials = credentials }
@@ -307,6 +309,8 @@ final class AppModel {
             settings = ReaderSettings.load(defaults)
         }
         let api = APIClient(transport: transport, credentials: creds)
+        // The tours' sample server has no live connection.
+        if !testing { api.goLive() }
         let downloads = DownloadQueue(store: store)
         downloads.api = api
         let books = BookPackages(store: store)

@@ -91,12 +91,13 @@ final class BookAIFeaturesTests: XCTestCase {
 
     func testAnOfflineChangeWaitsAndWins() {
         var state = AISwitchState()
-        state.set(.lost, false)
+        let then = Date(timeIntervalSince1970: 1_800_000_000)
+        state.set(.lost, false, now: then)
         // Another device turned Ask off meanwhile: both changes hold.
         state.apply(AISwitches(enabled: true, features: ["ask": false, "lost": true]))
         XCTAssertFalse(state.shown.on(.lost))
         XCTAssertFalse(state.shown.on(.ask))
-        XCTAssertEqual(state.unsent, AISwitchChange(enabled: nil, features: ["lost": false]))
+        XCTAssertEqual(state.unsent, AISwitchChange(enabled: nil, features: ["lost": false], changedAt: ["lost": PlaceLogic.stamp(then)]))
         // Sent, but changed again while it was on its way.
         let sent = state.unsent
         state.set(.lost, true)
@@ -112,7 +113,29 @@ final class BookAIFeaturesTests: XCTestCase {
         var state = AISwitchState()
         state.set(.mood, false)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state.unsent)) as? [String: Any]
-        XCTAssertEqual(json?.keys.sorted(), ["features"])
+        XCTAssertEqual(json?.keys.sorted(), ["changedAt", "features"])
+        XCTAssertEqual((json?["changedAt"] as? [String: String])?.keys.sorted(), ["mood"])
+    }
+
+    /// Flipped offline, then the other way on another device: the server keeps the later one, and
+    /// its answer is what holds here too.
+    func testAnOldOfflineChangeCanLose() {
+        var state = AISwitchState()
+        let then = Date(timeIntervalSince1970: 1_800_000_000)
+        state.set(enabled: false, now: then)
+        state.set(.ask, false, now: then.addingTimeInterval(1.5))
+        XCTAssertEqual(state.unsent.changedAt?.count, 2)
+        XCTAssertEqual(PlaceLogic.date(state.unsent.changedAt?["ask"]), then.addingTimeInterval(1.5))
+        state.apply(AISwitches(enabled: true, features: ["ask": true]), sent: state.unsent)
+        XCTAssertTrue(state.shown.on(.ask))
+        XCTAssertEqual(state.unsent, AISwitchChange())
+        // Off and on again while the first was on its way: the newer time still goes up.
+        state.set(.ask, false, now: then)
+        let sent = state.unsent
+        state.set(.ask, false, now: then.addingTimeInterval(60))
+        state.apply(AISwitches(enabled: true, features: ["ask": true]), sent: sent)
+        XCTAssertFalse(state.shown.on(.ask))
+        XCTAssertEqual(state.unsent.changedAt?["ask"], PlaceLogic.stamp(then.addingTimeInterval(60)))
     }
 
     func testEverySwitchHasAGroupAndALine() {

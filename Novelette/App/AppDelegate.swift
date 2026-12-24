@@ -35,7 +35,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        guard let event = LiveEvent.push(notification.request.content.userInfo) else { return [.banner, .list, .sound] }
+        return await MainActor.run {
+            // Whoever waits for it is told, also when the live connection is down.
+            if let live = app?.api.live { Task { await live.received(event) } }
+            // Its sheet is open: the answer shows there.
+            return AnswersOnScreen.shows(event.type) ? [] : [.banner, .list, .sound]
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -44,6 +50,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let data = (info["body"] as? [String: Any]) ?? (info as? [String: Any]) ?? [:]
         if let novel = data["novelId"] as? String {
             await MainActor.run { app?.openNovelFromPush = novel }
+        } else if let event = LiveEvent.push(info) {
+            await MainActor.run { app?.openAnswerFromPush = event }
         }
     }
 }

@@ -106,6 +106,8 @@ struct AISwitches: Codable, Equatable {
 struct AISwitchChange: Codable, Equatable {
     var enabled: Bool?
     var features: [String: Bool]?
+    /// When each was flipped, by the same names, so one made offline can't undo a later one.
+    var changedAt: [String: String]?
 
     var isEmpty: Bool { enabled == nil && (features ?? [:]).isEmpty }
 }
@@ -115,23 +117,30 @@ struct AISwitchState: Codable, Equatable {
     private(set) var shown = AISwitches()
     private(set) var unsent = AISwitchChange()
 
-    mutating func set(enabled: Bool) {
+    private static let master = "enabled"
+
+    mutating func set(enabled: Bool, now: Date = Date()) {
         shown.enabled = enabled
         unsent.enabled = enabled
+        unsent.changedAt = (unsent.changedAt ?? [:]).merging([Self.master: PlaceLogic.stamp(now)]) { $1 }
     }
 
-    mutating func set(_ feature: AIFeature, _ on: Bool) {
+    mutating func set(_ feature: AIFeature, _ on: Bool, now: Date = Date()) {
         shown.features[feature.rawValue] = on
         unsent.features = (unsent.features ?? [:]).merging([feature.rawValue: on]) { $1 }
+        unsent.changedAt = (unsent.changedAt ?? [:]).merging([feature.rawValue: PlaceLogic.stamp(now)]) { $1 }
     }
 
     /// The server's answer. `sent` is what this device told it just before; anything changed here
     /// since then stays, and is sent next.
     mutating func apply(_ server: AISwitches, sent: AISwitchChange? = nil) {
         if let sent {
-            if unsent.enabled == sent.enabled { unsent.enabled = nil }
-            unsent.features = unsent.features?.filter { sent.features?[$0.key] != $0.value }
+            let mine = unsent.changedAt ?? [:], theirs = sent.changedAt ?? [:]
+            if unsent.enabled == sent.enabled, mine[Self.master] == theirs[Self.master] { unsent.enabled = nil }
+            unsent.features = unsent.features?.filter { sent.features?[$0.key] != $0.value || mine[$0.key] != theirs[$0.key] }
         }
+        unsent.changedAt = unsent.changedAt?.filter { $0.key == Self.master ? unsent.enabled != nil : unsent.features?[$0.key] != nil }
+        if unsent.changedAt?.isEmpty == true { unsent.changedAt = nil }
         if unsent.features?.isEmpty == true { unsent.features = nil }
         shown = server
         if let mine = unsent.enabled { shown.enabled = mine }

@@ -102,6 +102,8 @@ struct PracticeState: Codable {
         var id: String
         var wordId: String
         var answer: PracticeAnswer
+        /// When it was given: the server counts the word's rest from then, however late it hears.
+        var at: String? = nil
     }
     /// The last answer given here, to take back.
     struct Last: Codable, Hashable {
@@ -167,7 +169,7 @@ struct PracticeState: Codable {
         last = Last(id: answerId, wordId: id, before: word.review, answer: answer)
         word.review = PracticeSchedule.next(word.review, answer, now: now)
         words[id] = word
-        unsent.append(Unsent(id: answerId, wordId: id, answer: answer))
+        unsent.append(Unsent(id: answerId, wordId: id, answer: answer, at: PlaceLogic.stamp(now)))
     }
 
     /// Takes the last answer back here. True when it never left, so the server needs no telling.

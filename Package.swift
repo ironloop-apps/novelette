@@ -14,6 +14,7 @@ let package = Package(
                 "Core",
                 "API/Models.swift",
                 "API/APIClient.swift",
+                "API/LiveUpdates.swift",
                 "Support/OfflineStore.swift",
                 "Support/DiagnosticLog.swift",
             ]

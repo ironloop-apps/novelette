@@ -91,6 +91,13 @@ enum PlaceLogic {
         return precise.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
+    /// A moment for the server, to the millisecond, so two in one second keep their order.
+    static func stamp(_ date: Date) -> String {
+        let precise = ISO8601DateFormatter()
+        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return precise.string(from: date)
+    }
+
     /// The page readout. With one section open at a time the numbers are the section's, and say so.
     static func pageReadout(page: Int, count: Int, section: Bool) -> String {
         "Page \(page) of \(count)" + (section ? " in section" : "")

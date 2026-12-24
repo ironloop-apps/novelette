@@ -12,6 +12,9 @@ struct LibraryAnswer: Codable, Hashable, Identifiable {
         var sectionLabel: String?
         var snippet: String?
         var locator: PublicationLocator?
+
+        /// A book's description has no page to open.
+        var opens: Bool { locator != nil && publicationId != nil }
     }
 
     var id: String
@@ -55,6 +58,18 @@ enum LibraryAskLogic {
         return out
     }
 
+    /// The kept answers this device may show without asking the server: none that draws on a book
+    /// past where the reader is in it now, as they may have started it over. `reach`: the last
+    /// section read in a book, one more being let through as the server does.
+    static func visible(_ items: [LibraryAnswer], reach: (String) -> Int) -> [LibraryAnswer] {
+        items.filter { item in
+            (item.citations ?? []).allSatisfy { cite in
+                guard let id = cite.publicationId, let at = cite.position else { return true }
+                return at - 1 <= reach(id)
+            }
+        }
+    }
+
     /// The marks in the text, as Ask the Book reads them.
     static func segments(_ answer: LibraryAnswer) -> [AskLogic.Segment] {
         AskLogic.segments(answer: answer.answer ?? "", citations: (answer.citations ?? []).map { BookAnswer.Citation(number: $0.number) })
@@ -72,11 +87,11 @@ enum LibraryAskLogic {
         switch error {
         case .network: return "Can't reach the server. Your question is still here."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
-        case .status(400): return "That question is too long."
+        case .status(400): return "That question is empty or too long."
         case .status(403): return "This is turned off in Settings, under Book AI."
         case .status(404): return "Your server doesn't have this yet. Update it and try again."
-        case .status(409): return "There's nothing to look through yet. Read a little of a book first."
-        case .status(429): return "Too many questions this hour. Try again later."
+        case .status(409): return "You haven't read any of your books yet. Read a little first."
+        case .status(429): return "Too many questions this hour, those in Ask the Book included. Try again later."
         case .status(501): return "Your server has no AI set up."
         default: return "The server couldn't answer right now."
         }

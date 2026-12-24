@@ -63,6 +63,7 @@ final class BookShelves {
         discover = saved?.discover ?? []
         dismissedBooks = Set(saved?.dismissedBooks ?? [])
         dismissedDiscover = Set(saved?.dismissedDiscover ?? [])
+        libraryAsk.reach = { [weak self] in self?.reach($0) ?? -1 }
         refresher.arrived = { [weak self] in await self?.load(force: true) }
     }
 
@@ -94,6 +95,15 @@ final class BookShelves {
     /// The books being read, the last one read first: the shelf's first row, as Apple Books'
     /// Home opens on Continue. Not the AI's: shown with the AI tools off too.
     var continueShown: [Publication] { ShelfLogic.reading(app?.publications ?? []) }
+
+    /// How far a book has been read, as far as this device knows: its last section, all of it
+    /// once finished (or read only on another device), or none.
+    func reach(_ id: String) -> Int {
+        guard let book = book(id) else { return -1 }
+        if book.finished == true { return .max }
+        guard (book.totalProgression ?? 0) > 0 else { return -1 }
+        return store.read(Int.self, key: "book-section:\(id)") ?? .max
+    }
 
     func book(_ id: String) -> Publication? { app?.publications.first { $0.id == id } }
 
@@ -478,15 +488,19 @@ struct BookShelvesView: View {
     }
 
     private func openFindResult(_ result: BookFindResult) {
-        if let id = result.publicationId { look(in: id, at: result.locator) }
+        if let id = result.publicationId { Self.look(in: id, at: result.locator, app: app) }
     }
 
     private func openPassage(_ cite: LibraryAnswer.Citation) {
-        if let id = cite.publicationId { look(in: id, at: cite.locator) }
+        Self.look(in: cite, app: app)
+    }
+
+    static func look(in cite: LibraryAnswer.Citation, app: AppModel) {
+        if let id = cite.publicationId, let locator = cite.locator { look(in: id, at: locator, app: app) }
     }
 
     /// Opens a book at a passage as a look-up: its own place stays.
-    private func look(in id: String, at locator: PublicationLocator?) {
+    private static func look(in id: String, at locator: PublicationLocator?, app: AppModel) {
         if let book = app.publications.first(where: { $0.id == id }) {
             app.open(book: book, at: locator, visit: locator != nil)
             return

@@ -38,7 +38,7 @@ final class WordPractice {
         }
         while let next = state.unsent.first {
             do {
-                let card = try await api.answerWord(id: next.wordId, answer: next.answer.rawValue, answerId: next.id)
+                let card = try await api.answerWord(id: next.wordId, answer: next.answer.rawValue, answerId: next.id, answeredAt: next.at)
                 // Taken back while it was on its way: it is the server's to take back too.
                 if state.unsent.contains(where: { $0.id == next.id }) {
                     state.unsent.removeAll { $0.id == next.id }

@@ -251,6 +251,7 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(wait("library.ask.pending").exists)
         XCTAssertTrue(wait("library.ask.answer", 20).exists)
         sleep(1)
+        XCTAssertFalse(element("library.ask.cite.3").exists, "a description has no page to open")
         snap("six-22-library-answer")
         wait("library.ask.cite.1").tap()
         wait("book.page", 30)

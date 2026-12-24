@@ -39,6 +39,9 @@ struct BookBrief: Codable, Hashable, Identifiable {
 enum BriefKind: String {
     case lost, afterword, nextRead
 
+    /// Its name in the server's messages and pushes.
+    var serverName: String { self == .nextRead ? "next_read" : rawValue }
+
     var title: String {
         switch self {
         case .lost: return "I'm Lost"
