@@ -209,8 +209,11 @@ final class AppModel {
         Task { await wordbankSync.sync() }
         // A tool switched off on another device goes here too.
         Task { await ai.syncSwitches() }
-        if let fetched = libraryFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadLibrary() }
-        if let fetched = publicationsFetchedAt, Date().timeIntervalSince(fetched) >= Self.freshFor { await loadPublications(force: true) }
+        // Asked for and never come (the app was opened offline) is as stale as old. Not asked for
+        // yet is neither: at launch the first load is on its way.
+        func stale(_ fetched: Date?, _ asked: Bool) -> Bool { fetched.map { Date().timeIntervalSince($0) >= Self.freshFor } ?? asked }
+        if stale(libraryFetchedAt, libraryLoaded) { await loadLibrary() }
+        if stale(publicationsFetchedAt, publicationsLoaded) { await loadPublications(force: true) }
         await refreshFeedsIfStale()
     }
 
@@ -572,6 +575,55 @@ final class AppModel {
     func updateLibraryNovel(_ id: String, _ change: (inout LibraryNovel) -> Void) {
         guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         change(&library[i])
+    }
+
+    // MARK: Library switches
+
+    /// Something to say from a place with no screen of its own to say it on (a menu, a sheet that
+    /// has closed): the shell shows it over whatever is open.
+    var notice: String?
+
+    /// Runs a change made in such a place, and says why if the server didn't take it.
+    func attempt(_ work: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do { try await work() } catch is CancellationError {
+            } catch { notice = "That couldn't be changed. \(error.localizedDescription)" }
+        }
+    }
+
+    /// Changes a Library novel here at once and on the server after it; refused there or offline,
+    /// it goes back to what it was, and the caller says why.
+    private func change<V: Equatable>(_ id: String, _ field: WritableKeyPath<LibraryNovel, V>, to value: V,
+                                      _ send: () async throws -> Void) async throws {
+        guard let old = inLibrary(id)?[keyPath: field] else { return }
+        updateLibraryNovel(id) { $0[keyPath: field] = value }
+        do { try await send() } catch {
+            // Changed again meanwhile, that change stands.
+            if inLibrary(id)?[keyPath: field] == value { updateLibraryNovel(id) { $0[keyPath: field] = old } }
+            throw error
+        }
+    }
+
+    func setNotify(_ id: String, _ on: Bool) async throws {
+        try await change(id, \.notifyNewChapters, to: on) { try await api.setNotify(id, on) }
+    }
+
+    func setAutoDownload(_ id: String, _ on: Bool) async throws {
+        try await change(id, \.autoDownloadNewChapters, to: on) { try await api.setAutoDownload(id, on) }
+    }
+
+    func setCategories(_ id: String, _ categories: Set<Int>) async throws {
+        let ids = categories.sorted()
+        try await change(id, \.categoryIds, to: ids) { try await api.setCategories(id, ids) }
+    }
+
+    func removeFromLibrary(_ id: String) async throws {
+        guard let i = library.firstIndex(where: { $0.id == id }) else { return }
+        let novel = library.remove(at: i)
+        do { try await api.removeFromLibrary(id) } catch {
+            if inLibrary(id) == nil { library.insert(novel, at: min(i, library.count)) }
+            throw error
+        }
     }
 
     // MARK: Read marks

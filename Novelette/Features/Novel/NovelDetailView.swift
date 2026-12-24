@@ -612,12 +612,10 @@ struct NovelDetailPage: View {
                 if let entry = libraryEntry {
                     Section {
                         Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
-                            app.updateLibraryNovel(novelId) { $0.notifyNewChapters = on }
-                            Task { try? await app.api.setNotify(novelId, on) }
+                            app.attempt { try await app.setNotify(novelId, on) }
                         })) { Label("Notify New Chapters", systemImage: "bell") }
                         Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
-                            app.updateLibraryNovel(novelId) { $0.autoDownloadNewChapters = on }
-                            Task { try? await app.api.setAutoDownload(novelId, on) }
+                            app.attempt { try await app.setAutoDownload(novelId, on) }
                         })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
                         if !app.categories.isEmpty {
                             Menu {
@@ -626,8 +624,7 @@ struct NovelDetailPage: View {
                                     Button {
                                         var ids = Set(entry.categoryIds ?? [])
                                         if has { ids.remove(c.id) } else { ids.insert(c.id) }
-                                        app.updateLibraryNovel(novelId) { $0.categoryIds = Array(ids) }
-                                        Task { try? await app.api.setCategories(novelId, Array(ids).sorted()) }
+                                        app.attempt { [ids] in try await app.setCategories(novelId, ids) }
                                     } label: { Label(c.name, systemImage: has ? "checkmark" : "") }
                                 }
                             } label: { Label("Categories", systemImage: "folder") }
@@ -658,9 +655,9 @@ struct NovelDetailPage: View {
                     Button { migrating = true } label: { Label("Migrate Source", systemImage: "arrow.left.arrow.right") }
                         .accessibilityIdentifier("novel.migrate")
                     Button {
-                        Task {
-                            try? await app.api.scanLinked(novelId)
-                            try? await app.api.scanYouMayLike(novelId)
+                        app.attempt {
+                            try await app.api.scanLinked(novelId)
+                            try await app.api.scanYouMayLike(novelId)
                             notice = "Looking for this novel on other sources. Check back in a minute."
                         }
                     } label: { Label("Find on Other Sources", systemImage: "magnifyingglass") }
@@ -728,8 +725,7 @@ struct NovelDetailPage: View {
         defer { busy = false }
         do {
             if libraryEntry != nil {
-                try await app.api.removeFromLibrary(novelId)
-                app.library.removeAll { $0.id == novelId }
+                try await app.removeFromLibrary(novelId)
             } else {
                 try await app.api.addToLibrary(novelId)
                 await app.loadLibrary()

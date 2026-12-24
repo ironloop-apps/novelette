@@ -1301,15 +1301,13 @@ final class LibraryViewController: UIViewController {
                      image: UIImage(systemName: novel.notifyNewChapters ? "bell.slash" : "bell")) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.notifyNewChapters
-                self.app.updateLibraryNovel(novel.id) { $0.notifyNewChapters = on }
-                Task { try? await self.app.api.setNotify(novel.id, on) }
+                self.app.attempt { try await self.app.setNotify(novel.id, on) }
             },
             UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
                      image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.autoDownloadNewChapters
-                self.app.updateLibraryNovel(novel.id) { $0.autoDownloadNewChapters = on }
-                Task { try? await self.app.api.setAutoDownload(novel.id, on) }
+                self.app.attempt { try await self.app.setAutoDownload(novel.id, on) }
             },
         ]
         let actions: [UIMenuElement] = [
@@ -1352,8 +1350,7 @@ final class LibraryViewController: UIViewController {
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in
             guard let self else { return }
-            self.app.library.removeAll { $0.id == novel.id }
-            Task { try? await self.app.api.removeFromLibrary(novel.id) }
+            self.app.attempt { try await self.app.removeFromLibrary(novel.id) }
         })
         presenter.present(alert, animated: true)
     }

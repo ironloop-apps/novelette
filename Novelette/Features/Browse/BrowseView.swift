@@ -387,13 +387,11 @@ struct AddToLibraryButton: View {
     var body: some View {
         if app.inLibrary(novel.id) == nil {
             Button {
-                Task { try? await app.api.addToLibrary(novel.id); await app.loadLibrary() }
+                app.attempt { try await app.api.addToLibrary(novel.id); await app.loadLibrary() }
             } label: { Label("Add to Library", systemImage: "bookmark") }
         } else {
             Button(role: .destructive) {
-                app.library.removeAll { $0.id == novel.id }
-                // Reloaded either way, so a remove the server refused shows again.
-                Task { try? await app.api.removeFromLibrary(novel.id); await app.loadLibrary() }
+                app.attempt { try await app.removeFromLibrary(novel.id) }
             } label: { Label("Remove from Library", systemImage: "bookmark.slash") }
         }
     }
