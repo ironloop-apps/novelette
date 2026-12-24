@@ -180,7 +180,8 @@ struct SampleTransport: Transport {
             let book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
             let order: [J] = (0..<3).map { i in SampleAI.withRecap(["position": i, "linear": true, "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml"] as J], position: i) }
             return ok(["publication": book, "resources": [J](), "readingOrder": order,
-                       "navigation": (0..<3).map { i -> J in ["id": "nav-\(i)", "title": "Part \(i + 1)", "resourceId": "res-\(i)"] }])
+                       "navigation": Sample.splitBook ? Sample.splitContents
+                           : (0..<3).map { i -> J in ["id": "nav-\(i)", "title": "Part \(i + 1)", "resourceId": "res-\(i)"] }])
         case path.hasPrefix("/api/v1/publications/") && path.split(separator: "/").count == 4:
             let id = String(path.split(separator: "/")[3])
             if id == SampleExtras.arrivedId { return ok(SampleExtras.arrivedBook) }
@@ -232,7 +233,9 @@ struct SampleTransport: Transport {
             let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
-                             "contentHtml": "<h2>Part \(i + 1)</h2>" + (Sample.prose + Sample.prose + Sample.prose).map { "<p>\($0)</p>" }.joined()] as J,
+                             "textLength": Sample.prose.joined().count * 3,
+                             "contentHtml": "<h2>Part \(i + 1)</h2>" + (Sample.prose + Sample.prose + Sample.prose).enumerated()
+                                .map { "<p\($0 == Sample.prose.count * 2 ? " id=\"wall\"" : "")>\($1)</p>" }.joined()] as J,
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
@@ -400,6 +403,15 @@ enum Sample {
         if number == 20 || number == 19 { json["cached"] = true }
         return json
     }
+
+    /// `-splitBook`: files that aren't chapters. One chapter starts two thirds into the first file and
+    /// fills the second; the thanks are the third.
+    static let splitBook = ProcessInfo.processInfo.arguments.contains("-splitBook")
+    static let splitContents: [J] = [
+        ["id": "nav-0", "title": "The Mapmaker", "resourceId": "res-0"],
+        ["id": "nav-1", "title": "The Harbour Wall", "resourceId": "res-0", "fragment": "wall"],
+        ["id": "nav-2", "title": "Acknowledgements", "resourceId": "res-2"],
+    ]
 
     static let prose: [String] = [
         "The map was still warm when Wren unrolled it across the counting-house table, and the ink of the northern quarter had not yet stopped smoking.",

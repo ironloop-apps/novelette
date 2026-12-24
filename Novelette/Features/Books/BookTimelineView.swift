@@ -108,7 +108,7 @@ struct BookTimelineView: View {
     }
 
     private func footer(_ timeline: BookTimeline) -> String {
-        let place = timeline.here == nil ? "Your own place shows here once you're a few pages into a part. " : ""
+        let place = timeline.here == nil ? "Your own place shows here once you're a few pages into a chapter. " : ""
         return place + RecapLogic.attribution(timeline.model) + ". AI can make mistakes. Tap an event to see where the book tells it."
     }
 

@@ -580,7 +580,7 @@ struct WhoIsWhoView: View {
                         Text(attribution).font(.footnote).textCase(nil)
                     } footer: {
                         if query.isEmpty {
-                            Text("Only names from the sections you've finished. AI can make mistakes.")
+                            Text("Only names from the chapters you've finished. AI can make mistakes.")
                         }
                     }
                     }

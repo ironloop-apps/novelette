@@ -59,7 +59,7 @@ final class BookRecapsTests: XCTestCase {
         XCTAssertEqual(RecapLogic.filter(items, query: "  ").count, 3)
         XCTAssertTrue(RecapLogic.filter(items, query: "zzz").isEmpty)
 
-        XCTAssertEqual(RecapLogic.appearanceLine(items[0]) { _ in nil }, "First in Part 1 · in 3 sections")
+        XCTAssertEqual(RecapLogic.appearanceLine(items[0]) { _ in nil }, "First in Part 1")
         // No label from the server: the app's own name for the section; one mention says nothing extra.
         XCTAssertEqual(RecapLogic.appearanceLine(items[1]) { $0 == 0 ? "Opening" : nil }, "First in Opening")
     }

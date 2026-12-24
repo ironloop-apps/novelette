@@ -456,6 +456,7 @@ struct BookDetailView: View {
 struct ContentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let items: [PublicationNavigationItem]
+    /// The entry being read.
     var current: String? = nil
     /// The spine with any AI recaps of finished sections, shown under their rows.
     var order: [PublicationReadingOrderItem] = []
@@ -472,7 +473,7 @@ struct ContentsSheet: View {
 
     var body: some View {
         let rows = flatten(items)
-        let here = rows.first { $0.item.resourceId != nil && $0.item.resourceId == current }?.id
+        let here = rows.first { $0.id == current }?.id
         let recaps: [String: [SectionRecap]] = order.isEmpty ? [:]
             : RecapLogic.recapsByRow(rows: rows.map { (id: $0.id, resourceId: $0.item.resourceId) }, order: order, before: recapsBefore)
         NavigationStack {
@@ -1024,29 +1025,51 @@ final class BookReaderModel {
         return nil
     }
 
-    /// The contents entry for the section on screen, for the title in the controls.
-    var sectionTitle: String? {
-        func find(_ list: [PublicationNavigationItem]) -> String? {
-            for item in list {
-                if item.resourceId == currentResource { return item.title }
-                if let hit = find(item.children ?? []) { return hit }
-            }
-            return nil
+    private var currentIndex: Int? { currentResource.flatMap { r in items.firstIndex { $0.resource.id == r } } }
+
+    // MARK: Chapters
+
+    /// The chapters as the contents have them: the files of a book are often smaller, or larger.
+    private(set) var chapters = BookChapters()
+    /// The page on screen, against the chapters in its section.
+    private var chapterReport: ChapterReport?
+    /// The page within its chapter; nil when scrolling, or with the whole book laid out.
+    private var chapterPlace: ChapterPlace?
+    private struct ChapterPlace: Equatable { var page: Int; var count: Int }
+    @ObservationIgnored private var chapterPages = ChapterPages()
+
+    /// The chapter on screen, among `chapters.marks`.
+    private var chapterIndex: Int? { currentIndex.flatMap { chapters.chapter(section: $0, report: chapterReport) } }
+    /// Its name, for the title in the controls, and its entry, for the contents.
+    var chapterTitle: String? { chapterIndex.map { chapters.marks[$0].title } }
+    var chapterEntry: String? { chapterIndex.map { chapters.marks[$0].id } }
+
+    private func neighbour(_ direction: Int) -> Int? {
+        guard currentIndex != nil else { return nil }
+        let next = (chapterIndex ?? -1) + direction
+        return chapters.marks.indices.contains(next) ? next : nil
+    }
+    func canMoveChapter(_ direction: Int) -> Bool { neighbour(direction) != nil }
+
+    /// The previous and next buttons: the start of the neighbouring chapter. The page left is kept
+    /// to go back to, unless its chapter was at its end anyway: then going on is reading on.
+    func moveChapter(_ direction: Int) {
+        guard let i = neighbour(direction) else { return }
+        let mark = chapters.marks[i]
+        if direction > 0, visit == nil, let chapterPlace, chapterPlace.page >= chapterPlace.count {
+            pick(mark.resource, fragment: mark.fragment)
+        } else {
+            look(at: mark.resource, fragment: mark.fragment)
         }
-        return find(navigation)
     }
 
-    private var currentIndex: Int? { currentResource.flatMap { r in items.firstIndex { $0.resource.id == r } } }
-    func canMoveSection(_ direction: Int) -> Bool { currentIndex.map { items.indices.contains($0 + direction) } ?? false }
+    /// What the button at the foot of a scrolled section says: the chapter it leads to, if one starts there.
+    private func boundaryTitle(_ section: Int, otherwise: String) -> String {
+        chapters.marks.first { $0.section == section }?.title ?? otherwise
+    }
 
-    /// The previous and next buttons: the start of the neighbouring section, like chapters.
-    func moveSection(_ direction: Int) {
-        guard let i = currentIndex, items.indices.contains(i + direction) else { return }
-        userNavigated = true
-        notePageTurn()
-        // Skipping over the reader's own section isn't reading up to their page.
-        visit?.jumped()
-        if windowed { boundary(direction, atStart: true) } else { go(to: items[i + direction].resource.id) }
+    private func setUpChapters() {
+        chapters = BookChapters(navigation: navigation, order: items.map { ($0.resource.id, $0.navigationTitle) })
     }
 
     func load(palette: ReaderPalette, jump: PublicationLocator?, visit: Bool = false) async {
@@ -1067,6 +1090,7 @@ final class BookReaderModel {
             use(package)
             offline = true
         }
+        setUpChapters()
         func describe(_ l: PublicationLocator?) -> String {
             guard let l else { return "none" }
             return "\(l.resourceId)@\(String(format: "%.3f", l.progression ?? -1))[\(l.revisionId)]\(l.updatedAt == nil ? "" : "+t")"
@@ -1298,6 +1322,8 @@ final class BookReaderModel {
         guard items.indices.contains(target) else { return }
         switching = true
         save()
+        chapterReport = nil
+        chapterPlace = nil
         sectionIndex = target
         locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 || atStart ? 0 : 1)
         if let lastPalette { render(palette: lastPalette) }
@@ -1326,13 +1352,6 @@ final class BookReaderModel {
         return (Double(i) + progression) / Double(max(items.count, 1))
     }
 
-    /// Chapters come from the table of contents: spine sections are often much smaller.
-    private var chapterStarts: [Int] {
-        func ids(_ list: [PublicationNavigationItem]) -> [String] { list.flatMap { [$0.resourceId].compactMap { $0 } + ids($0.children ?? []) } }
-        let starts = Set(ids(navigation).compactMap { id in items.firstIndex { $0.resource.id == id } })
-        return ([0] + starts.sorted()).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
-    }
-
     static let charsPerMinute = 1400.0
 
     static func minutes(_ m: Double) -> String {
@@ -1354,7 +1373,10 @@ final class BookReaderModel {
         let shown = availableReadouts.contains(readout) ? readout : (availableReadouts.first ?? .percent)
         switch shown {
         case .page:
-            return PlaceLogic.pageReadout(page: page ?? 1, count: pageCount ?? 1, section: windowed)
+            if windowed, let chapterPlace {
+                return PlaceLogic.pageReadout(page: chapterPlace.page, count: chapterPlace.count, chapter: chapterIndex != nil)
+            }
+            return PlaceLogic.pageReadout(page: page ?? 1, count: pageCount ?? 1, chapter: false)
         case .percent:
             return "\(Int((progress * 100).rounded()))%"
         case .chapterTime, .bookTime:
@@ -1365,8 +1387,14 @@ final class BookReaderModel {
                 let left = (1 - progress) * Double(totalTextLength ?? lengths.reduce(0, +))
                 return Self.minutes(left / Self.charsPerMinute) + " left in book"
             }
-            let end = chapterStarts.first { $0 > i } ?? items.count
-            let left = (1 - within) * Double(lengths[i]) + Double(lengths[min(i + 1, end)..<end].reduce(0, +))
+            let left: Double
+            if let report = chapterReport, report.to < report.count {
+                // The next chapter starts further down in the same file.
+                left = Double(report.to - report.page) / Double(max(report.count, 1)) * Double(lengths[i])
+            } else {
+                let end = chapters.marks.first { $0.section > i }?.section ?? items.count
+                left = (1 - within) * Double(lengths[i]) + Double(lengths[min(i + 1, end)..<end].reduce(0, +))
+            }
             return Self.minutes(left / Self.charsPerMinute) + " left in chapter"
         }
     }
@@ -1389,10 +1417,13 @@ final class BookReaderModel {
     func render(palette: ReaderPalette) {
         lastPalette = palette
         html = BookHTML.document(items: windowItems, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
-                                 hasPrevious: windowed && sectionIndex > 0, hasNext: windowed && sectionIndex < items.count - 1)
+                                 previous: windowed && sectionIndex > 0 ? "Go Back" : nil,
+                                 next: windowed && sectionIndex < items.count - 1 ? boundaryTitle(sectionIndex + 1, otherwise: "Read On") : nil,
+                                 chapters: chapters.marks)
     }
 
-    func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil, screen: Double = 0) {
+    func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil, screen: Double = 0,
+                chapter: ChapterReport? = nil) {
         // One section is loaded at a time: a report about another one is from the page being
         // replaced (it can still fire while the next section loads) and would show its page number.
         if windowed, items.indices.contains(sectionIndex), resource != items[sectionIndex].resource.id { return }
@@ -1401,6 +1432,7 @@ final class BookReaderModel {
         if abs(progress - total) >= 0.001 { progress = total }
         if self.page != page { self.page = page }
         if pageCount != count { pageCount = count }
+        note(chapter, in: resource)
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
@@ -1432,6 +1464,17 @@ final class BookReaderModel {
         save()
     }
     @ObservationIgnored private var trailingSave: Task<Void, Never>?
+
+    private func note(_ chapter: ChapterReport?, in resource: String) {
+        if chapterReport != chapter { chapterReport = chapter }
+        var place: ChapterPlace?
+        if windowed, page != nil, let chapter, let i = items.firstIndex(where: { $0.resource.id == resource }) {
+            chapterPages.note(section: i, chapter)
+            let found = chapterPages.place(section: i, chapter, in: chapters, lengths: textLengths)
+            place = ChapterPlace(page: found.page, count: found.count)
+        }
+        if chapterPlace != place { chapterPlace = place }
+    }
 
     /// Keeps the page on screen as the reader's place, here and on the server. Not while they are
     /// only looking something up, and not over another device's later place (see RemoteCheck).
@@ -1535,6 +1578,8 @@ final class BookReaderModel {
         if windowed, let i = items.firstIndex(where: { $0.resource.id == resource }), i != sectionIndex {
             // Another section: load it, and the page goes to the locator once it has loaded.
             save()
+            chapterReport = nil
+            chapterPlace = nil
             sectionIndex = i
             locator = PublicationLocator(revisionId: revision, resourceId: resource, fragment: fragment, progression: progression, highlight: quote)
             if let lastPalette { render(palette: lastPalette) }
@@ -1606,7 +1651,7 @@ enum BookHTML {
     }()
 
     static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
-                         publisherCSS: String, hasPrevious: Bool = false, hasNext: Bool = false) -> String {
+                         publisherCSS: String, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = []) -> String {
         let family: String = {
             switch settings.font {
             case .literata: return "Literata, Georgia, serif"
@@ -1651,8 +1696,11 @@ enum BookHTML {
                   font: inherit; font-size: 0.85em; color: inherit; background: transparent; }
         """
         let nav = paged ? ("", "") : (
-            hasPrevious ? "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:-1})\">Previous section</button>" : "",
-            hasNext ? "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:1})\">Next section</button>" : "")
+            previous.map { "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:-1})\">\(escapeAttr($0))</button>" } ?? "",
+            next.map { "<button class=\"nv-nav\" onclick=\"post({type:'boundary',dir:1})\">\(escapeAttr($0))</button>" } ?? "")
+        let shown = Set(items.map(\.resource.id))
+        let marks = chapters.enumerated().filter { shown.contains($0.element.resource) }
+            .map { "{i:\($0.offset),r:\(js($0.element.resource)),f:\(js($0.element.fragment ?? ""))}" }.joined(separator: ",")
         return """
         <!DOCTYPE html><html class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -1679,6 +1727,7 @@ enum BookHTML {
         \(sections)
         \(nav.1)
         <script>
+        const marks = [\(marks)];
         \(script(paged: paged))
         \(dragScript(enabled: paged && settings.swipe && settings.turn == .none && !settings.rightToLeft))
         </script>
@@ -1825,6 +1874,22 @@ enum BookHTML {
           const f = topAt ? textFraction(section, topAt.node, topAt.index) : null;
           return { q, within: f ?? fallback };
         }
+        // The chapter on screen and its pages within the section, counted from the section's first.
+        function chapterIn(s, p, start, end) {
+          const y = window.scrollY + 120;
+          const at = marks.filter(m => m.r === s.dataset.resource).map(m => {
+            let e = null;
+            if (m.f) { try { e = s.querySelector('#' + CSS.escape(m.f)); } catch (x) {} }
+            const r = (e || s).getBoundingClientRect();
+            if (!paged) return { i: m.i, p: e ? r.top + window.scrollY : s.offsetTop };
+            return { i: m.i, p: e ? Math.min(Math.max(Math.floor((docX(r) + 1) / W()), start), end - 1) : start };
+          }).sort((a, b) => a.p - b.p || a.i - b.i);
+          const here = at.filter(m => m.p <= (paged ? p : y)).pop();
+          if (!paged) return { mark: here ? here.i : -1 };
+          const next = at.find(m => m.p > p);
+          return { mark: here ? here.i : -1, page: p - start, from: here ? here.p - start : 0, to: (next ? next.p : end) - start, count: end - start,
+                   lead: at.length ? at[0].p - start : end - start, tail: at.length ? end - at[at.length - 1].p : end - start };
+        }
         function locate() {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
@@ -1834,7 +1899,7 @@ enum BookHTML {
             const place = placeIn(secs[i], Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1));
             const q = place.q, within = place.within;
             lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
-            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q,
+            post({ type: 'position', resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q, chapter: chapterIn(secs[i], p, start, end),
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
                           + ' ' + goTrace + ' moves=' + moves.join('>') + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
@@ -1844,7 +1909,7 @@ enum BookHTML {
             const within = place.within;
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
             const q = place.q; lastQuote = q; lastResource = current.dataset.resource; lastFraction = within;
-            post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q,
+            post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q, chapter: chapterIn(current, 0, 0, 1),
                    screen: Math.min(window.innerHeight / Math.max(document.body.scrollHeight - window.innerHeight, 1), 1) });
           }
         }
@@ -2183,7 +2248,7 @@ struct BookReaderView: View {
     private var bars: some View {
         NavigationStack {
             layers
-                .modifier(ReaderTitle(title: request.book.title, detail: model?.sectionTitle,
+                .modifier(ReaderTitle(title: request.book.title, detail: model?.chapterTitle,
                                       offline: model?.offline == true, palette: palette))
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
@@ -2519,8 +2584,8 @@ struct BookReaderView: View {
         let ids = ReaderToolbar.IDs(close: "book.close", contents: "book.contents", settings: "book.settings",
                                     previous: "book.prev", next: "book.next")
         let noContents: Bool = model?.navigation.isEmpty ?? true
-        let canPrevious: Bool = model?.canMoveSection(-1) ?? false
-        let canNext: Bool = model?.canMoveSection(1) ?? false
+        let canPrevious: Bool = model?.canMoveChapter(-1) ?? false
+        let canNext: Bool = model?.canMoveChapter(1) ?? false
         return ReaderToolbar(
             palette: palette, ids: ids, contentsDisabled: noContents,
             readout: AnyView(BookReadout(model: model, palette: palette, readout: app.reader.readout, tap: cycleReadout)),
@@ -2528,8 +2593,9 @@ struct BookReaderView: View {
             close: close,
             contents: { showContents = true },
             settings: { showSettings = true },
-            previous: { model?.moveSection(-1) },
-            next: { model?.moveSection(1) },
+            previous: { model?.moveChapter(-1) },
+            next: { model?.moveChapter(1) },
+            chapterButtons: true,
             popovers: wide ? .init(
                 contentsShown: $showContents,
                 contents: { AnyView(contentsPanel.environment(app)) },
@@ -2583,7 +2649,7 @@ struct BookReaderView: View {
     }
 
     private var contentsPanel: some View {
-        ContentsSheet(items: model?.navigation ?? [], current: model?.currentResource,
+        ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry,
                       order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
             showContents = false
             if let resource = item.resourceId { model?.pick(resource, fragment: item.fragment) }
@@ -2737,7 +2803,7 @@ final class BookWKWebView: WKWebView {
 
     // MARK: Keyboard
 
-    enum Key { case page(Int), line(Int), section(Int), find, close }
+    enum Key { case page(Int), line(Int), chapter(Int), find, close }
     var onKey: ((Key) -> Void)?
     var keysTaken: () -> Bool = { true }
     var rightToLeft = false
@@ -2754,8 +2820,8 @@ final class BookWKWebView: WKWebView {
             UIKeyCommand(action: #selector(keyPreviousPage), input: " ", modifierFlags: .shift),
             UIKeyCommand(action: #selector(keyDown), input: UIKeyCommand.inputDownArrow),
             UIKeyCommand(action: #selector(keyUp), input: UIKeyCommand.inputUpArrow),
-            UIKeyCommand(title: "Next Section", action: #selector(keyNextSection), input: forward, modifierFlags: .command),
-            UIKeyCommand(title: "Previous Section", action: #selector(keyPreviousSection), input: back, modifierFlags: .command),
+            UIKeyCommand(title: "Next Chapter", action: #selector(keyNextSection), input: forward, modifierFlags: .command),
+            UIKeyCommand(title: "Previous Chapter", action: #selector(keyPreviousSection), input: back, modifierFlags: .command),
             UIKeyCommand(title: "Find in Book", action: #selector(keyFind), input: "f", modifierFlags: .command),
             UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
@@ -2768,8 +2834,8 @@ final class BookWKWebView: WKWebView {
     @objc private func keyPreviousPage() { onKey?(.page(-1)) }
     @objc private func keyDown() { onKey?(.line(1)) }
     @objc private func keyUp() { onKey?(.line(-1)) }
-    @objc private func keyNextSection() { onKey?(.section(1)) }
-    @objc private func keyPreviousSection() { onKey?(.section(-1)) }
+    @objc private func keyNextSection() { onKey?(.chapter(1)) }
+    @objc private func keyPreviousSection() { onKey?(.chapter(-1)) }
     @objc private func keyFind() { onKey?(.find) }
     @objc private func keyClose() { onKey?(.close) }
 
@@ -2956,7 +3022,8 @@ struct BookWebView: UIViewRepresentable {
                 model.report(resource: resource, progression: (body["progression"] as? NSNumber)?.doubleValue ?? 0,
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue,
-                             quote: body["quote"] as? String, screen: (body["screen"] as? NSNumber)?.doubleValue ?? 0)
+                             quote: body["quote"] as? String, screen: (body["screen"] as? NSNumber)?.doubleValue ?? 0,
+                             chapter: (body["chapter"] as? [String: Any]).map(Self.chapter))
             case "boundary":
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "dragTurn":
@@ -2976,6 +3043,13 @@ struct BookWebView: UIViewRepresentable {
                 }
             default: break
             }
+        }
+
+        private static func chapter(_ body: [String: Any]) -> ChapterReport {
+            func n(_ key: String, _ missing: Int) -> Int { (body[key] as? NSNumber)?.intValue ?? missing }
+            let mark = n("mark", -1)
+            return ChapterReport(mark: mark < 0 ? nil : mark, page: n("page", 0), from: n("from", 0), to: n("to", 1), count: n("count", 1),
+                                 lead: n("lead", 1), tail: n("tail", 1))
         }
 
         /// While text is selected the page turns and curl stay off, so dragging a handle can't turn a page.
@@ -3113,7 +3187,7 @@ struct BookWebView: UIViewRepresentable {
             switch key {
             case .close: model.close?()
             case .find: model.findRequests += 1
-            case .section(let dir): model.moveSection(dir)
+            case .chapter(let dir): model.moveChapter(dir)
             case .page(let dir), .line(let dir):
                 guard loaded, !model.switching else { return }
                 model.ai?.dismissCard()

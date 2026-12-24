@@ -325,7 +325,7 @@ struct ReaderSettingsForm: View {
                 Section {
                     Toggle("Whole book at once", isOn: $app.reader.wholeBook)
                 } header: { Text("Books") } footer: {
-                    Text("Off, a book opens one section at a time, which is faster for long books. On, the whole book is one continuous document.")
+                    Text("Off, a book loads as you read, which is faster for long books. On, all of it is one continuous document.")
                 }
                 if let copyText {
                     Section {

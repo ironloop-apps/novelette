@@ -234,14 +234,10 @@ enum RecapLogic {
         cachedRevision == revision && cachedBoundary <= wanted
     }
 
-    /// "First in Part 1 · in 3 sections".
+    /// "First in Part 1". How often they come up is counted in the book's files, which say nothing to a reader.
     static func appearanceLine(_ item: PublicationWho.Item, label: (Int) -> String?) -> String? {
-        var parts: [String] = []
-        if let first = item.firstAppearance {
-            let name = first.label?.isEmpty == false ? first.label : label(first.position)
-            if let name { parts.append("First in \(name)") }
-        }
-        if let n = item.mentions, n > 1 { parts.append("in \(n) sections") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        guard let first = item.firstAppearance else { return nil }
+        let name = first.label?.isEmpty == false ? first.label : label(first.position)
+        return name.map { "First in \($0)" }
     }
 }

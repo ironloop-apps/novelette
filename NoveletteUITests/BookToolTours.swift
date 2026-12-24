@@ -259,6 +259,37 @@ final class BookToolTours: ScreenshotTests {
         snap("six-23-library-passage")
     }
 
+    // MARK: Chapters
+
+    /// The book's files are not its chapters: names, page numbers and the buttons go by the contents.
+    func testChaptersGoByTheContents() {
+        launch(["-splitBook"])
+        openBookPage()
+        openReader()
+        showControls()
+        XCTAssertTrue(app.staticTexts["The Harbour Wall"].exists, "the chapter's name shows in a file it only runs on into")
+        XCTAssertTrue(element("book.progress").label.contains("in chapter"), element("book.progress").label)
+        XCTAssertFalse(element("book.progress").label.hasPrefix("Page 1 "), "it began in the file before")
+        snap("six-40-chapter-names")
+        wait("book.contents").tap()
+        XCTAssertTrue(wait("contents.nav-1").isSelected, "the contents mark it too")
+        snap("six-41-contents")
+        if app.popovers.firstMatch.exists { tapAt(0.5, 0.9) } else { app.navigationBars["Contents"].buttons["Done"].tap() }
+        sleep(1)
+        showControls()
+        let page = element("book.page").label
+        wait("book.prev").tap()
+        XCTAssertTrue(wait("ask.back", 15).exists, "another chapter is a look, with a way back")
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
+        showControls()
+        XCTAssertTrue(app.staticTexts["The Mapmaker"].exists)
+        snap("six-42-previous-chapter")
+        wait("ask.back").tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20))
+        sleep(2)
+        XCTAssertEqual(element("book.page").label, page, "back on the very page")
+    }
+
     // MARK: Notifications
 
     /// A tap leads to the answer: Talk on the book's page, a question where it was asked.

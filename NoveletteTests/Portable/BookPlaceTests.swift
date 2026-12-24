@@ -174,8 +174,8 @@ final class BookPlaceTests: XCTestCase {
     // MARK: Readout and next volume
 
     func testThePageReadoutSaysWhatItCounts() {
-        XCTAssertEqual(PlaceLogic.pageReadout(page: 3, count: 12, section: true), "Page 3 of 12 in section")
-        XCTAssertEqual(PlaceLogic.pageReadout(page: 3, count: 12, section: false), "Page 3 of 12")
+        XCTAssertEqual(PlaceLogic.pageReadout(page: 3, count: 12, chapter: true), "Page 3 of 12 in chapter")
+        XCTAssertEqual(PlaceLogic.pageReadout(page: 3, count: 12, chapter: false), "Page 3 of 12")
     }
 
     func testTheNextVolume() {

@@ -45,6 +45,9 @@ struct ReaderToolbar: ToolbarContent {
     let settings: () -> Void
     let previous: () -> Void
     let next: () -> Void
+    /// A book: beside the page number, plain arrows would look like page buttons. These say that
+    /// they go to another chapter.
+    var chapterButtons = false
     var popovers: Popovers?
     /// "I'm Lost" in the book reader, where the bar has room for it.
     var lost: (() -> Void)?
@@ -106,7 +109,7 @@ struct ReaderToolbar: ToolbarContent {
         }
         ToolbarItemGroup(placement: .bottomBar) {
             Button(action: previous) {
-                Label("Previous", systemImage: "chevron.left")
+                if chapterButtons { ChapterButtonLabel(title: "Previous Chapter", icon: "chevron.left.to.line", leading: true) } else { Label("Previous", systemImage: "chevron.left") }
             }
             .tint(tint)
             .disabled(!canGoPrevious)
@@ -115,11 +118,31 @@ struct ReaderToolbar: ToolbarContent {
             readout
             Spacer()
             Button(action: next) {
-                Label("Next", systemImage: "chevron.right")
+                if chapterButtons { ChapterButtonLabel(title: "Next Chapter", icon: "chevron.right.to.line", leading: false) } else { Label("Next", systemImage: "chevron.right") }
             }
             .tint(tint)
             .disabled(!canGoNext)
             .accessibilityIdentifier(ids.next)
+        }
+    }
+}
+
+/// In words on iPad, where there is room; on iPhone the arrows stop at a line, as at a chapter's edge.
+private struct ChapterButtonLabel: View {
+    let title: String
+    let icon: String
+    let leading: Bool
+
+    var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            HStack(spacing: 5) {
+                if leading { Image(systemName: icon) }
+                Text(title).font(.footnote.weight(.medium))
+                if !leading { Image(systemName: icon) }
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Label(title, systemImage: icon)
         }
     }
 }

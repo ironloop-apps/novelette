@@ -143,9 +143,9 @@ enum PlaceLogic {
         return precise.string(from: date)
     }
 
-    /// The page readout. With one section open at a time the numbers are the section's, and say so.
-    static func pageReadout(page: Int, count: Int, section: Bool) -> String {
-        "Page \(page) of \(count)" + (section ? " in section" : "")
+    /// The page readout. Where the numbers are the chapter's, it says so.
+    static func pageReadout(page: Int, count: Int, chapter: Bool) -> String {
+        "Page \(page) of \(count)" + (chapter ? " in chapter" : "")
     }
 }
 

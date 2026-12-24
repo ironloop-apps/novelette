@@ -51,7 +51,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
     /// One plain line under the switch.
     var line: String {
         switch self {
-        case .previously: return "Recaps of the parts you've finished."
+        case .previously: return "Recaps of the chapters you've finished."
         case .who: return "Everyone named so far, and Who Is This? on a selected name."
         case .connections: return "How the people in Who's Who know each other, and the Cast Map."
         case .timeline: return "What happened when, in books that jump in time."

@@ -375,7 +375,7 @@ struct AskBookView: View {
 
     private static let examples = [
         "What has happened so far?",
-        "Who is involved in this part?",
+        "Who is involved in this chapter?",
         "Why does this moment matter?",
     ]
 
