@@ -1253,6 +1253,44 @@ final class BookReaderModel {
         await timeline.load(position: finished ? .max : placePosition, revision: revision)
     }
 
+    /// "Eighteen years earlier": this chapter opens elsewhere in time. Said at the foot until the
+    /// page is turned.
+    private(set) var openingLine: String?
+    @ObservationIgnored private var openingReach = OpeningReach()
+    @ObservationIgnored private var openingTimer: Task<Void, Never>?
+
+    /// The place was saved: from a page or so into a section, the server knows when it is set.
+    private func askOpening(_ saved: PublicationLocator) {
+        guard visit == nil, !finished, offers(.timeline), let timeline, let item = items.first(where: { $0.resource.id == saved.resourceId }) else { return }
+        let position = item.position, at = (saved.progression ?? 0) * Double(item.resource.textLength ?? 20_000)
+        guard openingReach.next(position: position, at: at) else { return }
+        Task { [weak self] in
+            await self?.loadTimeline()
+            guard let self, !self.closed else { return }
+            guard timeline.error == nil else { return self.openingReach.missed() }
+            guard self.visit == nil, self.currentPosition == position, let line = TimelineLogic.opening(timeline.timeline) else { return }
+            self.openingReach.said(position)
+            self.showOpening(line)
+        }
+    }
+
+    private func showOpening(_ line: String) {
+        openingTimer?.cancel()
+        withAnimation(.easeInOut) { openingLine = line }
+        // Scrolled text has no margin for it: there it lies over the page, and goes by itself.
+        guard app.reader.mode != .paged else { return }
+        openingTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled { withAnimation(.easeInOut) { self?.openingLine = nil } }
+        }
+    }
+
+    func putOpeningAway() {
+        guard openingLine != nil else { return }
+        openingTimer?.cancel()
+        openingLine = nil
+    }
+
     /// Asks about the page on screen. The server goes by the saved place too, so that goes first.
     func askWhereAmI() {
         guard let lost, let locator else { return }
@@ -1292,6 +1330,7 @@ final class BookReaderModel {
     @ObservationIgnored private var lastTurn = Date.distantPast
     func notePageTurn() {
         movedOn = Date()
+        putOpeningAway()
         visit?.turned()
         if visit != nil, !visitTurned { visitTurned = true }
         // Turning pages while looking something up doesn't answer the other device's offer.
@@ -1874,12 +1913,19 @@ final class BookReaderModel {
         return list
     }
 
+    /// Nothing else is said at the foot of the page.
+    private var footIsFree: Bool {
+        isShown && !visiting && wayBack == nil && otherDevice == nil && notice == nil
+            && ai?.card == nil && ai?.seriesOffer == nil && ai?.endOffer != true
+            && ask?.unseen == nil && ask?.unseenExplanation == nil && talk?.unseen == nil
+    }
+
+    /// The chapter's place in time, before the pages left.
+    var footOpening: String? { footIsFree ? openingLine : nil }
+
     /// Small at the foot of the page while the controls are away; nil where something else is said there.
     var footText: String? {
-        guard isShown, app.reader.mode == .paged, app.reader.showProgress, page != nil,
-              !visiting, wayBack == nil, otherDevice == nil, notice == nil,
-              ai?.card == nil, ai?.seriesOffer == nil, ai?.endOffer != true,
-              ask?.unseen == nil, ask?.unseenExplanation == nil, talk?.unseen == nil else { return nil }
+        guard footIsFree, app.reader.mode == .paged, app.reader.showProgress, page != nil else { return nil }
         guard chapterIndex != nil else { return readoutText(.page) }
         if let chapterPlace { return PlaceLogic.pagesLeft(chapterPlace.count - chapterPlace.page) }
         // The whole book laid out: counted where the chapter's end is in this section.
@@ -2087,7 +2133,7 @@ final class BookReaderModel {
                     known?.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     held = known
                     if !closed || isStored(now) { writeNote() }
-                    if !closed { askNotes() }
+                    if !closed { askNotes(); askOpening(now) }
                 } catch {
                     // Another device may have read on by the time it gets through, so the server is
                     // asked first.
@@ -3288,7 +3334,7 @@ struct BookReaderView: View {
             if !controlsShown, let model, showsProgressLine {
                 BookProgressLine(model: model, palette: palette)
             }
-            if !controlsShown, let model { BookFoot(model: model, palette: palette) }
+            if !controlsShown, let model { BookFoot(model: model, palette: palette, timeline: { tool = .timeline }) }
             cards
         }
     }
@@ -3482,6 +3528,7 @@ struct BookReaderView: View {
             // The AI tools follow the reader's section; reading on puts the Previously card away.
             .onChange(of: model?.currentPosition) { _, position in
                 if let model { model.ai?.moved(to: position, revision: model.revision) }
+                model?.putOpeningAway()
                 // The book's page tells from it, offline, what is safe to show.
                 if position != nil, let model, let own = model.placePosition {
                     app.store.write(own, key: "book-section:\(request.book.id)")
@@ -4045,13 +4092,17 @@ private struct BookReadout: View {
     }
 }
 
-/// The pages left in the chapter, in the margin under the text.
+/// The pages left in the chapter, in the margin under the text; first, where a chapter opens
+/// elsewhere in time, when it is.
 private struct BookFoot: View {
     let model: BookReaderModel
     let palette: ReaderPalette
+    let timeline: () -> Void
 
     var body: some View {
-        if let text = model.footText {
+        if let line = model.footOpening {
+            opening(line).transition(.opacity)
+        } else if let text = model.footText {
             Text(text)
                 .font(.caption2.monospacedDigit())
                 // The margin it sits in doesn't grow with the text size.
@@ -4063,6 +4114,37 @@ private struct BookFoot: View {
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("book.pagesLeft")
         }
+    }
+
+    @ViewBuilder private func opening(_ line: String) -> some View {
+        let paged = model.app.reader.mode == .paged
+        Button(action: timeline) {
+            HStack(spacing: 4) {
+                Image(systemName: BookAction.timeline.icon)
+                Text(line).lineLimit(1)
+                Text("· Timeline").lineLimit(1).layoutPriority(1)
+            }
+            .font(paged ? .caption2.weight(.medium) : .footnote.weight(.medium))
+            .foregroundStyle(paged ? Color(palette.secondary) : Color.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, paged ? 0 : 9)
+            .background { if !paged { Color.clear.glassSurface(in: Capsule()) } }
+            .padding(.bottom, paged ? 8 : 4)
+            // A full-size target, most of it in the margin.
+            .frame(minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...(paged ? DynamicTypeSize.xLarge : .accessibility2))
+        .padding(.horizontal, 24)
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("This chapter opens elsewhere in time: \(line)")
+        .accessibilityHint("Opens the Timeline")
+        .accessibilityAction { timeline() }
+        .accessibilityIdentifier("book.opening")
+        .readerPanelScheme(palette)
     }
 }
 

@@ -220,6 +220,24 @@ enum TimelineLogic {
         return trimmed.isEmpty ? nil : trimmed.capitalizedFirst
     }
 
+    /// What to say when the section being read opens somewhere else in time than the one before it
+    /// left off: "Eighteen years earlier". nil where the story simply goes on, and where the book
+    /// doesn't say when it is and it isn't earlier either.
+    static func opening(_ timeline: BookTimeline?) -> String? {
+        guard let timeline, timeline.isReady, let here = timeline.here, let events = timeline.events,
+              let last = events.compactMap(\.position).max() else { return nil }
+        // What the section before told: going on from any of it is no jump.
+        let told = events.indices.filter { events[$0].position == last }
+        let after = here.afterId ?? ""
+        guard !told.contains(where: { events[$0].id == after }), let first = told.first else { return nil }
+        guard after.isEmpty || events.contains(where: { $0.id == after }) else { return nil }
+        if let text = when(here.when) {
+            return told.contains { normalizedWhen(events[$0].when) == normalizedWhen(here.when) } ? nil : text
+        }
+        let at = events.firstIndex { $0.id == after } ?? -1
+        return at < first ? "Earlier" : nil
+    }
+
     /// Why there are no events to show.
     static func nothing(_ timeline: BookTimeline?) -> (title: String, text: String) {
         switch timeline?.status {
@@ -239,4 +257,31 @@ enum TimelineLogic {
                 .compactMap { $0 }.joined(separator: ". ")
         }
     }
+}
+
+/// When to ask where a section opens in time. The server answers once a page or so of it has been
+/// read, and later than a few pages in the line would come out of nowhere.
+struct OpeningReach: Equatable {
+    /// Characters into the section: the server needs 1,500 of them. Asked again a little later, as the
+    /// two may count differently.
+    static let steps = [1_600.0, 3_500.0]
+    static let latest = 9_000.0
+
+    private var position: Int?
+    private var asked = 0
+    private var told: Set<Int> = []
+
+    mutating func next(position now: Int, at: Double) -> Bool {
+        if now != position { (position, asked) = (now, 0) }
+        guard !told.contains(now), at <= Self.latest else { return false }
+        let due = Self.steps.filter { $0 <= at }.count
+        guard due > asked else { return false }
+        asked = due
+        return true
+    }
+
+    /// It has been said: once is enough.
+    mutating func said(_ position: Int) { told.insert(position) }
+    /// It couldn't be asked: the next page asks again.
+    mutating func missed() { asked = 0 }
 }

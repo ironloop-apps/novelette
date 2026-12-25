@@ -127,6 +127,45 @@ final class BookToolsTests: XCTestCase {
         XCTAssertFalse(try decode(BookTimeline.self, #"{"status":"in_order","events":[]}"#).isReady)
     }
 
+    func testALineWhenAChapterOpensElsewhereInTime() {
+        func event(_ id: String, _ position: Int, _ when: String? = nil) -> BookTimeline.Event { .init(id: id, when: when, text: id, position: position) }
+        // In the order it happened; the section before this one was section 2.
+        let events = [event("fire", 1, "eighteen years earlier"), event("youth", 1), event("letter", 0), event("storm", 2, "that night"), event("morning", 2)]
+        func line(_ after: String?, _ when: String? = nil, status: String = "timeline") -> String? {
+            TimelineLogic.opening(BookTimeline(status: status, events: events, here: .init(afterId: after, when: when, section: "Part 4")))
+        }
+        XCTAssertEqual(line("youth", "eighteen years earlier"), "Eighteen years earlier")
+        XCTAssertEqual(line("", "before the war"), "Before the war", "before everything told")
+        XCTAssertEqual(line("letter"), "Earlier", "the book gives no time, but it is a step back")
+        XCTAssertNil(line("morning", "the next day"), "the story goes on")
+        XCTAssertNil(line("storm", "later that night"), "from anything the section before told")
+        XCTAssertNil(line("youth", "That night "), "the same time as before is no news")
+        XCTAssertNil(line("gone", "in the spring"), "an event this device hasn't been told of")
+        XCTAssertNil(line("youth", "x", status: "in_order"))
+        XCTAssertNil(TimelineLogic.opening(BookTimeline(status: "timeline", events: events)), "the server doesn't know yet")
+        XCTAssertNil(TimelineLogic.opening(nil))
+        let back = [event("fire", 2), event("youth", 2), event("letter", 0), event("storm", 1)]
+        let present = BookTimeline(status: "timeline", events: back, here: .init(afterId: "storm", when: "Now", section: "Part 4"))
+        XCTAssertEqual(TimelineLogic.opening(present), "Now", "and back again after a chapter set earlier")
+        let unsaid = BookTimeline(status: "timeline", events: back, here: .init(afterId: "storm", section: "Part 4"))
+        XCTAssertNil(TimelineLogic.opening(unsaid), "later, and nothing to call it by")
+    }
+
+    func testWhenToAskWhereAChapterOpens() {
+        var reach = OpeningReach()
+        XCTAssertFalse(reach.next(position: 3, at: 200), "the server can't know on the first lines")
+        XCTAssertTrue(reach.next(position: 3, at: 1_700))
+        XCTAssertFalse(reach.next(position: 3, at: 2_400), "asked once")
+        XCTAssertTrue(reach.next(position: 3, at: 3_600), "and once more")
+        XCTAssertFalse(reach.next(position: 3, at: 5_000))
+        XCTAssertTrue(reach.next(position: 4, at: 2_000), "the next section")
+        reach.missed()
+        XCTAssertTrue(reach.next(position: 4, at: 2_500), "after a connection lost")
+        reach.said(4)
+        XCTAssertFalse(reach.next(position: 5, at: 20_000), "in the middle of a chapter it would come out of nowhere")
+        XCTAssertFalse(reach.next(position: 4, at: 3_700), "said once")
+    }
+
     // MARK: An unopened book
 
     func testWhatAnUnopenedBookSays() throws {

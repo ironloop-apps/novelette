@@ -288,4 +288,43 @@ final class MomentTours: ScreenshotTests {
         sleep(1)
         snap("search-21-answer")
     }
+
+    // MARK: A jump in time
+
+    /// A chapter that opens elsewhere in time says so at the foot, once, and leads to the Timeline.
+    func testAChapterThatOpensElsewhereInTime() {
+        for theme in ["sepia", "dark"] {
+            launch(["-readerTheme", theme])
+            openBookPage()
+            openReader()
+            if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
+            tapAt(0.92, 0.5)
+            let line = wait("book.opening", 30)
+            XCTAssertTrue(line.label.contains("winter of the fire"), line.label)
+            sleep(1)
+            snap("time-01-line-\(theme)")
+            line.tap()
+            XCTAssertTrue(wait("timeline.here", 10).exists, "it leads to the Timeline")
+            sleep(1)
+            snap("time-02-timeline-\(theme)")
+            wait("timeline.done").tap()
+            XCTAssertTrue(element("timeline.done").waitForNonExistence(timeout: 5))
+            sleep(1)
+            let page = element("book.page").label
+            tapAt(0.92, 0.5)
+            XCTAssertTrue(element("book.opening").waitForNonExistence(timeout: 5), "it goes with the page")
+            XCTAssertNotEqual(element("book.page").label, page, "and the page turned")
+            app.terminate()
+        }
+    }
+
+    func testNoLineWithTheTimelineOff() {
+        launch(["-aiOff", "timeline"])
+        openBookPage()
+        openReader()
+        if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
+        tapAt(0.92, 0.5)
+        sleep(8)
+        XCTAssertFalse(element("book.opening").exists)
+    }
 }
