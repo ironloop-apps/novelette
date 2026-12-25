@@ -27,6 +27,18 @@ final class ChapterTroubleTests: XCTestCase {
         XCTAssertEqual(ChapterTrouble.reason(APIError.unauthorized), APIError.unauthorized.localizedDescription)
     }
 
+    func testAMoveThatDidntWork() throws {
+        let said = ChapterTrouble.move(APIError.explained(502, "chapter list of the new source: context deadline exceeded"))
+        XCTAssertTrue(said.contains("The new source took too long"), said)
+        XCTAssertTrue(said.contains("Nothing was changed"))
+        XCTAssertTrue(ChapterTrouble.move(APIError.timedOut).contains("may still go through"), "the server sees it through")
+        XCTAssertTrue(ChapterTrouble.move(APIError.status(524)).contains("may still go through"))
+        XCTAssertFalse(ChapterTrouble.move(APIError.explained(500, "migrate membership: disk")).contains("Nothing was changed"))
+        XCTAssertNil(MigrateResult(read: 4, matched: 4).loss)
+        XCTAssertEqual(MigrateResult(read: 10, matched: 7).loss, "3 of the 10 chapters you've read weren't found on the new source.")
+        XCTAssertNil(try JSONDecoder().decode(MigrateResult.self, from: Data(#"{"status":"ok","to":"x"}"#.utf8)).loss, "an older server")
+    }
+
     private struct Refusing: Transport {
         let body: String
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

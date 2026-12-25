@@ -203,6 +203,29 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 4), .completed, element("chapter.n-ember-c16").label)
     }
 
+    // MARK: Moving to another source
+
+    /// What didn't come along is said before the sheet goes.
+    func testMigrateSaysWhatWasLost() {
+        app.launchArguments += ["-migrateLoss"]
+        launch()
+        openFirstNovel()
+        wait("novel.more").tap()
+        let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
+        for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)))
+        }
+        migrate.tap()
+        wait("migrate.n-ember-qp").tap()
+        XCTAssertTrue(app.alerts.buttons["Migrate"].waitForExistence(timeout: 3))
+        app.alerts.buttons["Migrate"].tap()
+        XCTAssertTrue(app.alerts["Moved"].waitForExistence(timeout: 5))
+        snap("day-19-moved")
+        app.alerts["Moved"].buttons.firstMatch.tap()
+        XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
+    }
+
     // MARK: Looking at another chapter
 
     /// A later chapter is a look: the way back stays, and nothing in between counts as read.

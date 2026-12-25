@@ -332,7 +332,10 @@ final class APIClient: @unchecked Sendable {
     func migrateSearch(from id: String, query: String) async throws -> [MigrateGroup] {
         try await get("/api/v1/admin/migrate/search", query: ["from": id, "q": query], as: MigrateSearchResponse.self).groups ?? []
     }
-    func migrate(from: String, to: String) async throws { try await raw("POST", "/api/v1/admin/migrate/execute", body: ["from": from, "to": to]) }
+    /// The server reads the new source's whole chapter list first, which can take it a while.
+    func migrate(from: String, to: String) async throws -> MigrateResult {
+        try decode(try await answer("POST", "/api/v1/admin/migrate/execute", body: ["from": from, "to": to], patient: true, explain: true).data)
+    }
 
     // Dictionaries
     func dictionaries() async throws -> [DictionaryCatalogEntry] { try await get("/api/v1/dictionaries", as: DictionaryCatalog.self).dictionaries ?? [] }

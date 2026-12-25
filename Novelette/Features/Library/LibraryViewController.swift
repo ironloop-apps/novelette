@@ -1480,7 +1480,8 @@ final class LibraryViewController: UIViewController {
         guard let navigation else { return }
         weak var sheet: UIViewController?
         sheet = navigation.presentSheet(MigrateSheet(novelId: novel.id, title: novel.title) { [weak self] target in
-            sheet?.dismiss(animated: true)
+            // From below: a question may still be going away on top of the sheet.
+            sheet?.presentingViewController?.dismiss(animated: true)
             guard let self else { return }
             Task { await self.app.loadLibrary() }
             self.navigation?.push(.novel(id: target, title: ""))

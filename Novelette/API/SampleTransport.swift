@@ -39,6 +39,8 @@ struct SampleTransport: Transport {
             case path.hasPrefix("/api/v1/admin/mark-read/"):
                 SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
                 return empty
+            case path == "/api/v1/admin/migrate/execute":
+                return ok(["status": "ok", "to": body["to"] ?? "", "read": 2, "matched": ProcessInfo.processInfo.arguments.contains("-migrateLoss") ? 1 : 2])
             case path.hasPrefix("/api/v1/admin/refresh/chapter/"):
                 return ok(Sample.chapterJSON(String(path.split(separator: "/").last ?? "")))
             case path.hasPrefix("/api/v1/admin/refresh/novel/"):

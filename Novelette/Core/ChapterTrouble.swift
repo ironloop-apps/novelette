@@ -19,6 +19,20 @@ enum ChapterTrouble {
         }
     }
 
+    /// The same for a move to another source.
+    static func move(_ error: Error) -> String {
+        switch error as? APIError {
+        // The one answer that comes before anything is moved.
+        case .explained(502, let text)?:
+            let why = source(text) ?? "The new source couldn't be read right now."
+            return why.replacingOccurrences(of: "The source", with: "The new source")
+                .replacingOccurrences(of: "this chapter", with: "this novel") + " Nothing was changed."
+        // 504 and 524: what stands before the server stopped waiting, not the server.
+        case .timedOut?, .status(504)?, .status(524)?: return "The new source is taking very long. The move may still go through: look at your Library in a few minutes."
+        default: return error.localizedDescription
+        }
+    }
+
     /// What the server says of the source, translated; nil for what says nothing to a reader.
     static func source(_ text: String) -> String? {
         let said = text.lowercased()

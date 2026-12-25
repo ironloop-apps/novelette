@@ -878,6 +878,21 @@ final class AppModel {
         plan.novels.reduce(0) { $0 + downloads.enqueue($1.chapters, novelTitle: $1.title) }
     }
 
+    /// After a move to another source: the chapters downloaded from the old one are fetched from the
+    /// new one, by number, and the old copies go. How many were queued.
+    func moveDownloads(from old: String, to new: String) async -> Int {
+        let had = Set(store.downloadIndex().values.filter { $0.novelId == old }.map(\.number))
+        await loadNovel(new, force: true)
+        let entry = novelEntry(new)
+        let wanted = entry.chapters.filter { had.contains($0.number) }
+        // Nothing to replace them with: the old copies stay.
+        guard !wanted.isEmpty else { return 0 }
+        let queued = downloads.enqueue(wanted, novelTitle: entry.detail?.title ?? "")
+        downloads.deleteNovel(old)
+        return queued
+    }
+    func downloadCount(novel id: String) -> Int { store.downloadIndex().values.reduce(0) { $0 + ($1.novelId == id ? 1 : 0) } }
+
     // MARK: Kept on this device
 
     static let keptCount = 5
@@ -890,12 +905,12 @@ final class AppModel {
 
     func isKept(_ id: String) -> Bool { keptNovels.contains(id) }
 
-    func setKept(_ ids: [String], _ on: Bool) {
+    func setKept(_ ids: [String], _ on: Bool, quietly: Bool = false) {
         if on { keptNovels.formUnion(ids) } else { keptNovels.subtract(ids) }
         store.write(keptNovels.sorted(), key: "kept-novels")
         for id in ids { keptSeen[id] = nil }
         if on {
-            notice = "The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi."
+            if !quietly { notice = "The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi." }
             keepAhead()
         }
     }
