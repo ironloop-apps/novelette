@@ -1,0 +1,56 @@
+import XCTest
+@testable import Novelette
+
+final class BookWebGateTests: XCTestCase {
+    func testLateReadyFromPreviousSectionOrRenderIsIgnored() {
+        var gate = BookWebGate()
+        gate.start(resource: "res-1", token: 1)
+        gate.commit()
+        XCTAssertTrue(gate.beginPlacing(fromReady: true, resource: "res-1", token: 1))
+        gate.markLoaded()
+        gate.markPlaced()
+
+        // Navigate back to the previous section in the reused web view.
+        gate.start(resource: "res-0", token: 2)
+        // Before commit, nothing from the old section is accepted.
+        XCTAssertFalse(gate.beginPlacing(fromReady: true, resource: "res-1", token: 1))
+        gate.commit()
+
+        // A late ready from the previous section or an earlier render is still ignored.
+        XCTAssertFalse(gate.beginPlacing(fromReady: true, resource: "res-1", token: 2))
+        XCTAssertFalse(gate.beginPlacing(fromReady: true, resource: "res-0", token: 1))
+
+        // Only the matching ready starts placement, and only once for this round.
+        XCTAssertTrue(gate.beginPlacing(fromReady: true, resource: "res-0", token: 2))
+        XCTAssertFalse(gate.beginPlacing(fromReady: true, resource: "res-0", token: 2))
+        XCTAssertFalse(gate.beginPlacing(fromReady: false, resource: nil, token: nil))
+    }
+
+    func testUnloadedPositionCannotOverwriteTargetPlace() {
+        var gate = BookWebGate()
+        gate.start(resource: "res-0", token: 3)
+        gate.commit()
+        XCTAssertTrue(gate.beginPlacing(fromReady: true, resource: "res-0", token: 3))
+
+        // While awaiting settled(), loaded is false: a reflow report must not be accepted.
+        XCTAssertFalse(gate.acceptsPosition(resource: "res-0", token: 3))
+        XCTAssertFalse(gate.placed)
+
+        gate.markLoaded()
+        XCTAssertFalse(gate.acceptsPosition(resource: "res-1", token: 3))
+        XCTAssertFalse(gate.acceptsPosition(resource: "res-0", token: 2))
+        XCTAssertTrue(gate.acceptsPosition(resource: "res-0", token: 3))
+    }
+
+    func testInvalidateStopsPendingRound() {
+        var gate = BookWebGate()
+        gate.start(resource: "res-0", token: 1)
+        gate.commit()
+        let round = gate.round
+        gate.invalidate()
+        XCTAssertNotEqual(gate.round, round)
+        XCTAssertFalse(gate.committed)
+        XCTAssertFalse(gate.loaded)
+        XCTAssertFalse(gate.placed)
+    }
+}

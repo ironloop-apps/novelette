@@ -180,6 +180,22 @@ final class BookPackageTests: XCTestCase {
     func testJavaScriptStringsAreEscaped() {
         XCTAssertEqual(BookHTML.js("a\"b</script>"), #""a\"b<\/script>""#)
     }
+
+    func testDocumentEmbedsTokenAndDelaysReflowReportingUntilPlaced() {
+        let item = PublicationReadingOrderItem(
+            position: 0,
+            resource: PublicationResource(id: "res-0", href: "ch0.xhtml", mediaType: "application/xhtml+xml",
+                                          contentHtml: "<p>Hello</p>", textLength: 5),
+            linear: true,
+            readable: true
+        )
+        let html = BookHTML.document(items: [item], revision: "r1", settings: ReaderSettings(),
+                                     palette: .resolve(.light, systemDark: false), publisherCSS: "", token: 7)
+        XCTAssertTrue(html.contains("const docToken = 7;"))
+        XCTAssertTrue(html.contains("let placed = false;"))
+        XCTAssertTrue(html.contains("if (!placed) return;"))
+        XCTAssertTrue(html.contains("post({ type: 'ready', token: docToken, resource: firstResource() });"))
+    }
 }
 
 final class ReaderPageBreakTests: XCTestCase {
