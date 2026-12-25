@@ -204,6 +204,62 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-09-afterword-from-page")
     }
 
+    // MARK: The book's page
+
+    /// Its ••• menu lists every action there is for the book, grouped as in Books, and the page
+    /// has the three most used AI tools in one strip with Talk About It and My Theories.
+    func testBookPageMenuHasEveryAction() {
+        launch()
+        openBookPage()
+        XCTAssertTrue(wait("bookdetail.previously").exists, "Previously On is on the page of a book begun")
+        XCTAssertTrue(element("bookdetail.who").exists, "and Who's Who")
+        XCTAssertTrue(element("bookdetail.ask").exists, "and Ask the Book")
+        XCTAssertTrue(element("bookdetail.talk").exists, "in one strip with the tools that were there")
+        sleep(1)
+        snap("five-27-book-page-tools")
+
+        wait("bookdetail.more").tap()
+        for (id, title) in [("book.read", "Continue Reading"), ("book.find", "Find in Book"), ("book.lost", "I'm Lost"),
+                            ("book.talk", "Talk About the Book"), ("book.theories", "My Theories"),
+                            ("book.finish", "Mark as Finished"), ("book.startOver", "Start From Beginning")] {
+            XCTAssertTrue(menuItem(id, title).waitForExistence(timeout: 3), "the menu has \(title)")
+        }
+        XCTAssertFalse(menuItem("book.afterword", "After the Last Page").exists, "nothing about the ending before it")
+        XCTAssertFalse(menuItem("book.before", "Before You Start").exists, "nor Before You Start in a book begun")
+        sleep(1)
+        snap("five-28-book-page-menu")
+
+        // From the page, about the saved place, in the sheet the reader uses.
+        menuItem("book.lost", "I'm Lost").tap()
+        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20), "I'm Lost opens from the book's page")
+        sleep(1)
+        snap("five-29-book-page-lost")
+        wait("brief.done").tap()
+        XCTAssertTrue(element("brief.done").waitForNonExistence(timeout: 5))
+    }
+
+    /// Who's Who and Previously On from the book's page go no further than the saved place.
+    func testWhosWhoAndPreviouslyOnFromTheBookPage() {
+        launch()
+        openBookPage()
+        wait("bookdetail.who").tap()
+        XCTAssertTrue(wait("who.item.Wren Halloway", 15).exists, "Who's Who opens from the book's page")
+        XCTAssertFalse(element("who.item.The lamplighters").exists, "a name first met in the section being read stays hidden")
+        sleep(1)
+        snap("five-30-book-page-who")
+        wait("who.done").tap()
+        XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+
+        wait("bookdetail.previously").tap()
+        XCTAssertTrue(wait("previously.text", 15).label.contains("cold city"), "the story so far, up to the saved place")
+        XCTAssertTrue(element("previously.model").label.contains("Claude"), "it names its writer")
+        sleep(1)
+        snap("five-31-book-page-previously")
+        wait("previously.done").tap()
+        XCTAssertTrue(element("previously.done").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("bookdetail.title").exists, "back on the book's page")
+    }
+
     // MARK: Cast Map
 
     private func tapPerson(_ name: String) {

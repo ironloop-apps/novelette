@@ -176,6 +176,8 @@ final class BookAISession {
     var attribution: String { RecapLogic.attribution(previously?.model ?? who?.model) }
     /// Whether the reader's menu has the AI tools at all.
     var offered: Bool { service.offered(hasData: previously != nil || who != nil) }
+    /// Over the ••• menu's AI group: who writes the recaps and the names, where either is on.
+    var menuCredit: String? { service.on(.previously) || service.on(.who) ? attribution : nil }
 
     /// The book is open at `position`. After a break (`returning`), "previously on" shows by
     /// itself once the answer is in, unless the reader has already turned a page.
@@ -463,114 +465,6 @@ struct PreviouslyCard: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("previously.text")
-    }
-}
-
-// MARK: Reader menu
-
-/// The book's AI tools in the reader's More menu. An entry with nothing to show stays, greyed,
-/// with a short line saying why, so the tools can be found before they have anything.
-struct BookAIMenuItems: View {
-    let session: BookAISession
-    /// nil where it has a button of its own in the bar (iPad).
-    var lost: (() -> Void)? = nil
-    var ask: (() -> Void)? = nil
-    var newAnswer = false
-    var talk: (() -> Void)? = nil
-    var newReply = false
-    var find: (() -> Void)? = nil
-    let previously: () -> Void
-    let who: () -> Void
-    var cast: (() -> Void)? = nil
-    /// Only for a book that jumps in time.
-    var timeline: (() -> Void)? = nil
-    var story: () -> Void = {}
-    var theories: (() -> Void)? = nil
-    /// Only once the book is finished.
-    var afterword: (() -> Void)? = nil
-
-    /// Three groups: what the book has told so far, questions to it, and what waits for its end.
-    var body: some View {
-        // Without a recap or a name list there is no writer to credit here.
-        if session.service.on(.previously) || session.service.on(.who) {
-            Section(session.attribution) { soFar }
-        } else {
-            Section { soFar }
-        }
-        Section { questions }
-        Section { ending }
-    }
-
-    @ViewBuilder private var soFar: some View {
-        let service = session.service
-        if let lost {
-            Button(action: lost) { Label(BriefKind.lost.title, systemImage: "signpost.right") }
-                .accessibilityIdentifier("book.lost")
-        }
-        if service.on(.previously) {
-            entry("Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState, names: false, action: previously)
-        }
-        if service.on(.who) {
-            entry("Who's Who", icon: "person.2", state: session.whoState, names: true, action: who)
-        }
-        if let cast, session.whoState == .ready {
-            Button(action: cast) { Label("Cast Map", systemImage: "point.3.connected.trianglepath.dotted") }
-                .accessibilityIdentifier("book.cast")
-        }
-        if let timeline {
-            Button(action: timeline) { Label("Timeline", systemImage: BookTool.timeline.icon) }
-                .accessibilityIdentifier("book.timeline")
-        }
-        // Only for a later volume of a series; never anything about this book itself.
-        if session.seriesState != .none {
-            Button(action: story) {
-                Label("Story So Far", systemImage: "books.vertical")
-                if session.seriesState == .pending { Text("Being written…") }
-            }
-            .disabled(session.seriesState != .ready)
-        }
-    }
-
-    @ViewBuilder private var questions: some View {
-        if let ask {
-            Button(action: ask) {
-                Label("Ask the Book", systemImage: "text.bubble")
-                if newAnswer { Text("New answer") }
-            }
-            .accessibilityIdentifier("book.ask")
-        }
-        if let talk {
-            Button(action: talk) {
-                Label("Talk About the Book", systemImage: BookTool.talk.icon)
-                if newReply { Text("New reply") }
-            }
-            .accessibilityIdentifier("book.talk")
-        }
-        if let find {
-            Button(action: find) {
-                Label("Find in Book", systemImage: "text.magnifyingglass")
-            }
-            .accessibilityIdentifier("book.find")
-        }
-    }
-
-    @ViewBuilder private var ending: some View {
-        if let theories {
-            Button(action: theories) { Label("My Theories", systemImage: BookTool.theories.icon) }
-                .accessibilityIdentifier("book.theories")
-        }
-        if let afterword {
-            Button(action: afterword) { Label(BriefKind.afterword.title, systemImage: "text.book.closed") }
-                .accessibilityIdentifier("book.afterword")
-        }
-    }
-
-    private func entry(_ title: String, icon: String, state: AIEntryState, names: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-            if let line = state.subtitle(names: names) { Text(line) }
-        }
-        .disabled(state != .ready)
     }
 }
 

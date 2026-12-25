@@ -10,17 +10,17 @@ enum BookTool: String, Identifiable {
 }
 
 /// The tools of a book already begun, in one line on its page: a row each would push the
-/// description off the screen.
+/// description off the screen. The three most used come first (BookActions.strip).
 struct BookToolStrip: View {
-    let tools: [BookTool]
-    let open: (BookTool) -> Void
+    let actions: [BookAction]
+    let open: (BookAction) -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                ForEach(tools) { tool in
-                    Button { open(tool) } label: {
-                        Label(tool.title, systemImage: tool.icon)
+                ForEach(actions) { action in
+                    Button { open(action) } label: {
+                        Label(action.shortTitle, systemImage: action.icon)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.primary)
                             .padding(.horizontal, 14)
@@ -28,7 +28,7 @@ struct BookToolStrip: View {
                     }
                     .buttonStyle(.plain)
                     .glassSurface(in: Capsule())
-                    .accessibilityIdentifier("bookdetail.\(tool.rawValue)")
+                    .accessibilityIdentifier("bookdetail.\(action.rawValue)")
                 }
             }
             .padding(.horizontal, 20)
@@ -39,18 +39,160 @@ struct BookToolStrip: View {
 }
 
 extension BookTool {
-    var title: String {
-        switch self {
-        case .talk: return "Talk About It"
-        case .theories: return "My Theories"
-        case .timeline: return "Timeline"
+    /// The sheet a strip or menu action opens, for the three tools with a sheet of their own.
+    init?(_ action: BookAction) {
+        switch action {
+        case .talk: self = .talk
+        case .theories: self = .theories
+        case .timeline: self = .timeline
+        default: return nil
         }
     }
-    var icon: String {
-        switch self {
-        case .talk: return "bubble.left.and.bubble.right"
-        case .theories: return "lightbulb"
-        case .timeline: return "calendar.day.timeline.left"
+}
+
+/// A book's ••• menu, on its page and in its reader: every action there is for the book, in
+/// the groups BookActions gives, a divider between each as in Books. The one builder for both,
+/// so the two can't drift apart; only the place they ask about differs.
+struct BookActionsMenu: View {
+    let sections: [BookActionSection]
+    /// Read or Continue Reading.
+    var started = true
+    /// Over the Understand group: who wrote the texts in it, where there are any.
+    var credit: String? = nil
+    /// A short line under an entry: why it has nothing yet, or that something new waits.
+    var detail: (BookAction) -> String? = { _ in nil }
+    /// Greyed, with its line saying why: only an answer shown over the page, with no sheet to
+    /// wait in.
+    var disabled: (BookAction) -> Bool = { _ in false }
+    let perform: (BookAction) -> Void
+
+    var body: some View {
+        ForEach(sections) { section in
+            if section.group == .understand, let credit {
+                Section(credit) { entries(section.actions) }
+            } else {
+                Section { entries(section.actions) }
+            }
+        }
+    }
+
+    private func entries(_ actions: [BookAction]) -> some View {
+        ForEach(actions) { action in
+            Button(role: action.destructive ? .destructive : nil) {
+                perform(action)
+            } label: {
+                Label(action.title(started: started), systemImage: action.icon)
+                if let line = detail(action) { Text(line) }
+            }
+            .disabled(disabled(action))
+            .accessibilityIdentifier("book.\(action.rawValue)")
+        }
+    }
+}
+
+extension BookOfflineState {
+    /// The book's copy on this device, as the downloads have it.
+    @MainActor
+    static func of(_ book: Publication, in packages: BookPackages) -> BookOfflineState {
+        if let job = packages.jobs[book.id] { return job.failed != nil ? .failed : .downloading }
+        guard let installed = packages.installed[book.id] else { return .none }
+        return installed.revisionId == book.activeRevisionId ? .current : .outdated
+    }
+}
+
+/// Previously On as a sheet, from the book's page, where there is no page to lay the card over:
+/// the recaps up to the saved place, or why there are none yet.
+struct PreviouslySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let session: BookAISession
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let previously = session.previously, RecapLogic.hasContent(previously) {
+                    Section {
+                        ForEach(Array(RecapLogic.blocks(previously).enumerated()), id: \.offset) { _, block in
+                            VStack(alignment: .leading, spacing: 3) {
+                                if let label = block.label {
+                                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                }
+                                Text(block.text).font(.body).lineSpacing(3)
+                            }
+                            .padding(.vertical, 2)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("previously.text")
+                        }
+                    } footer: {
+                        Text(RecapLogic.attribution(previously.model) + ". Only from the chapters you've finished. AI can make mistakes.")
+                            .accessibilityIdentifier("previously.model")
+                    }
+                    .readerCards()
+                }
+            }
+            .readerSurfaceInside()
+            .overlay {
+                if !RecapLogic.hasContent(session.previously) {
+                    AIEntryWaiting(title: "Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState,
+                                   names: false, retry: { session.retryIfFailed() })
+                }
+            }
+            .navigationTitle("Previously On")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("previously.done")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Who's Who from the book's page before there are names to list: the same short reason the
+/// menu gives, so the sheet is never empty.
+struct WhoWaitingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let session: BookAISession
+
+    var body: some View {
+        NavigationStack {
+            AIEntryWaiting(title: "Who's Who", icon: "person.2", state: session.whoState, names: true,
+                           retry: { session.retryIfFailed() })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .readerSurfaceInside()
+                .navigationTitle("Who's Who")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Recaps or names not there yet: being fetched, not written, or out of reach.
+struct AIEntryWaiting: View {
+    let title: String
+    let icon: String
+    let state: AIEntryState
+    let names: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        if state == .loading {
+            ProgressView().accessibilityIdentifier("ai.waiting")
+        } else {
+            ContentUnavailableView {
+                Label(title, systemImage: state == .offline ? "wifi.exclamationmark" : icon)
+            } description: {
+                Text(state.subtitle(names: names) ?? "Not written yet").accessibilityIdentifier("ai.waiting")
+            } actions: {
+                if state == .offline || state == .failed {
+                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("ai.retry")
+                }
+            }
         }
     }
 }

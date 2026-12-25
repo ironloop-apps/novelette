@@ -1,0 +1,120 @@
+import XCTest
+@testable import Novelette
+
+final class BookActionsTests: XCTestCase {
+    private let allAI = Set(AIFeature.allCases)
+
+    private func actions(_ facts: BookActionFacts, _ group: BookActionGroup) -> [BookAction] {
+        BookActions.sections(facts).first { $0.group == group }?.actions ?? []
+    }
+
+    private func page(started: Bool = true, finished: Bool = false, ai: Set<AIFeature>? = nil,
+                      offline: BookOfflineState = .none) -> BookActionFacts {
+        BookActionFacts(context: .bookPage, ai: ai ?? allAI, started: started, finished: finished, hasContents: true,
+                        findAvailable: true, offline: offline)
+    }
+
+    func testABookBegunListsEveryActionInThreeGroups() {
+        var facts = page()
+        facts.castReady = true
+        facts.timelineReady = true
+        facts.inSeries = true
+        let sections = BookActions.sections(facts)
+        XCTAssertEqual(sections.map(\.group), [.reading, .understand, .book])
+        XCTAssertEqual(actions(facts, .reading), [.read, .goTo, .find])
+        XCTAssertEqual(actions(facts, .understand),
+                       [.previously, .lost, .who, .cast, .timeline, .ask, .talk, .theories, .series],
+                       "no Before You Start once begun, no ending before the end")
+        XCTAssertEqual(actions(facts, .book), [.finish, .startOver, .download])
+    }
+
+    func testABookNotBegunOffersOnlyWhatNeedsNoPlace() {
+        var facts = page(started: false)
+        facts.inSeries = true
+        facts.castReady = true
+        facts.timelineReady = true
+        XCTAssertEqual(actions(facts, .reading), [.read, .goTo], "nothing to find before the first page")
+        XCTAssertEqual(actions(facts, .understand), [.before, .series], "Before You Start, and the earlier volumes")
+        XCTAssertEqual(actions(facts, .book), [.finish, .download], "nothing to start over")
+        XCTAssertEqual(BookAction.read.title(started: false), "Read")
+        XCTAssertEqual(BookAction.read.title(started: true), "Continue Reading")
+
+        facts.beforeAvailable = false
+        XCTAssertEqual(actions(facts, .understand), [.series], "a server without it has none")
+    }
+
+    func testOnlyWhatIsSwitchedOnIsListed() {
+        let facts = page(ai: [.who, .ask])
+        XCTAssertEqual(actions(facts, .understand), [.who, .ask])
+        let none = page(ai: [])
+        XCTAssertEqual(BookActions.sections(none).map(\.group), [.reading, .book], "no empty group")
+        XCTAssertTrue(BookActions.strip(none).isEmpty)
+        var noConnections = page(ai: allAI.subtracting([.connections]))
+        noConnections.castReady = true
+        XCTAssertFalse(actions(noConnections, .understand).contains(.cast), "the Cast Map goes with Character Connections")
+    }
+
+    func testTheEndingWaitsForTheEnd() {
+        XCTAssertFalse(actions(page(), .understand).contains(.afterword))
+        let finished = page(finished: true)
+        XCTAssertEqual(actions(finished, .understand).last, .afterword)
+        XCTAssertEqual(actions(finished, .book).first, .unfinish)
+        var reader = BookActionFacts(context: .reader, ai: allAI)
+        XCTAssertFalse(actions(reader, .understand).contains(.afterword))
+        reader.atEnd = true
+        XCTAssertTrue(actions(reader, .understand).contains(.afterword), "turned past the last page")
+    }
+
+    func testTheReaderHasTheSameMenuForItsOwnPlace() {
+        var reader = BookActionFacts(context: .reader, ai: allAI, hasContents: true, findAvailable: true, offline: .current)
+        reader.timelineReady = true
+        XCTAssertEqual(actions(reader, .reading), [.goTo, .find], "the book is open already")
+        XCTAssertEqual(actions(reader, .understand), [.previously, .lost, .who, .timeline, .ask, .talk, .theories],
+                       "begun by being open; never Before You Start")
+        XCTAssertEqual(actions(reader, .book), [.finish], "the copy being read isn't removed under it")
+        reader.lostInBar = true
+        XCTAssertFalse(actions(reader, .understand).contains(.lost), "I'm Lost has its own button on iPad")
+        reader.finished = true
+        reader.offline = .none
+        XCTAssertEqual(actions(reader, .book), [.download])
+        XCTAssertTrue(BookActions.strip(reader).isEmpty, "the strip is the page's")
+    }
+
+    func testOfflineCopyActions() {
+        XCTAssertEqual(Array(actions(page(offline: .none), .book).suffix(1)), [.download])
+        XCTAssertEqual(Array(actions(page(offline: .downloading), .book).suffix(1)), [.cancelOffline])
+        XCTAssertEqual(Array(actions(page(offline: .failed), .book).suffix(1)), [.retryOffline])
+        XCTAssertEqual(Array(actions(page(offline: .current), .book).suffix(1)), [.removeOffline])
+        XCTAssertEqual(Array(actions(page(offline: .outdated), .book).suffix(2)), [.updateOffline, .removeOffline])
+    }
+
+    func testTheStripLeadsWithTheThreeMostUsed() {
+        var facts = page()
+        facts.timelineReady = true
+        XCTAssertEqual(BookActions.strip(facts), [.previously, .who, .ask, .talk, .timeline, .theories])
+        facts.timelineReady = false
+        XCTAssertEqual(BookActions.strip(facts), [.previously, .who, .ask, .talk, .theories], "a book told in order has no Timeline")
+        XCTAssertTrue(BookActions.strip(page(started: false)).isEmpty, "nothing before the first page")
+        XCTAssertEqual(BookAction.talk.shortTitle, "Talk About It")
+    }
+
+    func testEveryActionHasWordsAndAnIcon() {
+        for action in BookAction.allCases {
+            XCTAssertFalse(action.title(started: true).isEmpty)
+            XCTAssertFalse(action.icon.isEmpty)
+        }
+        XCTAssertEqual(Set(BookActions.understanding.compactMap(\.feature)).count, BookActions.understanding.count)
+    }
+
+    func testTheSavedPlaceIsFoundAsTheReaderFindsIt() {
+        func item(_ position: Int, _ id: String, _ href: String) -> PublicationReadingOrderItem {
+            PublicationReadingOrderItem(position: position, resource: PublicationResource(id: id, href: href))
+        }
+        let order = [item(0, "a0", "ch0.xhtml"), item(1, "a1", "ch1.xhtml"), item(2, "a2", "ch2.xhtml")]
+        XCTAssertEqual(BookActions.position(of: PublicationLocator(revisionId: "r", resourceId: "a1"), in: order), 1)
+        XCTAssertEqual(BookActions.position(of: PublicationLocator(revisionId: "old", resourceId: "gone", href: "ch2.xhtml"), in: order), 2,
+                       "imported again: the file name finds it")
+        XCTAssertNil(BookActions.position(of: PublicationLocator(revisionId: "r", resourceId: "gone"), in: order))
+        XCTAssertNil(BookActions.position(of: nil, in: order))
+    }
+}

@@ -12,54 +12,6 @@ struct BookRequest: Identifiable, Equatable {
     var id: String { book.id + "|" + (jump?.resourceId ?? "") + "|" + String(jump?.progression ?? -1) }
 }
 
-/// Long-press and detail-page actions for a book.
-struct BookMenu: View {
-    @Environment(AppModel.self) private var app
-    let book: Publication
-    let reset: () -> Void
-    let undo: () -> Void
-    /// What went wrong, for the page to say: a menu has no place for it.
-    let failed: (String) -> Void
-    let changed: () -> Void
-
-    var body: some View {
-        Button { app.open(book: book) } label: { Label(book.totalProgression == nil ? "Read" : "Continue Reading", systemImage: "book") }
-        Section {
-            if book.finished == true {
-                Button(role: .destructive, action: undo) { Label("Undo Finished", systemImage: "arrow.uturn.backward") }
-            } else {
-                Button {
-                    Task {
-                        do { try await app.setFinished(book.id, true) } catch { failed(error.localizedDescription) }
-                        changed()
-                    }
-                } label: { Label("Mark as Finished", systemImage: "checkmark.circle") }
-            }
-            Button(role: .destructive, action: reset) { Label("Start From Beginning", systemImage: "arrow.counterclockwise") }
-        }
-        Section {
-            if let job = app.books.jobs[book.id] {
-                if job.failed != nil {
-                    Button { app.books.download(book) } label: { Label("Retry Offline Download", systemImage: "arrow.clockwise") }
-                } else {
-                    Button { app.books.cancel(book.id) } label: { Label("Cancel Offline Download", systemImage: "xmark") }
-                }
-            } else {
-                let installed = app.books.installed[book.id]
-                if installed == nil || installed?.revisionId != book.activeRevisionId {
-                    Button { app.books.download(book) } label: {
-                        Label(installed == nil ? "Download for Offline" : "Update Offline Copy",
-                              systemImage: installed == nil ? "arrow.down.circle" : "arrow.clockwise")
-                    }
-                }
-                if installed != nil {
-                    Button(role: .destructive) { app.books.remove(book.id) } label: { Label("Remove Offline Copy", systemImage: "trash") }
-                }
-            }
-        }
-    }
-}
-
 extension View {
     func bookConfirmations(reset: Binding<Publication?>, undo: Binding<Publication?>, failure: Binding<String?>,
                            changed: @escaping () -> Void) -> some View {
@@ -142,6 +94,20 @@ struct BookDetailView: View {
     @State private var theories: TheorySession?
     @State private var timeline: TimelineSession?
     @State private var before: BeforeSession?
+    /// Previously On and Who's Who, Ask the Book, I'm Lost and Find in Book from this page, as far
+    /// as the saved place (`place`) and no further.
+    @State private var ai: BookAISession?
+    @State private var ask: BookAskSession?
+    @State private var lost: BriefSession?
+    @State private var find: BookFindSession?
+    @State private var place: PublicationLocator?
+    /// The place I'm Lost was last asked about: another place starts it afresh.
+    @State private var lostAskedAt: String?
+    @State private var showPreviously = false
+    @State private var showWho = false
+    @State private var showAsk = false
+    @State private var showLost = false
+    @State private var showFind = false
     @State private var tool: BookTool?
     @State private var showBefore = false
     @State private var showContents = false
@@ -198,8 +164,8 @@ struct BookDetailView: View {
                         .listRowSeparator(.hidden)
                 }
             }
-            if !tools.isEmpty {
-                Section { BookToolStrip(tools: tools) { tool = $0 } }
+            if !strip.isEmpty {
+                Section { BookToolStrip(actions: strip, open: perform) }
             }
             if offersBefore {
                 Section {
@@ -250,7 +216,8 @@ struct BookDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, failed: { failure = $0 }, changed: { Task { await placeReset() } })
+                    BookActionsMenu(sections: BookActions.sections(facts), started: book.totalProgression != nil,
+                                    credit: ai?.menuCredit, detail: detail, perform: perform)
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("bookdetail.more")
@@ -289,14 +256,22 @@ struct BookDetailView: View {
         .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
                               openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
+        .modifier(DetailAISheets(showPreviously: $showPreviously, showWho: $showWho, showAsk: $showAsk, showLost: $showLost,
+                                 showFind: $showFind, ai: ai, ask: ask, lost: lost, find: find, label: sectionLabel, look: lookAt,
+                                 askLost: askLost))
         .onAppear {
             makeSessions()
             talk?.reopen()
             theories?.reopen()
+            ask?.reopen()
             showRequestedAnswer()
         }
         // The reader has its own, and nobody waits on a page that has gone.
-        .onDisappear { talk?.close(); theories?.close() }
+        .onDisappear { talk?.close(); theories?.close(); ask?.close() }
+        // The saved place, once the contents can say which section it is in; again when it moves.
+        .task(id: "\(started) \(book.finished == true) \(book.totalProgression ?? -1) \(readingOrder.count) \(app.readerClosed)") {
+            await loadPlace()
+        }
         .task(id: "\(book.finished == true) \(offersBefore) \(app.ai.on(.timeline)) \(readingOrder.count)") {
             if offersBefore { await before?.look() }
             await loadTimeline()
@@ -309,18 +284,97 @@ struct BookDetailView: View {
     private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
     private var offersBefore: Bool { app.ai.on(.before) && BeforeLogic.offered(book) && before?.unsupported != true }
 
-    /// What the page offers of a book begun; the Timeline only where the book jumps in time.
-    private var tools: [BookTool] {
-        guard started else { return [] }
-        var list: [BookTool] = []
-        if app.ai.on(.talk) { list.append(.talk) }
-        if app.ai.on(.timeline), timeline?.isReady == true { list.append(.timeline) }
-        if app.ai.on(.theories) { list.append(.theories) }
-        return list
+    /// What the ••• menu and the strip go by: the saved place, and what is switched on.
+    private var facts: BookActionFacts {
+        var features = Set(AIFeature.allCases.filter { app.ai.on($0) })
+        if ask?.featureDisabled == true { features.remove(.ask) }
+        return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
+                               inSeries: SeriesLogic.state(series) != .none, hasContents: !navigation.isEmpty,
+                               findAvailable: ai?.offered ?? false, beforeAvailable: before?.unsupported != true,
+                               castReady: castMap != nil, timelineReady: timeline?.isReady == true,
+                               offline: BookOfflineState.of(book, in: app.books))
+    }
+
+    /// The three most used AI tools, then Talk, Timeline and My Theories; the Timeline only where
+    /// the book jumps in time.
+    private var strip: [BookAction] { BookActions.strip(facts) }
+
+    /// Under a menu entry: why it has nothing yet, or that something new waits.
+    private func detail(_ action: BookAction) -> String? {
+        switch action {
+        case .previously: return ai?.previouslyState.subtitle(names: false)
+        case .who: return ai?.whoState.subtitle(names: true)
+        case .series: return SeriesLogic.state(series) == .pending ? "Being written…" : nil
+        case .ask: return ask?.hasNewAnswer == true ? "New answer" : nil
+        case .talk: return talk?.unseen != nil ? "New reply" : nil
+        default: return nil
+        }
+    }
+
+    /// The menu's and the strip's actions. Each opens the sheet the reader opens, which waits in
+    /// its own way for an answer still being written.
+    private func perform(_ action: BookAction) {
+        switch action {
+        case .read: app.open(book: book, from: zoomSource)
+        case .goTo: showContents = true
+        case .find: showFind = true
+        case .before: showBefore = true
+        case .previously: showPreviously = true
+        case .lost: showLost = true
+        case .who: showWho = true
+        case .cast: showCastMap = true
+        case .ask: showAsk = true
+        case .afterword: showAfterword = true
+        case .series: showStory = true
+        case .talk, .theories, .timeline: tool = BookTool(action)
+        case .finish:
+            Task {
+                do { try await app.setFinished(book.id, true) } catch { failure = error.localizedDescription }
+                await placeReset()
+            }
+        case .unfinish: confirmUndo = book
+        case .startOver: confirmReset = book
+        case .download, .updateOffline, .retryOffline: app.books.download(book)
+        case .cancelOffline: app.books.cancel(book.id)
+        case .removeOffline: app.books.remove(book.id)
+        }
+    }
+
+    /// The place the reader opens the book at: this device's, else the server's. Previously On and
+    /// Who's Who are asked for as the reader asks for them there (`opened`), so they go no further.
+    private func loadPlace() async {
+        // This can run before the page's onAppear has made them.
+        makeSessions()
+        guard started else { place = nil; return }
+        let id = book.id
+        var found = app.store.read(PublicationLocator.self, key: "book-position:\(id)")
+        if found == nil { found = try? await app.api.publicationProgress(id) }
+        guard !Task.isCancelled else { return }
+        place = found
+        let position = BookActions.position(of: found, in: readingOrder) ?? app.store.read(Int.self, key: "book-section:\(id)")
+        ai?.opened(position: position, revision: book.activeRevisionId, returning: false, stillAtStart: { false })
+    }
+
+    /// I'm Lost about the saved place, as the reader asks about the page on screen.
+    private func askLost() {
+        guard let lost else { return }
+        guard let place else { return lost.start { throw APIError.status(409) } }
+        let api = app.api, id = book.id
+        let key = "\(place.resourceId)|\(place.progression ?? 0)"
+        // Another place: what was explained for the old one must not stand in for it.
+        if key != lostAskedAt { lost.reset() }
+        lostAskedAt = key
+        lost.start { try await api.lost(publicationId: id, resourceId: place.resourceId, progression: place.progression ?? 0) }
     }
 
     private func makeSessions() {
         if afterword == nil { afterword = .afterword(book.id, app: app) }
+        if ai == nil {
+            ai = BookAISession(bookId: book.id, service: app.ai, api: app.api, store: app.store)
+            ask = BookAskSession(bookId: book.id, service: app.ai, api: app.api, store: app.store)
+            lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
+            find = BookFindSession(publicationId: book.id, api: app.api)
+        }
         guard talk == nil else { return }
         let id = book.id, app = self.app
         talk = TalkSession(bookId: id, api: app.api, store: app.store) {
@@ -403,6 +457,8 @@ struct BookDetailView: View {
     private func placeReset() async {
         castMap = nil
         timeline?.forget()
+        lost?.reset()
+        lostAskedAt = nil
         await reload()
         await loadCastMap()
         await loadTimeline()
@@ -3013,25 +3069,76 @@ struct BookReaderView: View {
             more: aiMenu)
     }
 
-    /// The book's AI tools, in a More menu after the settings, when the server writes them.
+    /// The book's ••• menu after the settings: the same as on its page (BookActions), for the
+    /// place on screen.
     private var aiMenu: ReaderToolbar.More? {
-        guard let model, let ai = model.ai, ai.offered else { return nil }
+        guard let model else { return nil }
+        let ai = model.ai
         return ReaderToolbar.More(
             id: "book.more",
-            items: { AnyView(BookAIMenuItems(session: ai, lost: model.offerLost && !wide ? { showLost = true } : nil,
-                                             ask: askOffered ? { showAsk = true } : nil,
-                                             newAnswer: model.ask?.hasNewAnswer ?? false,
-                                             talk: model.offerTalk ? { tool = .talk } : nil,
-                                             newReply: model.talk?.unseen != nil,
-                                             find: { showFind = true },
-                                             previously: { ai.showCard(place: model.placeKey) }, who: { showWho = true },
-                                             cast: app.ai.on(.connections) ? { openCastMap() } : nil,
-                                             timeline: model.offerTimeline ? { tool = .timeline } : nil,
-                                             story: { showStory = true },
-                                             theories: model.offerTheories ? { tool = .theories } : nil,
-                                             afterword: model.offerAfterword ? { showAfterword = true } : nil)) },
+            items: {
+                AnyView(BookActionsMenu(sections: BookActions.sections(readerFacts(model)), credit: ai?.menuCredit,
+                                        detail: { readerDetail($0, model) },
+                                        // The recap shows over the page, and Who's Who hangs from this menu on iPad.
+                                        disabled: { readerDisabled($0, ai) },
+                                        perform: { performInReader($0, model) }))
+            },
             popoverShown: wide ? $showWho : nil,
             popover: { AnyView(whoPanel.environment(app)) })
+    }
+
+    /// What the menu needs to know, for the reader's own place.
+    private func readerFacts(_ model: BookReaderModel) -> BookActionFacts {
+        let offered = model.ai?.offered ?? false
+        var ai = Set(AIFeature.allCases.filter { offered && app.ai.on($0) })
+        if !askOffered { ai.remove(.ask) }
+        if !model.offerTalk { ai.remove(.talk) }
+        if !model.offerTheories { ai.remove(.theories) }
+        return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
+                               inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
+                               findAvailable: offered, castReady: model.ai?.whoState == .ready,
+                               timelineReady: model.offerTimeline, lostInBar: wide && model.offerLost,
+                               offline: BookOfflineState.of(model.book, in: app.books))
+    }
+
+    private func readerDetail(_ action: BookAction, _ model: BookReaderModel) -> String? {
+        switch action {
+        case .previously: return model.ai?.previouslyState.subtitle(names: false)
+        case .who: return model.ai?.whoState.subtitle(names: true)
+        case .series: return model.ai?.seriesState == .pending ? "Being written…" : nil
+        case .ask: return model.ask?.hasNewAnswer == true ? "New answer" : nil
+        case .talk: return model.talk?.unseen != nil ? "New reply" : nil
+        default: return nil
+        }
+    }
+
+    private func readerDisabled(_ action: BookAction, _ ai: BookAISession?) -> Bool {
+        switch action {
+        case .previously: return ai?.previouslyState != .ready
+        case .who: return ai?.whoState != .ready
+        default: return false
+        }
+    }
+
+    private func performInReader(_ action: BookAction, _ model: BookReaderModel) {
+        switch action {
+        case .goTo: showContents = true
+        case .find: showFind = true
+        case .previously: model.ai?.showCard(place: model.placeKey)
+        case .lost: showLost = true
+        case .who: showWho = true
+        case .cast: openCastMap()
+        case .ask: showAsk = true
+        case .afterword: showAfterword = true
+        case .series: showStory = true
+        case .talk, .theories, .timeline: tool = BookTool(action)
+        case .finish: Task { await model.markFinished() }
+        case .download, .updateOffline, .retryOffline: app.books.download(model.book)
+        case .cancelOffline: app.books.cancel(model.book.id)
+        case .removeOffline: app.books.remove(model.book.id)
+        // The book's page has these (BookActions leaves them out here).
+        case .read, .before, .unfinish, .startOver: break
+        }
     }
 
     private func openCastMap() {
@@ -3203,6 +3310,61 @@ private struct DetailTools: ViewModifier {
             }
             .sheet(isPresented: $showBefore) {
                 if let before { BookBeforeView(title: title, session: before, openBook: openBook, read: read) }
+            }
+    }
+}
+
+/// The reader's AI sheets from the book's page, for its saved place: Previously On, Who's Who,
+/// Ask the Book, I'm Lost and Find in Book. A passage they point at opens the book there as a
+/// look-up, so the saved place stays.
+private struct DetailAISheets: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Binding var showPreviously: Bool
+    @Binding var showWho: Bool
+    @Binding var showAsk: Bool
+    @Binding var showLost: Bool
+    @Binding var showFind: Bool
+    let ai: BookAISession?
+    let ask: BookAskSession?
+    let lost: BriefSession?
+    let find: BookFindSession?
+    let label: (Int) -> String?
+    let look: (PublicationLocator?, Int?) -> Void
+    let askLost: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showPreviously) {
+                if let ai { PreviouslySheet(session: ai) }
+            }
+            .sheet(isPresented: $showWho) {
+                if let ai {
+                    if let who = ai.who {
+                        WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: label, ai: ai)
+                    } else {
+                        WhoWaitingSheet(session: ai)
+                    }
+                }
+            }
+            .sheet(isPresented: $showAsk) {
+                if let ask {
+                    AskBookView(session: ask, sectionLabel: label, onJump: { citation in
+                        showAsk = false
+                        look(citation.locator, citation.position)
+                    })
+                }
+            }
+            .sheet(isPresented: $showLost) {
+                if let lost { BriefSheet(session: lost, start: askLost) }
+            }
+            .sheet(isPresented: $showFind) {
+                if let find {
+                    BookFindView(session: find, sectionLabel: label) { result in
+                        showFind = false
+                        look(result.locator, result.position)
+                    }
+                    .environment(app)
+                }
             }
     }
 }

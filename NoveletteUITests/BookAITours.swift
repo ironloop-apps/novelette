@@ -340,8 +340,15 @@ final class BookAITours: ScreenshotTests {
         sleep(3)
         XCTAssertFalse(element("previously.card").exists)
         showBookControls()
-        XCTAssertFalse(element("book.more").exists, "no AI menu when the server has the feature off")
+        // The ••• menu stays for the book's own actions, with no AI tool in it.
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
+        for gone in ["Previously On", "Who's Who", "Ask the Book", "Find in Book"] {
+            XCTAssertFalse(menuItem(gone).exists, "no \(gone) when the server has the feature off")
+        }
         snap("ai-13-reader-feature-off")
+        tapAt(0.5, 0.8)
+        sleep(1)
         closeReader()
 
         tab("Settings").tap()
