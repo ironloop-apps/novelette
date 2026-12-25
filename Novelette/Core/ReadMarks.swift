@@ -11,29 +11,27 @@ struct ReadMark: Codable, Equatable {
     var throughId: String?
     var at: String?
     var id: String?
+    /// The title of the chapter named, as the server gave it with what the reader saw: an id can be
+    /// a place in the source's list, and another chapter's once one is put in before it.
+    var title: String?
 
-    static func chapter(_ id: String, novel: String?, read: Bool) -> ReadMark {
-        ReadMark(chapterId: id, read: read, novelId: novel, at: stamp(), id: UUID().uuidString)
+    static func chapter(_ id: String, novel: String?, read: Bool, title: String? = nil) -> ReadMark {
+        ReadMark(chapterId: id, read: read, novelId: novel, at: stamp(), id: UUID().uuidString, title: title)
     }
 
-    static func novel(_ id: String, through: String?, read: Bool) -> ReadMark {
-        ReadMark(read: read, novelId: id, throughId: through, at: stamp(), id: UUID().uuidString)
+    static func novel(_ id: String, through: String?, read: Bool, title: String? = nil) -> ReadMark {
+        ReadMark(read: read, novelId: id, throughId: through, at: stamp(), id: UUID().uuidString, title: title)
     }
 
     static func stamp() -> String { ISO8601DateFormatter().string(from: Date()) }
 
-    /// Its own time, for one that waited: read on a train on Monday is Monday in History. One sent
-    /// at once goes by the server's clock, as this device's may be off.
-    func lateTime(now: Date = Date()) -> String? {
-        guard let at, let made = ISO8601DateFormatter().date(from: at), now.timeIntervalSince(made) > 120 else { return nil }
-        return at
-    }
-
-    /// Whether this mark, coming after `earlier`, leaves nothing of it.
+    /// Whether this mark, coming after `earlier`, leaves nothing of it. The same id under another
+    /// title may be another chapter: then both are sent.
     func replaces(_ earlier: ReadMark) -> Bool {
-        if let chapterId { return earlier.chapterId == chapterId }
+        let another = title != nil && earlier.title != nil && title != earlier.title
+        if let chapterId { return earlier.chapterId == chapterId && !another }
         guard let novelId, earlier.novelId == novelId else { return false }
-        return throughId == nil || (earlier.chapterId == nil && earlier.throughId == throughId && earlier.read == read)
+        return throughId == nil || (earlier.chapterId == nil && earlier.throughId == throughId && earlier.read == read && !another)
     }
 }
 
@@ -46,21 +44,34 @@ enum ReadMarks {
         return { indexed ? Double($0.chapterIndex ?? 0) : $0.number }
     }
 
-    static func apply(_ marks: [ReadMark], to list: inout [ChapterSummary]) {
-        guard !marks.isEmpty, !list.isEmpty else { return }
+    /// False if the list has another title for a chapter marked and none by the mark's own: which
+    /// it is now, only the server can say, so that one isn't shown.
+    @discardableResult
+    static func apply(_ marks: [ReadMark], to list: inout [ChapterSummary]) -> Bool {
+        guard !marks.isEmpty, !list.isEmpty else { return true }
         let order = serverOrder(list)
-        let places = Dictionary(list.indices.map { (list[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+        let ids = Dictionary(list.indices.map { (list[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+        var placed = true
+        // The chapter with the id, unless another title says it is another one now.
+        func place(_ id: String, _ title: String?) -> Int? {
+            let here = ids[id]
+            guard let title, here.map({ list[$0].title != title }) ?? true else { return here }
+            let titled = list.indices.filter { list[$0].title == title }
+            if titled.count != 1 { placed = false }
+            return titled.count == 1 ? titled[0] : nil
+        }
         for mark in marks {
             func set(_ i: Int) { list[i].lastReadAt = mark.read ? list[i].lastReadAt ?? mark.at ?? ReadMark.stamp() : nil }
             if let chapter = mark.chapterId {
-                if let i = places[chapter] { set(i) }
+                if let i = place(chapter, mark.title) { set(i) }
             } else if let through = mark.throughId {
-                guard let last = places[through].map({ order(list[$0]) }) else { continue }
+                guard let last = place(through, mark.title).map({ order(list[$0]) }) else { continue }
                 for i in list.indices where order(list[i]) <= last { set(i) }
             } else {
                 for i in list.indices { set(i) }
             }
         }
+        return placed
     }
 
     static func unread(in list: [ChapterSummary]) -> Int {
@@ -100,10 +111,10 @@ enum ReadMarks {
         if ids.count > 1, let last = chosen.max(by: { order($0) < order($1) }) {
             // Up to the last one known here, not simply all: chapters that came out since weren't meant.
             if read, all.filter({ order($0) <= order(last) }).allSatisfy({ ids.contains($0.id) }) {
-                return [.novel(novel, through: last.id, read: true)]
+                return [.novel(novel, through: last.id, read: true, title: last.title)]
             }
             if !read, all.allSatisfy({ ids.contains($0.id) }) { return [.novel(novel, through: nil, read: false)] }
         }
-        return chosen.sorted { order($0) < order($1) }.map { .chapter($0.id, novel: novel, read: read) }
+        return chosen.sorted { order($0) < order($1) }.map { .chapter($0.id, novel: novel, read: read, title: $0.title) }
     }
 }

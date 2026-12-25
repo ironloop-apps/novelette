@@ -216,6 +216,7 @@ final class AppModel {
             entry.error = nil
             store.write(d, key: "novel:\(id)")
             store.write(entry.chapters, key: "chapters:\(id)")
+            settleCopies(of: id, in: l)
         } catch is CancellationError {
             return
         } catch {
@@ -225,6 +226,39 @@ final class AppModel {
             if entry.resume == nil { entry.resume = progress[id] }
         }
         novelPages[id] = entry
+    }
+
+    @ObservationIgnored private var settling: Set<String> = []
+    /// Downloads that the list now has another title for (see ChapterCopies). One after the other,
+    /// behind everything else; what gets no answer is asked again with the next list.
+    private func settleCopies(of novel: String, in list: [ChapterSummary]) {
+        let due = list.filter(store.isOutdated)
+        guard !due.isEmpty, settling.insert(novel).inserted else { return }
+        let store = store, api = api, server = credentials.baseURL
+        Task(priority: .utility) {
+            defer { settling.remove(novel) }
+            for chapter in due where store.isOutdated(chapter) {
+                guard server == credentials.baseURL else { return }
+                do { try await store.settleCopy(chapter, using: api) } catch {
+                    if error is CancellationError || (error as? APIError)?.isOffline == true { return }
+                }
+            }
+        }
+    }
+
+    /// The copy to read: settled first if the list has another title for it. Not for long: without
+    /// an answer it is read as it is, under its own title.
+    func copy(_ id: String, novel: String) async -> ChapterDetail? {
+        guard let held = store.chapter(id) else { return nil }
+        guard let listed = novelEntry(novel).chapters.first(where: { $0.id == id }), store.isOutdated(listed) else { return held }
+        let store = store, api = api
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await store.settleCopy(listed, using: api) }
+            group.addTask { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+            await group.next()
+            group.cancelAll()
+        }
+        return store.chapter(id) ?? held
     }
 
     /// Local edits to a cached chapter list (read marks, server-cache flags).
@@ -453,6 +487,12 @@ final class AppModel {
         outbox.onRefused = { [weak self] count in
             self?.notice = (count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
                 + " The server didn't take \(count == 1 ? "it" : "them")."
+        }
+        outbox.onUnplaced = { [weak self] novels in
+            Task {
+                for id in novels { await self?.loadNovel(id, force: true) }
+                await self?.loadLibrary()
+            }
         }
         outbox.onSent = { [weak self] in
             // Read offline, perhaps: Updates and History have something new when next looked at.
@@ -791,8 +831,9 @@ final class AppModel {
     // MARK: Read marks
 
     /// Marks a chapter here at once and on the server when it can be reached.
-    func markChapter(_ chapter: String, novel: String, read: Bool) {
-        mark([.chapter(chapter, novel: novel, read: read)], novel: novel)
+    /// `title`: the one it was read under.
+    func markChapter(_ chapter: String, novel: String, read: Bool, title: String?) {
+        mark([.chapter(chapter, novel: novel, read: read, title: title)], novel: novel)
         if read { updateLibraryNovel(novel) { $0.lastReadAt = ReadMark.stamp() } }
     }
 
@@ -817,7 +858,7 @@ final class AppModel {
         prepareNovel(novel)
         let before = novelPages[novel]?.chapters ?? []
         var after = before
-        ReadMarks.apply(marks, to: &after)
+        let placed = ReadMarks.apply(marks, to: &after)
         if !after.isEmpty {
             updateChapters(novel) { $0 = after }
             progress[novel] = Self.resume(progress[novel], novel: novel, in: after)
@@ -835,7 +876,11 @@ final class AppModel {
             feed[i].unreadCount = count(feed[i].unreadCount)
             updatesFeed = feed
         }
-        Task { await outbox.drain(using: api) }
+        Task {
+            await outbox.drain(using: api)
+            // The server knows which chapter that was; the list here is out of date.
+            if !placed { await loadNovel(novel, force: true) }
+        }
     }
 
     /// The novel reader closed. The marks go first, so what the screens showing progress then ask

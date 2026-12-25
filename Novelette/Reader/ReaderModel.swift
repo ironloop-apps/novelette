@@ -67,6 +67,8 @@ final class ReaderModel {
     private var markedRead: Set<String> = []
     private var loading: [String: Task<ChapterDetail?, Never>] = [:]
     private var failures: [String: String] = [:]
+    /// Chapters whose title wasn't the list's, with the list's: dealt with once.
+    private var lookedAgain: Set<String> = []
 
     init(app: AppModel, request: ReaderRequest) {
         self.app = app
@@ -140,9 +142,17 @@ final class ReaderModel {
     /// which feeds the server's history and resume point; preloads never record.
     @discardableResult
     func load(_ id: String, record: Bool, ahead: Bool = true) async -> ChapterDetail? {
+        var old: ChapterDetail?
         if let hit = details[id] {
-            if record { recordOpen(id) }
-            return hit
+            // Loaded ahead, and the list has another title for it since: looked at again before it
+            // is opened, once.
+            let listed = record && id != currentId ? chapters.first { $0.id == id }?.title : nil
+            guard let listed, listed != hit.title, lookedAgain.insert(id + "|" + listed).inserted else {
+                if record { recordOpen(id) }
+                return hit
+            }
+            old = hit
+            details[id] = nil
         }
         if let running = loading[id] {
             let result = await running.value
@@ -153,7 +163,7 @@ final class ReaderModel {
         let api = app.api
         let store = app.store
         let task = Task<ChapterDetail?, Never> {
-            if let local = store.chapter(id) { return local }
+            if store.hasChapter(id), let local = await app.copy(id, novel: novelId) { return local }
             do {
                 // Ahead of where one reads the server may fetch further from the source; behind, no.
                 return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record)
@@ -164,9 +174,9 @@ final class ReaderModel {
             }
         }
         loading[id] = task
-        let detail = await task.value
+        let found = await task.value
         loading[id] = nil
-        guard let detail else {
+        guard let detail = found ?? old else {
             if id == currentId { loadError = failures[id] }
             return nil
         }
@@ -176,6 +186,11 @@ final class ReaderModel {
             if record { recordOpen(id) }
         } else if record {
             recorded.insert(id)
+        }
+        // The list here is older than the chapter.
+        if old == nil, !app.store.hasChapter(id), let listed = chapters.first(where: { $0.id == id })?.title, listed != detail.title,
+           lookedAgain.insert(id + "|" + listed).inserted {
+            Task { await app.loadNovel(novelId, force: true) }
         }
         loadImages(for: detail)
         return detail
@@ -194,11 +209,10 @@ final class ReaderModel {
             }
             guard let fresh else { return }
             // Downloaded before its mark was kept, or before a chapter came after it: kept now, so
-            // the next opening costs nothing. Its text stays the one downloaded.
-            if var kept = app.store.chapter(id), kept.contentParagraphs == fresh.contentParagraphs {
-                kept.etag = fresh.etag
-                kept.nextChapter = fresh.nextChapter ?? kept.nextChapter
-                app.store.saveChapter(kept)
+            // the next opening costs nothing. Its text stays the one downloaded, unless the title
+            // says that it is another chapter's by now; the page on show stays either way.
+            if let kept = app.store.chapter(id), kept.hasTextOf(fresh) || kept.title != fresh.title {
+                app.store.take(fresh, over: kept)
             }
         }
     }
@@ -250,8 +264,10 @@ final class ReaderModel {
     private var positions: [String: OfflineStore.Position] = [:]
     private var unsaved: Set<String> = []
 
+    /// Nil for one that was in another chapter that had this id.
     func position(of id: String) -> OfflineStore.Position? {
-        positions[id] ?? app.store.position(chapter: id)
+        guard let saved = positions[id] ?? app.store.position(chapter: id) else { return nil }
+        return details[id].map(saved.isIn) ?? true ? saved : nil
     }
 
     func reportPosition(chapter id: String, offset: Int, fraction: Double) {
@@ -259,7 +275,7 @@ final class ReaderModel {
         if pendingEnd == id, fraction < 0.985 { pendingEnd = nil }
         // Observers re-render on every write, so only a visible change is written.
         if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
-        let p = OfflineStore.Position(offset: offset, fraction: fraction)
+        let p = OfflineStore.Position(offset: offset, fraction: fraction, title: details[id]?.title, etag: details[id]?.etag)
         guard positions[id] != p else { return }
         if !closed { ScreenAwake.touched(on: app.reader.keepAwake) }
         positions[id] = p
@@ -292,7 +308,7 @@ final class ReaderModel {
     func markRead(_ id: String) {
         guard !markedRead.contains(id) else { return }
         markedRead.insert(id)
-        app.markChapter(id, novel: novelId, read: true)
+        app.markChapter(id, novel: novelId, read: true, title: details[id]?.title)
     }
 
     func close() { closed = true; flushPending() }

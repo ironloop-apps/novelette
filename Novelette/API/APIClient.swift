@@ -220,10 +220,10 @@ final class APIClient: @unchecked Sendable {
     }
 
     /// Tells the server a chapter held here was opened, without having it sent again. The chapter
-    /// comes back only if the server's is another one.
+    /// comes back only if the server's is another one. `record` false: only asks whether it is.
     @discardableResult
-    func openedChapter(_ id: String, etag: String?) async throws -> ChapterDetail? {
-        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: ["prefetch": "0"], etag: etag)
+    func openedChapter(_ id: String, etag: String?, record: Bool = true) async throws -> ChapterDetail? {
+        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: ["prefetch": "0", "record": record ? nil : "0"], etag: etag)
         guard !reply.same else { return nil }
         var chapter: ChapterDetail = try decode(reply.data)
         chapter.etag = reply.etag
@@ -245,12 +245,20 @@ final class APIClient: @unchecked Sendable {
             .filter { $0.target == id }.max { $0.id < $1.id }
     }
 
-    /// `at`: when a mark that comes late was made. A server that doesn't know it counts it as now.
-    func markChapter(_ id: String, read: Bool, at: String? = nil) async throws {
-        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/chapter/\(esc(id))", query: ["at": at])
+    /// `at`: when the mark was made; `title`: the chapter's as the reader saw it. An id can be a place
+    /// in the source's list and name another chapter by now, so these say which one is meant. False:
+    /// the server can't tell which any more. It is done with all the same, and nothing was marked.
+    func markChapter(_ id: String, read: Bool, at: String? = nil, title: String? = nil) async throws -> Bool {
+        applied(try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/chapter/\(esc(id))", query: ["at": at, "title": title]))
     }
-    func markNovel(_ id: String, read: Bool, through chapterId: String?, at: String? = nil) async throws {
-        try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/novel/\(esc(id))", query: ["chapter": chapterId, "at": at])
+    func markNovel(_ id: String, read: Bool, through chapterId: String?, at: String? = nil, title: String? = nil) async throws -> Bool {
+        applied(try await raw(read ? "POST" : "DELETE", "/api/v1/admin/mark-read/novel/\(esc(id))",
+                              query: ["chapter": chapterId, "at": at, "title": title]))
+    }
+    /// An older server doesn't say, and has marked it.
+    private func applied(_ answer: Data) -> Bool {
+        struct Answer: Decodable { var applied: Bool? }
+        return (try? JSONDecoder().decode(Answer.self, from: answer))?.applied ?? true
     }
 
     func search(_ q: String, source: String? = nil, page: Int = 1) async throws -> SearchResponse {

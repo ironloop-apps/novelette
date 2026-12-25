@@ -17,15 +17,20 @@ final class ReadMarksTests: XCTestCase {
     /// Answers when told to, so that marks can be made while a request is on its way.
     private final class HeldTransport: Transport, @unchecked Sendable {
         var calls: [String] = []
+        var asked: [URL] = []
         var status = 204
+        var body = Data()
         var during: (@MainActor () -> Void)?
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-            let query = request.url?.query.map { "?" + $0 } ?? ""
-            calls.append("\(request.httpMethod ?? "") \(request.url?.path.replacingOccurrences(of: "/api/v1/admin/mark-read", with: "") ?? "")\(query)")
+            asked.append(request.url!)
+            // Every mark has its time and title; those are looked at where they matter.
+            let query = (request.url?.query ?? "").split(separator: "&").filter { !$0.hasPrefix("at=") && !$0.hasPrefix("title=") }
+                .joined(separator: "&")
+            calls.append("\(request.httpMethod ?? "") \(request.url?.path.replacingOccurrences(of: "/api/v1/admin/mark-read", with: "") ?? "")\(query.isEmpty ? "" : "?" + query)")
             let work = during
             during = nil
             if let work { await work() }
-            return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
     }
     private func outbox() -> (ReadOutbox, OfflineStore) {
@@ -236,23 +241,57 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(transport.seen[1], APIClient.patience)
     }
 
-    func testAMarkThatWaitedSaysWhenItWasMade() async {
-        var mark = ReadMark.chapter("c1", novel: "n", read: true)
-        XCTAssertNil(mark.lateTime(), "sent at once, the server's clock counts")
-        XCTAssertEqual(mark.lateTime(now: Date(timeIntervalSinceNow: 600)), mark.at)
-        mark.at = "2026-01-02T03:04:05Z"
-        var through = ReadMark.novel("n", through: "c3", read: true)
-        through.at = mark.at
-        var old = ReadMark.novel("n", through: nil, read: false)
-        old.at = nil
-        XCTAssertNil(old.lateTime(), "stored by an earlier version")
+    private func query(_ url: URL) -> [String: String] {
+        Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func testEveryMarkSaysWhichChapterAndWhen() async {
         let (box, _) = outbox()
         let transport = HeldTransport()
-        box.enqueue([through, mark])
+        let one = ReadMark.chapter("c1", novel: "n", read: true, title: "C++ & \u{201C}One\u{201D}")
+        let through = ReadMark.novel("n", through: "c3", read: true, title: "Chapter 3")
+        // Stored by earlier versions.
+        let old = ReadMark(chapterId: "c9", read: false)
+        box.enqueue([one, through, old])
         await box.drain(using: client(transport))
-        XCTAssertEqual(transport.calls.last, "POST /chapter/c1?at=2026-01-02T03:04:05Z")
-        XCTAssertEqual(transport.calls.first.map { Set($0.split(separator: "?")[1].split(separator: "&")) },
-                       ["chapter=c3", "at=2026-01-02T03:04:05Z"])
+        XCTAssertEqual(transport.asked.map(query), [["at": one.at!, "title": "C++ & \u{201C}One\u{201D}"],
+                                                    ["at": through.at!, "title": "Chapter 3", "chapter": "c3"], [:]])
+        XCTAssertFalse(transport.asked[0].absoluteString.contains("+"), "a server reads it as a space")
+        XCTAssertEqual(ReadMarks.marks(for: list(3), of: list(5), novel: "n", read: true).map(\.title), ["Chapter 3"])
+        XCTAssertEqual(ReadMarks.marks(for: [list(3)[1]], of: list(5), novel: "n", read: false).map(\.title), ["Chapter 2"])
+    }
+
+    func testAMarkNobodyCanPlaceIsDoneAndTold() async {
+        let (box, _) = outbox()
+        let transport = HeldTransport()
+        transport.status = 200
+        var told: [[String]] = []
+        box.onUnplaced = { told.append($0) }
+        box.enqueue([.chapter("c1", novel: "n", read: true, title: "One")])
+        transport.body = Data(#"{"ok":true,"applied":true}"#.utf8)
+        await box.drain(using: client(transport))
+        XCTAssertEqual(told, [])
+        transport.body = Data(#"{"ok":true,"applied":false}"#.utf8)
+        box.enqueue([.chapter("c1", novel: "n", read: true, title: "One"), .chapter("c2", novel: "n", read: true, title: "Two")])
+        await box.drain(using: client(transport))
+        XCTAssertEqual(told, [["n"]])
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testAPrologueInFrontMovesNoMark() {
+        // The ids are places: what was c2 is c3 now.
+        var now = list(4)
+        for (i, title) in ["Prologue", "Chapter 1", "Chapter 2", "Chapter 3"].enumerated() { now[i].title = title }
+        XCTAssertTrue(ReadMarks.apply([.chapter("c2", novel: "n", read: true, title: "Chapter 2")], to: &now))
+        XCTAssertEqual(readIds(now), ["c3"])
+        XCTAssertFalse(ReadMarks.apply([.chapter("c1", novel: "n", read: true, title: "Gone")], to: &now))
+        XCTAssertEqual(readIds(now), ["c3"], "not shown on another one")
+        let (box, _) = outbox()
+        box.enqueue([.chapter("c2", novel: "n", read: true, title: "Chapter 2")])
+        box.enqueue([.chapter("c2", novel: "n", read: false, title: "Chapter 1")])
+        XCTAssertEqual(box.pending.count, 2, "two chapters")
+        box.enqueue([.chapter("c2", novel: "n", read: true, title: "Chapter 1")])
+        XCTAssertEqual(box.pending.map(\.read), [true, true])
     }
 
     func testRefusedMarksAreToldOnceARun() async {

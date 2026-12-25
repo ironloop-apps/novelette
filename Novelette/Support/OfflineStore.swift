@@ -68,6 +68,8 @@ final class OfflineStore: @unchecked Sendable {
         var novelTitle: String
         var chapterTitle: String
         var number: Double
+        /// The list's title when this copy was last found to be of the chapter it names.
+        var listedAs: String?
     }
 
     private var indexCache: [String: DownloadEntry]?
@@ -213,6 +215,15 @@ final class OfflineStore: @unchecked Sendable {
     struct Position: Codable, Equatable {
         var offset: Int
         var fraction: Double
+        /// The chapter it is in: its title, and the server's mark for its text.
+        var title: String?
+        var etag: String?
+
+        /// An id can be another chapter's by now. Under another title it is the same one only if
+        /// the text is.
+        func isIn(_ chapter: ChapterDetail) -> Bool {
+            title == nil || title == chapter.title || (etag != nil && etag == chapter.etag)
+        }
     }
 
     func position(chapter id: String) -> Position? { read(Position.self, folder: "positions", key: id) }
@@ -249,10 +260,10 @@ final class ReadOutbox {
     func enqueue(_ marks: [ReadMark]) {
         guard !marks.isEmpty else { return }
         // Only the latest word on a chapter matters. By id, as a selection can be a thousand of them.
-        let chapters = Set(marks.compactMap(\.chapterId))
+        let chapters = Dictionary(marks.compactMap { mark in mark.chapterId.map { ($0, mark) } }, uniquingKeysWith: { _, b in b })
         let novels = marks.filter { $0.chapterId == nil }
         pending.removeAll { old in
-            old.chapterId.map(chapters.contains) == true || novels.contains { $0.replaces(old) }
+            old.chapterId.flatMap { chapters[$0] }?.replaces(old) == true || novels.contains { $0.replaces(old) }
         }
         pending += marks
         journal += marks
@@ -312,6 +323,9 @@ final class ReadOutbox {
     var onSent: (() -> Void)?
     /// The server refused marks for good: they were shown here, but it will never have them.
     var onRefused: ((Int) -> Void)?
+    /// The server couldn't tell which chapters of these novels some marks were for: what is shown
+    /// here as marked isn't.
+    var onUnplaced: (([String]) -> Void)?
 
     /// Sends what is waiting; a second caller waits for the same run. True if the server took any.
     @discardableResult
@@ -326,20 +340,24 @@ final class ReadOutbox {
     private func send(using api: APIClient) async -> Bool {
         var sent = false
         var refused = 0
+        var unplaced: [String] = []
         // With the last look at what is waiting, so a mark made after it starts a run of its own.
         defer {
             running = nil
             if sent { onSent?() }
             if refused > 0 { onRefused?(refused) }
+            if !unplaced.isEmpty { onUnplaced?(unplaced) }
         }
         while true {
             while let next = pending.first {
                 do {
+                    var applied = true
                     if let chapter = next.chapterId {
-                        try await api.markChapter(chapter, read: next.read, at: next.lateTime())
+                        applied = try await api.markChapter(chapter, read: next.read, at: next.at, title: next.title)
                     } else if let novel = next.novelId {
-                        try await api.markNovel(novel, read: next.read, through: next.throughId, at: next.lateTime())
+                        applied = try await api.markNovel(novel, read: next.read, through: next.throughId, at: next.at, title: next.title)
                     }
+                    if !applied, let novel = next.novelId, !unplaced.contains(novel) { unplaced.append(novel) }
                     sent = true
                 } catch {
                     // The server will never take it (the chapter is gone): it must not hold up the rest.
