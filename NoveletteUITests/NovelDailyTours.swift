@@ -225,6 +225,18 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 4), .completed, element("chapter.n-ember-c16").label)
     }
 
+    // MARK: New to the server
+
+    /// Its chapter list comes by itself, without pulling.
+    func testChapterListArrives() {
+        launch(["-lateChapterList", "14"])
+        openFirstNovel()
+        XCTAssertTrue(wait("novel.awaitingList", 6).exists)
+        snap("day-21-awaiting-list")
+        XCTAssertTrue(app.staticTexts["24 chapters"].waitForExistence(timeout: 25), "the list came")
+        XCTAssertFalse(element("novel.awaitingList").exists)
+    }
+
     // MARK: Moving to another source
 
     /// What didn't come along is said before the sheet goes.

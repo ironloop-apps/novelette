@@ -284,6 +284,7 @@ struct SampleTransport: Transport {
             return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) } as [J]])
         case path.hasSuffix("/chapters") && path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
+            if Sample.unlisted { return ok(["items": [J]()]) }
             return ok(["items": (1...Sample.chapters(in: id)).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
         case path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
@@ -292,7 +293,8 @@ struct SampleTransport: Transport {
             json["description"] = n.blurb
             json["author"] = n.author
             json["chapterCount"] = Sample.chapters(in: id)
-            json["chaptersHydrated"] = true
+            json["chaptersHydrated"] = !Sample.unlisted
+            if Sample.unlisted { json["chapterCount"] = 0 }
             return ok(json)
         case path.hasPrefix("/api/v1/chapters/"):
             let id = String(path.split(separator: "/")[3])
@@ -493,6 +495,13 @@ enum Sample {
 
     /// `-otherDevice`: the place hasn't been asked for yet.
     nonisolated(unsafe) static var firstPlace = true
+
+    /// `-lateChapterList 6`: for so many seconds the server has no novel's chapters yet.
+    private static let started = Date()
+    static var unlisted: Bool {
+        guard let late = argument("-lateChapterList").flatMap(Double.init) else { return false }
+        return Date().timeIntervalSince(started) < late
+    }
 
     /// `-bookPicture`: a picture at the start of each part.
     static let plate = ProcessInfo.processInfo.arguments.contains("-bookPicture")

@@ -174,7 +174,7 @@ struct NovelDetailPage: View {
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
                      AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated, noMatch: noMatch),
+                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
                        AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
             jump: jump,
@@ -254,7 +254,10 @@ struct NovelDetailPage: View {
         .toolbar { toolbar }
         .sensoryFeedback(.success, trigger: markDone)
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
-        .task { await load() }
+        .task {
+            await load()
+            await awaitList()
+        }
     }
 
     /// Adding is one tap. Removing asks first, in a menu that opens at the button itself
@@ -290,7 +293,7 @@ struct NovelDetailPage: View {
         var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
     }
     private struct FooterKey: Hashable {
-        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var noMatch: Bool
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool
     }
 
     private var pageHeader: some View {
@@ -356,9 +359,18 @@ struct NovelDetailPage: View {
             if noMatch {
                 Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
             }
-            if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
-                Text(novel?.chaptersHydrated == false ? "Still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
-                    .foregroundStyle(.secondary)
+            if novel != nil && chapters.isEmpty {
+                if awaitingList {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("The server is fetching the chapter list…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("novel.awaitingList")
+                } else if !loading {
+                    Text(novel?.chaptersHydrated == false ? "The source hasn't given its chapter list yet. Pull down to ask again." : "No chapters.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
@@ -770,6 +782,21 @@ struct NovelDetailPage: View {
         await app.loadNovel(novelId, force: force)
         PerfProbe.shared.end("novel.load")
         if entry.fetchedAt != nil { Task { await loadShelves() } }
+    }
+
+    /// A novel new to the server: its chapter list is fetched from the source only now that someone
+    /// looks at it. Asked again for a minute, so the list comes by itself; ever less often, as each ask
+    /// makes the server try a source that refused once more.
+    @State private var awaitingList = false
+    private func awaitList() async {
+        guard !awaitingList else { return }
+        defer { awaitingList = false }
+        for pause in [3, 3, 3, 3, 4, 5, 6, 8, 11, 14] as [UInt64] where chapters.isEmpty && novel?.chaptersHydrated == false {
+            awaitingList = true
+            try? await Task.sleep(nanoseconds: pause * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await app.loadNovel(novelId, force: true)
+        }
     }
 
     /// The result shows for a few seconds.
