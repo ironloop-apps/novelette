@@ -3204,10 +3204,7 @@ struct BookReaderView: View {
                                   jump: { jumpTo(locator: $0, position: $1) }))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .castMap(isPresented: $showCastMap, source: castMap)
-            .fullScreenCover(item: Binding(get: { model?.picture }, set: { model?.picture = $0 }), onDismiss: { model?.focusPage?() }) { picture in
-                BookPictureView(picture: picture, background: palette.background) { await model?.pictureImage($0) }
-                    .readerPanelScheme(palette)
-            }
+            .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
