@@ -27,9 +27,9 @@ extension View {
     @ViewBuilder
     func glassProminentButton() -> some View {
         if #available(iOS 26, *) {
-            buttonStyle(.glassProminent)
+            buttonStyle(.glassProminent).labelStyle(ButtonLabelStyle())
         } else {
-            buttonStyle(.borderedProminent)
+            buttonStyle(.borderedProminent).labelStyle(ButtonLabelStyle())
         }
     }
 
@@ -41,6 +41,17 @@ extension View {
             safeAreaBar(edge: .top, spacing: 0, content: bar)
         } else {
             safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
+        }
+    }
+}
+
+/// Icon and title in the button's own colour. In a list the system tints a label's icon with the
+/// accent colour, which on a filled button is the colour behind it: the icon could not be seen.
+struct ButtonLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon
+            configuration.title
         }
     }
 }
