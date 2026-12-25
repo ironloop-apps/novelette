@@ -189,4 +189,44 @@ final class MomentTours: ScreenshotTests {
         XCTAssertFalse(element("ending.clues").exists, "not a word of clues in a book that has none")
         snap("end-11-no-clues")
     }
+
+    // MARK: Ask
+
+    /// One place to ask: what was said before is in it, a way to go on names somebody of this chapter,
+    /// and every answer leads to its passages.
+    func testAskIsOneConversation() {
+        for theme in ["sepia", "dark"] {
+            launch(["-castDemo", "-readerTheme", theme])
+            openBookPage()
+            openReader()
+            showBookControls()
+            wait("book.more").tap()
+            menuItem("book.ask", "Ask").tap()
+            XCTAssertTrue(wait("ask.answer.0", 10).exists, "the conversation")
+            XCTAssertTrue(wait("ask.answer.1", 10).exists, "and the question asked before there was one")
+            let starter = scrollTo("ask.starter.0")
+            XCTAssertTrue(starter.label.hasPrefix("What do I know about "), "a way to go on about somebody here: \(starter.label)")
+            sleep(1)
+            snap("ask-20-\(theme)")
+            if theme == "sepia" { assertSepia(under: app.navigationBars["Ask"], "Ask") }
+            let question = starter.label
+            starter.tap()
+            XCTAssertEqual(wait("ask.field").value as? String, question, "ready to send, or to change")
+            wait("ask.send").tap()
+            XCTAssertTrue(wait("ask.answer.2", 30).exists)
+            sleep(1)
+            snap("ask-21-answer-\(theme)")
+            wait("ask.done").tap()
+            app.terminate()
+        }
+    }
+
+    func testAskInLargeText() {
+        launch(["-castDemo", "-readerTheme", "sepia", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        openBookPage()
+        scrollTo("bookdetail.ask").tap()
+        wait("ask.answer.1", 10)
+        sleep(1)
+        snap("ask-22-large-text")
+    }
 }

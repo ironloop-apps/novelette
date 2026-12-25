@@ -12,7 +12,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case catchUp, before, who, timeline, ask, talk, theories, afterword
+    case catchUp, before, who, timeline, ask, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -26,8 +26,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .before: return [.before]
         case .who: return [.who]
         case .timeline: return [.timeline]
-        case .ask: return [.ask]
-        case .talk: return [.talk]
+        case .ask: return AIFeature.ask.together
         case .theories: return [.theories]
         case .afterword: return [.afterword, .clues]
         default: return []
@@ -37,7 +36,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     /// Asks about the book as far as it has been read: only once it has been begun.
     var needsPlace: Bool {
         switch self {
-        case .find, .who, .timeline, .ask, .talk, .theories: return true
+        case .find, .who, .timeline, .ask, .theories: return true
         default: return false
         }
     }
@@ -52,8 +51,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .catchUp: return "Catch Up"
         case .who: return "People"
         case .timeline: return "Timeline"
-        case .ask: return "Ask the Book"
-        case .talk: return "Talk About the Book"
+        case .ask: return "Ask"
         case .theories: return "My Theories"
         case .afterword: return "After the Last Page"
         case .finish: return "Mark as Finished"
@@ -67,9 +65,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
-    /// On a button of the page's strip, where room is short.
-    var shortTitle: String { self == .talk ? "Talk About It" : title(started: true) }
-
     /// SF Symbol.
     var icon: String {
         switch self {
@@ -80,8 +75,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .catchUp: return "signpost.right"
         case .who: return "person.2"
         case .timeline: return "calendar.day.timeline.left"
-        case .ask: return "text.bubble"
-        case .talk: return "bubble.left.and.bubble.right"
+        case .ask: return "bubble.left.and.bubble.right"
         case .theories: return "lightbulb"
         case .afterword: return "text.book.closed"
         case .finish: return "checkmark.circle"
@@ -156,7 +150,7 @@ struct BookActionFacts: Equatable {
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.catchUp, .before, .who, .timeline, .ask, .talk, .theories, .afterword]
+    static let understanding: [BookAction] = [.catchUp, .before, .who, .timeline, .ask, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -194,11 +188,11 @@ enum BookActions {
                 BookActionSection(group: .book, actions: book)].filter { !$0.actions.isEmpty }
     }
 
-    /// The book page's strip: the three most used first, then the tools that were there before.
+    /// The book page's strip: the three most used first.
     /// Nothing before the book is begun, and nothing in the reader.
     static func strip(_ facts: BookActionFacts) -> [BookAction] {
         guard facts.context == .bookPage, facts.started else { return [] }
-        return [.catchUp, .who, .ask, .talk, .timeline, .theories].filter { shows($0, facts) }
+        return [.catchUp, .who, .ask, .timeline, .theories].filter { shows($0, facts) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {

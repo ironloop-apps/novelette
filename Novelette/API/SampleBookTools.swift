@@ -1,6 +1,6 @@
 import Foundation
 
-/// The tours' Talk About the Book, My Theories, Timeline, Before You Start, Word Practice and Ask
+/// The tours' Ask (its conversation), My Theories, Timeline, Before You Start, Word Practice and Ask
 /// Your Library. Answers take two polls. A question with "again" in it fails the first time.
 /// `-aiState offline` breaks every connection; `-talkHidden` holds two messages back.
 /// `-practiceOffline`: the answers to words can't be sent. Every book and word of it is invented.
@@ -62,6 +62,8 @@ enum SampleBookTools {
     ]]
 
     private static func talk(_ method: String, _ book: String, _ body: J) -> (Int, J) {
+        if SampleAsk.state == "off" { return (501, ["error": "feature off"]) }
+        if SampleAsk.state == "ratelimit", method == "POST" { return (429, ["error": "too many requests"]) }
         let finished = book == "b-2"
         if method == "DELETE" { turns[book] = []; return (200, ["ok": true]) }
         if method == "POST" {
@@ -82,7 +84,7 @@ enum SampleBookTools {
             found["status"] = "queued"
             polls[id] = 100
         } else if found["status"] as? String != "done", ready(id) {
-            if (found["question"] as? String ?? "").contains("again"), polls[id, default: 0] < 100 {
+            if (found["question"] as? String ?? "").contains("again") || SampleAsk.state == "failed", polls[id, default: 0] < 100 {
                 found["status"] = "failed"
             } else {
                 found["status"] = "done"

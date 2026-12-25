@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The tools with a sheet of their own, over the page or from the book's page.
 enum BookTool: String, Identifiable {
-    case talk, theories, timeline
+    case theories, timeline
     var id: String { rawValue }
 }
 
@@ -20,7 +20,7 @@ struct BookToolStrip: View {
             HStack(spacing: 10) {
                 ForEach(actions) { action in
                     Button { open(action) } label: {
-                        Label(action.shortTitle, systemImage: action.icon)
+                        Label(action.title(started: true), systemImage: action.icon)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.primary)
                             .padding(.horizontal, 14)
@@ -39,10 +39,9 @@ struct BookToolStrip: View {
 }
 
 extension BookTool {
-    /// The sheet a strip or menu action opens, for the three tools with a sheet of their own.
+    /// The sheet a strip or menu action opens, for the tools with a sheet of their own.
     init?(_ action: BookAction) {
         switch action {
-        case .talk: self = .talk
         case .theories: self = .theories
         case .timeline: self = .timeline
         default: return nil

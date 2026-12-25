@@ -70,7 +70,7 @@ enum LibraryAskLogic {
         }
     }
 
-    /// The marks in the text, as Ask the Book reads them.
+    /// The marks in the text, as Ask reads them.
     static func segments(_ answer: LibraryAnswer) -> [AskLogic.Segment] {
         AskLogic.segments(answer: answer.answer ?? "", citations: (answer.citations ?? []).map { BookAnswer.Citation(number: $0.number) })
     }
@@ -91,7 +91,7 @@ enum LibraryAskLogic {
         case .status(403): return "This is turned off in Settings, under Book AI."
         case .status(404): return "Ask Your Library isn't available yet."
         case .status(409): return "You haven't read any of your books yet. Read a little first."
-        case .status(429): return "Too many questions this hour, those in Ask the Book included. Try again later."
+        case .status(429): return "Too many questions this hour, those asked in a book included. Try again later."
         case .status(501): return "Book AI isn't set up yet."
         default: return "Couldn't answer right now."
         }

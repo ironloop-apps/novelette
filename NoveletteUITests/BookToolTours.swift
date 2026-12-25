@@ -1,6 +1,6 @@
 import XCTest
 
-/// Talk About the Book, My Theories, Timeline, Before You Start, Word Practice and Ask Your
+/// Ask, My Theories, Timeline, Before You Start, Word Practice and Ask Your
 /// Library, on iPhone and iPad.
 final class BookToolTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -63,51 +63,68 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "\(title) closes")
     }
 
-    // MARK: Talk
+    // MARK: Ask
 
-    func testTalkAnswersAndKeepsItsPlace() {
+    func testAskAnswersAndKeepsItsPlace() {
         launch()
         openBookPage()
         openReader()
-        pick("book.talk", "Talk About the Book")
-        XCTAssertTrue(wait("talk.promise", 8).label.contains("read so far"), "it says what it knows")
-        XCTAssertTrue(element("talk.answer.0").exists, "the conversation is where it was left")
-        let field = wait("talk.field")
+        pick("book.ask", "Ask")
+        XCTAssertTrue(wait("ask.promise", 8).label.contains("read so far"), "it says what it knows")
+        XCTAssertTrue(wait("ask.answer.0").exists, "the conversation is where it was left")
+        XCTAssertTrue(wait("ask.answer.1").exists, "with the question asked on its own after it")
+        let field = wait("ask.field")
         field.tap()
         field.typeText("What is this book about?")
-        snap("six-01-talk-typing")
-        wait("talk.send").tap()
-        XCTAssertTrue(wait("talk.pending").exists, "it says it is thinking")
-        XCTAssertTrue(wait("talk.answer.1", 20).label.contains("waiting"))
+        snap("six-01-ask-typing")
+        wait("ask.send").tap()
+        XCTAssertTrue(wait("ask.pending").exists, "it says it is thinking")
+        XCTAssertTrue(wait("ask.answer.2", 20).label.contains("waiting"))
         sleep(1)
-        snap("six-02-talk-answer")
+        snap("six-02-ask-answer")
         // A passage is a look-up: the way back is offered.
         app.swipeDown(velocity: .slow)
-        let chip = element("talk.1.cite.1")
+        let chip = element("ask.item.2").buttons.matching(identifier: "ask.cite.1").firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 5))
         chip.tap()
-        XCTAssertTrue(element("talk.done").waitForNonExistence(timeout: 6))
+        XCTAssertTrue(element("ask.done").waitForNonExistence(timeout: 6))
         XCTAssertTrue(element("ask.back").waitForExistence(timeout: 8), "back to the page is offered")
-        snap("six-03-talk-passage")
+        snap("six-03-ask-passage")
     }
 
-    func testTalkEmptyFailedHiddenAndDeleted() {
+    func testAskFailedHiddenAndDeleted() {
         launch(["-talkHidden"])
         openBookPage()
-        scrollTo("bookdetail.talk").tap()
-        XCTAssertTrue(wait("talk.hidden", 8).label.hasPrefix("2 messages"), "it says what is held back")
-        let field = wait("talk.field")
+        scrollTo("bookdetail.ask").tap()
+        XCTAssertTrue(wait("ask.hidden", 8).label.hasPrefix("2 questions"), "it says what is held back")
+        let field = wait("ask.field")
         field.tap()
         field.typeText("Tell me again")
-        wait("talk.send").tap()
-        XCTAssertTrue(wait("talk.retry", 20).exists, "an answer that failed can be asked for again")
-        snap("six-04-talk-failed")
-        wait("talk.retry").tap()
-        XCTAssertTrue(wait("talk.answer.1", 20).exists)
-        wait("talk.delete").tap()
+        wait("ask.send").tap()
+        XCTAssertTrue(wait("ask.retry", 20).exists, "an answer that failed can be asked for again")
+        snap("six-04-ask-failed")
+        wait("ask.retry").tap()
+        XCTAssertTrue(wait("ask.answer.2", 20).exists)
+        wait("ask.delete").tap()
         app.buttons["Delete Conversation"].firstMatch.tap()
-        XCTAssertTrue(wait("talk.starter.0", 8).exists, "an empty conversation offers ways to begin")
-        snap("six-05-talk-empty")
+        XCTAssertTrue(element("ask.item.1").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(wait("ask.answer.0").label.contains("cold city"), "the question asked on its own is still there")
+        snap("six-05-ask-deleted")
+    }
+
+    /// Where the conversation is off, a question goes on its own, in the same place.
+    func testAskWithoutTheConversation() {
+        launch(["-aiOff", "talk"])
+        openBookPage()
+        openReader()
+        pick("book.ask", "Ask")
+        let field = wait("ask.field")
+        field.tap()
+        field.typeText("What happened at the harbour?")
+        wait("ask.send").tap()
+        XCTAssertTrue(wait("ask.pending").exists)
+        XCTAssertTrue(wait("ask.answer.2", 40).label.contains("warm"))
+        snap("six-06-ask-single")
     }
 
     // MARK: Theories
@@ -170,7 +187,7 @@ final class BookToolTours: ScreenshotTests {
     func testABookToldInOrderHasNoTimeline() {
         launch()
         openBookPage("b-2")
-        scrollTo("bookdetail.talk")
+        scrollTo("bookdetail.ask")
         sleep(2)
         XCTAssertFalse(element("bookdetail.timeline").exists)
         snap("six-12-finished-book-page")
@@ -181,7 +198,7 @@ final class BookToolTours: ScreenshotTests {
     func testBeforeYouStart() {
         launch(["-aiBooks"])
         openBookPage("b-3")
-        XCTAssertFalse(element("bookdetail.talk").exists, "nothing to talk about before the first page")
+        XCTAssertFalse(element("bookdetail.ask").exists, "nothing to ask about before the first page")
         snap("six-13-unread-book-page")
         scrollTo("bookdetail.before").tap()
         XCTAssertTrue(wait("before.working", 5).exists, "it says it is being written")
@@ -486,12 +503,12 @@ final class BookToolTours: ScreenshotTests {
 
     // MARK: Notifications
 
-    /// A tap leads to the answer: Talk on the book's page, a question where it was asked.
+    /// A tap leads to the answer: a conversation on the book's page, a question where it was asked.
     func testANotificationOpensItsAnswer() {
         launch(["-answerTapped", "talk"])
-        XCTAssertTrue(wait("talk.answer.0", 30).exists, "the conversation opens")
+        XCTAssertTrue(wait("ask.answer.0", 30).exists, "the conversation opens")
         snap("six-30-tapped-talk")
-        wait("talk.done").tap()
+        wait("ask.done").tap()
         XCTAssertTrue(wait("bookdetail.title").exists, "over the book's page")
         app.terminate()
         launch(["-answerTapped", "ask"])
@@ -507,8 +524,8 @@ final class BookToolTours: ScreenshotTests {
         launch(["-readerTheme", "sepia"])
         openBookPage()
         openReader()
-        pick("book.talk", "Talk About the Book")
-        checkSepia("Talk About the Book", done: "talk.done")
+        pick("book.ask", "Ask")
+        checkSepia("Ask", done: "ask.done")
         pick("book.timeline", "Timeline")
         checkSepia("Timeline", done: "timeline.done")
         pick("book.theories", "My Theories")
@@ -519,10 +536,10 @@ final class BookToolTours: ScreenshotTests {
         launch(["-aiState", "offline"])
         openBookPage()
         XCTAssertFalse(element("bookdetail.timeline").exists)
-        scrollTo("bookdetail.talk").tap()
-        XCTAssertTrue(wait("talk.failed", 10).label.contains("Can't connect"))
-        snap("six-24-talk-offline")
-        wait("talk.done").tap()
+        scrollTo("bookdetail.ask").tap()
+        XCTAssertTrue(wait("ask.failed", 10).label.contains("Can't connect"))
+        snap("six-24-ask-offline")
+        wait("ask.done").tap()
         scrollTo("bookdetail.theories").tap()
         let field = wait("theories.field")
         field.tap()
@@ -533,14 +550,14 @@ final class BookToolTours: ScreenshotTests {
     }
 
     func testSwitchedOffIsGoneEverywhere() {
-        launch(["-aiBooks", "-aiOff", "talk,theories,timeline,before,libraryAsk,wordPractice"])
+        launch(["-aiBooks", "-aiOff", "ask,talk,theories,timeline,before,libraryAsk,wordPractice"])
         openBookPage()
         sleep(2)
-        for gone in ["talk", "theories", "timeline"] { XCTAssertFalse(element("bookdetail.\(gone)").exists, "\(gone) is off") }
+        for gone in ["ask", "theories", "timeline"] { XCTAssertFalse(element("bookdetail.\(gone)").exists, "\(gone) is off") }
         openReader()
         openMenu()
         XCTAssertTrue(menuItem("book.find", "Find in Book").waitForExistence(timeout: 4))
-        for (id, title) in [("book.talk", "Talk About the Book"), ("book.theories", "My Theories"), ("book.timeline", "Timeline")] {
+        for (id, title) in [("book.ask", "Ask"), ("book.theories", "My Theories"), ("book.timeline", "Timeline")] {
             XCTAssertFalse(menuItem(id, title).exists, "\(title) is off")
         }
         snap("six-26-menu-off")

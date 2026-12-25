@@ -1,6 +1,6 @@
 import Foundation
 
-// "Talk About the Book": one conversation per book. The server holds the spoiler rules (an answer
+// The conversation in Ask: one per book. The server holds the spoiler rules (an answer
 // uses only what was read, and one from further on than the reader is now is held back); here are
 // the shapes, the wording, and the same rule for the copy kept on this device.
 
@@ -81,19 +81,8 @@ enum TalkLogic {
 
     static func hiddenLine(_ count: Int) -> String? {
         guard count > 0 else { return nil }
-        return (count == 1 ? "1 message is" : "\(count) messages are")
+        return (count == 1 ? "1 question is" : "\(count) questions are")
             + " from further on in the book than you are now. \(count == 1 ? "It comes" : "They come") back when you get there."
-    }
-
-    /// The promise at the top of the conversation.
-    static func promise(finished: Bool) -> String {
-        finished ? "A conversation, back and forth. You've finished this book, so the whole story is open, ending included."
-            : "A conversation, back and forth. It only knows what you've read so far and can't tell you what happens next."
-    }
-
-    static func starters(finished: Bool) -> [String] {
-        finished ? ["What did the ending mean?", "Which character changed the most?", "What is this book really about?"]
-            : ["What do you make of the story so far?", "Why did they do that?", "What should I be noticing?"]
     }
 
     /// A heading before a turn asked in another part than the one before it.
@@ -107,13 +96,13 @@ enum TalkLogic {
 
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't connect right now. Your message is still here."
+        case .network: return "Can't connect right now. Your question is still here."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
-        case .status(400): return "That message is too long."
-        case .status(403): return "Talking about books is turned off in Settings, under Book AI."
-        case .status(404): return "Talk About the Book isn't available yet."
-        case .status(409): return "It isn't ready for another message yet. Read a little, or wait for the last answer."
-        case .status(429): return "Too many messages this hour. Try again later."
+        case .status(400): return "That question is too long."
+        case .status(403): return "Ask is turned off in Settings, under Book AI."
+        case .status(404): return "This book isn't available right now."
+        case .status(409): return "It isn't ready for another question yet. Read a little, or wait for the last answer."
+        case .status(429): return "Too many questions this hour. Try again later."
         case .status(501): return "Book AI isn't set up yet."
         default: return "Couldn't answer right now."
         }

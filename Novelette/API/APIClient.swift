@@ -431,13 +431,13 @@ final class APIClient: @unchecked Sendable {
         try await get("/api/v1/wrapped", query: ["year": String(year), "month": month, "scope": "books"])
     }
 
-    // Ask the Book and Explain
+    // Ask and Explain
     func ask(publicationId: String, question: String) async throws -> BookAnswer {
         try await send("POST", "/api/v1/publications/\(esc(publicationId))/ask", body: ["question": question])
     }
     func answer(id: String) async throws -> BookAnswer { try await get("/api/v1/asks/\(esc(id))") }
     func answers(publicationId: String) async throws -> [BookAnswer] {
-        try await get("/api/v1/publications/\(esc(publicationId))/asks", query: ["limit": "50"], as: Items<BookAnswer>.self).items ?? []
+        try await get("/api/v1/publications/\(esc(publicationId))/asks", query: ["limit": "200"], as: Items<BookAnswer>.self).items ?? []
     }
     func explain(publicationId: String, text: String, resourceId: String, progression: Double) async throws -> BookExplanation {
         let body = ExplainRequestBody(selectedText: text, locator: .init(resourceId: resourceId, progression: progression))
@@ -472,7 +472,7 @@ final class APIClient: @unchecked Sendable {
     }
     func timeline(publicationId: String) async throws -> BookTimeline { try await get("/api/v1/publications/\(esc(publicationId))/timeline") }
 
-    // Talk About the Book
+    // The conversation in Ask
     func talk(publicationId: String) async throws -> TalkThread { try await get("/api/v1/publications/\(esc(publicationId))/talk") }
     func say(publicationId: String, question: String) async throws -> TalkTurn {
         try await send("POST", "/api/v1/publications/\(esc(publicationId))/talk", body: ["question": question])

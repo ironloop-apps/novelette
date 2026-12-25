@@ -36,13 +36,13 @@ final class BookAIService {
         state.shown.on(feature) && server != .off && server != .unsupported
     }
     /// The tool's own switch, for Settings.
-    func chosen(_ feature: AIFeature) -> Bool { state.shown.chosen(feature) }
+    func chosen(_ feature: AIFeature) -> Bool { feature.together.contains(where: state.shown.chosen) }
 
     /// Whether the server has the tool at all; Settings doesn't list one it hasn't.
     func known(_ feature: AIFeature) -> Bool { state.shown.known(feature) }
 
     func set(enabled: Bool) { change { $0.set(enabled: enabled) } }
-    func set(_ feature: AIFeature, _ on: Bool) { change { $0.set(feature, on) } }
+    func set(_ feature: AIFeature, _ on: Bool) { change { state in feature.together.forEach { state.set($0, on) } } }
 
     private func change(_ edit: (inout AISwitchState) -> Void) {
         edit(&state)

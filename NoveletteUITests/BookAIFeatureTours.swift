@@ -124,20 +124,20 @@ final class BookAIFeatureTours: ScreenshotTests {
     // MARK: The book's page
 
     /// Its ••• menu lists every action there is for the book, grouped as in Books, and the page
-    /// has the three most used AI tools in one strip with Talk About It and My Theories.
+    /// has the three most used AI tools in one strip with My Theories.
     func testBookPageMenuHasEveryAction() {
         launch()
         openBookPage()
         XCTAssertTrue(wait("bookdetail.catchUp").exists, "Catch Up is on the page of a book begun")
         XCTAssertTrue(element("bookdetail.who").exists, "and People")
-        XCTAssertTrue(element("bookdetail.ask").exists, "and Ask the Book")
-        XCTAssertTrue(element("bookdetail.talk").exists, "in one strip with the tools that were there")
+        XCTAssertTrue(element("bookdetail.ask").exists, "and Ask")
+        XCTAssertTrue(element("bookdetail.theories").exists, "in one strip with My Theories")
         sleep(1)
         snap("five-27-book-page-tools")
 
         wait("bookdetail.more").tap()
         for (id, title) in [("book.read", "Continue Reading"), ("book.find", "Find in Book"), ("book.catchUp", "Catch Up"),
-                            ("book.talk", "Talk About the Book"), ("book.theories", "My Theories"),
+                            ("book.ask", "Ask"), ("book.theories", "My Theories"),
                             ("book.finish", "Mark as Finished"), ("book.startOver", "Start From Beginning")] {
             XCTAssertTrue(menuItem(id, title).waitForExistence(timeout: 3), "the menu has \(title)")
         }
@@ -298,7 +298,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Catch Up").waitForExistence(timeout: 3), "it still has the recaps, which are on")
         XCTAssertTrue(menuItem("Find in Book").exists)
-        for gone in ["Ask the Book", "People"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
+        for gone in ["Ask", "People"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
         snap("five-21-reader-menu-some-off")
         tapAt(0.5, 0.8)
         sleep(1)
@@ -335,7 +335,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
         XCTAssertFalse(element("book.catchup").exists)
-        for gone in ["Ask the Book", "People", "Catch Up"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
+        for gone in ["Ask", "People", "Catch Up"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
         snap("five-24-menu-only-find")
 
         // The end of the book is not AI: it can still be marked finished there.

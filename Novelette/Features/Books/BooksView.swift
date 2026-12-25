@@ -96,7 +96,7 @@ struct BookDetailView: View {
     @State private var theories: TheorySession?
     @State private var timeline: TimelineSession?
     @State private var before: BeforeSession?
-    /// Catch Up, People, Ask the Book and Find in Book from this page, as far
+    /// Catch Up, People, Ask and Find in Book from this page, as far
     /// as the saved place (`place`) and no further.
     @State private var ai: BookAISession?
     @State private var ask: BookAskSession?
@@ -106,7 +106,7 @@ struct BookDetailView: View {
     @State private var place: PublicationLocator?
     /// The place Catch Up's scene was last asked about: another place starts it afresh.
     @State private var lostAskedAt: String?
-    /// The question a person's card opened Ask the Book with.
+    /// The question a person's card opened Ask with.
     @State private var askDraft: String?
     @State private var showCatchUp = false
     @State private var showWho = false
@@ -255,16 +255,13 @@ struct BookDetailView: View {
                        theories: app.ai.on(.theories) ? theories : nil, label: sectionLabel, doors: endingDoors)
                 .environment(app)
         }
-        .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
+        .modifier(DetailTools(tool: $tool, showBefore: $showBefore, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
                               openBook: openEarlier, read: { app.open(book: book, from: zoomSource) },
                               who: ai?.who, upto: timelineUpto,
-                              isTheorySaved: detailTheorySaved,
-                              saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
-                              loadTheories: loadDetailTheories,
                               onDismiss: openPendingTool))
         .modifier(DetailAISheets(showCatchUp: $showCatchUp, showWho: $showWho, showAsk: $showAsk,
-                                 showFind: $showFind, ai: ai, ask: ask, lost: lost, find: find, label: sectionLabel, look: lookAt,
+                                 showFind: $showFind, ai: ai, asking: asking, lost: lost, find: find, label: sectionLabel, look: lookAt,
                                  askLost: askLost, series: series, order: readingOrder, begun: started, people: people, doors: doors, askDraft: $askDraft,
                                  isTheorySaved: detailTheorySaved,
                                  saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
@@ -304,7 +301,7 @@ struct BookDetailView: View {
     /// What the ••• menu and the strip go by: the saved place, and what is switched on.
     private var facts: BookActionFacts {
         var features = Set(AIFeature.allCases.filter { app.ai.on($0) })
-        if ask?.featureDisabled == true { features.remove(.ask) }
+        if asking?.offered != true { features.subtract(AIFeature.ask.together) }
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
                                inSeries: SeriesLogic.state(series) != .none, hasContents: !navigation.isEmpty,
                                beforeAvailable: before?.unsupported != true,
@@ -312,15 +309,14 @@ struct BookDetailView: View {
                                offline: BookOfflineState.of(book, in: app.books))
     }
 
-    /// The three most used AI tools, then Talk, Timeline and My Theories; the Timeline only where
-    /// the book jumps in time.
+    /// The three most used AI tools, then Timeline and My Theories; the Timeline only where the book
+    /// jumps in time.
     private var strip: [BookAction] { BookActions.strip(facts) }
 
     /// Under a menu entry: why it has nothing yet, or that something new waits.
     private func detail(_ action: BookAction) -> String? {
         switch action {
-        case .ask: return ask?.hasNewAnswer == true ? "New answer" : nil
-        case .talk: return talk?.unseen != nil ? "New reply" : nil
+        case .ask: return asking?.hasNew == true ? "New answer" : nil
         default: return nil
         }
     }
@@ -337,7 +333,7 @@ struct BookDetailView: View {
         case .who: showWho = true
         case .ask: showAsk = true
         case .afterword: showAfterword = true
-        case .talk, .theories, .timeline: tool = BookTool(action)
+        case .theories, .timeline: tool = BookTool(action)
         case .finish:
             Task {
                 do { try await app.setFinished(book.id, true) } catch { failure = error.localizedDescription }
@@ -399,7 +395,12 @@ struct BookDetailView: View {
         return PersonDoors(jump: { place, position in close(); lookAt(place, position) },
                            map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
                            mentions: { card in after { findMentions(of: card) } },
-                           ask: app.ai.on(.ask) && ask?.featureDisabled != true ? { question in after { askDraft = question; showAsk = true } } : nil)
+                           ask: asking?.offered == true ? { question in after { askDraft = question; showAsk = true } } : nil)
+    }
+
+    private var asking: BookAsking? {
+        guard let talk, let ask else { return nil }
+        return BookAsking(talk: talk, ask: ask, ai: app.ai)
     }
 
     private var endingDoors: EndingDoors {
@@ -461,7 +462,7 @@ struct BookDetailView: View {
             // Once the page has slid in: a sheet can't open from one still moving.
             try? await Task.sleep(nanoseconds: 600_000_000)
             switch event.type {
-            case "talk" where app.ai.on(.talk): tool = .talk
+            case "talk" where asking?.offered == true: showAsk = true
             case "theory" where app.ai.on(.theories): tool = .theories
             case "afterword" where app.ai.on(.afterword) && book.finished == true: showAfterword = true
             default: break
@@ -828,7 +829,7 @@ final class BookReaderModel {
     }
     /// The panel open now makes way for this tool.
     func queueTool(_ tool: BookTool) { afterwards = { [weak self] in self?.requestedTool = tool } }
-    /// What Ask the Book opens with.
+    /// What Ask opens with.
     var askDraft: String?
     var askRequests = 0
     var requestedTool: BookTool?
@@ -1193,8 +1194,13 @@ final class BookReaderModel {
     var ask: BookAskSession?
     /// Find in Book session, kept while the book stays open.
     var find: BookFindSession?
+    /// Ask: the conversation, with the questions asked one by one.
+    var asking: BookAsking? {
+        guard let talk, let ask else { return nil }
+        return BookAsking(talk: talk, ask: ask, ai: app.ai)
+    }
     /// Ask and Explain, unless switched off or missing from the server.
-    var offerAsk: Bool { offers(.ask) && !(ask?.featureDisabled ?? false) }
+    var offerAsk: Bool { ai?.offered == true && asking?.offered == true }
     var offerExplain: Bool { offers(.explain) && !(ask?.featureDisabled ?? false) }
     var offerWho: Bool { offers(.who) }
     var offerCatchUp: Bool { offers(.previously) || offers(.lost) || (offers(.series) && ai?.seriesState != SeriesState.none) }
@@ -1218,7 +1224,6 @@ final class BookReaderModel {
     @ObservationIgnored private var lostPlace = ""
     @ObservationIgnored private var lostShown: Date?
 
-    var offerTalk: Bool { offers(.talk) && talk != nil }
     var offerTheories: Bool { offers(.theories) && theories != nil }
     var offerTimeline: Bool { offers(.timeline) && timeline?.isReady == true }
     var talk: TalkSession?
@@ -3308,24 +3313,13 @@ struct BookReaderView: View {
             EndCard(model: model, more: model.hasEnding, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if askOffered, let ask = model?.ask, let unseen = ask.unseen {
-            AskAnswerBanner(
-                question: unseen.question,
-                view: {
-                    ask.dismissBanner()
-                    showAsk = true
-                },
-                close: { ask.closeBanner() }
-            )
+        } else if askOffered, let asking = model?.asking, let unseen = asking.unseen {
+            AskAnswerBanner(question: unseen, view: { asking.dismissBanner(); showAsk = true }, close: { asking.closeBanner() })
             .readerPanelScheme(palette)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, model.offerExplain, let ask = model.ask, let ready = ask.unseenExplanation {
             AskAnswerBanner(title: "Your explanation is ready", question: ready.selection.text,
                             view: { ask.dismissExplainBanner(); model.explain(ready.selection) }, close: { ask.dismissExplainBanner() })
-                .readerPanelScheme(palette)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let model, model.offerTalk, let talk = model.talk, let unseen = talk.unseen {
-            AskAnswerBanner(question: unseen.question, view: { talk.dismissBanner(); tool = .talk }, close: { talk.dismissBanner() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -3537,8 +3531,7 @@ struct BookReaderView: View {
                 try? await Task.sleep(nanoseconds: 700_000_000)
             }
             switch event.type {
-            case "ask" where model.offerAsk: model.ask?.dismissBanner(); showAsk = true
-            case "talk" where model.offerTalk: model.talk?.dismissBanner(); tool = .talk
+            case "ask" where model.offerAsk, "talk" where model.offerAsk: model.asking?.dismissBanner(); showAsk = true
             case "theory" where model.offerTheories: tool = .theories
             case "afterword" where model.offerAfterword: showAfterword = true
             case "lost" where app.ai.on(.lost): model.showLost(event.id); showCatchUp = true
@@ -3598,19 +3591,21 @@ struct BookReaderView: View {
                 whoPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: $showAsk, onDismiss: { model?.askDraft = nil; model?.presentPending() }) {
-                if let ask = model?.ask {
-                    AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }, onJump: { jumpToCitation($0) },
-                                suggested: model?.askDraft,
-                                isTheorySaved: { text in model?.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
-                                saveAsTheory: (model?.offerTheories == true && model?.finished != true) ? { text in
-                                    guard let theories = model?.theories else { return }
-                                    theories.draft = TheoryLogic.prefill(text)
-                                    model?.queueTool(.theories)
-                                    showAsk = false
-                                } : nil)
+                if let asking = model?.asking {
+                    AskView(asking: asking, people: model?.people, sectionLabel: { model?.sectionLabel(position: $0) }, jump: { jumpToCitation($0) },
+                            suggested: model?.askDraft,
+                            isTheorySaved: { text in model?.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
+                            saveAsTheory: (model?.offerTheories == true && model?.finished != true) ? { text in
+                                guard let theories = model?.theories else { return }
+                                theories.draft = TheoryLogic.prefill(text)
+                                model?.queueTool(.theories)
+                                showAsk = false
+                            } : nil)
                     .task { if let theories = model?.theories, model?.offerTheories == true, model?.finished != true, !theories.loaded { await theories.load() } }
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
+                    // It answers as far as the server knows the book was read.
+                    .onAppear { model?.save() }
                 }
             }
             .sheet(isPresented: $showFind, onDismiss: { model?.presentPending() }) {
@@ -3684,7 +3679,7 @@ struct BookReaderView: View {
             // On a first launch the server hasn't said yet what it has.
             await app.ai.refreshStatus()
             if m.timeline?.timeline == nil { await m.loadTimeline() }
-            if m.offerTalk { await m.talk?.resume() }
+            if m.offerAsk { await m.talk?.resume() }
             if m.offerTheories { await m.theories?.resume() }
         }
         // For the tours: the card a selected name opens, as the simulator can't select one reliably.
@@ -3761,8 +3756,7 @@ struct BookReaderView: View {
     private func readerFacts(_ model: BookReaderModel) -> BookActionFacts {
         let offered = model.ai?.offered ?? false
         var ai = Set(AIFeature.allCases.filter { offered && app.ai.on($0) })
-        if !askOffered { ai.remove(.ask) }
-        if !model.offerTalk { ai.remove(.talk) }
+        if !askOffered { ai.subtract(AIFeature.ask.together) }
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
@@ -3772,8 +3766,7 @@ struct BookReaderView: View {
 
     private func readerDetail(_ action: BookAction, _ model: BookReaderModel) -> String? {
         switch action {
-        case .ask: return model.ask?.hasNewAnswer == true ? "New answer" : nil
-        case .talk: return model.talk?.unseen != nil ? "New reply" : nil
+        case .ask: return model.asking?.hasNew == true ? "New answer" : nil
         default: return nil
         }
     }
@@ -3786,7 +3779,7 @@ struct BookReaderView: View {
         case .who: showWho = true
         case .ask: showAsk = true
         case .afterword: showAfterword = true
-        case .talk, .theories, .timeline: tool = BookTool(action)
+        case .theories, .timeline: tool = BookTool(action)
         case .finish: Task { await model.markFinished() }
         case .download, .updateOffline, .retryOffline: app.books.download(model.book)
         case .cancelOffline: app.books.cancel(model.book.id)
@@ -3903,7 +3896,7 @@ private struct BriefSheets: ViewModifier {
     }
 }
 
-/// Talk About the Book, My Theories and Timeline over the page.
+/// My Theories and Timeline over the page.
 private struct ToolSheets: ViewModifier {
     let model: BookReaderModel?
     let palette: ReaderPalette
@@ -3923,19 +3916,6 @@ private struct ToolSheets: ViewModifier {
     @ViewBuilder private func sheet(_ tool: BookTool) -> some View {
         if let model {
             switch tool {
-            case .talk:
-                if let talk = model.talk {
-                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) },
-                                 jump: { jump($0.locator, $0.position) },
-                                 isTheorySaved: { text in model.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
-                                 saveAsTheory: (model.offerTheories && !model.finished) ? { text in
-                                     guard let theories = model.theories else { return }
-                                     theories.draft = TheoryLogic.prefill(text)
-                                     model.queueTool(.theories)
-                                     self.tool = nil
-                                 } : nil)
-                    .task { if let theories = model.theories, model.offerTheories, !model.finished, !theories.loaded { await theories.load() } }
-                }
             case .theories:
                 if let theories = model.theories {
                     BookTheoriesView(session: theories, sectionLabel: { model.sectionLabel(position: $0) }, jump: jump)
@@ -3958,7 +3938,6 @@ private struct ToolSheets: ViewModifier {
 private struct DetailTools: ViewModifier {
     @Binding var tool: BookTool?
     @Binding var showBefore: Bool
-    let talk: TalkSession?
     let theories: TheorySession?
     let timeline: TimelineSession?
     let before: BeforeSession?
@@ -3970,21 +3949,12 @@ private struct DetailTools: ViewModifier {
     let read: () -> Void
     let who: PublicationWho?
     let upto: Int?
-    let isTheorySaved: (String) -> Bool
-    let saveAsTheory: ((String) -> Void)?
-    let loadTheories: () -> Void
     let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $tool, onDismiss: onDismiss) { tool in
                 switch tool {
-                case .talk:
-                    if let talk {
-                        BookTalkView(session: talk, sectionLabel: label, jump: { look($0.locator, $0.position) },
-                                     isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)
-                            .task { loadTheories() }
-                    }
                 case .theories:
                     if let theories { BookTheoriesView(session: theories, sectionLabel: label, jump: look) }
                 case .timeline:
@@ -4001,8 +3971,8 @@ private struct DetailTools: ViewModifier {
     }
 }
 
-/// The reader's AI sheets from the book's page, for its saved place: Catch Up, People, Ask the
-/// Book and Find in Book. A passage they point at opens the book there as a
+/// The reader's AI sheets from the book's page, for its saved place: Catch Up, People, Ask and
+/// Find in Book. A passage they point at opens the book there as a
 /// look-up, so the saved place stays.
 private struct DetailAISheets: ViewModifier {
     @Environment(AppModel.self) private var app
@@ -4011,7 +3981,7 @@ private struct DetailAISheets: ViewModifier {
     @Binding var showAsk: Bool
     @Binding var showFind: Bool
     let ai: BookAISession?
-    let ask: BookAskSession?
+    let asking: BookAsking?
     let lost: BriefSession?
     let find: BookFindSession?
     let label: (Int) -> String?
@@ -4039,8 +4009,8 @@ private struct DetailAISheets: ViewModifier {
                 if let ai, let people { PeopleView(ai: ai, people: people, doors: doors, mapped: app.ai.on(.connections)) }
             }
             .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil; onAskDismiss() }) {
-                if let ask {
-                    AskBookView(session: ask, sectionLabel: label, onJump: { citation in
+                if let asking {
+                    AskView(asking: asking, people: people, sectionLabel: label, jump: { citation in
                         showAsk = false
                         look(citation.locator, citation.position)
                     }, suggested: askDraft, isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)

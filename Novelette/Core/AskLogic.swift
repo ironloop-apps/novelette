@@ -1,6 +1,6 @@
 import Foundation
 
-// "Ask the Book" and "Explain" wire models and pure rules, kept Foundation-only so they
+// "Ask" and "Explain" wire models and pure rules, kept Foundation-only so they
 // are unit tested in NoveletteTests/Portable without Xcode.
 
 /// POST /publications/{id}/ask, GET /asks/{id}, GET /publications/{id}/asks.
@@ -116,7 +116,7 @@ enum AskLogic {
         case 400: return "That request wasn't valid."
         case 404: return "This book isn't available right now."
         case 429: return "Too many questions this hour. Try again later."
-        case 501: return "Ask the Book isn't turned on."
+        case 501: return "Ask isn't turned on."
         default: return "Couldn't answer right now."
         }
     }

@@ -12,7 +12,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
     enum Group: String, CaseIterable, Identifiable {
         case reading = "While Reading", finished = "After a Book", choosing = "Your Library"
         var id: String { rawValue }
-        var features: [AIFeature] { AIFeature.allCases.filter { $0.group == self } }
+        var features: [AIFeature] { AIFeature.allCases.filter { $0.group == self && !$0.isPart } }
     }
 
     var group: Group {
@@ -30,8 +30,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .connections: return "Cast Map"
         case .timeline: return "Timeline"
         case .lost: return "Catch Up: This Scene"
-        case .ask: return "Ask the Book"
-        case .talk: return "Talk About the Book"
+        case .ask, .talk: return "Ask"
         case .theories: return "My Theories"
         case .explain: return "Explain"
         case .marginNotes: return "Margin Notes"
@@ -58,8 +57,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .connections: return "What the people are to each other, on a map and on their cards."
         case .timeline: return "What happened when, in books that jump in time."
         case .lost: return "Where you are, who is there, and what led here."
-        case .ask: return "Answers questions from what you've read."
-        case .talk: return "A conversation about a book, only as far as you've read."
+        case .ask, .talk: return "Answers about a book, only from what you've read."
         case .theories: return "Your guesses, checked once you finish the book."
         case .explain: return "Explains a passage you select."
         case .marginNotes: return "A small mark beside a word or a hint, with a short note behind it."
@@ -77,6 +75,12 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .tags: return "What a book is like, on its page."
         }
     }
+
+    /// The server's switches this one stands for: Ask is one tool here, a conversation and single
+    /// questions there.
+    var together: Set<AIFeature> { self == .ask ? [.ask, .talk] : [self] }
+    /// Has no switch of its own.
+    var isPart: Bool { self == .talk }
 
     /// The tool this one is opened from: off without it.
     var parent: AIFeature? {

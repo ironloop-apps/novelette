@@ -1,6 +1,6 @@
 import XCTest
 
-/// "Ask the Book" and "Explain" tours against the sample server: asking while reading continues,
+/// Ask and "Explain" tours against the sample server: asking while reading continues,
 /// the unobtrusive answer banner, citation jumps with Back to Your Page, empty/failed/rate-limit
 /// states, 501 feature-off hiding, and passage explanations.
 final class BookAskTours: ScreenshotTests {
@@ -30,8 +30,8 @@ final class BookAskTours: ScreenshotTests {
     private func openAskFromMenu() {
         showBookControls()
         wait("book.more").tap()
-        let entry = menuItem("book.ask", "Ask the Book")
-        XCTAssertTrue(entry.waitForExistence(timeout: 3), "Ask the Book appears first in the AI menu")
+        let entry = menuItem("book.ask", "Ask")
+        XCTAssertTrue(entry.waitForExistence(timeout: 3), "Ask is in the menu")
         XCTAssertTrue(entry.isEnabled)
         entry.tap()
     }
@@ -44,7 +44,7 @@ final class BookAskTours: ScreenshotTests {
         openReader()
         openAskFromMenu()
 
-        XCTAssertTrue(wait("ask.item.0").exists, "earlier answered question is listed")
+        XCTAssertTrue(wait("ask.item.1").exists, "a question asked on its own stands after the older talk")
         XCTAssertTrue(wait("ask.cite.1").exists)
         snap("ask-01-earlier-questions")
 
@@ -73,7 +73,7 @@ final class BookAskTours: ScreenshotTests {
         snap("ask-03-banner")
 
         wait("ask.banner.view").tap()
-        let newItem = wait("ask.item.1")
+        let newItem = wait("ask.item.2")
         let cite1 = newItem.buttons.matching(identifier: "ask.cite.1").firstMatch
         XCTAssertTrue(cite1.waitForExistence(timeout: 8), "new answer shows citation 1")
         snap("ask-04-answer-with-citations")
@@ -97,7 +97,8 @@ final class BookAskTours: ScreenshotTests {
         openAskFromMenu()
         let field = wait("ask.field")
         field.tap()
-        field.typeText("Who keeps the map?\n")
+        field.typeText("Who keeps the map?")
+        wait("ask.send").tap()
         wait("ask.pending")
         wait("ask.done").tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 4))
@@ -111,7 +112,7 @@ final class BookAskTours: ScreenshotTests {
         XCTAssertTrue(element("ask.banner").waitForNonExistence(timeout: 15), "the banner leaves by itself")
         showBookControls()
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("book.ask", "Ask the Book").waitForExistence(timeout: 3))
+        XCTAssertTrue(menuItem("book.ask", "Ask").waitForExistence(timeout: 3))
         sleep(1)
         snap("ask-14-menu-new-answer")
     }
@@ -128,12 +129,12 @@ final class BookAskTours: ScreenshotTests {
         openAskFromMenu()
 
         XCTAssertFalse(element("ask.item.0").exists)
-        let example = wait("ask.example.0")
+        let example = wait("ask.starter.0")
         snap("ask-07-empty-state")
 
         example.tap()
         let field = wait("ask.field")
-        XCTAssertFalse((field.value as? String ?? "").isEmpty, "tapping an example fills the field")
+        XCTAssertFalse((field.value as? String ?? "").isEmpty, "tapping a starter fills the field")
         wait("ask.send").tap()
         XCTAssertTrue(wait("ask.item.0").exists)
         XCTAssertTrue(wait("ask.pending").exists)
@@ -149,11 +150,12 @@ final class BookAskTours: ScreenshotTests {
 
         let field = wait("ask.field")
         field.tap()
-        field.typeText("Will this time out?\n")
+        field.typeText("Will this time out?")
+        wait("ask.send").tap()
         XCTAssertTrue(wait("ask.retry", 20).exists, "failed answer offers Try Again")
         snap("ask-09-failed")
         wait("ask.retry").tap()
-        XCTAssertTrue(wait("ask.pending", 5).exists, "Try Again resubmits the question")
+        XCTAssertTrue(wait("ask.pending", 5).exists, "Try Again asks it again")
         app.terminate()
 
         launch(["-askState", "ratelimit"])
@@ -163,13 +165,14 @@ final class BookAskTours: ScreenshotTests {
 
         let limitedField = wait("ask.field")
         limitedField.tap()
-        limitedField.typeText("Another question\n")
+        limitedField.typeText("Another question")
+        wait("ask.send").tap()
         let error = wait("ask.error", 8)
         XCTAssertTrue(error.label.contains("Too many"), "rate limit explains why: \(error.label)")
         snap("ask-10-ratelimit")
     }
 
-    /// (d) Server 501 hides Ask the Book and Explain for the session; AI off hides the menu.
+    /// (d) Server 501 hides Ask and Explain for the session; AI off hides the menu.
     func testFeatureOffHidesEntries() {
         launch(["-askState", "off"])
         openBook("b-1")
@@ -179,7 +182,7 @@ final class BookAskTours: ScreenshotTests {
 
         showBookControls()
         wait("book.more").tap()
-        XCTAssertFalse(menuItem("book.ask", "Ask the Book").exists, "501 hides Ask the Book for the session")
+        XCTAssertFalse(menuItem("book.ask", "Ask").exists, "501 hides Ask for the session")
         snap("ask-11-feature-off-501")
         app.terminate()
 
@@ -190,7 +193,7 @@ final class BookAskTours: ScreenshotTests {
         // The ••• menu is always there; with the AI off it has only the book's own actions.
         wait("book.more").tap()
         XCTAssertTrue(menuItem("book.finish", "Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
-        XCTAssertFalse(menuItem("book.ask", "Ask the Book").exists, "AI off hides Ask the Book")
+        XCTAssertFalse(menuItem("book.ask", "Ask").exists, "AI off hides Ask")
         XCTAssertFalse(menuItem("book.who", "People").exists, "and the other AI tools")
         snap("ask-12-ai-off")
     }

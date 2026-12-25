@@ -22,7 +22,7 @@ final class BookActionsTests: XCTestCase {
         XCTAssertEqual(sections.map(\.group), [.reading, .understand, .book])
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo, .find])
         XCTAssertEqual(actions(facts, .understand),
-                       [.catchUp, .who, .timeline, .ask, .talk, .theories],
+                       [.catchUp, .who, .timeline, .ask, .theories],
                        "no Before You Start once begun, no ending before the end")
         XCTAssertEqual(actions(facts, .book), [.finish, .startOver, .download])
     }
@@ -67,7 +67,7 @@ final class BookActionsTests: XCTestCase {
         var reader = BookActionFacts(context: .reader, ai: allAI, hasContents: true, offline: .current)
         reader.timelineReady = true
         XCTAssertEqual(actions(reader, .reading), [.goTo, .find], "the book is open already")
-        XCTAssertEqual(actions(reader, .understand), [.catchUp, .who, .timeline, .ask, .talk, .theories],
+        XCTAssertEqual(actions(reader, .understand), [.catchUp, .who, .timeline, .ask, .theories],
                        "begun by being open; never Before You Start")
         XCTAssertEqual(actions(reader, .book), [.finish], "the copy being read isn't removed under it")
         reader.ai = [.series]
@@ -91,16 +91,15 @@ final class BookActionsTests: XCTestCase {
     func testTheStripLeadsWithTheThreeMostUsed() {
         var facts = page()
         facts.timelineReady = true
-        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .talk, .timeline, .theories])
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .timeline, .theories])
         facts.timelineReady = false
-        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .talk, .theories], "a book told in order has no Timeline")
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories], "a book told in order has no Timeline")
         XCTAssertTrue(BookActions.strip(page(started: false)).isEmpty, "nothing before the first page")
-        XCTAssertEqual(BookAction.talk.shortTitle, "Talk About It")
     }
 
     func testEveryActionHasWordsAndAnIcon() {
         XCTAssertEqual(BookActions.understanding.map { $0.title(started: true) },
-                       ["Catch Up", "Before You Start", "People", "Timeline", "Ask the Book", "Talk About the Book", "My Theories", "After the Last Page"])
+                       ["Catch Up", "Before You Start", "People", "Timeline", "Ask", "My Theories", "After the Last Page"])
         for action in BookAction.allCases {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)

@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 @testable import Novelette
 
-/// Talk About the Book, My Theories, Timeline, Before You Start, Word Practice, Ask Your Library.
+/// Ask, My Theories, Timeline, Before You Start, Word Practice, Ask Your Library.
 final class BookToolsTests: XCTestCase {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -41,8 +41,8 @@ final class BookToolsTests: XCTestCase {
         let turns = [turn("a", 0, label: "Part 1"), turn("b", 0, label: "Part 1"), turn("c", 1, label: "Part 2"), turn("d", nil, finished: true)]
         XCTAssertEqual(turns.indices.map { TalkLogic.heading(turns, at: $0) }, ["In Part 1", nil, "In Part 2", "After finishing"])
         XCTAssertNil(TalkLogic.hiddenLine(0))
-        XCTAssertTrue(TalkLogic.hiddenLine(1)?.hasPrefix("1 message is") == true)
-        XCTAssertTrue(TalkLogic.hiddenLine(3)?.hasPrefix("3 messages are") == true)
+        XCTAssertTrue(TalkLogic.hiddenLine(1)?.hasPrefix("1 question is") == true)
+        XCTAssertTrue(TalkLogic.hiddenLine(3)?.hasPrefix("3 questions are") == true)
     }
 
     func testATurnHeldBackIsNotPutBack() {
@@ -254,7 +254,7 @@ final class BookToolsTests: XCTestCase {
 
     func testLibraryErrorsSayWhatHappened() {
         XCTAssertTrue(LibraryAskLogic.message(for: .status(409)).contains("haven't read any"))
-        XCTAssertTrue(LibraryAskLogic.message(for: .status(429)).contains("Ask the Book included"))
+        XCTAssertTrue(LibraryAskLogic.message(for: .status(429)).contains("asked in a book included"))
         XCTAssertTrue(LibraryAskLogic.message(for: .status(403)).contains("turned off"))
     }
 

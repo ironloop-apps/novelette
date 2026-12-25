@@ -544,21 +544,15 @@ final class PeopleTours: ScreenshotTests {
     func testAskingAfterTheCastMap() {
         openMap()
         closeMap()
-        pick("book.ask", "Ask the Book")
+        pick("book.ask", "Ask")
         let field = wait("ask.field")
         field.tap()
-        field.typeText("Who keeps the map?\n")
+        field.typeText("Who keeps the map?")
+        wait("ask.send").tap()
         XCTAssertTrue(wait("ask.pending").exists, "the question is sent")
-        XCTAssertTrue(wait("ask.item.1", 40).buttons.matching(identifier: "ask.cite.1").firstMatch.waitForExistence(timeout: 40),
+        XCTAssertTrue(wait("ask.item.2", 40).buttons.matching(identifier: "ask.cite.1").firstMatch.waitForExistence(timeout: 40),
                       "and its answer still arrives")
         wait("ask.done").tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 4))
-        pick("book.talk", "Talk About the Book")
-        let say = wait("talk.field")
-        say.tap()
-        say.typeText("And who drew it?")
-        wait("talk.send").tap()
-        XCTAssertTrue(wait("talk.pending", 8).exists, "Talk About the Book still sends")
     }
 
     /// From the book's page too. Started over, that forgets everyone the reader hasn't met again;
@@ -596,12 +590,12 @@ final class PeopleTours: ScreenshotTests {
         sleep(1)
         snap("menu-01-book-page")
         func check(_ place: String) {
-            for (id, title) in [("book.catchUp", "Catch Up"), ("book.who", "People"), ("book.ask", "Ask the Book"), ("book.theories", "My Theories")] {
+            for (id, title) in [("book.catchUp", "Catch Up"), ("book.who", "People"), ("book.ask", "Ask"), ("book.theories", "My Theories")] {
                 let entry = menuItem(id, title)
                 XCTAssertTrue(entry.waitForExistence(timeout: 4), "\(title) in \(place)")
                 XCTAssertTrue(entry.isEnabled, "\(title) opens")
             }
-            for gone in ["Previously On", "I'm Lost", "Who's Who", "Cast Map", "Story So Far"] {
+            for gone in ["Previously On", "I'm Lost", "Who's Who", "Cast Map", "Story So Far", "Ask the Book", "Talk About the Book"] {
                 XCTAssertFalse(menuItem(nil, gone).exists, "\(gone) is part of another in \(place)")
             }
         }

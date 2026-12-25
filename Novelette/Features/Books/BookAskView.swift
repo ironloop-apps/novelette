@@ -1,6 +1,7 @@
 import SwiftUI
 
-// "Talk About the Book": a conversation that reads like Messages, about what has been read so far.
+// Ask: one conversation about the book that reads like Messages, about what has been read so far.
+// Every answer carries its passages, and what was asked before stays in it by its date.
 
 /// One book's conversation. The server keeps it for every device; this one keeps a copy to read
 /// offline, along with the words not sent yet.
@@ -24,10 +25,12 @@ final class TalkSession {
     private(set) var loadError: String?
     private(set) var sending = false
     private(set) var sendError: String?
-    var draft = "" { didSet { if draft != oldValue { sendError = nil; store.write(draft, key: "talk-draft:\(bookId)") } } }
+    /// The server hasn't the conversation (an older one, or its AI is off).
+    private(set) var missing = false
+    var draft = AskDraft() { didSet { if draft != oldValue { sendError = nil; store.write(draft, key: draftKey) } } }
     /// An answer that arrived with the conversation closed, for the banner over the page.
     private(set) var unseen: TalkTurn?
-    /// The turn a passage was opened from: coming back, the conversation is there again.
+    /// The entry a passage was opened from: coming back, the conversation is there again.
     @ObservationIgnored var left: String?
 
     @ObservationIgnored private var open = false
@@ -41,25 +44,71 @@ final class TalkSession {
         self.api = api
         self.store = store
         self.place = place
-        draft = store.read(String.self, key: "talk-draft:\(bookId)") ?? ""
+        draft = keptDraft
         finished = place().finished
     }
 
+    private var draftKey: String { "ask-draft:\(bookId)" }
+    /// With the words kept from when it was Talk About the Book.
+    private var keptDraft: AskDraft {
+        store.read(AskDraft.self, key: draftKey) ?? AskDraft(store.read(String.self, key: "talk-draft:\(bookId)") ?? "")
+    }
+
     var waiting: Bool { turns.contains(where: \.isPending) }
+    /// Where the reader is now, for what may be shown.
+    var placeNow: (position: Int?, finished: Bool) { place() }
+
+    /// Asked here and not looked at since. Kept across launches: an answer stays new until the
+    /// conversation is opened, however long the banner was missed for.
+    private(set) var unread: [String] = []
+    private var unreadKey: String { "talk-unread:\(bookId)" }
+    var hasNew: Bool { turns.contains { unread.contains($0.id) && $0.isDone } }
+
+    /// Read from the disk each time: the book's page and its reader each have a session.
+    private func markUnread(_ change: (inout [String]) -> Void) {
+        let before = store.read([String].self, key: unreadKey) ?? []
+        unread = before
+        change(&unread)
+        if unread != before { store.write(unread, key: unreadKey) }
+    }
+
+    /// With the conversation open, everything that has settled has been seen.
+    private func markSeen() {
+        guard open else { return }
+        let settled = Set(turns.filter { !$0.isPending }.map(\.id))
+        markUnread { $0.removeAll(where: settled.contains) }
+    }
+
+    /// The banner's close button: read enough of it to say no.
+    func closeBanner() {
+        if let id = unseen?.id { markUnread { $0.removeAll { $0 == id } } }
+        dismissBanner()
+    }
 
     func setOpen(_ now: Bool) {
         open = now
-        guard now else { return }
+        guard now else { return draft.closed() }
+        missing = false
         dismissBanner()
+        markSeen()
         // Watch from close up: the slower wait of a closed sheet may have just begun.
         poller?.cancel()
         poller = nil
         Task { await load() }
     }
 
-    /// The book is open: an answer still being written when it was closed is waited for.
+    /// The book is open: an answer still being written when it was closed is waited for, and one
+    /// that came meanwhile is told of.
     func resume() async {
-        if let saved = store.read(Saved.self, key: "talk:\(bookId)"), saved.turns.contains(where: \.isPending) { await load() }
+        markUnread { _ in }
+        let saved = store.read(Saved.self, key: "talk:\(bookId)")
+        guard !unread.isEmpty || saved?.turns.contains(where: \.isPending) == true else { return }
+        await load()
+        guard loaded, !closed, !open else { return }
+        // Put away with the place, or deleted elsewhere.
+        let here = Set(turns.map(\.id))
+        markUnread { $0.removeAll { !here.contains($0) } }
+        if let answered = turns.last(where: { unread.contains($0.id) && $0.isDone }) { announce(answered) }
     }
 
     func load() async {
@@ -77,6 +126,8 @@ final class TalkSession {
             loaded = true
             loadError = nil
         } catch is CancellationError {
+        } catch APIError.status(let code) where code == 404 || code == 501 {
+            (missing, loadError) = (true, nil)
         } catch {
             loadError = TalkLogic.message(for: (error as? APIError) ?? .status(500))
         }
@@ -91,12 +142,13 @@ final class TalkSession {
         finished = thread.finished ?? false
         full = TalkLogic.full(thread)
         keep()
+        markSeen()
     }
 
     private func keep() { store.write(Saved(turns: turns, finished: finished), key: "talk:\(bookId)") }
 
     func send() async {
-        guard let question = AskLogic.validate(draft), !sending, !waiting, !closed else { return }
+        guard let question = AskLogic.validate(draft.text), !sending, !waiting, !closed else { return }
         sending = true
         sendError = nil
         defer { sending = false }
@@ -105,8 +157,9 @@ final class TalkSession {
             guard !closed else { return }
             sent.insert(turn.id)
             left = nil
+            markUnread { $0.append(turn.id) }
             withAnimation(.snappy) { turns.append(turn) }
-            if AskLogic.validate(draft) == question { draft = "" }
+            wasSent(question)
             keep()
             poll()
         } catch is CancellationError {
@@ -115,9 +168,15 @@ final class TalkSession {
         }
     }
 
+    /// The field's words are on their way: whatever was typed since stays.
+    func wasSent(_ question: String) {
+        if AskLogic.validate(draft.text) == question { draft.sent() }
+    }
+
     func retry(_ turn: TalkTurn) async {
         do {
             replace(try await api.retryTalk(id: turn.id))
+            markUnread { if !$0.contains(turn.id) { $0.append(turn.id) } }
             poll()
         } catch {
             sendError = TalkLogic.message(for: (error as? APIError) ?? .status(500))
@@ -163,7 +222,8 @@ final class TalkSession {
         guard closed else { return }
         closed = false
         // Written on from the book's page or from the reader, whichever was open last.
-        draft = store.read(String.self, key: "talk-draft:\(bookId)") ?? ""
+        draft = keptDraft
+        markUnread { _ in }
         poll()
     }
 
@@ -178,6 +238,7 @@ final class TalkSession {
         guard let i = turns.firstIndex(where: { $0.id == turn.id }) else { return }
         withAnimation(.snappy) { turns[i] = turn }
         keep()
+        markSeen()
     }
 
     /// Asks after the answer until it is in: often while the conversation shows, now and then after.
@@ -217,40 +278,99 @@ final class TalkSession {
     }
 }
 
-struct BookTalkView: View {
+/// The conversation and the questions asked one by one, as one: what the sheet shows, what the
+/// menu and the banner tell of, and which way the next question goes.
+@MainActor
+struct BookAsking {
+    let talk: TalkSession
+    let ask: BookAskSession
+    let ai: BookAIService
+
+    private var talks: Bool { ai.on(.talk) && !talk.missing }
+    private var asks: Bool { ai.on(.ask) && !ask.featureDisabled }
+    var offered: Bool { talks || asks }
+    var way: AskThreadLogic.Way? { AskThreadLogic.way(talks: talks, asks: asks, full: talk.full) }
+    var canRetryQuestions: Bool { asks }
+
+    private var shown: (questions: [BookAnswer], held: Int) {
+        let here = talk.placeNow
+        return AskThreadLogic.shown(ask.items, position: here.position, finished: here.finished)
+    }
+
+    func content() -> (entries: [AskEntry], hidden: Int) {
+        let mine = shown
+        return (AskThreadLogic.entries(turns: talk.turns, questions: mine.questions), talk.hidden + mine.held)
+    }
+
+    var hasNew: Bool { talk.hasNew || ask.hasNewAnswer }
+    /// The question whose answer came with the sheet closed.
+    var unseen: String? { (talk.unseen?.question ?? ask.unseen?.question).flatMap { offered ? $0 : nil } }
+    func closeBanner() { talk.closeBanner(); ask.closeBanner() }
+    func dismissBanner() { talk.dismissBanner(); ask.dismissBanner() }
+
+    func setOpen(_ open: Bool) {
+        if open, hasNew { talk.left = nil }
+        talk.setOpen(open)
+        ask.setSheetOpen(open)
+    }
+
+    var loading: Bool { (!talk.loaded && !talk.missing && talk.loadError == nil) || (!ask.historyLoaded && ask.historyError == nil) }
+    var loadError: String? { talk.loadError ?? ask.historyError }
+    func reload() async {
+        await talk.load()
+        if !ask.historyLoaded { await ask.reloadHistory() }
+    }
+
+    var busy: Bool { talk.sending || ask.submitting || (way == .conversation && talk.waiting) }
+    var sendError: String? { talk.sendError ?? ask.submitError }
+
+    func send() async {
+        switch way {
+        case .conversation: await talk.send()
+        case .single:
+            guard let question = AskLogic.validate(talk.draft.text) else { return }
+            talk.left = nil
+            if await ask.submit(question) { talk.wasSent(question) }
+        case nil: break
+        }
+    }
+
+    func retry(_ entry: AskEntry) async {
+        switch entry.kind {
+        case .turn: await talk.retry(entry.turn)
+        case .question:
+            guard let item = ask.items.first(where: { $0.id == entry.turn.id }) else { return }
+            await ask.retry(item)
+        }
+    }
+}
+
+struct AskView: View {
     @Environment(\.dismiss) private var dismiss
-    @Bindable var session: TalkSession
+    let asking: BookAsking
+    /// Who the ways to begin name.
+    let people: BookPeople?
     let sectionLabel: (Int) -> String?
     let jump: (BookAnswer.Citation) -> Void
+    /// A question brought along, to send as it is or change.
+    var suggested: String? = nil
     var isTheorySaved: ((String) -> Bool)? = nil
     var saveAsTheory: ((String) -> Void)? = nil
     @FocusState private var typing: Bool
     @State private var confirmDelete = false
 
+    private var session: TalkSession { asking.talk }
+
     var body: some View {
+        let (entries, hidden) = asking.content()
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if !session.turns.isEmpty { notes }
-                        ForEach(Array(session.turns.enumerated()), id: \.element.id) { index, turn in
-                            VStack(alignment: .leading, spacing: 8) {
-                                if let heading = TalkLogic.heading(session.turns, at: index) {
-                                    Text(heading)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.top, 6)
-                                }
-                                TalkTurnView(turn: turn, index: index, chips: CitationChips.chips(turn.citations ?? [], label: sectionLabel),
-                                             open: { open($0, in: turn) }, retry: { Task { await session.retry(turn) } },
-                                             delete: { Task { await session.delete(turn) } },
-                                             saveAsTheory: saveAsTheory.map { save in { save(turn.question) } },
-                                             theorySaved: isTheorySaved?(turn.question) ?? false)
-                            }
-                            .id(turn.id)
-                        }
-                        Color.clear.frame(height: 1).id("talk.end")
+                        if !entries.isEmpty { notes(entries, hidden: hidden) }
+                        turns(entries)
+                        if let last = entries.last, !last.turn.isPending { AskStarters(session: session, starters: starters, pick: pick) }
+                        Color.clear.frame(height: 1).id("ask.end")
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -258,58 +378,99 @@ struct BookTalkView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .accessibilityIdentifier("talk.list")
-                .overlay { if session.turns.isEmpty { empty } }
-                .safeAreaInset(edge: .bottom, spacing: 0) { field }
+                .accessibilityIdentifier("ask.list")
+                .overlay { if entries.isEmpty { empty(hidden: hidden) } }
+                .safeAreaInset(edge: .bottom, spacing: 0) { AskField(asking: asking, typing: $typing) }
                 .onAppear {
-                    session.setOpen(true)
-                    // Where they were, if they left to look at a passage; else the latest turn from its question.
-                    if let target = session.left ?? session.turns.last?.id {
-                        proxy.scrollTo(target, anchor: .top)
-                    }
+                    asking.setOpen(true)
+                    if let suggested { session.draft.bring(suggested) }
+                    // Where they were, if they left to look at a passage; else the latest question.
+                    if let target = session.left ?? entries.last?.id { proxy.scrollTo(target, anchor: .top) }
                 }
-                .onDisappear { session.setOpen(false) }
-                .onChange(of: session.turns.last) { _, last in
+                .onDisappear { asking.setOpen(false) }
+                .onChange(of: entries.last) { _, last in
                     guard session.left == nil, let id = last?.id else { return }
                     withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
+                }
+                .onChange(of: entries.count) { before, now in
+                    // Older questions came in above: stay where they opened it.
+                    guard now > before, let id = session.left ?? entries.last?.id else { return }
+                    proxy.scrollTo(id, anchor: .top)
                 }
                 .onChange(of: typing) { _, now in
                     guard now else { return }
                     session.left = nil
-                    withAnimation(.snappy) { proxy.scrollTo("talk.end", anchor: .bottom) }
+                    withAnimation(.snappy) { proxy.scrollTo("ask.end", anchor: .bottom) }
                 }
             }
             .themedBackground()
-            .navigationTitle("Talk About the Book")
+            .navigationTitle("Ask")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { confirmDelete = true } label: { Label("Delete Conversation", systemImage: "trash") }
                         .disabled(session.turns.isEmpty && session.hidden == 0)
-                        .accessibilityIdentifier("talk.delete")
+                        .accessibilityIdentifier("ask.delete")
                         .confirmationDialog("Delete this conversation?", isPresented: $confirmDelete, titleVisibility: .visible) {
                             Button("Delete Conversation", role: .destructive) { Task { await session.startOver() } }
                         } message: {
-                            Text("It goes from all your devices.")
+                            Text(AskThreadLogic.deleteLine(questions: !asking.ask.items.isEmpty))
                         }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("talk.done")
+                    Button("Done") { dismiss() }.accessibilityIdentifier("ask.done")
                 }
             }
         }
+        // Who is in this chapter, for the ways to begin.
+        .task { await people?.look() }
         .presentationDetents([.medium, .large])
         .answersOnScreen("talk")
+        .answersOnScreen("ask")
+    }
+
+    private func turns(_ entries: [AskEntry]) -> some View {
+        let all = entries.map(\.turn)
+        return ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            VStack(alignment: .leading, spacing: 8) {
+                if let heading = TalkLogic.heading(all, at: index) {
+                    Text(heading)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
+                }
+                AskTurnView(turn: entry.turn, index: index, chips: CitationChips.chips(entry.turn.citations ?? [], label: sectionLabel),
+                            open: { open($0, in: entry) },
+                            retry: retry(entry), delete: delete(entry),
+                            saveAsTheory: saveAsTheory.map { save in { save(entry.turn.question) } },
+                            theorySaved: isTheorySaved?(entry.turn.question) ?? false)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ask.item.\(index)")
+            .id(entry.id)
+        }
+    }
+
+    private func retry(_ entry: AskEntry) -> (() -> Void)? {
+        guard entry.kind == .turn || asking.canRetryQuestions else { return nil }
+        return { Task { await asking.retry(entry) } }
+    }
+
+    /// The server keeps the questions asked on their own.
+    private func delete(_ entry: AskEntry) -> (() -> Void)? {
+        guard entry.kind == .turn else { return nil }
+        return { Task { await session.delete(entry.turn) } }
     }
 
     /// At the top of the conversation: what it knows, and what is being held back.
-    private var notes: some View {
+    private func notes(_ entries: [AskEntry], hidden: Int) -> some View {
         VStack(spacing: 6) {
-            Text(TalkLogic.promise(finished: session.finished)).accessibilityIdentifier("talk.promise")
-            if let line = TalkLogic.hiddenLine(session.hidden) { Text(line).accessibilityIdentifier("talk.hidden") }
-            Text(attribution)
-            if session.loadError != nil {
-                Label("Offline: this is the copy kept on this device", systemImage: "wifi.exclamationmark").accessibilityIdentifier("talk.offline")
+            Text(AskThreadLogic.promise(finished: session.finished)).accessibilityIdentifier("ask.promise")
+            if let line = TalkLogic.hiddenLine(hidden) { Text(line).accessibilityIdentifier("ask.hidden") }
+            Text("\(AskLogic.attribution(entries.last { $0.turn.model != nil }?.turn.model)). It can make mistakes.")
+            if asking.loadError != nil {
+                Label("Not up to date: this is the copy kept on this device", systemImage: "wifi.exclamationmark").accessibilityIdentifier("ask.offline")
             }
         }
         .font(.footnote)
@@ -319,42 +480,45 @@ struct BookTalkView: View {
         .padding(.horizontal, 12)
     }
 
-    private var attribution: String {
-        let name = RecapLogic.modelName(session.turns.last { $0.model != nil }?.model)
-        return (name.map { "You're talking to AI · \($0)." } ?? "You're talking to AI.") + " It can make mistakes."
+    private var starters: [String] {
+        AskThreadLogic.starters(people: people.map { AskThreadLogic.chapterPeople($0.known, here: $0.here) } ?? [], finished: session.finished)
     }
 
-    @ViewBuilder private var empty: some View {
-        if !session.loaded, session.loadError == nil {
+    private func pick(_ starter: String) {
+        session.draft.text = starter
+        typing = true
+    }
+
+    @ViewBuilder private func empty(hidden: Int) -> some View {
+        if asking.loading {
             ProgressView()
         } else {
             GeometryReader { proxy in
                 ScrollView {
-                    if !session.loaded, let error = session.loadError {
+                    if let error = asking.loadError {
                         ContentUnavailableView {
                             Label("Can't Open the Conversation", systemImage: "wifi.exclamationmark")
                         } description: {
-                            Text(error).accessibilityIdentifier("talk.failed")
+                            Text(error).accessibilityIdentifier("ask.failed")
                         } actions: {
-                            Button("Try Again") { Task { await session.load() } }.glassButton().accessibilityIdentifier("talk.reload")
+                            Button("Try Again") { Task { await asking.reload() } }.glassButton().accessibilityIdentifier("ask.reload")
                         }
                         .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     } else {
                         ContentUnavailableView {
-                            Label("Talk About the Book", systemImage: "bubble.left.and.bubble.right")
+                            Label("Ask", systemImage: BookAction.ask.icon)
                         } description: {
-                            Text([TalkLogic.promise(finished: session.finished), TalkLogic.hiddenLine(session.hidden)].compactMap { $0 }.joined(separator: "\n\n"))
-                                .accessibilityIdentifier("talk.promise")
+                            Text([AskThreadLogic.promise(finished: session.finished), TalkLogic.hiddenLine(hidden)].compactMap { $0 }.joined(separator: "\n\n"))
+                                .accessibilityIdentifier("ask.promise")
                         } actions: {
-                            VStack(spacing: 8) {
-                                ForEach(Array(TalkLogic.starters(finished: session.finished).enumerated()), id: \.offset) { index, starter in
-                                    Button(starter) {
-                                        session.draft = starter
-                                        typing = true
+                            if asking.way != nil {
+                                VStack(spacing: 8) {
+                                    ForEach(Array(starters.enumerated()), id: \.offset) { index, starter in
+                                        Button(starter) { pick(starter) }
+                                            .multilineTextAlignment(.center)
+                                            .glassButton()
+                                            .accessibilityIdentifier("ask.starter.\(index)")
                                     }
-                                    .multilineTextAlignment(.center)
-                                    .glassButton()
-                                    .accessibilityIdentifier("talk.starter.\(index)")
                                 }
                             }
                         }
@@ -366,40 +530,90 @@ struct BookTalkView: View {
         }
     }
 
-    @ViewBuilder private var field: some View {
-        if session.full {
-            Text("This conversation is full. Delete it to start a new one.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .readerFieldBar()
-                .accessibilityIdentifier("talk.full")
-        } else {
-            ToolField(prompt: "Say something about the book", text: $session.draft, limit: TalkLogic.maxLength,
-                      busy: session.sending || session.waiting, error: session.sendError, id: "talk", focus: $typing) {
-                Task { await session.send() }
-            }
-        }
-    }
-
-    private func open(_ number: Int, in turn: TalkTurn) {
-        guard let cite = turn.citations?.first(where: { $0.number == number }) else { return }
-        session.left = turn.id
+    private func open(_ number: Int, in entry: AskEntry) {
+        guard let cite = entry.turn.citations?.first(where: { $0.number == number }) else { return }
+        session.left = entry.id
         dismiss()
         jump(cite)
     }
 }
 
+/// Under the last answer, while nothing is being typed: ways to go on, about who is in this chapter.
+private struct AskStarters: View {
+    let session: TalkSession
+    let starters: [String]
+    let pick: (String) -> Void
+
+    var body: some View {
+        if session.draft.text.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(starters.enumerated()), id: \.offset) { index, starter in
+                    Button { pick(starter) } label: {
+                        Text(starter)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.accentColor)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.secondary.opacity(0.35)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ask.starter.\(index)")
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+}
+
+/// The field in its own body: a letter typed redraws this, not the conversation.
+private struct AskField: View {
+    let asking: BookAsking
+    var typing: FocusState<Bool>.Binding
+
+    var body: some View {
+        @Bindable var session = asking.talk
+        if let way = asking.way {
+            VStack(spacing: 0) {
+                if way == .single, session.full {
+                    Text("This conversation is full. A question from here on stands on its own.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                        .readerFieldBar()
+                        .accessibilityIdentifier("ask.full")
+                }
+                ToolField(prompt: "Ask about what you've read", text: $session.draft.text, limit: TalkLogic.maxLength,
+                          busy: asking.busy, error: asking.sendError, id: "ask", focus: typing) {
+                    Task { await asking.send() }
+                }
+            }
+            .onChange(of: session.draft.text) { _, _ in if asking.ask.submitError != nil { asking.ask.clearSubmitError() } }
+        } else {
+            Text(session.full ? "This conversation is full. Delete it to start a new one." : AskLogic.errorMessage(status: 501))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding()
+                .readerFieldBar()
+                .accessibilityIdentifier(session.full ? "ask.full" : "ask.off")
+        }
+    }
+}
+
 /// The reader's words on the right, the answer on the left.
-private struct TalkTurnView: View {
+private struct AskTurnView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let turn: TalkTurn
     let index: Int
     let chips: [CitationChips.Chip]
     let open: (Int) -> Void
-    let retry: () -> Void
-    let delete: () -> Void
+    let retry: (() -> Void)?
+    let delete: (() -> Void)?
     var saveAsTheory: (() -> Void)? = nil
     var theorySaved: Bool = false
     @State private var swipeOffset: CGFloat = 0
@@ -441,7 +655,7 @@ private struct TalkTurnView: View {
             .padding(.leading, 48)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("You: \(turn.question)")
-            .accessibilityIdentifier("talk.question.\(index)")
+            .accessibilityIdentifier("ask.question.\(index)")
             answer
                 .padding(.trailing, 32)
         }
@@ -452,24 +666,28 @@ private struct TalkTurnView: View {
             bubble(Color.secondary.opacity(0.16)) { TalkDots() }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Thinking. You can keep reading.")
-                .accessibilityIdentifier("talk.pending")
+                .accessibilityIdentifier("ask.pending")
+            Text("You can keep reading meanwhile.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         } else if turn.isDone {
             bubble(Color.secondary.opacity(0.16)) {
                 CitedText(segments: AskLogic.segments(answer: turn.answer ?? "", citations: turn.citations ?? []), jump: open)
             }
             .contextMenu { menu(copy: turn.answer ?? "", own: false) }
-            .accessibilityIdentifier("talk.answer.\(index)")
-            if !chips.isEmpty { CitationChips(chips: chips, id: "talk.\(index)", jump: open) }
+            .accessibilityIdentifier("ask.answer.\(index)")
+            if !chips.isEmpty { CitationChips(chips: chips, id: "ask", jump: open) }
         } else {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Not answered", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
-                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("talk.retry")
+                    if let retry { Button("Try Again", action: retry).glassButton().accessibilityIdentifier("ask.retry") }
                 }
             } else {
                 HStack(spacing: 10) {
                     Label("Not answered", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
-                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("talk.retry")
+                    if let retry { Button("Try Again", action: retry).glassButton().accessibilityIdentifier("ask.retry") }
                 }
             }
         }
@@ -485,7 +703,7 @@ private struct TalkTurnView: View {
                 Button(action: saveAsTheory) { Label("Save as Theory", systemImage: "lightbulb") }
             }
         }
-        Button(role: .destructive, action: delete) { Label("Delete Question and Answer", systemImage: "trash") }
+        if let delete { Button(role: .destructive, action: delete) { Label("Delete Question and Answer", systemImage: "trash") } }
     }
 
     private func bubble(_ fill: Color, @ViewBuilder content: () -> some View) -> some View {

@@ -137,7 +137,7 @@ enum BriefLogic {
 // MARK: Who is this?
 
 enum WhoLogic {
-    /// The same question for Ask the Book, which knows the chapter being read up to this page.
+    /// The same question for Ask, which knows the chapter being read up to this page.
     static func question(_ selection: String) -> String {
         "Who is \(selection.trimmingCharacters(in: .whitespacesAndNewlines))?"
     }

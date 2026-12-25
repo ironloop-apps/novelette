@@ -1,10 +1,10 @@
 import SwiftUI
 
-// "Ask the Book" and "Explain" in the book reader: asynchronous Q&A and passage explanations
-// powered by the server's local model, always bounded to what the reader has already read.
+// Questions asked one by one, and "Explain": asynchronous Q&A and passage explanations powered by
+// the server's model, always bounded to what the reader has already read.
 
-/// One open book's Ask and Explain state: loads earlier questions once when needed, submits new
-/// ones, polls pending requests while reading continues, and tracks the unseen-answer banner.
+/// One open book's single questions and explanations: the questions asked before Ask was a
+/// conversation, and those asked where it can't go on (BookAsking). Polls while reading goes on.
 @MainActor
 @Observable
 final class BookAskSession {
@@ -19,7 +19,7 @@ final class BookAskSession {
     private(set) var historyError: String? = nil
     private(set) var submitting = false
     private(set) var submitError: String? = nil
-    /// Set if the server answers 501; hides both Ask the Book and Explain for this session.
+    /// Set if the server answers 501; hides Explain, and the single questions, for this session.
     private(set) var featureDisabled = false
     struct UnseenExplanation: Equatable {
         let selection: BookSelection
@@ -30,10 +30,6 @@ final class BookAskSession {
     private(set) var unseen: BookAnswer? = nil
     /// An explanation that finished after the reader closed its sheet.
     private(set) var unseenExplanation: UnseenExplanation? = nil
-
-    /// The answer left for a passage it points at: coming back, the sheet opens there. Not once a
-    /// newer one has come.
-    @ObservationIgnored var left: String?
 
     private(set) var explanations: [String: BookExplanation] = [:]
     private(set) var explanationErrors: [String: String] = [:]
@@ -58,6 +54,7 @@ final class BookAskSession {
     /// however long the banner was missed for.
     private(set) var unread: [String] = []
     private var unreadKey: String { "ask-unread:\(bookId)" }
+    private var keptKey: String { "asks:\(bookId)" }
 
     /// An answer nobody has opened yet, for the menu.
     var hasNewAnswer: Bool { items.contains { unread.contains($0.id) && $0.status.lowercased() == "done" } }
@@ -97,7 +94,6 @@ final class BookAskSession {
         guard sheetOpen != open else { return }
         sheetOpen = open
         if open {
-            if hasNewAnswer { left = nil }
             dismissBanner()
             markSeen()
             loadHistoryIfNeeded()
@@ -112,6 +108,8 @@ final class BookAskSession {
 
     func loadHistoryIfNeeded() {
         guard !historyLoaded, !loadingHistory, !closed else { return }
+        // What this device kept, until the server has been asked, and where it can't be.
+        if items.isEmpty { items = AskLogic.sorted(store.read([BookAnswer].self, key: keptKey) ?? []) }
         Task { await reloadHistory() }
     }
 
@@ -144,7 +142,6 @@ final class BookAskSession {
         do {
             let answer = try await api.ask(publicationId: bookId, question: valid)
             guard !closed else { return false }
-            left = nil
             setUnread(unread + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
@@ -173,7 +170,6 @@ final class BookAskSession {
             let answer = try await api.ask(publicationId: bookId, question: failedItem.question)
             guard !closed else { return }
             items.removeAll { $0.id == failedItem.id }
-            left = nil
             setUnread(unread.filter { $0 != failedItem.id } + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
@@ -346,6 +342,7 @@ final class BookAskSession {
             byId[item.id] = item
         }
         items = AskLogic.sorted(Array(byId.values))
+        store.write(items, key: keptKey)
         markSeen()
     }
 
@@ -356,6 +353,7 @@ final class BookAskSession {
             items.append(answer)
         }
         items = AskLogic.sorted(items)
+        store.write(items, key: keptKey)
         markSeen()
     }
 
@@ -413,340 +411,6 @@ final class BookAskSession {
         case .network?: return "Can't connect right now."
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
         default: return "Couldn't answer right now."
-        }
-    }
-}
-
-// MARK: Ask the Book sheet
-
-/// Sheet for asking questions about the book up to the reader's saved place and jumping to
-/// cited passages.
-struct AskBookView: View {
-    @Environment(\.dismiss) private var dismiss
-    let session: BookAskSession
-    let sectionLabel: (Int) -> String?
-    let onJump: (BookAnswer.Citation) -> Void
-    /// A question brought along, to send as it is or change.
-    var suggested: String? = nil
-    var isTheorySaved: ((String) -> Bool)? = nil
-    var saveAsTheory: ((String) -> Void)? = nil
-
-    @State private var draft = ""
-    @FocusState private var fieldFocused: Bool
-
-    private static let examples = [
-        "What has happened so far?",
-        "Who is involved in this chapter?",
-        "Why does this moment matter?",
-    ]
-
-    var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                List {
-                    Group {
-                        if !session.items.isEmpty {
-                            Section {
-                                ForEach(Array(session.items.enumerated()), id: \.element.id) { index, item in
-                                    itemRow(item, index: index)
-                                        .id(item.id)
-                                }
-                            } footer: {
-                                footer
-                            }
-                        }
-                    }
-                    .readerCards()
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .overlay { emptyOrStatusOverlay }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !session.featureDisabled { inputBar }
-                }
-                .onChange(of: session.items.last?.id) { _, lastId in
-                    if session.left == nil { scrollToStart(proxy: proxy, id: lastId) }
-                }
-                .onChange(of: session.items.last?.status) { _, _ in
-                    if session.left == nil { scrollToStart(proxy: proxy, id: session.items.last?.id) }
-                }
-                .onAppear {
-                    session.setSheetOpen(true)
-                    if let suggested, draft.isEmpty { draft = suggested }
-                    scrollToStart(proxy: proxy, id: session.left ?? session.items.last?.id, animated: false)
-                }
-                .onDisappear {
-                    session.setSheetOpen(false)
-                }
-            }
-            .readerSurfaceInside()
-            .navigationTitle("Ask the Book")
-            .navigationBarTitleDisplayMode(.inline)
-            .answersOnScreen("ask")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("ask.done")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    @ViewBuilder
-    private var emptyOrStatusOverlay: some View {
-        if session.featureDisabled {
-            ContentUnavailableView(
-                "Ask the Book Unavailable",
-                systemImage: "text.bubble",
-                description: Text(AskLogic.errorMessage(status: 501))
-            )
-        } else if session.loadingHistory && session.items.isEmpty {
-            ProgressView()
-        } else if let error = session.historyError, session.items.isEmpty {
-            GeometryReader { proxy in
-                ScrollView {
-                    ContentUnavailableView {
-                        Label("Couldn't Load Questions", systemImage: "text.bubble")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try Again") { Task { await session.reloadHistory() } }
-                            .glassButton()
-                            .accessibilityIdentifier("ask.retry")
-                    }
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                }
-                .scrollDismissesKeyboard(.interactively)
-            }
-        } else if session.items.isEmpty {
-            GeometryReader { proxy in
-                ScrollView {
-                    ContentUnavailableView {
-                        Label("Ask the Book", systemImage: "text.bubble")
-                    } description: {
-                        Text("One question, one answer, with the passages it comes from. Only from what you've read.")
-                    } actions: {
-                        VStack(spacing: 8) {
-                            ForEach(Array(Self.examples.enumerated()), id: \.offset) { index, example in
-                                Button(example) {
-                                    draft = example
-                                    session.clearSubmitError()
-                                    fieldFocused = true
-                                }
-                                .multilineTextAlignment(.center)
-                                .glassButton()
-                                .accessibilityIdentifier("ask.example.\(index)")
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                }
-                .scrollDismissesKeyboard(.interactively)
-            }
-        }
-    }
-
-    private func itemRow(_ item: BookAnswer, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(item.question)
-                .font(.body.weight(.semibold))
-                .contextMenu {
-                    Button { UIPasteboard.general.string = item.question } label: { Label("Copy", systemImage: "doc.on.doc") }
-                    if let saveAsTheory {
-                        if isTheorySaved?(item.question) == true {
-                            Button {} label: { Label("Saved as Theory", systemImage: "lightbulb.fill") }
-                                .disabled(true)
-                        } else {
-                            Button { saveAsTheory(item.question) } label: { Label("Save as Theory", systemImage: "lightbulb") }
-                        }
-                    }
-                }
-            if AskLogic.isPending(item.status) {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Usually a few minutes. You can keep reading.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("ask.pending")
-            } else if item.status.lowercased() == "failed" {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Couldn't answer this one.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button("Try Again") {
-                        Task { await session.retry(item) }
-                    }
-                    .glassButton()
-                    .accessibilityIdentifier("ask.retry")
-                }
-            } else {
-                let citations = item.citations ?? []
-                let answerText = item.answer ?? ""
-                if !answerText.isEmpty {
-                    Text(attributedAnswer(answerText, citations: citations))
-                        .font(.body)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .environment(\.openURL, OpenURLAction { url in
-                            guard url.scheme == "novelette-cite",
-                                  let host = url.host,
-                                  let number = Int(host),
-                                  let cite = citations.first(where: { $0.number == number }) else {
-                                return .systemAction
-                            }
-                            jump(to: cite, in: item)
-                            return .handled
-                        })
-                }
-                if !citations.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(citations.enumerated()), id: \.offset) { _, cite in
-                                Button {
-                                    jump(to: cite, in: item)
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Text("\(cite.number)")
-                                            .font(.caption2.weight(.bold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.accentColor.opacity(0.18), in: Capsule())
-                                        Text(sourceLabel(for: cite))
-                                            .font(.caption.weight(.medium))
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.secondary.opacity(0.14), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("ask.cite.\(cite.number)")
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("ask.item.\(index)")
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if let saveAsTheory, isTheorySaved?(item.question) != true {
-                Button { saveAsTheory(item.question) } label: {
-                    Label("Save as Theory", systemImage: "lightbulb")
-                }
-                .tint(.orange)
-            }
-        }
-    }
-
-    private var footer: some View {
-        let modelName = session.items.last(where: { $0.model != nil })?.model
-        return Text("\(AskLogic.attribution(modelName)). Answers use only what you've read. AI can make mistakes.")
-    }
-
-    private var inputBar: some View {
-        let trimmedCount = draft.trimmingCharacters(in: .whitespacesAndNewlines).count
-        let canSend = AskLogic.validate(draft) != nil && !session.submitting
-        return VStack(spacing: 6) {
-            if let error = session.submitError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("ask.error")
-            }
-            if trimmedCount > AskLogic.maxQuestionLength {
-                Text("\(trimmedCount)/\(AskLogic.maxQuestionLength) characters")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            HStack(spacing: 8) {
-                TextField("Ask about what you've read", text: $draft)
-                    .submitLabel(.send)
-                    .onSubmit { send() }
-                    .onChange(of: draft) { _, _ in
-                        if session.submitError != nil { session.clearSubmitError() }
-                    }
-                    .focused($fieldFocused)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityIdentifier("ask.field")
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.title2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
-                .accessibilityIdentifier("ask.send")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .readerFieldBar()
-    }
-
-    private func send() {
-        let question = draft
-        guard AskLogic.validate(question) != nil, !session.submitting else { return }
-        Task {
-            if await session.submit(question) {
-                draft = ""
-            }
-        }
-    }
-
-    private func jump(to citation: BookAnswer.Citation, in item: BookAnswer) {
-        session.left = item.id
-        onJump(citation)
-        dismiss()
-    }
-
-    private func sourceLabel(for cite: BookAnswer.Citation) -> String {
-        if let label = cite.sectionLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-            return label
-        }
-        if let pos = cite.position, let label = sectionLabel(pos), !label.isEmpty {
-            return label
-        }
-        return "Passage \(cite.number)"
-    }
-
-    private func attributedAnswer(_ answer: String, citations: [BookAnswer.Citation]) -> AttributedString {
-        var result = AttributedString()
-        for segment in AskLogic.segments(answer: answer, citations: citations) {
-            switch segment {
-            case .text(let s):
-                result.append(AttributedString(s))
-            case .citation(let number):
-                var badge = AttributedString("[\(number)]")
-                badge.font = .footnote.weight(.semibold)
-                badge.foregroundColor = .accentColor
-                if let url = URL(string: "novelette-cite://\(number)") {
-                    badge.link = url
-                }
-                result.append(badge)
-            }
-        }
-        return result
-    }
-
-    private func scrollToStart(proxy: ScrollViewProxy, id: String?, animated: Bool = true) {
-        guard let id else { return }
-        if animated {
-            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
-        } else {
-            proxy.scrollTo(id, anchor: .top)
         }
     }
 }

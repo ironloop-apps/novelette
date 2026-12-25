@@ -889,7 +889,7 @@ enum SampleExtras {
     }
 }
 
-/// "Ask the Book" and "Explain", faked for the UI tours. `-askState` picks: default, failed,
+/// Single questions and "Explain", faked for the UI tours. `-askState` picks: default, failed,
 /// ratelimit, off, or slow (never finishes).
 enum SampleAsk {
     static let state: String = {

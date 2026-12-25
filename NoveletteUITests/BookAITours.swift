@@ -157,7 +157,7 @@ final class BookAITours: ScreenshotTests {
         let sheets: [(title: String, open: () -> Void)] = [
             ("Reading", { self.wait("book.settings").tap() }),
             ("Contents", { self.wait("book.contents").tap() }),
-            ("Ask the Book", { self.wait("book.more").tap(); self.menuItem("Ask the Book").tap() }),
+            ("Ask", { self.wait("book.more").tap(); self.menuItem("Ask").tap() }),
             ("Find in Book", { self.wait("book.more").tap(); self.menuItem("Find in Book").tap() }),
             ("People", { self.wait("book.more").tap(); self.menuItem("People").tap() }),
         ]
@@ -335,7 +335,7 @@ final class BookAITours: ScreenshotTests {
         // The ••• menu stays for the book's own actions, with no AI tool in it.
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
-        for gone in ["Catch Up", "People", "Ask the Book"] {
+        for gone in ["Catch Up", "People", "Ask"] {
             XCTAssertFalse(menuItem(gone).exists, "no \(gone) when the server has the feature off")
         }
         XCTAssertTrue(menuItem("Find in Book").exists, "Find in Book isn't AI")
