@@ -69,6 +69,8 @@ struct SampleTransport: Transport {
                 if SampleAI.state == "offline" { throw URLError(.notConnectedToInternet) }
                 let (status, payload) = SampleBriefs.lost(book: String(path.split(separator: "/")[3]))
                 return json(status, payload)
+            case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/clues"):
+                return ok(SampleBriefs.clues(book: String(path.split(separator: "/")[3])))
             case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/afterword"):
                 let (status, payload) = SampleBriefs.afterword(book: String(path.split(separator: "/")[3]))
                 return json(status, payload)
@@ -177,6 +179,8 @@ struct SampleTransport: Transport {
             if path.hasSuffix("/who") { return ok(SampleAI.who(book: id, upto: Int(q["upto"] ?? "") ?? 0)) }
             if path.hasSuffix("/relations") { return ok(SampleDiscovery.relations(book: id)) }
             return ok(SampleAI.previously(book: id, before: Int(q["before"] ?? "") ?? 1))
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/clues"):
+            return ok(SampleBriefs.clues(book: String(path.split(separator: "/")[3])))
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/notes"):
             if SampleAI.state == "offline" { throw URLError(.notConnectedToInternet) }
             return ok(SampleCast.marginNotes(position: q["position"].flatMap { Int($0) }))

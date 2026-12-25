@@ -103,15 +103,11 @@ final class BookAIFeatureTours: ScreenshotTests {
         waitForBookPage("Part 3")
         for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
         XCTAssertTrue(wait("afterword.offer").exists, "turning past the last page offers it")
-        XCTAssertTrue(element("end.finish").exists, "and marking the book finished")
-        XCTAssertTrue(element("end.next").label.contains("Letters to the Keeper"), "and the next volume")
+        XCTAssertFalse(element("afterword.read").exists, "nothing of the ending until the book is finished")
         sleep(1)
         snap("five-06-the-end")
-        wait("afterword.read").tap()
-        XCTAssertTrue(wait("brief.finish", 10).exists, "the server still counts the book as unfinished")
-        snap("five-07-not-finished")
-        wait("brief.finish").tap()
-        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20))
+        wait("end.finish").tap()
+        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 25), "one button finishes it and opens its last screen")
         sleep(1)
         snap("five-08-afterword")
     }

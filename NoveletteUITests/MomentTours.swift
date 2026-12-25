@@ -100,4 +100,93 @@ final class MomentTours: ScreenshotTests {
         sleep(2)
         XCTAssertEqual(marks.count, 0, "switched off, there are none")
     }
+
+    // MARK: The end
+
+    private func pageForward() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)))
+        usleep(900_000)
+    }
+
+    private func readToTheEnd() {
+        openReader()
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-2").tap()
+        waitForBookPage("Part 3")
+        for _ in 0..<25 where !element("end.finish").exists { pageForward() }
+        wait("end.finish")
+    }
+
+    /// Finished on the last page: one screen with the ending, the clues, and the next volume, each
+    /// passage a way there and back.
+    func testTheEndOfABook() {
+        launch(["-aiBooks", "-readerTheme", "sepia"])
+        openBookPage()
+        readToTheEnd()
+        sleep(1)
+        snap("end-01-card")
+        wait("end.finish").tap()
+        wait("brief.part.0", 25)
+        sleep(1)
+        snap("end-02-ending")
+        assertSepia(under: app.navigationBars["After the Last Page"], "the last screen")
+        scrollTo("ending.hint.1.0")
+        XCTAssertTrue(element("ending.hint.1.1").exists, "a hint without a place stays plain")
+        element("ending.hint.1.0").tap()
+        XCTAssertTrue(wait("ask.back", 25).label.contains("Back to the Ending"), "a hint opens its passage")
+        sleep(1)
+        snap("end-03-hint-on-the-page")
+        wait("ask.back").tap()
+        XCTAssertTrue(wait("ending.list", 15).exists, "and back is the last screen again")
+        scrollTo("ending.clues")
+        sleep(1)
+        snap("end-04-clues")
+        XCTAssertTrue(scrollTo("clues.all").label.contains("7"), "the others are a tap away")
+        element("clues.all").tap()
+        XCTAssertTrue(wait("clues.list").exists)
+        sleep(1)
+        snap("end-05-all-clues")
+        element("clue.1.planted").tap()
+        XCTAssertTrue(wait("ask.back", 25).exists, "a clue opens where it stood")
+        wait("ask.back").tap()
+        wait("ending.list", 15)
+        XCTAssertTrue(scrollTo("end.next").label.contains("Letters to the Keeper"), "then the next volume")
+        scrollTo("next.book.b-4")
+        sleep(1)
+        snap("end-06-next")
+        scrollTo("end.next").tap()
+        XCTAssertTrue(element("ending.list").waitForNonExistence(timeout: 5))
+        waitForBookPage(timeout: 60)
+    }
+
+    /// From a finished book's page, in the dark; theories turned out, and a book without clues says nothing of them.
+    func testTheEndFromTheBooksPage() {
+        launch(["-readerTheme", "dark"])
+        openBookPage("b-2")
+        scrollTo("bookdetail.afterword").tap()
+        wait("brief.part.0", 25)
+        XCTAssertTrue(scrollTo("ending.clues").exists)
+        XCTAssertTrue(scrollTo("afterword.theories").exists, "and how the guesses did")
+        sleep(1)
+        snap("end-10-theories-from-page")
+        XCTAssertFalse(element("ending.close").exists, "there is no book open to close")
+        scrollTo("clue.0.planted", up: true).tap()
+        waitForBookPage(timeout: 60)
+        XCTAssertTrue(wait("ask.back", 15).exists)
+        showBookControls()
+        wait("book.close").tap()
+        XCTAssertTrue(wait("ending.list", 15).exists, "closing the book leads back to the last screen")
+        wait("brief.done").tap()
+        app.terminate()
+        launch(["-noClues"])
+        openBookPage("b-2")
+        scrollTo("bookdetail.afterword").tap()
+        wait("brief.part.0", 25)
+        sleep(2)
+        XCTAssertTrue(scrollTo("ending.next").exists)
+        XCTAssertFalse(element("ending.clues").exists, "not a word of clues in a book that has none")
+        snap("end-11-no-clues")
+    }
 }

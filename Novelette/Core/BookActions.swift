@@ -29,7 +29,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .ask: return [.ask]
         case .talk: return [.talk]
         case .theories: return [.theories]
-        case .afterword: return [.afterword]
+        case .afterword: return [.afterword, .clues]
         default: return []
         }
     }

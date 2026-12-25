@@ -7,8 +7,16 @@ import Foundation
 /// POST …/lost, …/afterword and /recommendations/next, then GET /briefs/{id} until it is written.
 struct BookBrief: Codable, Hashable, Identifiable {
     struct Part: Codable, Hashable {
+        /// One line of a list, and where the book says so.
+        struct Item: Codable, Hashable {
+            var text: String
+            var place: BookPlace? = nil
+        }
+
         var title: String
         var text: String
+        /// The same as `text`, line by line, once the places are found; missing until then.
+        var items: [Item]? = nil
     }
 
     struct Pick: Codable, Hashable, Identifiable {

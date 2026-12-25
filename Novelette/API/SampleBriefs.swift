@@ -75,9 +75,33 @@ enum SampleBriefs {
         guard done else { return (409, ["error": "finish the book first"]) }
         return add("afterword", ["publicationId": book, "parts": [
             ["title": "The ending, explained", "text": "The keeper chooses the orchard over the letter, and the last tree flowers out of season. Whether the letter was ever sent is left open on purpose."],
-            ["title": "Hints along the way", "text": "- The borrowed ladder in the second part is the one found at the wall.\n- Every frost comes the night after a letter."],
+            ["title": "Hints along the way", "text": "- The borrowed ladder in the second part is the one found at the wall.\n- Every frost comes the night after a letter.",
+             "items": [["text": "The borrowed ladder in the second part is the one found at the wall.",
+                        "place": ["position": 1, "sectionLabel": "Part 2", "quote": "They walked the length of the harbour wall without speaking.",
+                                  "locator": ["revisionId": "r2", "resourceId": "res-1", "href": "ch1.xhtml", "position": 1, "progression": 0.27,
+                                              "highlight": "They walked the length of the harbour wall without speaking."] as J] as J] as J,
+                       ["text": "Every frost comes the night after a letter."] as J] as [J]],
             ["title": "Still open", "text": "- Who paid for the lower field?"],
         ] as [J]])
+    }
+
+    /// Of a finished book: seven it planted; `-noClues`: not that kind of book.
+    static func clues(book: String) -> J {
+        lock.lock()
+        let done = finished.contains(book)
+        lock.unlock()
+        guard done else { return ["status": "not_yet", "clues": [J]()] }
+        guard !ProcessInfo.processInfo.arguments.contains("-noClues") else { return ["status": "none", "why": "Nothing is hidden in it.", "clues": [J]()] }
+        func spot(_ position: Int, _ quote: String, _ at: Double) -> J {
+            ["position": position, "resourceId": "res-\(position)", "section": "Part \(position + 1)", "progression": at, "quote": quote]
+        }
+        let planted = ["The map was still warm when Wren unrolled it", "It was not a question, and she did not answer it", "everyone still listened", "two people are both deciding how much to lie",
+                       "along creases that had not been there a moment before", "complaining about everything, which seemed fair", "Not a good plan, but one that could be held"]
+        return ["status": "ready", "model": SampleAI.model, "clues": planted.enumerated().map { i, quote -> J in
+            ["planted": spot(0, quote, Double(i) * 0.04), "took": ["A mapmaker's odd habit.", "Bad manners.", "Local colour."][i % 3],
+             "meant": ["She had drawn it that night, and knew what would burn.", "He had already read the letter.", "The bells were the signal all along."][i % 3],
+             "shown": spot(2, Sample.prose[(i + 3) % Sample.prose.count], 0.4)]
+        }]
     }
 
     static func nextRead(again: Bool) -> (Int, J) {

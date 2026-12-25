@@ -89,6 +89,9 @@ struct BookDetailView: View {
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
     @State private var afterword: BriefSession?
+    @State private var clues: ClueSession?
+    /// A passage was opened from the ending: closing the book comes back to it.
+    @State private var endingWaits = false
     @State private var talk: TalkSession?
     @State private var theories: TheorySession?
     @State private var timeline: TimelineSession?
@@ -185,8 +188,8 @@ struct BookDetailView: View {
                     EarlierBooksRow(recap: series) { showCatchUp = true }
                 }
             }
-            if app.ai.on(.afterword), book.finished == true {
-                Section { AfterwordRow { showAfterword = true } }
+            if book.finished == true, app.ai.on(.afterword) || app.ai.on(.clues) {
+                Section { EndingRow { showAfterword = true } }
             }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
@@ -248,10 +251,9 @@ struct BookDetailView: View {
         .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors)
         .onChange(of: app.ai.on(.connections)) { _, on in if !on { castMap = nil } }
         .sheet(isPresented: $showAfterword) {
-            if let afterword {
-                BriefSheet(session: afterword, start: { afterword.startAfterword(book.id) },
-                           theories: app.ai.on(.theories) ? theories.map { AfterwordTheories(session: $0, label: sectionLabel, jump: lookAt) } : nil)
-            }
+            EndingView(book: book, finished: book.finished == true, finish: {}, ending: afterword, start: { afterword?.startAfterword(book.id) }, clues: clues,
+                       theories: app.ai.on(.theories) ? theories : nil, label: sectionLabel, doors: endingDoors)
+                .environment(app)
         }
         .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
@@ -284,6 +286,12 @@ struct BookDetailView: View {
         .task(id: "\(book.finished == true) \(offersBefore) \(app.ai.on(.timeline)) \(readingOrder.count)") {
             if offersBefore { await before?.look() }
             await loadTimeline()
+        }
+        .onChange(of: app.readerClosed) { _, _ in
+            guard endingWaits else { return }
+            endingWaits = false
+            // Once the reader has zoomed back into its cover.
+            Task { try? await Task.sleep(nanoseconds: 700_000_000); showAfterword = book.finished == true }
         }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadTimeline() } }
     }
@@ -394,6 +402,17 @@ struct BookDetailView: View {
                            ask: app.ai.on(.ask) && ask?.featureDisabled != true ? { question in after { askDraft = question; showAsk = true } } : nil)
     }
 
+    private var endingDoors: EndingDoors {
+        EndingDoors(jump: { place, position in
+            showAfterword = false
+            endingWaits = true
+            lookAt(place, position)
+        }, open: { next in
+            showAfterword = false
+            app.open(book: next)
+        })
+    }
+
     /// From a card in Catch Up; People has the map over its own list.
     private func openCastMap(on person: String) {
         guard let ai else { return }
@@ -412,7 +431,10 @@ struct BookDetailView: View {
     }
 
     private func makeSessions() {
-        if afterword == nil { afterword = .afterword(book.id, app: app) }
+        if afterword == nil {
+            afterword = .afterword(book.id, app: app)
+            clues = ClueSession(bookId: book.id, api: app.api, store: app.store)
+        }
         if ai == nil {
             ai = BookAISession(bookId: book.id, service: app.ai, api: app.api, store: app.store)
             ask = BookAskSession(bookId: book.id, service: app.ai, api: app.api, store: app.store)
@@ -540,6 +562,7 @@ struct BookDetailView: View {
         castMap = nil
         timeline?.forget()
         lost?.reset()
+        clues?.forget()
         lostAskedAt = nil
         await reload()
         await loadTimeline()
@@ -974,6 +997,7 @@ final class BookReaderModel {
     /// Back to Your Page.
     func returnFromVisit() {
         guard let home = visit?.home ?? wayBack else { return }
+        if endingWaits { endingWaits = false; endingRequests += 1 }
         if visit == nil { skipped = false }
         endVisit()
         userNavigated = true
@@ -986,6 +1010,7 @@ final class BookReaderModel {
     func stayHere() {
         keepWayBack(nil)
         guard let visit else { return }
+        endingWaits = false
         noteSkip(from: visit.home?.totalProgression, to: visit.landed)
         endVisit()
         // Chosen: another device's place arriving now is offered, not jumped to.
@@ -1174,12 +1199,22 @@ final class BookReaderModel {
     var offerWho: Bool { offers(.who) }
     var offerCatchUp: Bool { offers(.previously) || offers(.lost) || (offers(.series) && ai?.seriesState != SeriesState.none) }
     /// The ending only for someone who has reached it; the server checks again.
-    var offerAfterword: Bool { offers(.afterword) && (book.finished == true || ai?.reachedEnd == true || pastEnd) }
+    var offerAfterword: Bool { (offers(.afterword) || offers(.clues)) && (book.finished == true || ai?.reachedEnd == true || pastEnd) }
     private func offers(_ feature: AIFeature) -> Bool { (ai?.offered ?? false) && app.ai.on(feature) }
 
     /// Catch Up's scene and After the Last Page, kept while the book is open.
     var lost: BriefSession?
     var afterword: BriefSession?
+    var clues: ClueSession?
+    /// The page on screen was opened from the book's last screen, and back leads there again.
+    private(set) var endingWaits = false
+    var endingRequests = 0
+    /// Whether that screen has anything on it.
+    var hasEnding: Bool {
+        ai?.offered ?? false ? EndingLogic.hasScreen(on: Set([AIFeature.afterword, .clues, .theories].filter(app.ai.on)), theories: theories?.items.count ?? 0,
+                                                     hasNext: nextVolume != nil || app.shelves.shows(.nextRead)) : nextVolume != nil
+    }
+    func leaveEnding() { endingWaits = true }
     @ObservationIgnored private var lostPlace = ""
     @ObservationIgnored private var lostShown: Date?
 
@@ -1238,14 +1273,6 @@ final class BookReaderModel {
         afterword?.startAfterword(book.id)
     }
 
-    /// The reader says so themselves: a last page can fall short of what counts as the end.
-    func finishThenAskAfterword() {
-        let app = self.app, api = app.api, id = book.id
-        afterword?.start {
-            try await app.setFinished(id, true)
-            return try await api.afterword(publicationId: id)
-        }
-    }
     /// One turn can pass through here twice (the tap, then the turn it starts).
     @ObservationIgnored private var lastTurn = Date.distantPast
     func notePageTurn() {
@@ -3186,7 +3213,6 @@ struct BookReaderView: View {
     @State private var showAsk = false
     @State private var showFind = false
     @State private var showAfterword = false
-    @State private var showNext = false
     @State private var tool: BookTool?
     @State private var timelineSection: Int?
     @State private var castMap: CastMapSource?
@@ -3219,6 +3245,10 @@ struct BookReaderView: View {
                 if !open { Task { try? await Task.sleep(nanoseconds: 600_000_000); if !panelOpen { model?.focusPage?() } } }
             }
             .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.html != nil { showFind = true } }
+            .onChange(of: model?.endingRequests ?? 0) { _, n in
+                // Once the page gone back to is under it again.
+                if n > 0 { Task { try? await Task.sleep(nanoseconds: 700_000_000); if !panelOpen { showAfterword = true } } }
+            }
             .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
             .onChange(of: model?.requestedTool) { _, next in if let next { tool = next; model?.requestedTool = nil } }
     }
@@ -3258,7 +3288,7 @@ struct BookReaderView: View {
         } else if let model, model.visiting || (model.wayBack != nil && model.notice == nil), model.ai?.endOffer != true {
             // Before the other cards: it is what says this page isn't being kept.
             AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
-                          compact: model.visitTurned || !model.visiting)
+                          compact: model.visitTurned || !model.visiting, backTitle: model.endingWaits ? "Back to the Ending" : "Back to Your Page")
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let notice = model?.notice {
@@ -3275,9 +3305,7 @@ struct BookReaderView: View {
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, let ai = model.ai, ai.endOffer {
-            EndCard(model: model, read: { _ = ai.dismissCard(); showAfterword = true },
-                    next: { model.save(); app.open(book: $0) },
-                    choose: app.shelves.shows(.nextRead) ? { showNext = true } : nil, leave: close, close: { _ = ai.dismissCard() })
+            EndCard(model: model, more: model.hasEnding, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if askOffered, let ask = model?.ask, let unseen = ask.unseen {
@@ -3364,6 +3392,23 @@ struct BookReaderView: View {
                            map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
                            mentions: { card in after { findMentions(of: card) } },
                            ask: model.offerAsk ? { question in after { model.ask(question) } } : nil)
+    }
+
+    /// From the book's last screen: a passage and back, or on to another book.
+    private func endingDoors(_ model: BookReaderModel) -> EndingDoors {
+        EndingDoors(jump: { place, position in
+            showAfterword = false
+            jumpTo(locator: place, position: position)
+            model.leaveEnding()
+        }, open: { next in
+            showAfterword = false
+            model.save()
+            // The other book can't come up while this sheet is still going.
+            Task { try? await Task.sleep(nanoseconds: 600_000_000); app.open(book: next) }
+        }, leave: {
+            showAfterword = false
+            close()
+        })
     }
 
     private func findMentions(of card: PersonCard) {
@@ -3484,7 +3529,7 @@ struct BookReaderView: View {
         Task {
             if panelOpen {
                 (showSettings, showContents, showWho, showCatchUp, showAsk) = (false, false, false, false, false)
-                (showFind, showAfterword, showNext, tool) = (false, false, false, nil)
+                (showFind, showAfterword, tool) = (false, false, nil)
                 showCastMap = false
                 (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
                 model.openedNote = nil
@@ -3522,7 +3567,7 @@ struct BookReaderView: View {
     }
 
     private var bookPanelOpen: Bool {
-        showSettings || showContents || showWho || showCatchUp || showAsk || showFind || showAfterword || showNext || showCastMap || tool != nil
+        showSettings || showContents || showWho || showCatchUp || showAsk || showFind || showAfterword || showCastMap || tool != nil
     }
 
     private var panelOpen: Bool {
@@ -3586,8 +3631,8 @@ struct BookReaderView: View {
                         .readerSheetSurface(palette)
                 }
             }
-            .modifier(BriefSheets(model: model, palette: palette, showCatchUp: $showCatchUp, showAfterword: $showAfterword, showNext: $showNext,
-                                  jump: { jumpTo(locator: $0, position: $1) }, doors: model.map { panelDoors($0) { showCatchUp = false } }))
+            .modifier(BriefSheets(model: model, palette: palette, showCatchUp: $showCatchUp, showAfterword: $showAfterword,
+                                  doors: model.map { panelDoors($0) { showCatchUp = false } }, ending: model.map(endingDoors)))
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(NoteSheet(model: model, wide: wide, height: Self.cardHeight, on: app.ai.on(.marginNotes), card: noteCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
@@ -3619,6 +3664,7 @@ struct BookReaderView: View {
         m.margin = MarginNotesSession(bookId: request.book.id, api: app.api, store: app.store)
         m.lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
         m.afterword = .afterword(request.book.id, app: app)
+        m.clues = ClueSession(bookId: request.book.id, api: app.api, store: app.store)
         m.talk = TalkSession(bookId: request.book.id, api: app.api, store: app.store) { [weak m] in (m?.placePosition, m?.finished ?? false) }
         m.theories = TheorySession(bookId: request.book.id, finished: m.finished, api: app.api, store: app.store)
         m.timeline = TimelineSession(bookId: request.book.id, api: app.api, store: app.store)
@@ -3830,9 +3876,8 @@ private struct BriefSheets: ViewModifier {
     let palette: ReaderPalette
     @Binding var showCatchUp: Bool
     @Binding var showAfterword: Bool
-    @Binding var showNext: Bool
-    let jump: (PublicationLocator?, Int?) -> Void
     let doors: PersonDoors?
+    let ending: EndingDoors?
 
     func body(content: Content) -> some View {
         content
@@ -3845,22 +3890,12 @@ private struct BriefSheets: ViewModifier {
                         .readerSheetSurface(palette)
                 }
             }
-            .sheet(isPresented: $showNext, onDismiss: { model?.presentPending() }) {
-                NextReadSheet { book in
-                    model?.save()
-                    // The other book can't come up while this sheet is still going.
-                    Task { try? await Task.sleep(nanoseconds: 600_000_000); app.open(book: book) }
-                }
-                .environment(app)
-                .readerPanelScheme(palette)
-                .readerSheetSurface(palette)
-            }
             .sheet(isPresented: $showAfterword, onDismiss: { model?.presentPending() }) {
-                if let model, let afterword = model.afterword {
-                    BriefSheet(session: afterword, start: { model.askAfterword() }, markFinished: { model.finishThenAskAfterword() },
-                               theories: model.offerTheories ? model.theories.map { session in
-                                   AfterwordTheories(session: session, label: { model.sectionLabel(position: $0) }, jump: jump)
-                               } : nil)
+                if let model, let ending {
+                    EndingView(book: model.book, finished: model.finished, finish: { await model.markFinished() }, ending: model.afterword,
+                               start: { model.askAfterword() }, clues: model.clues, theories: model.offerTheories ? model.theories : nil,
+                               label: { model.sectionLabel(position: $0) }, doors: ending)
+                        .environment(app)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }

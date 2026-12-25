@@ -453,6 +453,11 @@ final class APIClient: @unchecked Sendable {
     func afterword(publicationId: String) async throws -> BookBrief {
         try await send("POST", "/api/v1/publications/\(esc(publicationId))/afterword", body: [String: String]())
     }
+    /// `write`: have them looked for now.
+    func clues(publicationId: String, write: Bool) async throws -> BookClues {
+        let path = "/api/v1/publications/\(esc(publicationId))/clues"
+        return write ? try await send("POST", path, body: [String: String]()) : try await get(path)
+    }
     /// `again`: other suggestions than the last ones.
     func nextRead(again: Bool) async throws -> BookBrief {
         try await send("POST", "/api/v1/recommendations/next", body: ["again": again])

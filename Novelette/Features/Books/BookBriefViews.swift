@@ -83,58 +83,6 @@ final class BriefSession {
     }
 }
 
-/// The text in its parts, or that it is being written, or why there is none.
-struct BriefSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let session: BriefSession
-    let start: () -> Void
-    /// Offered when the server says the book isn't finished: the reader may say it is.
-    var markFinished: (() -> Void)? = nil
-    /// The reader's own theories, under the ending.
-    var theories: AfterwordTheories? = nil
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Group {
-                    if let parts = session.brief?.parts, !parts.isEmpty {
-                        ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                            Section {
-                                ForEach(Array(BriefLogic.lines(part.text).enumerated()), id: \.offset) { _, line in
-                                    BriefLineView(line: line)
-                                }
-                            } header: {
-                                Text(part.title).textCase(nil).accessibilityIdentifier("brief.part.\(index)")
-                            } footer: {
-                                if index == parts.count - 1, let brief = session.brief { BriefFooter(brief: brief, kind: session.kind) }
-                            }
-                        }
-                        if let theories { theories }
-                    }
-                }
-                .readerCards()
-            }
-            // The ending has been told: how the theories turned out may be too.
-            .task(id: session.brief != nil) {
-                if session.brief != nil { await theories?.session.openedAfterTheEnd() }
-            }
-            .accessibilityIdentifier("brief.list")
-            .overlay { if session.brief == nil { BriefStatus(session: session, start: start, markFinished: markFinished) } }
-            .readerSurfaceInside()
-            .navigationTitle(session.kind.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("brief.done")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .answersOnScreen(session.kind.serverName)
-        .onAppear(perform: start)
-    }
-}
-
 struct BriefLineView: View {
     let line: BriefLogic.Line
 
@@ -172,19 +120,15 @@ struct BriefFooter: View {
 struct BriefStatus: View {
     let session: BriefSession
     let start: () -> Void
-    var markFinished: (() -> Void)? = nil
 
     var body: some View {
         if let message = session.message {
             ContentUnavailableView {
-                Label(session.error == .status(409) && session.kind == .afterword ? "Not Finished Yet" : "Nothing to Show",
-                      systemImage: session.error?.isOffline == true ? "wifi.exclamationmark" : "sparkles")
+                Label("Nothing to Show", systemImage: session.error?.isOffline == true ? "wifi.exclamationmark" : "sparkles")
             } description: {
                 Text(message).accessibilityIdentifier("brief.error")
             } actions: {
-                if session.error == .status(409), let markFinished {
-                    Button("Mark as Finished", action: markFinished).glassButton().accessibilityIdentifier("brief.finish")
-                } else if session.error != .status(403) {
+                if session.error != .status(403) {
                     Button("Try Again", action: start).glassButton().accessibilityIdentifier("brief.retry")
                 }
             }
@@ -202,103 +146,7 @@ struct BriefStatus: View {
     }
 }
 
-// MARK: After the last page
-
-/// On a finished book's page.
-struct AfterwordRow: View {
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 14) {
-                Image(systemName: "text.book.closed")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(BriefKind.afterword.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text("The ending explained, and the hints along the way").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("bookdetail.afterword")
-    }
-}
-
-/// Over the last page when the reader turns past it: mark the book finished, go on to the next
-/// volume, and After the Last Page where that is on. Nothing of the ending is told until asked.
-struct EndCard: View {
-    let model: BookReaderModel
-    let read: () -> Void
-    let next: (Publication) -> Void
-    /// What to Read Next, where no next volume is waiting; nil when it isn't offered.
-    var choose: (() -> Void)? = nil
-    let leave: () -> Void
-    let close: () -> Void
-
-    var body: some View {
-        let nextPick = SeriesLogic.nextVolume(after: model.book, in: model.app.publications)
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("The End", systemImage: "text.book.closed").font(.headline)
-                    Spacer()
-                    CardCloseButton(id: "afterword.close", action: close)
-                }
-                if model.finished {
-                    Label("Finished", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.green)
-                        .accessibilityIdentifier("end.finished")
-                } else {
-                    wide("Mark as Finished", id: "end.finish") { Task { await model.markFinished() } }
-                        .glassProminentButton()
-                        .disabled(model.finishing)
-                    if let error = model.finishError {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.error")
-                    }
-                }
-                if let nextPick {
-                    if let missing = nextPick.missingNotice {
-                        Text(missing)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("end.next.missing")
-                    }
-                    wide(nextPick.buttonTitle, id: "end.next") { next(nextPick.book) }.glassButton()
-                } else if let choose {
-                    wide(BriefKind.nextRead.title, id: "end.choose", action: choose).glassButton()
-                }
-                if model.offerAfterword {
-                    Text("The ending explained, the hints that led to it, and what's left open.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    wide(BriefKind.afterword.title, id: "afterword.read", action: read).glassButton()
-                }
-                wide("Close the Book", id: "end.close", action: leave).glassButton()
-            }
-            .padding(.leading, 20)
-            .padding(.trailing, 12)
-            .padding(.vertical, 12)
-            .frame(maxWidth: 620, alignment: .leading)
-            .glassSurface(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("afterword.offer")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func wide(_ title: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 2)
-        }
-        .accessibilityIdentifier(id)
-    }
-}
+// MARK: Pieces
 
 /// The close button of a card over the page: a small circle with a full-size target around it.
 struct CardCloseButton: View {
@@ -349,7 +197,7 @@ struct NextReadSheet: View {
                         Section(verdict.title) { Text(verdict.text).accessibilityIdentifier("next.verdict") }
                     }
                     Section {
-                        ForEach(brief.books ?? []) { pick in row(pick) }
+                        ForEach(brief.books ?? []) { pick in NextPickRow(pick: pick) { dismiss(); openBook?($0) } }
                     } footer: {
                         BriefFooter(brief: brief, kind: .nextRead)
                     }
@@ -377,14 +225,17 @@ struct NextReadSheet: View {
         .presentationDetents([.large])
         .onAppear { app.shelves.compareNext() }
     }
+}
 
-    private func row(_ pick: BookBrief.Pick) -> some View {
+/// A book of one's own the comparison speaks for, and why.
+struct NextPickRow: View {
+    @Environment(AppModel.self) private var app
+    let pick: BookBrief.Pick
+    let open: (Publication) -> Void
+
+    var body: some View {
         let book = app.shelves.book(pick.publicationId)
-        return Button {
-            guard let book else { return }
-            dismiss()
-            openBook?(book)
-        } label: {
+        Button { if let book { open(book) } } label: {
             HStack(alignment: .top, spacing: 12) {
                 Color.clear.frame(width: 64, height: 96)
                     .overlay { CoverImage(url: book?.cover ?? pick.cover, title: pick.title) }
@@ -398,6 +249,7 @@ struct NextReadSheet: View {
                         Label(caution, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .foregroundStyle(Color.primary)
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
