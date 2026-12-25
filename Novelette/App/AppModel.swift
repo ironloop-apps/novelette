@@ -339,11 +339,11 @@ final class AppModel {
     }
 
     /// A book's place changed in the reader: update the shelf without a refetch.
-    func notePublicationProgress(_ id: String, total: Double) {
+    /// `atEnd`: on its last page, or past the story's end.
+    func notePublicationProgress(_ id: String, total: Double, atEnd: Bool) {
         guard let i = publications.firstIndex(where: { $0.id == id }) else { return }
         publications[i].totalProgression = total
-        // As the server counts it.
-        if total >= 0.99 { publications[i].finished = true }
+        if atEnd { publications[i].finished = true }
         publications[i].lastReadAt = ISO8601DateFormatter().string(from: Date())
     }
     var progress: [String: ReadingProgress] = [:]

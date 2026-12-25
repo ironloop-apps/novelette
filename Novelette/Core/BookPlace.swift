@@ -123,6 +123,10 @@ enum PlaceLogic {
         return !moved && (shownFor ?? 0) < 3 && same(local, base, near: near) ? .adopt : .offer
     }
 
+    /// The progress to send. The server counts a book as finished from 99 %, which in a long one is
+    /// a dozen pages before its ending; only the end itself may read as that.
+    static func sent(_ total: Double, atEnd: Bool) -> Double { atEnd ? 1 : min(total, 0.989) }
+
     static func same(_ a: PublicationLocator, _ b: PublicationLocator, near: Double = 0.02) -> Bool {
         a.resourceId == b.resourceId && abs((a.progression ?? 0) - (b.progression ?? 0)) < near
     }

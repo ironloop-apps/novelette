@@ -1228,16 +1228,21 @@ final class BookReaderModel {
     /// Past the story, so nothing is left to spoil. Not merely close to it: the last pages are
     /// where the ending is.
     private var pastEnd = false
+    /// The book's last page is on screen, or the end of its text.
+    private var onLastPage: Bool {
+        guard currentIndex == items.count - 1, chapterIndex == chapters.marks.count - 1, let report = chapterReport else { return false }
+        return report.last
+    }
+    private var isOver: Bool { storyEnd.map { end in (chapterIndex ?? -1) > end } ?? onLastPage }
 
     /// The reader turned from the story's last page into what the publisher put after it: the book
     /// is over for them here, not after the last advertisement.
-    private func noticeStoryEnd(total: Double) {
+    private func noticeStoryEnd() {
         guard visit == nil, let now = chapterIndex else { return }
         let before = lastChapter, turned = readingOn || Date().timeIntervalSince(movedOn) < 5
         lastChapter = now
         readingOn = false
-        let past = storyEnd.map { now > $0 } ?? (total >= 0.99)
-        if pastEnd != past { pastEnd = past }
+        if pastEnd != isOver { pastEnd = isOver }
         guard let storyEnd, !storyEnded, before == storyEnd, now == storyEnd + 1, turned else { return }
         storyEnded = true
         ai?.offerEnd(place: placeKey)
@@ -1412,7 +1417,8 @@ final class BookReaderModel {
             }
         }
         if let old = home, old.revisionId != revision { home = rebase(old) }
-        if var place = home, place.totalProgression == nil, windowed {
+        // The server is told a rounded total near the end (see PlaceLogic.sent).
+        if var place = home, (place.totalProgression ?? 1) > 0.988, windowed {
             place.totalProgression = textFraction(resource: place.resourceId, progression: place.progression ?? 0)
             home = place
         }
@@ -1488,7 +1494,7 @@ final class BookReaderModel {
             return
         }
         // Until it is answered, the shelf shows the later place.
-        if let total = completed(remote).totalProgression { app.notePublicationProgress(book.id, total: total) }
+        if let total = completed(remote).totalProgression { app.notePublicationProgress(book.id, total: total, atEnd: total >= 0.99) }
         // Closed while this was on its way. A later place elsewhere waits for the next opening, or
         // for this one if the book was only covered.
         if closed { remoteCheck = .failed; return }
@@ -1777,7 +1783,7 @@ final class BookReaderModel {
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
-        noticeStoryEnd(total: total)
+        noticeStoryEnd()
         if visit != nil {
             let samePage = page != nil && pageKey(resource, page, count) == visitPage
             var here = total, home = visit?.home?.totalProgression
@@ -1833,6 +1839,9 @@ final class BookReaderModel {
         keepAndSend(locator)
     }
 
+    /// The page on screen is the book's end, and this is that page (not one being gone back to).
+    private func isAtEnd(_ place: PublicationLocator) -> Bool { visit == nil && isOver && place.resourceId == currentResource }
+
     private func keepAndSend(_ place: PublicationLocator) {
         lastSaved = Date()
         keep(place)
@@ -1841,7 +1850,9 @@ final class BookReaderModel {
         lastSent = place
         // Sent again, a place the server holds would count as read later than it was.
         if sending == nil, let held, PlaceLogic.same(held, place, near: 0.0005) { return }
-        send(completed(place))
+        var sent = completed(place)
+        sent.totalProgression = sent.totalProgression.map { PlaceLogic.sent($0, atEnd: isAtEnd(place)) }
+        send(sent)
     }
 
     /// The save on its way. One at a time: two together can arrive in either order, and the
@@ -1891,7 +1902,7 @@ final class BookReaderModel {
     /// asked about when the book is next opened, never taken over what was read here.
     private func keep(_ locator: PublicationLocator) {
         var stored = completed(locator)
-        if remoteCheck != .offered, let total = stored.totalProgression { app.notePublicationProgress(book.id, total: total) }
+        if remoteCheck != .offered, let total = stored.totalProgression { app.notePublicationProgress(book.id, total: total, atEnd: isAtEnd(locator)) }
         stored.updatedAt = ISO8601DateFormatter().string(from: Date())
         app.store.write(stored, key: "book-position:\(book.id)")
         // Which of the chapters in its section, for the contents on the book's page.

@@ -241,4 +241,10 @@ final class BookPlaceTests: XCTestCase {
         _ = visit.reached(0.65, screen: 0.01)
         XCTAssertTrue(visit.readOn)
     }
+
+    func testOnlyTheEndReadsAsFinished() {
+        XCTAssertEqual(PlaceLogic.sent(0.42, atEnd: false), 0.42)
+        XCTAssertLessThan(PlaceLogic.sent(0.995, atEnd: false), 0.99, "the ending is still to come")
+        XCTAssertEqual(PlaceLogic.sent(0.97, atEnd: true), 1, "a short book's last page begins early")
+    }
 }
