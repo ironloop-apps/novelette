@@ -127,12 +127,12 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private let drag = UIPanGestureRecognizer()
         private var dragged: (first: Int, adding: Bool, before: Set<String>, last: Int)?
         private var scroller: CADisplayLink?
-        private static let checkColumn: CGFloat = 72
+        private let checkColumn: CGFloat = 72
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === drag, let view = collectionView, parent.selecting else { return false }
             let p = drag.location(in: view), v = drag.velocity(in: view)
-            return p.x < Self.checkColumn && abs(v.y) > abs(v.x) && row(at: p) != nil
+            return p.x < checkColumn && abs(v.y) > abs(v.x) && row(at: p) != nil
         }
 
         private func row(at point: CGPoint) -> Int? {
