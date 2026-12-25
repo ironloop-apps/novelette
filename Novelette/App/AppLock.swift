@@ -63,6 +63,7 @@ final class AppLock {
         switch new {
         case .background:
             backgroundedAt = Date()
+            app.store.flush() // iOS may end the app without another word
             if app.lockEnabled && app.lockGrace == 0 { locked = true }
         case .inactive:
             obscured = true // hide content in the app switcher
@@ -74,6 +75,8 @@ final class AppLock {
             backgroundedAt = nil
             obscured = false
             if returned && app.lockEnabled && locked { unlock() }
+            app.retrySignIn()
+            app.push.tidy()
             Task { await app.returned() }
             // The server upserts device tokens, so re-registering on each return keeps it current.
             if app.push.isRegistered { UIApplication.shared.registerForRemoteNotifications() }

@@ -67,23 +67,11 @@ final class AppModel {
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
             publicationsError = nil
-            clearOldDownloads()
         } catch is CancellationError {
         } catch {
             publicationsError = error.localizedDescription
         }
         publicationsLoaded = true
-    }
-
-    /// The old app's downloads take up space nothing opens. They go once this app has loaded a
-    /// library with the sign-in it took over, so a takeover that fails loses nothing.
-    private func clearOldDownloads() {
-        guard !isUITesting, !defaults.bool(forKey: "legacy.downloadsCleared") else { return }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        Task.detached(priority: .background) {
-            LegacySignIn.removeLeftovers(in: documents)
-            UserDefaults.standard.set(true, forKey: "legacy.downloadsCleared")
-        }
     }
 
     /// Marks a book finished, or not, on the server and then the shelf.
@@ -135,14 +123,12 @@ final class AppModel {
 
     private func sendFinishedNow() async {
         defer { sendingFinished = nil }
-        for (id, finished) in finishQueue.wanted {
-            do {
-                try await api.setPublicationFinished(id, finished)
-                changeFinishQueue { $0.sent(id, finished) }
-            } catch {
+        // One at a time, looking again: a book marked meanwhile goes in the same run.
+        while let (id, finished) = finishQueue.wanted.first {
+            do { try await api.setPublicationFinished(id, finished) } catch {
                 guard FinishQueue.isRefused(error) else { return }
-                changeFinishQueue { $0.sent(id, finished) }
             }
+            changeFinishQueue { $0.sent(id, finished) }
         }
     }
 
@@ -426,22 +412,7 @@ final class AppModel {
         } else {
             defaults = .standard
             store = .main
-            var saved = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
-            // Installed over the old app: stay signed in, and keep its alerts on. Once only, or
-            // clearing the sign-in here would bring the old one back at the next launch. It counts
-            // as done when the copy reads back, so a locked keychain is tried again.
-            if saved.isComplete {
-                defaults.set(true, forKey: LegacyApp.signInDone)
-            } else if !defaults.bool(forKey: LegacyApp.signInDone), let old = LegacyApp.signIn() {
-                saved = old
-                Keychain.set(old.baseURL, for: "baseURL")
-                Keychain.set(old.apiKey, for: "apiKey")
-                defaults.set(true, forKey: "push.carryOver")
-                if Keychain.get("baseURL") == old.baseURL, Keychain.get("apiKey") == old.apiKey {
-                    defaults.set(true, forKey: LegacyApp.signInDone)
-                }
-            }
-            creds = saved
+            creds = Self.savedSignIn(defaults)
             transport = URLSessionTransport()
             settings = ReaderSettings.load(defaults)
         }
@@ -480,7 +451,7 @@ final class AppModel {
         push.app = self
         outbox.onRefused = { [weak self] count in
             self?.notice = (count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
-                + " The server no longer has \(count == 1 ? "that chapter" : "those chapters")."
+                + " The server didn't take \(count == 1 ? "it" : "them")."
         }
         outbox.onSent = { [weak self] in
             // Read offline, perhaps: Updates and History have something new when next looked at.
@@ -498,6 +469,41 @@ final class AppModel {
         if !testing {
             wordbank.importLegacyIfPresent()
         }
+    }
+
+    /// The sign-in kept on this device, or the one taken over from the old app.
+    private static func savedSignIn(_ defaults: UserDefaults) -> Credentials {
+        var saved = Credentials(baseURL: Keychain.get("baseURL") ?? "", apiKey: Keychain.get("apiKey") ?? "")
+        // Installed over the old app: stay signed in, and keep its alerts on. Once only, or
+        // clearing the sign-in here would bring the old one back at the next launch. It counts
+        // as done when the copy reads back, so a locked keychain is tried again.
+        if saved.isComplete {
+            defaults.set(true, forKey: LegacyApp.signInDone)
+        } else if !defaults.bool(forKey: LegacyApp.signInDone), let old = LegacyApp.signIn() {
+            saved = old
+            Keychain.set(old.baseURL, for: "baseURL")
+            Keychain.set(old.apiKey, for: "apiKey")
+            defaults.set(true, forKey: "push.carryOver")
+            if Keychain.get("baseURL") == old.baseURL, Keychain.get("apiKey") == old.apiKey {
+                defaults.set(true, forKey: LegacyApp.signInDone)
+            }
+        }
+        return saved
+    }
+
+    /// Launched in the background with the device locked, the keychain gives nothing: asked again
+    /// each time the app comes on screen, or it would say "Connect to your server" until killed.
+    func retrySignIn() {
+        guard !isUITesting, !credentials.isComplete else { return }
+        let saved = Self.savedSignIn(defaults)
+        guard saved.isComplete else { return }
+        credentials = saved
+        // As at a launch: what is saved shows first.
+        libraryLoaded = false
+        publicationsLoaded = false
+        Task { await loadLibrary() }
+        Task { await loadPublications() }
+        Task { await preloadFeeds() }
     }
 
     func saveCredentials(_ new: Credentials) {
@@ -646,7 +652,6 @@ final class AppModel {
             libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
-            clearOldDownloads()
             // Counted here so far; once the server has them, it counts with what came out since.
             Task { if await outbox.drain(using: api) { await loadLibrary() } }
         } catch is CancellationError {

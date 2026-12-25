@@ -73,6 +73,18 @@ final class PushManager {
 
     var isRegistered: Bool { registeredToken != nil }
 
+    /// The old app's registration may still bring alerts: this app hasn't taken it over yet, and
+    /// can't end it before it has.
+    var oldAlertsMayArrive: Bool { !isRegistered && defaults.bool(forKey: "push.carryOver") }
+
+    /// The app is on screen. It puts no number on its icon and plans no alerts of its own: what
+    /// there is of either was left by the old app, or by a push that has been seen by now.
+    func tidy() {
+        let center = UNUserNotificationCenter.current()
+        center.setBadgeCount(0)
+        center.removeAllPendingNotificationRequests()
+    }
+
     func enable() async {
         await findProject()
         guard !projectId.trimmingCharacters(in: .whitespaces).isEmpty else {

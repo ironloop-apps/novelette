@@ -16,6 +16,10 @@ final class LegacySignInTests: XCTestCase {
         for name in LegacySignIn.leftovers + ["SQLite", "dictionaries-v1"] {
             try FileManager.default.createDirectory(at: docs.appendingPathComponent(name), withIntermediateDirectories: true)
         }
+        XCTAssertEqual(LegacySignIn.leftoverBytes(in: docs), 0)
+        try Data(count: 700).write(to: docs.appendingPathComponent("downloads/one"))
+        try Data(count: 40).write(to: docs.appendingPathComponent("SQLite/webnovel.db"))
+        XCTAssertEqual(LegacySignIn.leftoverBytes(in: docs), 700)
         LegacySignIn.removeLeftovers(in: docs)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: docs.path).sorted(), ["SQLite", "dictionaries-v1"])
         try FileManager.default.removeItem(at: docs)

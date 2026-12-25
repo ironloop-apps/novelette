@@ -290,6 +290,11 @@ struct NotificationSettingsView: View {
                     Button("Turn On Push Alerts") { Task { await app.push.enable() } }
                 }
                 if !app.push.status.isEmpty { Text(app.push.status).font(.footnote).foregroundStyle(.secondary) }
+            } footer: {
+                if app.push.oldAlertsMayArrive, permission == .authorized {
+                    Text("Alerts set up in the previous version can still arrive. To stop them, turn push alerts on here and then off again, or turn off notifications for Novelette in iOS Settings.")
+                        .accessibilityIdentifier("push.oldAlerts")
+                }
             }
             Section {
                 LabeledContent("iOS permission", value: {
@@ -324,6 +329,9 @@ struct StorageSettingsView: View {
     @State private var covers: Int64 = 0
     @State private var readingCache: Int64 = 0
     @State private var confirmBooks = false
+    /// The previous version's downloads, which nothing opens any more.
+    @State private var oldDownloads: Int64 = 0
+    @State private var confirmOld = false
 
     var body: some View {
         Form {
@@ -352,6 +360,21 @@ struct StorageSettingsView: View {
                         Button("Remove All", role: .destructive) { app.books.removeAll() }
                     }
             }
+            if oldDownloads > 0 {
+                Section {
+                    LabeledContent("Old downloads", value: ByteCountFormatter.string(fromByteCount: oldDownloads, countStyle: .file))
+                    Button("Delete Old Downloads", role: .destructive) { confirmOld = true }
+                        .accessibilityIdentifier("storage.deleteOld")
+                        .confirmationDialog("Delete the previous version's downloads?", isPresented: $confirmOld, titleVisibility: .visible) {
+                            Button("Delete", role: .destructive) {
+                                LegacySignIn.removeLeftovers(in: Self.documents)
+                                oldDownloads = 0
+                            }
+                        }
+                } header: { Text("From the Previous Version") } footer: {
+                    Text("Chapters and books downloaded in the previous version can't be opened here. Download the ones you want again.")
+                }
+            }
             Section {
                 LabeledContent("Cover cache", value: ByteCountFormatter.string(fromByteCount: covers, countStyle: .file))
                 Button("Clear Cover Cache") { CoverCache.shared.clear(); measure() }
@@ -362,8 +385,15 @@ struct StorageSettingsView: View {
         .navigationTitle("Storage")
         .themedBackground()
         .onAppear(perform: measure)
+        .task {
+            guard !app.isUITesting else { return }
+            let documents = Self.documents
+            oldDownloads = await Task.detached { LegacySignIn.leftoverBytes(in: documents) }.value
+        }
         .onChange(of: app.downloads.revision) { _, _ in measure() }
     }
+
+    private static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     private func measure() {
         downloads = app.store.downloadsSize()

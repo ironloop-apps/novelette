@@ -28,14 +28,23 @@ enum LegacyApp {
         SecItemDelete(query as CFDictionary)
     }
 
-    /// Expo stores the account name as data, under a service that varies by version.
+    /// Expo stores the account name as data, under a service that varies by version: the newest
+    /// one's first, as an older one may have left a stale copy, then whichever there is.
     private static func item(_ key: String) -> Data? {
-        let query: [String: Any] = [
+        for service in ["app:no-auth", "app", Bundle.main.bundleIdentifier].compactMap({ $0 }) {
+            if let data = item(key, service: service) { return data }
+        }
+        return item(key, service: nil)
+    }
+
+    private static func item(_ key: String, service: String?) -> Data? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: Data(key.utf8),
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        if let service { query[kSecAttrService as String] = service }
         var found: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return nil }
         return found as? Data

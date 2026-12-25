@@ -14,6 +14,15 @@ enum LegacySignIn {
     /// this app keeps its own dictionaries there in the same format, so they carry over.
     static let leftovers = ["downloads", "publication-packages-v1"]
 
+    /// How much room they take; 0 when there are none.
+    static func leftoverBytes(in documents: URL) -> Int64 {
+        leftovers.reduce(0) { sum, name in
+            let files = FileManager.default.enumerator(at: documents.appendingPathComponent(name), includingPropertiesForKeys: [.fileSizeKey])
+            return sum + (files?.reduce(Int64(0)) { $0 + Int64((try? ($1 as? URL)?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } ?? 0)
+        }
+    }
+
+    /// Only when asked to, in Settings > Storage: they were somebody's downloads.
     static func removeLeftovers(in documents: URL) {
         for name in leftovers { try? FileManager.default.removeItem(at: documents.appendingPathComponent(name)) }
     }
