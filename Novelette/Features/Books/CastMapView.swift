@@ -127,7 +127,7 @@ struct CastMapView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { legend }
             .themedBackground()
-            .background((surface ?? Color(.systemGroupedBackground)).ignoresSafeArea())
+            .readerSurfaceInside()
             .navigationTitle("Cast Map")
             .modifier(CastSubtitle(text: source.label(source.relations.upto).map { "Up to \($0)" }))
             .navigationBarTitleDisplayMode(.inline)
@@ -252,7 +252,8 @@ struct CastMapView: View {
                 Button { camera.fit() } label: {
                     Label("Fit to Screen", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                         .labelStyle(.iconOnly)
-                        .frame(minWidth: 28, minHeight: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .glassButton()
                 .keyboardShortcut("0", modifiers: .command)
@@ -279,7 +280,7 @@ struct CastMapView: View {
                         .font(.title3)
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 32, alignment: .trailing)
+                        .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -293,7 +294,7 @@ struct CastMapView: View {
             Button { opened = person.name } label: {
                 Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
                     .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)

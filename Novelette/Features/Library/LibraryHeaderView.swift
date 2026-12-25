@@ -85,7 +85,7 @@ final class LibraryHeaderView: UICollectionReusableView {
         addSubview(stack)
         let guide = safeAreaLayoutGuide
         // Below required, so the stack's own zero height for a hidden row wins.
-        let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 36)
+        let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 44)
         rowHeight.priority = .defaultHigh
         shelvesSlot.translatesAutoresizingMaskIntoConstraints = false
         // Nothing drawn outside it while its height catches up with the shelves.

@@ -85,6 +85,7 @@ struct BookTimelineView: View {
                         .readerCards()
                     }
                 }
+                .refreshable { await reload() }
                 .accessibilityIdentifier("timeline.list")
                 .overlay { if !session.isReady { empty } }
                 .task(id: session.isReady) {
@@ -95,6 +96,7 @@ struct BookTimelineView: View {
                 }
             }
             .themedBackground()
+            .readerSurfaceInside()
             .navigationTitle("Timeline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -117,16 +119,24 @@ struct BookTimelineView: View {
             ContentUnavailableView {
                 Label("Can't Show the Timeline", systemImage: error.isOffline ? "wifi.exclamationmark" : "calendar.day.timeline.left")
             } description: {
-                Text(error.isOffline ? "Can't reach the server, and no timeline for this page is saved here." : "It couldn't be loaded right now.")
+                Text(error.isOffline ? "Can't connect right now, and no timeline for this page is saved here." : "It couldn't be loaded right now.")
                     .accessibilityIdentifier("timeline.error")
             } actions: {
-                Button("Try Again") { Task { await reload() } }.glassButton()
+                Button("Try Again") { Task { await reload() } }.glassButton().accessibilityIdentifier("timeline.retry")
             }
         } else if session.timeline == nil {
             ProgressView()
         } else {
             let words = TimelineLogic.nothing(session.timeline)
-            ContentUnavailableView(words.title, systemImage: "calendar.day.timeline.left", description: Text(words.text))
+            ContentUnavailableView {
+                Label(words.title, systemImage: "calendar.day.timeline.left")
+            } description: {
+                Text(words.text)
+            } actions: {
+                if session.timeline?.status == "writing" || session.timeline?.status == "none" {
+                    Button("Check Again") { Task { await reload() } }.glassButton().accessibilityIdentifier("timeline.reload")
+                }
+            }
         }
     }
 }
@@ -154,10 +164,10 @@ private struct TimelineRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(event.resourceId == nil && event.position == nil)
+            .disabled(!canOpen(event))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(TimelineLogic.spoken(row))
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(canOpen(event) ? .isButton : [])
             .accessibilityIdentifier("timeline.event.\(event.id)")
         case .here(let here):
             line(marker: Circle().fill(Color.accentColor).frame(width: 13, height: 13)) {
@@ -169,6 +179,10 @@ private struct TimelineRowView: View {
             .accessibilityLabel(TimelineLogic.spoken(row))
             .accessibilityIdentifier("timeline.here")
         }
+    }
+
+    private func canOpen(_ event: BookTimeline.Event) -> Bool {
+        event.resourceId != nil || event.position != nil
     }
 
     private func line(marker: some View, @ViewBuilder content: () -> some View) -> some View {

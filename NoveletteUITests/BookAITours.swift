@@ -325,7 +325,7 @@ final class BookAITours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3))
         XCTAssertFalse(menuItem("Who's Who").isEnabled)
-        XCTAssertTrue(anyText(containing: "Can't reach the server").exists, "the menu says the server is out of reach")
+        XCTAssertTrue(anyText(containing: "Can't connect").exists, "the menu says it is offline")
         sleep(1)
         snap("ai-12-menu-unreachable")
     }

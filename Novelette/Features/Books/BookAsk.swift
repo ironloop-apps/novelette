@@ -353,7 +353,7 @@ final class BookAskSession {
     private func errorMessage(for error: Error) -> String {
         switch error as? APIError {
         case .status(let code)?: return AskLogic.errorMessage(status: code)
-        case .network?: return "Can't reach the server."
+        case .network?: return "Can't connect right now."
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
         default: return "Couldn't answer right now."
         }
@@ -399,6 +399,7 @@ struct AskBookView: View {
                     }
                     .readerCards()
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .overlay { emptyOrStatusOverlay }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !session.featureDisabled { inputBar }
@@ -443,32 +444,45 @@ struct AskBookView: View {
         } else if session.loadingHistory && session.items.isEmpty {
             ProgressView()
         } else if let error = session.historyError, session.items.isEmpty {
-            ContentUnavailableView {
-                Label("Couldn't Load Questions", systemImage: "text.bubble")
-            } description: {
-                Text(error)
-            } actions: {
-                Button("Try Again") { Task { await session.reloadHistory() } }
-                    .accessibilityIdentifier("ask.retry")
+            GeometryReader { proxy in
+                ScrollView {
+                    ContentUnavailableView {
+                        Label("Couldn't Load Questions", systemImage: "text.bubble")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try Again") { Task { await session.reloadHistory() } }
+                            .glassButton()
+                            .accessibilityIdentifier("ask.retry")
+                    }
+                    .frame(minHeight: proxy.size.height)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
         } else if session.items.isEmpty {
-            ContentUnavailableView {
-                Label("Ask the Book", systemImage: "text.bubble")
-            } description: {
-                Text("One question, one answer, with the passages it comes from. Only from what you've read.")
-            } actions: {
-                VStack(spacing: 8) {
-                    ForEach(Array(Self.examples.enumerated()), id: \.offset) { index, example in
-                        Button(example) {
-                            draft = example
-                            session.clearSubmitError()
-                            fieldFocused = true
+            GeometryReader { proxy in
+                ScrollView {
+                    ContentUnavailableView {
+                        Label("Ask the Book", systemImage: "text.bubble")
+                    } description: {
+                        Text("One question, one answer, with the passages it comes from. Only from what you've read.")
+                    } actions: {
+                        VStack(spacing: 8) {
+                            ForEach(Array(Self.examples.enumerated()), id: \.offset) { index, example in
+                                Button(example) {
+                                    draft = example
+                                    session.clearSubmitError()
+                                    fieldFocused = true
+                                }
+                                .multilineTextAlignment(.center)
+                                .glassButton()
+                                .accessibilityIdentifier("ask.example.\(index)")
+                            }
                         }
-                        .glassButton()
-                        .controlSize(.small)
-                        .accessibilityIdentifier("ask.example.\(index)")
                     }
+                    .frame(minHeight: proxy.size.height)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
     }
@@ -489,14 +503,13 @@ struct AskBookView: View {
                 .accessibilityIdentifier("ask.pending")
             } else if item.status.lowercased() == "failed" {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("The server couldn't answer this one.")
+                    Text("Couldn't answer this one.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Button("Try Again") {
                         Task { await session.retry(item) }
                     }
                     .glassButton()
-                    .controlSize(.small)
                     .accessibilityIdentifier("ask.retry")
                 }
             } else {
@@ -592,6 +605,8 @@ struct AskBookView: View {
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(!canSend)
                 .accessibilityLabel("Send")
@@ -793,7 +808,6 @@ struct AskAnswerBanner: View {
                 Spacer(minLength: 8)
                 Button("View", action: view)
                     .glassProminentButton()
-                    .controlSize(.small)
                     .accessibilityIdentifier("ask.banner.view")
                 CardCloseButton(id: "ask.banner.close", action: close)
             }

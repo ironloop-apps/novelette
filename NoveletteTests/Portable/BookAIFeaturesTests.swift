@@ -229,7 +229,7 @@ final class BookAIFeaturesTests: XCTestCase {
         XCTAssertTrue(BriefLogic.message(for: .status(409), kind: .afterword).contains("finished"))
         XCTAssertTrue(BriefLogic.message(for: .status(409), kind: .lost).contains("Read a little"))
         XCTAssertTrue(BriefLogic.message(for: .status(403), kind: .lost).contains("Book AI"))
-        XCTAssertTrue(BriefLogic.message(for: .network("x"), kind: .nextRead).contains("reach"))
+        XCTAssertTrue(BriefLogic.message(for: .network("x"), kind: .nextRead).contains("connect"))
         XCTAssertTrue(RefreshLogic.message(for: .status(500)).contains("unchanged"))
     }
 

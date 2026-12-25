@@ -68,9 +68,9 @@ struct DiscoverAllView: View {
                 ContentUnavailableView {
                     Label("Couldn't Load", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text("The list didn't arrive from the server.")
+                    Text("Couldn't load the list right now.")
                 } actions: {
-                    Button("Try Again") { loaded = false; Task { await load() } }
+                    Button("Try Again") { loaded = false; Task { await load() } }.glassButton()
                 }
             }
         }

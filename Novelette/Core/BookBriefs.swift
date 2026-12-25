@@ -97,7 +97,7 @@ enum BriefLogic {
     /// Why there is no text, in the reader's words.
     static func message(for error: APIError, kind: BriefKind) -> String {
         switch error {
-        case .network: return "Can't reach the server. This needs a connection the first time."
+        case .network: return "Can't connect right now. This needs a connection the first time."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(409):
             switch kind {
@@ -106,10 +106,10 @@ enum BriefLogic {
             case .nextRead: return "There aren't enough unread books in your library to compare yet."
             }
         case .status(403): return "This is turned off in Settings, under Book AI."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
+        case .status(404): return "This isn't available yet."
         case .status(429): return "Too many requests this hour. Try again later."
-        case .status(501): return "Your server has no AI set up."
-        default: return "The server couldn't write this right now."
+        case .status(501): return "Book AI isn't set up yet."
+        default: return "Couldn't write this right now."
         }
     }
 
@@ -326,17 +326,17 @@ struct RecommendationsRefresh: Codable, Hashable {
 enum RefreshLogic {
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't reach the server."
+        case .network: return "Can't connect right now."
         case .status(409): return "Finish or rate a book first, so there's something to go on."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
+        case .status(404): return "New Picks aren't available yet."
         case .status(403): return "Recommendations are turned off in Settings, under Book AI."
         case .status(429): return "Too many new lists this hour. Try again later."
-        case .status(501): return "Your server has no AI set up."
+        case .status(501): return "Book AI isn't set up yet."
         default: return failed
         }
     }
 
-    static let failed = "Couldn't make new recommendations. The list you had is unchanged."
+    static let failed = "Couldn't make new picks. The list you had is unchanged."
 
     /// "Updated just now", "Updated 3 hours ago", "Updated yesterday", then the date.
     static func updated(_ stamp: String?, now: Date = Date()) -> String? {

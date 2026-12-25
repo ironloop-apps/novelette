@@ -238,7 +238,8 @@ final class BookToolTours: ScreenshotTests {
             wait("practice.good").tap()
             sleep(1)
         }
-        XCTAssertTrue(wait("practice.finished").label.contains("saved here"), "the answers wait for the server")
+        XCTAssertTrue(wait("practice.finished").label.contains("saved here"), "the answers wait to sync")
+        XCTAssertTrue(element("practice.retry").exists, "the offline end state offers Try Again")
         snap("six-20-practice-offline")
     }
 
@@ -424,7 +425,7 @@ final class BookToolTours: ScreenshotTests {
         openBookPage()
         XCTAssertFalse(element("bookdetail.timeline").exists)
         scrollTo("bookdetail.talk").tap()
-        XCTAssertTrue(wait("talk.failed", 10).label.contains("reach the server"))
+        XCTAssertTrue(wait("talk.failed", 10).label.contains("Can't connect"))
         snap("six-24-talk-offline")
         wait("talk.done").tap()
         scrollTo("bookdetail.theories").tap()

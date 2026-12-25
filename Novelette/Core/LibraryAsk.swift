@@ -85,15 +85,15 @@ enum LibraryAskLogic {
 
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't reach the server. Your question is still here."
+        case .network: return "Can't connect right now. Your question is still here."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(400): return "That question is empty or too long."
         case .status(403): return "This is turned off in Settings, under Book AI."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
+        case .status(404): return "Ask Your Library isn't available yet."
         case .status(409): return "You haven't read any of your books yet. Read a little first."
         case .status(429): return "Too many questions this hour, those in Ask the Book included. Try again later."
-        case .status(501): return "Your server has no AI set up."
-        default: return "The server couldn't answer right now."
+        case .status(501): return "Book AI isn't set up yet."
+        default: return "Couldn't answer right now."
         }
     }
 }

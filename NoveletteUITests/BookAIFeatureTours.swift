@@ -101,7 +101,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         openReader()
         openLost()
         XCTAssertTrue(element("brief.retry").waitForExistence(timeout: 10), "it says why, with a way to try again")
-        XCTAssertTrue(text(containing: "Can't reach the server").exists)
+        XCTAssertTrue(text(containing: "Can't connect").exists)
         snap("five-02-lost-offline")
     }
 
@@ -409,7 +409,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(wait("bookdetail.title").label.contains("Quiet Hours"), "a suggestion opens its book")
     }
 
-    func testNewRecommendations() {
+    func testNewPicks() {
         launch(["-aiBooks"])
         showBooksShelf()
         wait("shelf.discover.all", 10).tap()
@@ -426,11 +426,11 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         snap("five-14-shelf-new")
         wait("shelf.discover.menu").tap()
-        XCTAssertTrue(menuItem("New Recommendations").waitForExistence(timeout: 3), "the shelf's own menu has it too")
+        XCTAssertTrue(menuItem("New Picks").waitForExistence(timeout: 3), "the shelf's own menu has it too")
         snap("five-15-shelf-menu")
     }
 
-    func testNewRecommendationsFail() {
+    func testNewPicksFail() {
         launch(["-aiBooks", "-refreshState", "failed"])
         showBooksShelf()
         wait("shelf.discover.all", 10).tap()

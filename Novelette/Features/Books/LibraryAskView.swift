@@ -9,6 +9,8 @@ final class LibraryAskSession {
     private let api: APIClient
     private let store: OfflineStore
     private(set) var items: [LibraryAnswer] = []
+    private(set) var loading = false
+    private(set) var loaded = false
     private(set) var sending = false
     private(set) var error: String?
     private(set) var loadError: String?
@@ -31,12 +33,15 @@ final class LibraryAskSession {
     /// have been started over since. The server's list then takes its place.
     func load() async {
         open = true
+        loading = true
+        defer { loading = false }
         set(LibraryAskLogic.visible(items.isEmpty ? kept : items, reach: reach), keep: false)
         do {
             let fetched = try await api.libraryAnswers()
             guard open else { return }
             let listed = Set(fetched.map(\.id))
             set(fetched + items.filter { sent.contains($0.id) && !listed.contains($0.id) })
+            loaded = true
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -78,6 +83,8 @@ final class LibraryAskSession {
         poller?.cancel()
         poller = nil
         items = []
+        loading = false
+        loaded = false
         sent = []
         draft = ""
         error = nil
@@ -143,6 +150,8 @@ struct LibraryAskView: View {
                         Section {} footer: { Text(footer(session)).accessibilityIdentifier("library.ask.model") }
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await session.load() }
                 .accessibilityIdentifier("library.ask.list")
                 .overlay { if session.items.isEmpty { empty(session) } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -161,6 +170,7 @@ struct LibraryAskView: View {
             }
             .answersOnScreen("ask_library")
             .themedBackground()
+            .readerSurfaceInside()
             .navigationTitle("Ask Your Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -174,29 +184,44 @@ struct LibraryAskView: View {
         .presentationDetents([.large])
     }
 
-    private func empty(_ session: LibraryAskSession) -> some View {
-        ContentUnavailableView {
-            Label("Ask Your Library", systemImage: "books.vertical.circle")
-        } description: {
-            Text(session.loadError ?? "Answers come from every book you've read, each only as far as you got.")
-                .accessibilityIdentifier("library.ask.empty")
-        } actions: {
-            VStack(spacing: 8) {
-                ForEach(Array(LibraryAskLogic.examples.enumerated()), id: \.offset) { index, example in
-                    Button(example) {
-                        session.draft = example
-                        typing = true
+    @ViewBuilder private func empty(_ session: LibraryAskSession) -> some View {
+        if !session.loaded && session.loading && session.loadError == nil {
+            ProgressView()
+        } else {
+            GeometryReader { proxy in
+                ScrollView {
+                    ContentUnavailableView {
+                        Label("Ask Your Library", systemImage: "books.vertical.circle")
+                    } description: {
+                        Text(session.loadError ?? "Answers come from every book you've read, each only as far as you got.")
+                            .accessibilityIdentifier("library.ask.empty")
+                    } actions: {
+                        VStack(spacing: 8) {
+                            if session.loadError != nil {
+                                Button("Try Again") { Task { await session.load() } }
+                                    .glassButton()
+                                    .accessibilityIdentifier("library.ask.reload")
+                            }
+                            ForEach(Array(LibraryAskLogic.examples.enumerated()), id: \.offset) { index, example in
+                                Button(example) {
+                                    session.draft = example
+                                    typing = true
+                                }
+                                .multilineTextAlignment(.center)
+                                .glassButton()
+                                .accessibilityIdentifier("library.ask.example.\(index)")
+                            }
+                        }
                     }
-                    .glassButton()
-                    .controlSize(.small)
-                    .accessibilityIdentifier("library.ask.example.\(index)")
+                    .frame(minHeight: proxy.size.height)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
     }
 
     private func footer(_ session: LibraryAskSession) -> String {
-        (session.loadError == nil ? "" : "Your server can't be reached; these are the answers kept on this device. ")
+        (session.loadError == nil ? "" : "You're offline; these are the answers kept on this device. ")
             + AskLogic.attribution(session.items.first { $0.model != nil }?.model) + ". Only from what you've read. AI can make mistakes."
     }
 
@@ -220,9 +245,9 @@ struct LibraryAskView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Text("The server couldn't answer this one.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Couldn't answer this one.").font(.subheadline).foregroundStyle(.secondary)
                 Button("Try Again") { Task { await app.shelves.libraryAsk.send(item.question) } }
-                    .buttonStyle(.borderless)
+                    .glassButton()
                     .accessibilityIdentifier("library.ask.retry")
             }
         }

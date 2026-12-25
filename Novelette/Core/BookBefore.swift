@@ -72,14 +72,14 @@ enum BeforeLogic {
 
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't reach the server. This needs a connection the first time."
+        case .network: return "Can't connect right now. This needs a connection the first time."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(403): return "This is turned off in Settings, under Book AI."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
-        case .status(501): return "Your server has no AI set up."
+        case .status(404): return "Before You Start isn't available yet."
+        case .status(501): return "Book AI isn't set up yet."
         default: return failed
         }
     }
 
-    static let failed = "The server couldn't write this right now."
+    static let failed = "Couldn't write this right now."
 }

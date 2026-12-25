@@ -83,6 +83,7 @@ struct BookBeforeView: View {
                     if before.isReady { notes(before) }
                 }
             }
+            .refreshable { await session.open() }
             .accessibilityIdentifier("before.list")
             .overlay { if session.before == nil { nothing } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -124,7 +125,7 @@ struct BookBeforeView: View {
             if let message = session.message {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(message).foregroundStyle(.secondary).accessibilityIdentifier("before.error")
-                    Button("Try Again") { Task { await session.open() } }.buttonStyle(.borderless).accessibilityIdentifier("before.retry")
+                    Button("Try Again") { Task { await session.open() } }.glassButton().accessibilityIdentifier("before.retry")
                 }
             } else {
                 HStack(spacing: 10) {

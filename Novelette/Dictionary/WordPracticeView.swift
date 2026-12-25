@@ -168,6 +168,7 @@ struct WordPracticeRow: View {
 struct WordPracticeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var current: PracticeState.Word?
     @State private var shown = false
     @State private var done = 0
@@ -282,8 +283,20 @@ struct WordPracticeView: View {
     private func controls(_ word: PracticeState.Word) -> some View {
         VStack(spacing: 10) {
             if shown {
-                HStack(spacing: 8) {
-                    ForEach(PracticeAnswer.allCases) { answer in answerButton(answer, word) }
+                if dynamicTypeSize.isAccessibilitySize {
+                    let cases = Array(PracticeAnswer.allCases)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            ForEach(cases.prefix(2)) { answer in answerButton(answer, word) }
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(cases.dropFirst(2)) { answer in answerButton(answer, word) }
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach(PracticeAnswer.allCases) { answer in answerButton(answer, word) }
+                    }
                 }
             } else {
                 Button(action: reveal) {
@@ -339,13 +352,16 @@ struct WordPracticeView: View {
                         current = taken.flatMap { app.practice.state.words[$0] }
                     }
                 case .unreachable:
-                    undoFailed = "That answer is on your server already, and it can't be reached right now."
+                    undoFailed = "That answer is already saved online, and you can't connect right now."
                 case .tooLate:
                     undoFailed = "Another answer was given since, perhaps on another device."
                 }
             }
         } label: {
-            Label("Undo Last Answer", systemImage: "arrow.uturn.backward").font(.subheadline).frame(minHeight: 36)
+            Label("Undo Last Answer", systemImage: "arrow.uturn.backward")
+                .font(.subheadline)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         // Its place is kept, so the buttons above never shift under the thumb.
@@ -366,6 +382,16 @@ struct WordPracticeView: View {
             } description: {
                 Text(closing).accessibilityIdentifier("practice.finished")
             } actions: {
+                if practice.offline {
+                    Button("Try Again") {
+                        Task {
+                            await practice.sync()
+                            if current == nil { next() }
+                        }
+                    }
+                    .glassButton()
+                    .accessibilityIdentifier("practice.retry")
+                }
                 if practice.state.last != nil { undoButton }
             }
         }
@@ -377,7 +403,7 @@ struct WordPracticeView: View {
         if done > 0 { lines.append(done == 1 ? "1 word practised." : "\(done) words practised.") }
         lines.append(PracticeLogic.summary(due: 0, next: practice.state.nextDue(now), waiting: practice.state.withoutMeaning, now: now) + ".")
         if practice.offline {
-            lines.append(practice.state.unsent.isEmpty ? "Your server can't be reached." : "Your answers are saved here and go to your server when it can be reached.")
+            lines.append(practice.state.unsent.isEmpty ? "Can't connect right now." : "Your answers are saved here and will sync when you're online.")
         }
         return lines.joined(separator: " ")
     }

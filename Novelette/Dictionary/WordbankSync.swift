@@ -163,7 +163,7 @@ struct WordDetailView: View {
                 Section {
                     Label("Waiting to sync", systemImage: "icloud.and.arrow.up").foregroundStyle(.secondary)
                         .accessibilityIdentifier("word.unsynced")
-                } footer: { Text("The word goes to your server when you're online, and an AI explanation follows.") }
+                } footer: { Text("The word will sync when you're online, and an AI explanation follows.") }
             }
         }
     }

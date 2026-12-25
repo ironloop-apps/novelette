@@ -254,6 +254,8 @@ struct BookTalkView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await session.load() }
                 .accessibilityIdentifier("talk.list")
                 .overlay { if session.turns.isEmpty { empty } }
                 .safeAreaInset(edge: .bottom, spacing: 0) { field }
@@ -274,6 +276,7 @@ struct BookTalkView: View {
                 }
             }
             .themedBackground()
+            .readerSurfaceInside()
             .navigationTitle("Talk About the Book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -321,32 +324,41 @@ struct BookTalkView: View {
     @ViewBuilder private var empty: some View {
         if !session.loaded, session.loadError == nil {
             ProgressView()
-        } else if !session.loaded, let error = session.loadError {
-            ContentUnavailableView {
-                Label("Can't Open the Conversation", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text(error).accessibilityIdentifier("talk.failed")
-            } actions: {
-                Button("Try Again") { Task { await session.load() } }.glassButton().accessibilityIdentifier("talk.reload")
-            }
         } else {
-            ContentUnavailableView {
-                Label("Talk About the Book", systemImage: "bubble.left.and.bubble.right")
-            } description: {
-                Text([TalkLogic.promise(finished: session.finished), TalkLogic.hiddenLine(session.hidden)].compactMap { $0 }.joined(separator: "\n\n"))
-                    .accessibilityIdentifier("talk.promise")
-            } actions: {
-                VStack(spacing: 8) {
-                    ForEach(Array(TalkLogic.starters(finished: session.finished).enumerated()), id: \.offset) { index, starter in
-                        Button(starter) {
-                            session.draft = starter
-                            typing = true
+            GeometryReader { proxy in
+                ScrollView {
+                    if !session.loaded, let error = session.loadError {
+                        ContentUnavailableView {
+                            Label("Can't Open the Conversation", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(error).accessibilityIdentifier("talk.failed")
+                        } actions: {
+                            Button("Try Again") { Task { await session.load() } }.glassButton().accessibilityIdentifier("talk.reload")
                         }
-                        .glassButton()
-                        .controlSize(.small)
-                        .accessibilityIdentifier("talk.starter.\(index)")
+                        .frame(minHeight: proxy.size.height)
+                    } else {
+                        ContentUnavailableView {
+                            Label("Talk About the Book", systemImage: "bubble.left.and.bubble.right")
+                        } description: {
+                            Text([TalkLogic.promise(finished: session.finished), TalkLogic.hiddenLine(session.hidden)].compactMap { $0 }.joined(separator: "\n\n"))
+                                .accessibilityIdentifier("talk.promise")
+                        } actions: {
+                            VStack(spacing: 8) {
+                                ForEach(Array(TalkLogic.starters(finished: session.finished).enumerated()), id: \.offset) { index, starter in
+                                    Button(starter) {
+                                        session.draft = starter
+                                        typing = true
+                                    }
+                                    .multilineTextAlignment(.center)
+                                    .glassButton()
+                                    .accessibilityIdentifier("talk.starter.\(index)")
+                                }
+                            }
+                        }
+                        .frame(minHeight: proxy.size.height)
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
     }
@@ -378,6 +390,7 @@ struct BookTalkView: View {
 
 /// The reader's words on the right, the answer on the left.
 private struct TalkTurnView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let turn: TalkTurn
     let index: Int
     let chips: [CitationChips.Chip]
@@ -414,9 +427,16 @@ private struct TalkTurnView: View {
             .accessibilityIdentifier("talk.answer.\(index)")
             if !chips.isEmpty { CitationChips(chips: chips, id: "talk.\(index)", jump: open) }
         } else {
-            HStack(spacing: 10) {
-                Label("Not answered", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
-                Button("Try Again", action: retry).glassButton().controlSize(.small).accessibilityIdentifier("talk.retry")
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Not answered", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
+                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("talk.retry")
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Label("Not answered", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
+                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("talk.retry")
+                }
             }
         }
     }

@@ -200,7 +200,7 @@ struct ToolField: View {
                 Button(action: send) {
                     Image(systemName: icon)
                         .font(.title)
-                        .frame(width: 44, height: 38)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .disabled(count == 0 || count > limit || busy)

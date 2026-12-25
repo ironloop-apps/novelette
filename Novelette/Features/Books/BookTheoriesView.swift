@@ -188,6 +188,8 @@ struct BookTheoriesView: View {
                 }
                 .readerCards()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { if session.finished { await session.openedAfterTheEnd() } else { await session.load() } }
             .accessibilityIdentifier("theories.list")
             .overlay { if session.items.isEmpty { empty } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -199,6 +201,7 @@ struct BookTheoriesView: View {
                 }
             }
             .themedBackground()
+            .readerSurfaceInside()
             .navigationTitle("My Theories")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -218,12 +221,37 @@ struct BookTheoriesView: View {
         .answersOnScreen("theory")
     }
 
-    private var empty: some View {
-        ContentUnavailableView {
-            Label("My Theories", systemImage: "lightbulb")
-        } description: {
-            Text(session.finished ? "You didn't write any down for this book." : TheoryLogic.promise)
-                .accessibilityIdentifier("theories.promise")
+    @ViewBuilder private var empty: some View {
+        if !session.loaded && session.busy && session.error == nil {
+            ProgressView()
+        } else {
+            GeometryReader { proxy in
+                ScrollView {
+                    if let error = session.error {
+                        ContentUnavailableView {
+                            Label("Couldn't Load Theories", systemImage: "lightbulb")
+                        } description: {
+                            Text(error).accessibilityIdentifier("theories.error")
+                        } actions: {
+                            Button("Try Again") {
+                                Task { if session.finished { await session.openedAfterTheEnd() } else { await session.load() } }
+                            }
+                            .glassButton()
+                            .accessibilityIdentifier("theories.retry")
+                        }
+                        .frame(minHeight: proxy.size.height)
+                    } else {
+                        ContentUnavailableView {
+                            Label("My Theories", systemImage: "lightbulb")
+                        } description: {
+                            Text(session.finished ? "You didn't write any down for this book." : TheoryLogic.promise)
+                                .accessibilityIdentifier("theories.promise")
+                        }
+                        .frame(minHeight: proxy.size.height)
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
         }
     }
 
@@ -287,6 +315,8 @@ struct TheoryRow: View {
                 Button(theory.failed ? "Couldn't Check It. Try Again" : "How Did It Turn Out?", action: again)
                     .font(.subheadline.weight(.medium))
                     .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                     .accessibilityIdentifier("theory.again")
             } else if let why = theory.why, theory.ruling != nil {
                 CitedText(segments: AskLogic.segments(answer: why, citations: theory.citations ?? []), jump: open)
@@ -301,7 +331,7 @@ struct TheoryRow: View {
     }
 
     private var where_: String? {
-        if theory.isLocal { return finished ? "Kept on this device only" : "Saved on this device until your server can be reached" }
+        if theory.isLocal { return finished ? "Kept on this device only" : "Saved on this device until you're online" }
         guard let place = theory.place else { return "Before you opened the book" }
         return (place.label ?? place.position.flatMap(label)).map { "Written in \($0)" }
     }
@@ -329,6 +359,7 @@ private struct TheoryEditor: View {
                     .accessibilityIdentifier("theory.edit.field")
             }
             .themedBackground()
+            .readerSurfaceInside()
             .navigationTitle("Edit Theory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

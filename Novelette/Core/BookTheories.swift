@@ -90,15 +90,15 @@ enum TheoryLogic {
 
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't reach the server."
+        case .network: return "Can't connect right now."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(400): return "That theory is too long."
         case .status(403): return "My Theories is turned off in Settings, under Book AI."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
+        case .status(404): return "My Theories isn't available yet."
         case .status(409): return "A finished book takes no new theories, and one book holds at most 50."
         case .status(429): return "Too many theories checked this hour. Try again later."
-        case .status(501): return "Your server has no AI set up."
-        default: return "The server couldn't do that right now."
+        case .status(501): return "Book AI isn't set up yet."
+        default: return "Couldn't do that right now."
         }
     }
 }

@@ -64,7 +64,11 @@ struct DownloadsView: View {
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
-                            Button { app.downloads.dismissFailed(job) } label: { Image(systemName: "xmark") }
+                            Button { app.downloads.dismissFailed(job) } label: {
+                                Image(systemName: "xmark")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Dismiss failed download")
                         }
@@ -83,7 +87,7 @@ struct DownloadsView: View {
                     RouteLink(.novel(id: group.id, title: group.title), row: true) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(group.title).lineLimit(1)
-                            Text(group.queued > 0 ? "\(group.count) downloaded · \(group.queued) queued" : "\(group.count) chapters")
+                            Text(group.queued > 0 ? "\(group.count) downloaded · \(group.queued) queued" : (group.count == 1 ? "1 chapter" : "\(group.count) chapters"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

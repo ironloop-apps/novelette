@@ -81,9 +81,9 @@ final class BookFindSession {
 
     private func errorMessage(for error: Error) -> String {
         switch error as? APIError {
-        case .network?: return "Can't reach the server."
+        case .network?: return "Can't connect right now."
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
-        case .status(501)?: return "Search isn't turned on for this server."
+        case .status(501)?: return "Search isn't turned on."
         default: return "Couldn't search right now."
         }
     }
@@ -317,7 +317,7 @@ struct BookFindView: View {
             } description: {
                 Text(error)
             } actions: {
-                if session.canRetry { Button("Try Again") { Task { await session.submit() } } }
+                if session.canRetry { Button("Try Again") { Task { await session.submit() } }.glassButton() }
             }
         } else if session.hasSearched && session.results.isEmpty {
             ContentUnavailableView {

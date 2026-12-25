@@ -297,7 +297,7 @@ struct NovelDetailPage: View {
             if let error, novel == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(error).foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await load() } }
+                    Button("Try Again") { Task { await load() } }.glassButton()
                 }
                 .padding(.horizontal, 20).padding(.vertical, 8)
             }
@@ -355,7 +355,7 @@ struct NovelDetailPage: View {
                 Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
             }
             if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
-                Text(novel?.chaptersHydrated == false ? "The server is still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
+                Text(novel?.chaptersHydrated == false ? "Still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -393,7 +393,7 @@ struct NovelDetailPage: View {
                         if let source = novel?.source { Text("· \(app.sourceName(source))") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
-                    Text("\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
+                    Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
                     if fromCache {
                         Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -460,7 +460,7 @@ struct NovelDetailPage: View {
     }
 
     private var chapterHeader: some View {
-        HStack(alignment: searching ? .center : .firstTextBaseline, spacing: 18) {
+        HStack(alignment: .center, spacing: 8) {
             if searching {
                 ChapterSearchField(term: $term, cancel: endSearch)
             } else {
@@ -474,18 +474,32 @@ struct NovelDetailPage: View {
                 // Only where there is something to look for: a short list is all in view.
                 if chapters.count > 20 {
                     if currentShown != nil, !selecting {
-                        Button(action: goToCurrent) { Image(systemName: "bookmark") }
-                            .accessibilityLabel("Go to Current Chapter")
-                            .accessibilityIdentifier("novel.goToCurrent")
+                        Button(action: goToCurrent) {
+                            Image(systemName: "bookmark")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Go to Current Chapter")
+                        .accessibilityIdentifier("novel.goToCurrent")
                     }
-                    Button { searching = true } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("Find Chapter")
-                        .accessibilityIdentifier("novel.findChapter")
+                    Button { searching = true } label: {
+                        Image(systemName: "magnifyingglass")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Find Chapter")
+                    .accessibilityIdentifier("novel.findChapter")
                 }
-                Button(selecting ? "Done" : "Select") {
-                    withAnimation { selecting.toggle(); selected = [] }
+                if !selecting {
+                    Button {
+                        withAnimation { selecting = true; selected = [] }
+                    } label: {
+                        Text("Select")
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("novel.select")
                 }
-                .accessibilityIdentifier("novel.select")
             }
         }
         .font(.subheadline)
@@ -585,6 +599,7 @@ struct NovelDetailPage: View {
             // animation stalled half way and never finished (seen on the simulator).
             Button { markChoice = true } label: { Image(systemName: "checkmark.circle") }
                 .disabled(selected.isEmpty)
+                .accessibilityLabel("Mark Chapters")
                 .accessibilityIdentifier("novel.selection.mark")
                 .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $markChoice) {
                     Button("Mark Read") { setRead(picked, read: true); markDone += 1; endSelection() }
@@ -592,6 +607,7 @@ struct NovelDetailPage: View {
                 }
             Button { downloadChoice = true } label: { Image(systemName: "arrow.down.circle") }
                 .disabled(selected.isEmpty)
+                .accessibilityLabel("Download Chapters")
                 .accessibilityIdentifier("novel.selection.download")
                 .confirmationDialog("\(picked.count) \(picked.count == 1 ? "chapter" : "chapters")", isPresented: $downloadChoice) {
                     Button("Download") { download(picked); endSelection() }
@@ -612,7 +628,7 @@ struct NovelDetailPage: View {
         Task {
             do {
                 try await app.api.cacheChaptersOnServer(novel: novelId, chapters: list.map(\.id))
-                notice = "The server is caching \(list.count) \(list.count == 1 ? "chapter" : "chapters")."
+                notice = "Caching \(list.count) \(list.count == 1 ? "chapter" : "chapters")."
             } catch { notice = error.localizedDescription }
         }
     }
@@ -734,6 +750,7 @@ struct NovelDetailPage: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
+            .accessibilityLabel("More")
             .accessibilityIdentifier("novel.more")
         }
     }
@@ -845,15 +862,27 @@ private struct ChapterSearchField: View {
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("novel.search")
                 if !term.isEmpty {
-                    Button { term = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear")
+                    Button { term = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -12)
+                    .padding(.trailing, -12)
+                    .accessibilityLabel("Clear")
                 }
             }
             .font(.body)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color(.secondarySystemFill), in: Capsule())
-            Button("Cancel", action: cancel).accessibilityIdentifier("novel.search.cancel")
+            Button { cancel() } label: {
+                Text("Cancel")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("novel.search.cancel")
         }
         .onAppear { focused = true }
     }
@@ -1023,9 +1052,13 @@ struct NovelDescription: View {
                     .hidden()
                 }
             if cut || expanded {
-                Button(expanded ? "Less" : "More", action: toggle)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("novel.description.more")
+                Button(action: toggle) {
+                    Text(expanded ? "Less" : "More")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("novel.description.more")
             }
         }
     }

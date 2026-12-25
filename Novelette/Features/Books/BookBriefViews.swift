@@ -357,6 +357,7 @@ struct NextReadSheet: View {
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
             .themedBackground()
+            .readerSurfaceInside()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
@@ -468,31 +469,23 @@ final class RecommendationsRefresher {
     }
 }
 
-/// "New Recommendations" at the top of the recommendations page.
+/// "New Picks" at the top of the recommendations page.
 struct RecommendationsRefreshRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let refresher: RecommendationsRefresher
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if refresher.working {
-                        Text("Choosing new books…").font(.subheadline.weight(.medium))
-                        Text("You can leave this page.").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text(refresher.updatedLine ?? "Picked for you").font(.subheadline).foregroundStyle(.secondary)
-                    }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    statusText
+                    actionControl
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("discover.updated")
-                Spacer(minLength: 8)
-                if refresher.working {
-                    ProgressView().accessibilityIdentifier("discover.working")
-                } else {
-                    Button("New Recommendations") { refresher.start() }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("discover.refresh")
+            } else {
+                HStack(spacing: 10) {
+                    statusText
+                    Spacer(minLength: 8)
+                    actionControl
                 }
             }
             if let message = refresher.message {
@@ -500,6 +493,36 @@ struct RecommendationsRefreshRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private var statusText: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if refresher.working {
+                Text("Choosing new books…").font(.subheadline.weight(.medium))
+                Text("You can leave this page.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(refresher.updatedLine ?? "Picked for you").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("discover.updated")
+    }
+
+    @ViewBuilder private var actionControl: some View {
+        if refresher.working {
+            ProgressView().accessibilityIdentifier("discover.working")
+        } else {
+            Button {
+                refresher.start()
+            } label: {
+                Text("New Picks")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("discover.refresh")
+        }
     }
 }
 

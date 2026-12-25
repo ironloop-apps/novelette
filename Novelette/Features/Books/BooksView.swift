@@ -226,7 +226,11 @@ struct BookDetailView: View {
                             .lineLimit(expanded ? nil : 6)
                         // No line count is available, so a long description is the signal.
                         if description.count > 300 {
-                            Button(expanded ? "Less" : "More") { withAnimation { expanded.toggle() } }
+                            Button { withAnimation { expanded.toggle() } } label: {
+                                Text(expanded ? "Less" : "More")
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
                                 .buttonStyle(.borderless)
                                 .font(.subheadline.weight(.semibold))
                                 .accessibilityIdentifier("bookdetail.description.more")
@@ -245,6 +249,7 @@ struct BookDetailView: View {
                 Menu {
                     BookMenu(book: book, reset: { confirmReset = book }, undo: { confirmUndo = book }, failed: { failure = $0 }, changed: { Task { await placeReset() } })
                 } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("More")
                 .accessibilityIdentifier("bookdetail.more")
             }
         }

@@ -94,7 +94,7 @@ enum AIEntryState: Equatable {
         case .notYet: return "Not written yet"
         case .nothingRead: return "Finish a chapter first"
         // A failed request can be this device offline or the server down; either way it's out of reach.
-        case .offline: return "Can't reach the server"
+        case .offline: return "Can't connect"
         case .failed: return "Couldn't load right now"
         }
     }

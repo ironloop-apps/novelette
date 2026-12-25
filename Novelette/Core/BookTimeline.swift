@@ -69,7 +69,7 @@ enum TimelineLogic {
         switch timeline?.status {
         case "writing", "timeline": return ("Still Being Written", "The Timeline is being put together. Look again in a while.")
         case "nothing_read": return ("Nothing Yet", "Finish the first chapter, and what happened when shows here.")
-        case "none": return ("No Timeline Yet", "Your server hasn't looked at this book's Timeline yet.")
+        case "none": return ("No Timeline Yet", "This book's Timeline hasn't been made yet.")
         default: return ("Nothing to Untangle", "So far this book is told in the order it happened.")
         }
     }

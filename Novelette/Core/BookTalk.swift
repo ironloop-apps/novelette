@@ -107,15 +107,15 @@ enum TalkLogic {
 
     static func message(for error: APIError) -> String {
         switch error {
-        case .network: return "Can't reach the server. Your message is still here."
+        case .network: return "Can't connect right now. Your message is still here."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(400): return "That message is too long."
         case .status(403): return "Talking about books is turned off in Settings, under Book AI."
-        case .status(404): return "Your server doesn't have this yet. Update it and try again."
+        case .status(404): return "Talk About the Book isn't available yet."
         case .status(409): return "It isn't ready for another message yet. Read a little, or wait for the last answer."
         case .status(429): return "Too many messages this hour. Try again later."
-        case .status(501): return "Your server has no AI set up."
-        default: return "The server couldn't answer right now."
+        case .status(501): return "Book AI isn't set up yet."
+        default: return "Couldn't answer right now."
         }
     }
 }

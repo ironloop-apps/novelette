@@ -174,8 +174,8 @@ final class BookShelves {
             switch self {
             case .busy: return "Another book is being sent right now. Try again in a moment."
             case .rateLimited: return "Too many searches this hour. Try again later."
-            case .notConfigured: return "Get it isn't set up on your server."
-            case .unreachable: return "Can't reach the server."
+            case .notConfigured: return "Get it isn't set up yet."
+            case .unreachable: return "Can't connect right now."
             case .failed(let m): return m
             }
         }
@@ -293,7 +293,7 @@ enum ShelfLayout {
     static let textBlock: CGFloat = 62
     static let gap: CGFloat = 22
     static let activeRow: CGFloat = 76
-    static let toolsRow: CGFloat = 40
+    static let toolsRow: CGFloat = 44
 
     static func shelfHeight(pad: Bool) -> CGFloat { titleRow + coverWidth(pad: pad) * 1.5 + 8 + textBlock }
 
@@ -457,7 +457,8 @@ struct BookShelvesView: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         // Not interactive glass: on iPhone a cover's menu opens over this row, and taps on the menu
@@ -516,19 +517,19 @@ struct BookShelvesView: View {
         let refresher = app.shelves.refresher
         return Menu {
             Section(refresher.message ?? refresher.updatedLine ?? "") {
-                Button { refresher.start() } label: { Label("New Recommendations", systemImage: "arrow.clockwise") }
+                Button { refresher.start() } label: { Label("New Picks", systemImage: "arrow.clockwise") }
                     .disabled(refresher.working)
             }
         } label: {
             if refresher.working {
-                ProgressView().controlSize(.small).frame(width: 36, height: 30)
+                ProgressView().controlSize(.small).frame(minWidth: 44, minHeight: 44)
             } else {
                 Image(systemName: refresher.message == nil ? "ellipsis" : "exclamationmark.circle")
                     .font(.body.weight(.semibold)).foregroundStyle(.secondary)
-                    .frame(width: 36, height: 30).contentShape(Rectangle())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
         }
-        .accessibilityLabel("Recommendation Options")
+        .accessibilityLabel("Pick Options")
         .accessibilityIdentifier("\(id).menu")
     }
 
@@ -739,6 +740,7 @@ struct DiscoverBookSheet: View {
                             dismiss()
                         } label: { Label("Not Interested", systemImage: "hand.thumbsdown") }
                     } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
                     .accessibilityIdentifier("getsheet.more")
                 }
             }
