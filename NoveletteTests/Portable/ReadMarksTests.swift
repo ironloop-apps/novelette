@@ -181,10 +181,20 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertTrue(box.pending.isEmpty)
     }
 
+    /// Chapters fail; whether the server itself is there is asked at its list of genres.
+    private final class SlowSource: Transport, @unchecked Sendable {
+        var there = true
+        var status: Int?
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let ok = request.url!.lastPathComponent == "genres" && there
+            if !ok, status == nil { throw URLError(.timedOut) }
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: ok ? 200 : status!, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
     func testASlowOpenedChapterStopsNothingAndIsLetGo() async {
         let (box, _) = outbox()
-        let transport = FlakyTransport()
-        transport.failure = URLError(.timedOut)
+        let transport = SlowSource()
         box.opened("a1", novel: "a", etag: nil)
         box.opened("b1", novel: "b", etag: nil)
         await box.drain(using: client(transport))
@@ -195,6 +205,35 @@ final class ReadMarksTests: XCTestCase {
         box.enqueue([.chapter("c1", novel: "n", read: true)])
         for _ in 0..<8 { await box.drain(using: client(transport)) }
         XCTAssertEqual(box.pending.count, 1)
+    }
+
+    func testAServerThatIsDownLosesNoOpenedChapter() async {
+        let (box, _) = outbox()
+        let transport = SlowSource()
+        transport.there = false
+        box.opened("a1", novel: "a", etag: nil)
+        box.opened("b1", novel: "b", etag: nil)
+        for status in [nil, 502, 530, 403] {
+            transport.status = status
+            for _ in 0..<5 { await box.drain(using: client(transport)) }
+            XCTAssertEqual(box.opened.map(\.chapterId), ["a1", "b1"], "\(status ?? 0)")
+            XCTAssertEqual(box.opened.compactMap(\.tried), [])
+        }
+    }
+
+    func testOnlyADownloadIsWaitedForLong() async throws {
+        final class Waits: Transport, @unchecked Sendable {
+            var seen: [TimeInterval] = []
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                seen.append(request.timeoutInterval)
+                throw URLError(.timedOut)
+            }
+        }
+        let transport = Waits()
+        _ = try? await client(transport).chapter("c1", prefetch: 0, record: false)
+        _ = try? await client(transport).chapter("c1", prefetch: 0, record: false, patient: true)
+        XCTAssertLessThan(transport.seen[0], APIClient.patience)
+        XCTAssertEqual(transport.seen[1], APIClient.patience)
     }
 
     func testAMarkThatWaitedSaysWhenItWasMade() async {

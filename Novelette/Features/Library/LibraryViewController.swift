@@ -1463,22 +1463,24 @@ final class LibraryViewController: UIViewController {
     /// Device downloads need the chapter list, which the Library feed does not carry.
     private func download(_ novel: LibraryNovel, ahead: Int? = nil) {
         Task {
-            do {
-                let chapters = try await app.api.chapters(novel.id).sorted { $0.number < $1.number }
-                let downloads = app.downloads
-                let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-                let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? chapters
-                let chosen = wanted.filter { !held.contains($0.id) }
-                let queue: @MainActor () -> Void = { [weak self] in
-                    self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
-                }
-                guard chosen.count > DownloadQueue.askAbove else { return queue() }
-                let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
-                                              preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-                alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
-                presenter.present(alert, animated: true)
-            } catch { showNotice(error.localizedDescription) }
+            // As the novel's own page has it: saved for offline, and with the marks still to be sent.
+            await app.loadNovel(novel.id)
+            let entry = app.novelEntry(novel.id)
+            let chapters = entry.chapters
+            guard !chapters.isEmpty else { return showNotice(entry.error ?? "No chapters yet.") }
+            let downloads = app.downloads
+            let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
+            let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? chapters
+            let chosen = wanted.filter { !held.contains($0.id) }
+            let queue: @MainActor () -> Void = { [weak self] in
+                self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
+            }
+            guard chosen.count > DownloadQueue.askAbove else { return queue() }
+            let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
+            presenter.present(alert, animated: true)
         }
     }
 

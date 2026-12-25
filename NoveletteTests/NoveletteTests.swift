@@ -150,14 +150,18 @@ final class DownloadQueueTests: XCTestCase {
     private final class ChapterTransport: Transport, @unchecked Sendable {
         var asked: [String] = []
         var slow = Set<String>()
+        /// The server itself, not one of its sources.
+        var down = false
         var underway = 0
         var most = 0
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             let id = request.url!.lastPathComponent
+            if down { throw URLError(.timedOut) }
+            if id == "genres" { return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
             asked.append(id)
             underway += 1
             most = max(most, underway)
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
             underway -= 1
             if slow.contains(id) { throw URLError(.timedOut) }
             let body = #"{"id":"\#(id)","novelId":"n","title":"\#(id)","number":1,"contentParagraphs":["text"]}"#
@@ -183,7 +187,7 @@ final class DownloadQueueTests: XCTestCase {
     func testOpeningTheAppDuringABackgroundSlice() async {
         let (queue, transport, list) = make(6)
         async let slice = queue.drain(limit: 3)
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        await settle(queue) { !transport.asked.isEmpty }
         queue.resume()
         let done = await slice
         XCTAssertEqual(done, 3)
@@ -198,10 +202,23 @@ final class DownloadQueueTests: XCTestCase {
         let (queue, transport, _) = make(3)
         transport.slow = ["c1"]
         queue.resume()
-        await settle(queue) { queue.waiting }
+        await settle(queue) { queue.downloaded.count == 2 }
+        XCTAssertFalse(queue.waiting, "the server is there")
         XCTAssertEqual(Array(transport.asked.prefix(3)), ["c1", "c2", "c3"])
         XCTAssertEqual(queue.downloaded, ["c2", "c3"])
         XCTAssertEqual(queue.pendingCount, 1, "still to come")
+        queue.cancelAll()
+    }
+
+    func testAServerThatIsDownCostsNoTries() async {
+        let (queue, transport, list) = make(3)
+        transport.down = true
+        queue.resume()
+        await settle(queue) { queue.waiting }
+        XCTAssertTrue(queue.waiting)
+        XCTAssertEqual(queue.queue.map(\.id), list.map(\.id), "in their order")
+        XCTAssertTrue(queue.queue.allSatisfy { $0.tried == nil })
+        XCTAssertTrue(queue.failed.isEmpty)
         queue.cancelAll()
     }
 }

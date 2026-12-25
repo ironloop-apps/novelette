@@ -168,7 +168,8 @@ final class DownloadQueue {
         // The app was opened meanwhile, or something added: on with the rest.
         if startAfterDraining {
             startAfterDraining = false
-            start()
+            // Not as the system takes the time back, unless the app is on screen by now.
+            if !Task.isCancelled || UIApplication.shared.applicationState == .active { start() }
         }
         return done
     }
@@ -227,30 +228,29 @@ final class DownloadQueue {
         var job = queue.removeFirst()
         active = job
         do {
-            let chapter = try await api.chapter(job.id, prefetch: 0, record: false)
+            let chapter = try await api.chapter(job.id, prefetch: 0, record: false, patient: true)
             // Cancelled, or its novel's downloads deleted, while it was on its way.
             guard active?.id == job.id else { return .dropped }
             active = nil
-            timeouts = 0
             save(chapter, job)
             persistSoon()
             return .saved
         } catch {
+            let there = DownloadRetry.isUnclear(error) ? await api.isThere() : true
             guard active?.id == job.id else { return .dropped }
             active = nil
             defer { persist() }
             // Stopped by the system, not by the reader: first in line when the app is back.
             if error is CancellationError { queue.insert(job, at: 0); return .wait }
-            timeouts = error as? APIError == .timedOut ? timeouts + 1 : 0
             let tried = (job.tried ?? 0) + 1
-            switch DownloadRetry.after(error, tried: tried) {
+            switch DownloadRetry.after(error, tried: tried, serverThere: there) {
             case .wait:
                 queue.insert(job, at: 0)
                 return .wait
             case .later:
                 job.tried = tried
-                queue.append(job)
-                return DownloadRetry.pauses(timeoutsInARow: timeouts) ? .wait : .later
+                queue.insert(job, at: min(DownloadRetry.letPass, queue.count))
+                return .later
             case .giveUp:
                 job.tried = tried
                 failed.append(job)
@@ -262,8 +262,6 @@ final class DownloadQueue {
     // MARK: Waiting for the server
 
     @ObservationIgnored private var waits = 0
-    /// In a row, whichever the chapter.
-    @ObservationIgnored private var timeouts = 0
     @ObservationIgnored private var monitor: NWPathMonitor?
 
     /// Goes on as soon as the device has a connection again; a server that is down behind a good

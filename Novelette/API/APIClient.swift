@@ -35,15 +35,22 @@ protocol Transport: Sendable {
 
 struct URLSessionTransport: Transport {
     let session: URLSession
+    /// For what the server may take long over and nobody looks at a spinner for.
+    private let patient: URLSession
 
     init() {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 25
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config)
+        func make(_ wait: TimeInterval) -> URLSession {
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = wait
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            return URLSession(configuration: config)
+        }
+        session = make(25)
+        patient = make(APIClient.patience)
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let session = request.timeoutInterval >= APIClient.patience ? patient : session
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.network("No HTTP response.") }
         return (data, http)
@@ -122,8 +129,9 @@ final class APIClient: @unchecked Sendable {
     /// `etag`: the copy held here. A server that has the same answers without sending it again
     /// (304), which is no failure: `data` is then empty.
     private func answer(_ method: String, _ path: String, query: [String: String?] = [:], body: Encodable? = nil,
-                        etag: String? = nil) async throws -> (data: Data, etag: String?, same: Bool) {
+                        etag: String? = nil, patient: Bool = false) async throws -> (data: Data, etag: String?, same: Bool) {
         var request = authorizedRequest(try makeURL(path, query: query), method: method)
+        if patient { request.timeoutInterval = Self.patience }
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
@@ -176,6 +184,21 @@ final class APIClient: @unchecked Sendable {
 
     func testConnection() async throws { _ = try await raw("GET", "/api/v1/genres") }
 
+    /// Whether the server itself is there, asked when one chapter got no answer or an error of the
+    /// server's: only then is it the chapter's own fault. A tunnel in front of a server that is
+    /// down answers for it, with a 502 or the like.
+    func isThere() async -> Bool {
+        do { try await testConnection() } catch let error as APIError {
+            if case .status(let code) = error { return code < 500 }
+            return !error.isOffline
+        } catch { return false }
+        return true
+    }
+
+    /// A source behind a check for robots can take the server a minute. It gives the fetch up when
+    /// the app hangs up, so a download that never waited longer would never come.
+    static let patience: TimeInterval = 90
+
     func library() async throws -> [LibraryNovel] { try await get("/api/v1/admin/library", as: Items<LibraryNovel>.self).items ?? [] }
     func categories() async throws -> [Category] { try await get("/api/v1/admin/categories", as: Items<Category>.self).items ?? [] }
     func readingProgress() async throws -> [ReadingProgress] { try await get("/api/v1/admin/reading-progress", as: Items<ReadingProgress>.self).items ?? [] }
@@ -186,10 +209,11 @@ final class APIClient: @unchecked Sendable {
     func chapters(_ novelId: String) async throws -> [ChapterSummary] { try await get("/api/v1/novels/\(esc(novelId))/chapters", as: Items<ChapterSummary>.self).items ?? [] }
     /// `prefetch`: how many chapters after it the server fetches from the source too; nil is its own
     /// setting, right for reading on, and 0 for a chapter fetched for any other reason.
-    func chapter(_ id: String, prefetch: Int? = nil, record: Bool = true) async throws -> ChapterDetail {
+    /// `patient`: for a download, which nobody is looking at.
+    func chapter(_ id: String, prefetch: Int? = nil, record: Bool = true, patient: Bool = false) async throws -> ChapterDetail {
         let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: [
             "prefetch": prefetch.map { String($0) }, "record": record ? nil : "0",
-        ])
+        ], patient: patient)
         var chapter: ChapterDetail = try decode(reply.data)
         chapter.etag = reply.etag
         return chapter

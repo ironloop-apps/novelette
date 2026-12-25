@@ -358,6 +358,8 @@ final class ReadOutbox {
                 try await api.openedChapter(next.chapterId, etag: next.etag)
                 sent = true
             } catch let error as APIError {
+                // A server that is down says nothing about the chapter.
+                if DownloadRetry.isUnclear(error), !(await api.isThere()) { return sent }
                 // Out of reach still. Any other answer is the last word on it: a chapter opened is
                 // not worth asking for again and again.
                 if error == .timedOut {
@@ -370,7 +372,7 @@ final class ReadOutbox {
                     if pending.isEmpty { return sent }
                     continue
                 }
-                if error.isOffline || error == .unauthorized || error == .notConfigured { return sent }
+                if DownloadRetry.after(error, tried: 1) == .wait { return sent }
             } catch { return sent }
             opened.removeAll { $0 == next }
             saveOpened()

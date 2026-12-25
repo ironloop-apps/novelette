@@ -20,8 +20,15 @@ final class DownloadRetryTests: XCTestCase {
         XCTAssertTrue(APIError.timedOut.isOffline, "saved copies still show")
         XCTAssertEqual(DownloadRetry.after(APIError.timedOut, tried: DownloadRetry.tries), .later)
         XCTAssertEqual(DownloadRetry.after(APIError.timedOut, tried: DownloadRetry.timeoutTries), .giveUp)
-        XCTAssertFalse(DownloadRetry.pauses(timeoutsInARow: 1), "the others go on")
-        XCTAssertTrue(DownloadRetry.pauses(timeoutsInARow: 2))
+    }
+
+    func testAServerThatIsDownCostsNoTries() {
+        for error in [APIError.timedOut, .status(502), .status(530)] {
+            XCTAssertTrue(DownloadRetry.isUnclear(error))
+            XCTAssertEqual(DownloadRetry.after(error, tried: 99, serverThere: false), .wait)
+        }
+        for error in [APIError.status(404), .status(429), .unauthorized, .network("offline")] { XCTAssertFalse(DownloadRetry.isUnclear(error)) }
+        XCTAssertEqual(DownloadRetry.after(APIError.status(404), tried: 1, serverThere: false), .giveUp)
     }
 
     func testWaitsGrowToFiveMinutes() {
