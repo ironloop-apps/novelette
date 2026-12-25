@@ -48,6 +48,8 @@ final class DownloadQueue {
 
     /// More than this at once asks first.
     static let askAbove = 100
+    /// Said before a large one. iOS gives an app that was left about half a minute.
+    static let takesTime = "They download one after another. Keep the app open and the screen on until they are done: iOS stops them soon after you leave, and they go on when you are back."
     static func said(_ queued: Int) -> String {
         queued == 0 ? "Nothing new to download" : "\(queued) \(queued == 1 ? "chapter" : "chapters") queued"
     }

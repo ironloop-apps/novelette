@@ -1485,19 +1485,14 @@ final class LibraryViewController: UIViewController {
     private func download(_ novel: LibraryNovel, ahead: Int? = nil) {
         Task {
             // As the novel's own page has it: saved for offline, and with the marks still to be sent.
-            await app.loadNovel(novel.id)
-            let entry = app.novelEntry(novel.id)
-            let chapters = entry.chapters
-            guard !chapters.isEmpty else { return showNotice(entry.error ?? "No chapters yet.") }
-            let downloads = app.downloads
-            let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-            let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? chapters
-            let chosen = wanted.filter { !held.contains($0.id) }
+            let plan = await app.planDownload([novel.id], ahead: ahead)
+            guard plan.without == 0 else { return showNotice(plan.error ?? "No chapters yet.") }
             let queue: @MainActor () -> Void = { [weak self] in
-                self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
+                guard let self else { return }
+                self.showNotice(DownloadQueue.said(self.app.start(plan)))
             }
-            guard chosen.count > DownloadQueue.askAbove else { return queue() }
-            let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
+            guard plan.count > DownloadQueue.askAbove else { return queue() }
+            let alert = UIAlertController(title: "Download \(plan.count) chapters?", message: DownloadQueue.takesTime,
                                           preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })

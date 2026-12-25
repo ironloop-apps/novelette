@@ -158,6 +158,31 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-11-history-offline")
     }
 
+    // MARK: Updates
+
+    /// From Updates straight into the next chapter; or read elsewhere, marked with a swipe and taken back.
+    func testUpdatesQuickActions() {
+        launch()
+        tab("Updates").tap()
+        wait("updates.read.n-ember").tap()
+        waitForState(containing: "n-ember-c3", timeout: 10)
+        showControls()
+        wait("reader.close").tap()
+        let row = wait("updates.n-ember")
+        sleep(1)
+        row.swipeLeft()
+        snap("day-12-updates-swipe")
+        app.buttons["Mark Read"].firstMatch.tap()
+        XCTAssertTrue(wait("notice.text", 6).label.contains("marked read"))
+        XCTAssertTrue(element("updates.read.n-ember").waitForNonExistence(timeout: 4), "nothing left to read there")
+        snap("day-13-updates-marked")
+        wait("notice.undo").tap()
+        XCTAssertTrue(wait("updates.read.n-ember", 5).exists, "taken back")
+        row.swipeLeft()
+        app.buttons["Download"].firstMatch.tap()
+        XCTAssertTrue(wait("notice.text", 6).label.contains("queued"))
+    }
+
     func testDefineWhileScrolling() {
         launch(["-readerMode", "scroll"])
         openFirstNovel()

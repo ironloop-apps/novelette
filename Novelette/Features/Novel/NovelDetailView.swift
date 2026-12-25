@@ -244,7 +244,7 @@ struct NovelDetailPage: View {
         .alert("Download \(asking.count) chapters?", isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             Button("Download") { [asking] in queue(asking) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("They download one after another, which takes a while. You can go on reading.") }
+        } message: { Text(DownloadQueue.takesTime) }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()

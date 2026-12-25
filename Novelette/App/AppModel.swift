@@ -847,6 +847,37 @@ final class AppModel {
         change(&library[i])
     }
 
+    // MARK: Downloads to this device, by novel
+
+    struct DownloadPlan {
+        var novels: [(title: String, chapters: [ChapterSummary])] = []
+        /// How many novels have no chapter list, and why the last of them hasn't.
+        var without = 0
+        var error: String?
+        var count: Int { novels.reduce(0) { $0 + $1.chapters.count } }
+    }
+
+    /// The chapters to fetch of each: the next `ahead` unread that aren't here or on their way, or,
+    /// with nil, every chapter. The lists are fetched if they are old, as the Library has none.
+    func planDownload(_ ids: [String], ahead: Int?) async -> DownloadPlan {
+        var plan = DownloadPlan()
+        for id in ids {
+            await loadNovel(id)
+            let entry = novelEntry(id)
+            guard !entry.chapters.isEmpty else { plan.without += 1; plan.error = entry.error; continue }
+            let held = Set(entry.chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
+            let wanted = ahead.map { ReadMarks.ahead($0, in: entry.chapters, held: held.contains) } ?? entry.chapters
+            plan.novels.append((inLibrary(id)?.title ?? entry.detail?.title ?? "", wanted.filter { !held.contains($0.id) }))
+        }
+        return plan
+    }
+
+    /// How many chapters were added to the queue.
+    @discardableResult
+    func start(_ plan: DownloadPlan) -> Int {
+        plan.novels.reduce(0) { $0 + downloads.enqueue($1.chapters, novelTitle: $1.title) }
+    }
+
     // MARK: Kept on this device
 
     static let keptCount = 5
@@ -958,6 +989,25 @@ final class AppModel {
         mark(ReadMarks.marks(for: chosen, of: novelEntry(novel).chapters, novel: novel, read: read), novel: novel)
         saveLibrary()
     }
+
+    /// What a mark changed, to take it back.
+    struct MarkUndo {
+        var novel: String
+        var chapters: [ChapterSummary]
+        var read: Bool
+    }
+
+    /// The same, and what it takes to undo it: only the chapters it really changed. Nil when that
+    /// would be more marks than are worth sending one by one, or nothing changed.
+    func markWithUndo(_ chosen: [ChapterSummary], novel: String, read: Bool) -> MarkUndo? {
+        let ids = Set(chosen.map(\.id))
+        let changed = novelEntry(novel).chapters.filter { ids.contains($0.id) && $0.isRead != read }
+        markChapters(chosen, novel: novel, read: read)
+        let back = ReadMarks.marks(for: changed, of: novelEntry(novel).chapters, novel: novel, read: !read)
+        return changed.isEmpty || back.count > 300 ? nil : MarkUndo(novel: novel, chapters: changed, read: read)
+    }
+
+    func undo(_ mark: MarkUndo) { markChapters(mark.chapters, novel: mark.novel, read: !mark.read) }
 
     /// Whole novels, from the Library: all of their chapters, those not seen here yet too.
     func markNovels(_ ids: [String], read: Bool) {
