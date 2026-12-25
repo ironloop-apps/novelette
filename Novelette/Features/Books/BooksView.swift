@@ -948,6 +948,7 @@ final class BookReaderModel {
     @ObservationIgnored private var shownAt: Date?
     private(set) var isShown = false
     @ObservationIgnored private var leftAt: Date?
+    @ObservationIgnored private var leftPlace: PublicationLocator?
 
     /// Back on screen after something covered the whole reader.
     func appeared() {
@@ -1016,12 +1017,12 @@ final class BookReaderModel {
     /// have been read elsewhere, and the next page turn here would write over that.
     func sceneChanged(to phase: ScenePhase) {
         if phase != .active { save() }
-        if phase == .background { leftAt = Date() }
+        if phase == .background { leftAt = Date(); leftPlace = locator }
         guard phase == .active, let left = leftAt else { return }
         leftAt = nil
         guard Date().timeIntervalSince(left) > 60, known != nil else { return }
         if checking { askAgain = true; return }
-        startRemoteCheck(opening: false)
+        startRemoteCheck(opening: false, back: Date())
     }
 
     /// The book is closing. Someone who read on past the offer has answered it.
@@ -1430,11 +1431,12 @@ final class BookReaderModel {
         if local != nil, !offline { startRemoteCheck(opening: true) }
     }
 
-    private func startRemoteCheck(opening: Bool) {
+    /// `back`: when the reader came back to the open book.
+    private func startRemoteCheck(opening: Bool, back: Date? = nil) {
         remoteCheck = .pending
         checking = true
         Task {
-            await checkOtherDevice(opening: opening)
+            await checkOtherDevice(opening: opening, back: back)
             checking = false
         }
     }
@@ -1450,9 +1452,9 @@ final class BookReaderModel {
     }
 
     /// Compares the server's saved place with this device's (see PlaceLogic.remote). Right after
-    /// opening, before the reader has done anything, a later one is gone to; after that it is
+    /// opening, or coming back to the page as it was left, a later one is gone to; after that it is
     /// offered, so the page never jumps out from under someone who has started reading.
-    private func checkOtherDevice(opening: Bool) async {
+    private func checkOtherDevice(opening: Bool, back: Date? = nil) async {
         var fetched: PublicationLocator?, asked = Date()
         askAgain = false
         do {
@@ -1486,8 +1488,11 @@ final class BookReaderModel {
             PlaceLogic.near(textLength: items.first { $0.resource.id == place.resourceId }?.resource.textLength)
         }
         let near = min(tolerance(remote), tolerance(base))
-        let choice = PlaceLogic.remote(remote, local: mine, known: base, unsure: unsure, moved: userNavigated || !opening,
-                                       shownFor: shownAt.map { Date().timeIntervalSince($0) }, near: near)
+        let asLeft = back.map { back in
+            movedOn < back && locator.flatMap { now in leftPlace.map { PlaceLogic.same(now, $0, near: 0.0005) } } ?? false
+        }
+        let choice = PlaceLogic.remote(remote, local: mine, known: base, unsure: unsure, moved: asLeft.map { !$0 } ?? (userNavigated || !opening),
+                                       shownFor: (back ?? shownAt).map { Date().timeIntervalSince($0) }, near: near, within: back == nil ? 3 : 6)
         if choice == .ignore {
             if PlaceLogic.date(remote.updatedAt) ?? .distantPast >= PlaceLogic.date(base.updatedAt) ?? .distantPast { known = remote }
             settle(sending: true)
@@ -1517,6 +1522,10 @@ final class BookReaderModel {
             settle(sending: false)
             take(remote)
             go(to: remote.resourceId, fragment: remote.fragment, progression: remote.progression ?? 0, quote: remote.highlight)
+            if back != nil {
+                keepWayBack(mine)
+                say("Moved on to where your other device is")
+            }
         } else {
             trace += " offered=\(remote.resourceId)@\(remote.progression ?? -1)"
             remoteCheck = .offered
@@ -1801,6 +1810,7 @@ final class BookReaderModel {
                 let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
                 guard visit?.readOn == true, !after else { return }
                 keepWayBack(visit?.home)
+                say("Your place is here now")
             }
             endVisit()
         }
@@ -2847,7 +2857,7 @@ struct BookReaderView: View {
                             compact: model.offerPassed)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let model, model.visiting || model.wayBack != nil, model.ai?.endOffer != true {
+        } else if let model, model.visiting || (model.wayBack != nil && model.notice == nil), model.ai?.endOffer != true {
             // Before the other cards: it is what says this page isn't being kept.
             AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
                           compact: model.visitTurned || !model.visiting)

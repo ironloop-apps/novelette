@@ -247,4 +247,11 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertLessThan(PlaceLogic.sent(0.995, atEnd: false), 0.99, "the ending is still to come")
         XCTAssertEqual(PlaceLogic.sent(0.97, atEnd: true), 1, "a short book's last page begins early")
     }
+
+    func testComingBackToAnOpenBookGoesToTheLaterPlace() {
+        let mine = place(at: "2026-12-24T10:00:00Z"), theirs = place("res-2", 0.1, at: "2026-12-24T11:00:00Z")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: 5, within: 6), .adopt)
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: 7, within: 6), .offer, "reading by now")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: true, shownFor: 1, within: 6), .offer)
+    }
 }
