@@ -144,6 +144,20 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-10-offline-end")
     }
 
+    /// History as it was last time, when the app starts without a connection.
+    func testHistoryWithoutAConnection() {
+        let suite = "history-\(UUID().uuidString.prefix(8))"
+        launch(["-storeSuite", suite])
+        tab("History").tap()
+        wait("history.resume.n-ember")
+        sleep(1)
+        app.terminate()
+        launch(["-storeSuite", suite, "-historyOffline"])
+        tab("History").tap()
+        XCTAssertTrue(wait("history.resume.n-ember", 8).exists)
+        snap("day-11-history-offline")
+    }
+
     func testDefineWhileScrolling() {
         launch(["-readerMode", "scroll"])
         openFirstNovel()

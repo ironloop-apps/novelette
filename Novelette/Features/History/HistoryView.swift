@@ -82,6 +82,12 @@ struct HistoryView: View {
             .task {
                 // Fetched at launch: show it now, without a spinner.
                 if !loaded, let first = app.historyFeed { apply(first, page: 1); loaded = true }
+                // Or how it was last time, until the server answers: it may be out of reach.
+                if !loaded, let saved = app.savedHistory {
+                    apply(saved, page: 1)
+                    hasMore = false
+                    loaded = true
+                }
                 // Then again if it is old, or something was read since.
                 if !loaded || app.historyStale { await load(page: 1, merge: app.historyFeed != nil) }
             }

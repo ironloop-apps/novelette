@@ -722,6 +722,8 @@ final class AppModel {
     }
     var updatesStale: Bool { isStale(updatesStamp) }
     var historyStale: Bool { isStale(historyStamp) }
+    /// The first page as it was last time, for a start without a connection.
+    var savedHistory: HistoryResponse? { store.read(HistoryResponse.self, key: "history") }
     /// Bumped when returning to the app fetched History again, so its tab folds the new page in.
     private(set) var historyRefreshed = 0
 
@@ -768,6 +770,7 @@ final class AppModel {
     /// `reads`: `readerClosed` as it was when the request went out.
     func noteHistory(_ first: HistoryResponse, reads: Int) {
         historyFeed = first
+        store.write(first, key: "history")
         historyStamp = FeedStamp(at: Date(), reads: reads)
     }
 

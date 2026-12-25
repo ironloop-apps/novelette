@@ -229,6 +229,9 @@ struct SampleTransport: Transport {
             return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
                 Sample.summaryJSON(n, extra: ["unreadCount": SampleReads.unread(n.id, [3, 1, 12, 2][i]), "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
             }])
+        // `-historyOffline`: only what was saved last time.
+        case path == "/api/v1/admin/history" && ProcessInfo.processInfo.arguments.contains("-historyOffline"):
+            throw URLError(.notConnectedToInternet)
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
                 "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
