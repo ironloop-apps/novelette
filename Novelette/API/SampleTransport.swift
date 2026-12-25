@@ -289,6 +289,8 @@ struct SampleTransport: Transport {
             let id = String(path.split(separator: "/")[3])
             // `-lostChapter`: a chapter its source no longer has.
             if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
+            // `-slowChapter 4`: that chapter takes its source 25 seconds.
+            if Sample.argument("-slowChapter") == id.components(separatedBy: "-c").last { try? await Task.sleep(nanoseconds: 25_000_000_000) }
             // For the tours: a slow source, to prove the reader can be closed while loading.
             if ProcessInfo.processInfo.arguments.contains("-slowChapters") { try? await Task.sleep(nanoseconds: 8_000_000_000) }
             return ok(Sample.chapterJSON(id))
@@ -453,6 +455,13 @@ enum Sample {
             "categoryIds": index < 4 ? [1] : (index < 6 ? [2] : [3]),
             "unreadCount": SampleReads.unread(n.id, index < 7 ? [3, 0, 12, 2, 0, 5, 0][index] : index % 9),
         ])
+    }
+
+    /// What follows a launch argument.
+    static func argument(_ flag: String) -> String? {
+        let all = ProcessInfo.processInfo.arguments
+        guard let i = all.firstIndex(of: flag), i + 1 < all.count else { return nil }
+        return all[i + 1]
     }
 
     static func chapterSummaryJSON(novel: String, number: Int) -> [String: Any] {

@@ -108,6 +108,7 @@ struct ReaderScreen: View {
             if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ChapterProgressLine(model: model, palette: palette)
             }
+            if let text = model.waitingText { ReaderWaiting(text: text).readerPanelScheme(palette) }
         }
     }
 
@@ -704,6 +705,29 @@ private struct ChapterReadout: View {
             .sensoryFeedback(.selection, trigger: page) { _, _ in paged && held != nil }
             .onDisappear { model.isScrubbing = false }
         }
+    }
+}
+
+/// At the foot of the page while a chapter is on its way: what is being waited for.
+private struct ReaderWaiting: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(text).font(.footnote.weight(.medium))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .glassSurface(in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("reader.waiting")
+            .padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 

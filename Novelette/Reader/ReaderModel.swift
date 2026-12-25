@@ -51,6 +51,15 @@ final class ReaderModel {
     var pageCount = 1
     var progress: Double = 0
     var notice: String?
+    /// A page turn that waits for the chapter after or before this one: said on the page, or the tap seems dead.
+    struct Waiting: Equatable { var from: String; var forward: Bool }
+    private(set) var waiting: Waiting?
+    /// What the page says while it waits; nil once the reader has gone elsewhere.
+    var waitingText: String? {
+        guard let waiting, waiting.from == currentId else { return nil }
+        return waiting.forward ? "Loading the next chapter…" : "Loading the previous chapter…"
+    }
+
     /// The scrubber is held: the controls stay until it is let go.
     var isScrubbing = false
     /// Moves the page on show to a fraction of the chapter, set by the reader view of the mode on show.
@@ -205,6 +214,14 @@ final class ReaderModel {
         }
         loadImages(for: detail)
         return detail
+    }
+
+    /// Loads the chapter a page turn is waiting for, and says so meanwhile.
+    func loadForTurn(_ id: String, forward: Bool) async -> Bool {
+        let mine = Waiting(from: currentId, forward: forward)
+        waiting = mine
+        defer { if waiting == mine { waiting = nil } }
+        return await load(id, record: false) != nil
     }
 
     private func recordOpen(_ id: String) {

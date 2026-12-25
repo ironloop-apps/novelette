@@ -35,6 +35,29 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(readerState, before)
     }
 
+    // MARK: A slow or broken chapter
+
+    /// The next chapter takes its time: the page says so, and the taps made meanwhile are not pages
+    /// turned once it is there.
+    func testWaitingForTheNextChapter() {
+        launch(["-slowChapter", "4"])
+        openChapter()
+        for _ in 0..<30 where !readerState.contains("c3") || !onLastPage { tapAt(0.95, 0.5); usleep(500_000) }
+        XCTAssertTrue(onLastPage, readerState)
+        for _ in 0..<4 { tapAt(0.95, 0.5) }
+        XCTAssertTrue(wait("reader.waiting", 3).label.contains("next chapter"), "it says what it waits for")
+        snap("day-04-waiting")
+        waitForState(containing: "n-ember-c4 page 1 ", timeout: 40)
+        sleep(2)
+        XCTAssertTrue(readerState.contains("n-ember-c4 page 1 "), "one page, not five: \(readerState)")
+        XCTAssertFalse(element("reader.waiting").exists)
+    }
+
+    private var onLastPage: Bool {
+        let n = readerState.split(separator: " ").compactMap { Int($0) }
+        return n.count == 2 && n[0] == n[1]
+    }
+
     func testDefineWhileScrolling() {
         launch(["-readerMode", "scroll"])
         openFirstNovel()

@@ -345,11 +345,13 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         // At a chapter's edge the next chapter may still be loading: wait for it instead of dropping the turn.
         if neighbour(of: current, forward: forward) == nil, let missing = unloadedNeighbour(of: current, forward: forward) {
             await loadNeighbour(missing, forward: forward)
+            stack?.forgetWaiting()
             // If the screen changed while waiting, this turn is stale.
             guard visible === current else { return nil }
         }
         guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.next(after: model.currentId) == nil { model.notice = ReaderModel.atLatest }
+            stack?.forgetWaiting()
             return nil
         }
         guard let here = pageController(current.chapterId, page: current.page) else { return nil }
@@ -497,7 +499,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// The id of the adjacent chapter when it exists but its text hasn't arrived yet.
     /// Loads the chapter a turn is waiting for; a failure says so rather than leaving the tap dead.
     private func loadNeighbour(_ id: String, forward: Bool) async {
-        if await model.load(id, record: false) == nil {
+        if await !model.loadForTurn(id, forward: forward) {
             model.notice = "The \(forward ? "next" : "previous") chapter couldn't be loaded."
         }
     }
