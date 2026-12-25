@@ -225,6 +225,19 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 4), .completed, element("chapter.n-ember-c16").label)
     }
 
+    // MARK: Turning quickly
+
+    /// With Curl too, a second tap during a turn is a second page.
+    func testCurlKeepsQuickTaps() {
+        launch(["-readerTurn", "curl"])
+        openChapter()
+        let start = page(1)
+        waitForState(containing: start)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).doubleTap()
+        waitForState(containing: page(3))
+        snap("day-22-curl-two-taps")
+    }
+
     // MARK: New to the server
 
     /// Its chapter list comes by itself, without pulling.
