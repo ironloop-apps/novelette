@@ -1215,7 +1215,8 @@ final class NovelTours: ScreenshotTests {
         snap("18-reader-jumped-chapter-5")
 
         // Paging back from the first page crosses into the previous chapter's last page.
-        tapAt(0.5, 0.88)
+        // Above the way back to the chapter left, which stands at the foot of the page.
+        tapAt(0.5, 0.75)
         waitForState(containing: "n-ember-c4 page")
         let label = readerState
         if let r = label.range(of: "page "), let ofR = label.range(of: " of ") {

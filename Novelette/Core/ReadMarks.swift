@@ -106,6 +106,20 @@ enum ReadMarks {
         return list.filter { order($0) > order(last) }.min { order($0) < order($1) } ?? last
     }
 
+    /// Everything up to a chapter, or from it on, itself included: by the server's order, as the marks
+    /// themselves go. By number, "up to here" took other chapters where numbering starts over with
+    /// every volume.
+    static func upTo(_ id: String, in list: [ChapterSummary]) -> [ChapterSummary] {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return [] }
+        return list.filter { order($0) <= here }
+    }
+    static func from(_ id: String, in list: [ChapterSummary]) -> [ChapterSummary] {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return [] }
+        return list.filter { order($0) >= here }
+    }
+
     /// How many chapters on from one to another, back when negative; nil when either isn't listed.
     static func distance(from: String, to: String, in list: [ChapterSummary]) -> Int? {
         let order = serverOrder(list)

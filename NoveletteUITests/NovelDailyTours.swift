@@ -179,6 +179,30 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(wait("library.more", 5)))
     }
 
+    // MARK: Marking several
+
+    /// Drawn down the checkmarks, one stroke selects a run of chapters; marked, it can be taken back.
+    func testDragSelectsAndUndo() {
+        launch()
+        openFirstNovel()
+        scrollTo("novel.select").tap()
+        app.swipeUp()
+        let top = wait("chapter.n-ember-c18"), low = wait("chapter.n-ember-c14")
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: top.frame.minX + 34, dy: top.frame.midY))
+        let to = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: top.frame.minX + 34, dy: low.frame.midY))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(app.staticTexts["5 selected"].waitForExistence(timeout: 3), "five rows in one stroke")
+        snap("day-17-drag-select")
+        wait("novel.selection.mark").tap()
+        app.buttons["Mark Read"].firstMatch.tap()
+        XCTAssertTrue(wait("notice.text", 5).label.contains("5 chapters marked read"))
+        snap("day-18-marked-undo")
+        XCTAssertTrue(element("chapter.n-ember-c16").label.contains("read"))
+        wait("notice.undo").tap()
+        let back = expectation(for: NSPredicate(format: "NOT label CONTAINS ', read'"), evaluatedWith: element("chapter.n-ember-c16"))
+        XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 4), .completed, element("chapter.n-ember-c16").label)
+    }
+
     // MARK: Looking at another chapter
 
     /// A later chapter is a look: the way back stays, and nothing in between counts as read.

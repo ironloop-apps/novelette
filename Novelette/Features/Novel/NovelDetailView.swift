@@ -188,6 +188,7 @@ struct NovelDetailPage: View {
                     app.read(novel: novelId, title: title, chapter: id, from: ReaderZoomSources.chapter(id))
                 }
             },
+            onSelect: { selected = $0 },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
             onRefresh: {
                 // What the server has first, which ends the pull; then the source is asked behind it.
@@ -226,6 +227,7 @@ struct NovelDetailPage: View {
             // Ends once the main thread is free again: the cost of SwiftUI applying the change.
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
+        .noticeBar($marked)
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
         .hidesTabBar(selecting)
         .toolbar {
@@ -553,7 +555,7 @@ struct NovelDetailPage: View {
                 setRead([chapter], read: !chapter.isRead)
             },
             UIAction(title: "Mark Previous as Read", image: UIImage(systemName: "checkmark.circle.badge.questionmark")) { _ in
-                setRead(chapters.filter { $0.number < chapter.number }, read: true)
+                setRead(chaptersUpTo(chapter).filter { $0.id != chapter.id }, read: true)
             },
             UIAction(title: "Mark Read Up to Here", image: UIImage(systemName: "checkmark.circle")) { _ in setRead(chaptersUpTo(chapter), read: true) },
             UIAction(title: "Mark Unread From Here", image: UIImage(systemName: "circle")) { _ in setRead(chaptersFrom(chapter), read: false) },
@@ -644,8 +646,8 @@ struct NovelDetailPage: View {
         }
     }
 
-    private func chaptersUpTo(_ c: ChapterSummary) -> [ChapterSummary] { chapters.filter { $0.number <= c.number } }
-    private func chaptersFrom(_ c: ChapterSummary) -> [ChapterSummary] { chapters.filter { $0.number >= c.number } }
+    private func chaptersUpTo(_ c: ChapterSummary) -> [ChapterSummary] { ReadMarks.upTo(c.id, in: chapters) }
+    private func chaptersFrom(_ c: ChapterSummary) -> [ChapterSummary] { ReadMarks.from(c.id, in: chapters) }
 
     // MARK: Toolbar
 
@@ -828,8 +830,14 @@ struct NovelDetailPage: View {
     }
 
     private func setRead(_ list: [ChapterSummary], read: Bool) {
-        app.markChapters(list, novel: novelId, read: read)
+        let changed = list.filter { $0.isRead != read }.count
+        let undo = app.markWithUndo(list, novel: novelId, read: read)
+        // One is seen in its row.
+        guard list.count > 1, changed > 0 else { return }
+        marked = ShownNotice(text: "\(changed) \(changed == 1 ? "chapter" : "chapters") marked \(read ? "read" : "unread")",
+                             undo: undo.map { mark in { app.undo(mark) } })
     }
+    @State private var marked: ShownNotice?
 
     private func toggleLibrary() async {
         busy = true

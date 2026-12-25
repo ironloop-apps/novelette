@@ -415,4 +415,14 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(ReadMarks.distance(from: "a", to: "a", in: list), 0)
         XCTAssertNil(ReadMarks.distance(from: "a", to: "gone", in: list))
     }
+
+    func testUpToHereGoesByTheServersOrder() {
+        // Numbering starts over with the second volume.
+        let list = [("a", 1.0), ("b", 2), ("c", 1), ("d", 2)].enumerated().map { i, c in
+            ChapterSummary(id: c.0, novelId: "n", title: c.0, number: c.1, chapterIndex: i)
+        }
+        XCTAssertEqual(ReadMarks.upTo("c", in: list).map(\.id), ["a", "b", "c"], "by number it was a and c")
+        XCTAssertEqual(ReadMarks.from("b", in: list).map(\.id), ["b", "c", "d"])
+        XCTAssertEqual(ReadMarks.upTo("gone", in: list), [])
+    }
 }
