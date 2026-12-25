@@ -144,6 +144,28 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-10-offline-end")
     }
 
+    /// A downloaded chapter's picture is there without a connection.
+    func testDownloadedPicturesOffline() {
+        let suite = "pictures-\(UUID().uuidString.prefix(8))"
+        launch(["-storeSuite", suite, "-chapterPicture"])
+        openFirstNovel()
+        wait("novel.more").tap()
+        let menu = app.buttons["Download"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
+        let choice = app.buttons["Next 10 Chapters"].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 3))
+        choice.tap()
+        sleep(6)
+        app.terminate()
+        launch(["-storeSuite", suite, "-chapterPicture", "-chaptersOffline"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c", timeout: 8)
+        sleep(1)
+        snap("day-20-picture-offline")
+    }
+
     /// History as it was last time, when the app starts without a connection.
     func testHistoryWithoutAConnection() {
         let suite = "history-\(UUID().uuidString.prefix(8))"
@@ -207,8 +229,7 @@ final class NovelDailyTours: ScreenshotTests {
 
     /// What didn't come along is said before the sheet goes.
     func testMigrateSaysWhatWasLost() {
-        app.launchArguments += ["-migrateLoss"]
-        launch()
+        launch(["-migrateLoss"])
         openFirstNovel()
         wait("novel.more").tap()
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch

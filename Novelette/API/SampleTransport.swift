@@ -210,6 +210,8 @@ struct SampleTransport: Transport {
             }
             return ok(book)
         case path == "/api/v1/covers":
+            // With `-chaptersOffline`, a chapter's own pictures only from this device.
+            if (q["url"] ?? "").contains("chart"), ProcessInfo.processInfo.arguments.contains("-chaptersOffline") { throw URLError(.notConnectedToInternet) }
             return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/genres":
             let groups: [J] = [["source": "lanternhall", "genres": ["fantasy", "mystery", "slice of life"]],
@@ -531,6 +533,10 @@ enum Sample {
             blocks.append(b)
         }
         add("h2", "Part \(number): Embers")
+        // `-chapterPicture`: one at the start of each chapter.
+        if ProcessInfo.processInfo.arguments.contains("-chapterPicture") {
+            add("p", "", html: "<img src=\"https://img.example.invalid/chart-\(number).png\" alt=\"A chart\">")
+        }
         for round in 0..<4 {
             for (i, p) in prose.enumerated() {
                 if round == 0 && i == 2 {

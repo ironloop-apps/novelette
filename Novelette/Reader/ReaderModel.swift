@@ -415,10 +415,19 @@ final class ReaderModel {
             return nil
         }.filter { images[$0] == nil }
         guard !sources.isEmpty else { return }
+        let store = app.store, novel = detail.novelId
         Task {
             for src in sources {
+                let kept = await Task.detached(priority: .userInitiated) {
+                    store.picture(src, novel: novel).flatMap { CoverCache.thumbnail($0, maxPixels: 2400) }
+                }.value
+                if let kept { images[src] = kept; continue }
                 if let image = await CoverCache.shared.image(for: src, api: app.api) {
                     images[src] = image
+                    // Downloaded before pictures were kept, or this one couldn't be had then.
+                    if store.hasChapter(detail.id), let data = CoverCache.shared.original(src) {
+                        store.savePicture(data, src: src, novel: novel)
+                    }
                 }
             }
             renderVersion += 1
