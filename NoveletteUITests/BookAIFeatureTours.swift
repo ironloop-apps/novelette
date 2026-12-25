@@ -283,7 +283,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         snap("five-17-book-ai-settings")
         for name in ["who", "lost", "ask"] { flip("ai.switch.\(name)", to: false) }
-        XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "Connections go with People")
+        XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "the Cast Map goes with People")
         snap("five-18-settings-some-off")
         for name in ["nextRead", "mood", "recommendations", "tags"] { flip("ai.switch.\(name)", to: false) }
         snap("five-19-settings-choosing-off")

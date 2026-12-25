@@ -403,9 +403,9 @@ final class APIClient: @unchecked Sendable {
     func publicationWho(_ id: String, upto: Int?) async throws -> PublicationWho {
         try await get("/api/v1/publications/\(esc(id))/who", query: ["upto": upto.map { String($0) }])
     }
-    /// Character relationships up to the last finished section.
-    func publicationRelations(_ id: String) async throws -> PublicationRelations {
-        try await get("/api/v1/publications/\(esc(id))/relations")
+    /// Who is what to whom up to a section, and never past the last one finished.
+    func publicationRelations(_ id: String, upto: Int?) async throws -> PublicationRelations {
+        try await get("/api/v1/publications/\(esc(id))/relations", query: ["upto": upto.map { String($0) }])
     }
     /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
     func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }

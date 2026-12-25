@@ -341,9 +341,23 @@ final class PeopleTours: ScreenshotTests {
         launch(["-cast", "25"] + more)
         openBookPage()
         openReader()
-        pick("book.cast", "Cast Map")
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20), "somebody is in the middle")
+        openMapFromPeople()
+    }
+
+    /// One tap from the People list, over it.
+    private func openMapFromPeople() {
+        pick("book.who", "People")
+        wait("people.map", 12).tap()
+        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 25), "somebody is in the middle")
         sleep(1)
+    }
+
+    /// Back through the list to the page.
+    private func closeMap() {
+        wait("castmap.done").tap()
+        XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
+        wait("who.done", 6).tap()
+        XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
     }
 
     private var around: Int {
@@ -479,9 +493,7 @@ final class PeopleTours: ScreenshotTests {
         launch(["-cast", "80", "-readerTheme", "sepia"])
         openBookPage()
         openReader()
-        pick("book.cast", "Cast Map")
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 25))
-        sleep(1)
+        openMapFromPeople()
         assertSepia(under: app.navigationBars[first("castmap.centre.").label], "the map")
         snap("cast-20-eighty-one-person")
         showEveryone()
@@ -513,9 +525,7 @@ final class PeopleTours: ScreenshotTests {
         launch(["-cast", "8", "-readerTheme", "dark"])
         openBookPage()
         openReader()
-        pick("book.cast", "Cast Map")
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20))
-        sleep(1)
+        openMapFromPeople()
         snap("cast-30-eight-dark")
         showEveryone()
         XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 15))
@@ -533,8 +543,7 @@ final class PeopleTours: ScreenshotTests {
     /// The map covers the whole reader: the book's other tools must still answer afterwards.
     func testAskingAfterTheCastMap() {
         openMap()
-        wait("castmap.done").tap()
-        XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
+        closeMap()
         pick("book.ask", "Ask the Book")
         let field = wait("ask.field")
         field.tap()
@@ -552,28 +561,65 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("talk.pending", 8).exists, "Talk About the Book still sends")
     }
 
-    /// Started over, the book's page forgets everyone the reader hasn't met again; and there is no
-    /// way in with Character Connections off.
+    /// From the book's page too. Started over, that forgets everyone the reader hasn't met again;
+    /// and there is no way to the map with it switched off.
     func testCastMapGoesWhenNotWanted() {
         launch(["-castDemo"])
         openBookPage()
-        scrollTo("castmap.open").tap()
+        wait("bookdetail.who").tap()
+        wait("people.map", 15).tap()
         XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20), "from the book's page too")
         sleep(1)
         snap("cast-40-from-book-page")
-        wait("castmap.done").tap()
+        closeMap()
         wait("bookdetail.more").tap()
         menuItem(nil, "Start From Beginning").tap()
         let sure = app.buttons["Start Over"].firstMatch
         XCTAssertTrue(sure.waitForExistence(timeout: 4))
         sure.tap()
-        XCTAssertTrue(element("castmap.open").waitForNonExistence(timeout: 10), "the Cast Map goes with the old place")
-        sleep(3)
-        XCTAssertFalse(element("castmap.open").exists, "and stays away")
+        XCTAssertTrue(element("bookdetail.who").waitForNonExistence(timeout: 10), "People goes with the old place")
         app.terminate()
         launch(["-castDemo", "-aiOff", "connections"])
         openBookPage()
-        sleep(3)
-        XCTAssertFalse(element("castmap.open").exists, "it goes with Character Connections")
+        wait("bookdetail.who").tap()
+        wait("who.item.Wren Halloway", 15)
+        sleep(2)
+        XCTAssertFalse(element("people.map").exists, "it goes with its switch")
+    }
+
+    // MARK: The menus
+
+    /// The same few entries on the page and in the reader, all of them open, and no scrolling on iPhone.
+    func testTheMenusAreShort() {
+        launch(["-castDemo"])
+        openBookPage()
+        sleep(1)
+        snap("menu-01-book-page")
+        func check(_ place: String) {
+            for (id, title) in [("book.catchUp", "Catch Up"), ("book.who", "People"), ("book.ask", "Ask the Book"), ("book.theories", "My Theories")] {
+                let entry = menuItem(id, title)
+                XCTAssertTrue(entry.waitForExistence(timeout: 4), "\(title) in \(place)")
+                XCTAssertTrue(entry.isEnabled, "\(title) opens")
+            }
+            for gone in ["Previously On", "I'm Lost", "Who's Who", "Cast Map", "Story So Far"] {
+                XCTAssertFalse(menuItem(nil, gone).exists, "\(gone) is part of another in \(place)")
+            }
+        }
+        wait("bookdetail.more").tap()
+        check("the page's menu")
+        sleep(1)
+        snap("menu-02-book-page-open")
+        closeMenu()
+        sleep(1)
+        openReader()
+        showBookControls()
+        sleep(1)
+        snap("menu-03-reader-bar")
+        wait("book.more").tap()
+        check("the reader's menu")
+        let last = menuItem("book.finish", "Mark as Finished")
+        XCTAssertTrue(last.exists && last.isHittable, "the whole menu fits the screen")
+        sleep(1)
+        snap("menu-04-reader-open")
     }
 }

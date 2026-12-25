@@ -5,8 +5,8 @@ import Foundation
 
 /// One tool with its own switch. The raw value is the server's name for it.
 enum AIFeature: String, CaseIterable, Codable, Hashable {
-    case previously, who, connections, timeline, lost, ask, talk, theories, explain, words, wordPractice
-    case afterword, series, year
+    case previously, lost, series, who, connections, timeline, ask, talk, theories, explain, words, wordPractice
+    case afterword, year
     case libraryAsk, before, nextRead, mood, recommendations, tags
 
     enum Group: String, CaseIterable, Identifiable {
@@ -17,19 +17,19 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
 
     var group: Group {
         switch self {
-        case .previously, .who, .connections, .timeline, .lost, .ask, .talk, .theories, .explain, .words, .wordPractice: return .reading
-        case .afterword, .series, .year: return .finished
+        case .previously, .lost, .series, .who, .connections, .timeline, .ask, .talk, .theories, .explain, .words, .wordPractice: return .reading
+        case .afterword, .year: return .finished
         case .libraryAsk, .before, .nextRead, .mood, .recommendations, .tags: return .choosing
         }
     }
 
     var title: String {
         switch self {
-        case .previously: return "Previously On"
-        case .who: return "Who's Who"
-        case .connections: return "Character Connections"
+        case .previously: return "Catch Up: Last Chapters"
+        case .who: return "People"
+        case .connections: return "Cast Map"
         case .timeline: return "Timeline"
-        case .lost: return "I'm Lost"
+        case .lost: return "Catch Up: This Scene"
         case .ask: return "Ask the Book"
         case .talk: return "Talk About the Book"
         case .theories: return "My Theories"
@@ -37,7 +37,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .words: return "Word Explanations"
         case .wordPractice: return "Word Practice"
         case .afterword: return "After the Last Page"
-        case .series: return "The Story So Far"
+        case .series: return "Catch Up: Earlier Books"
         case .year: return "Year in Books Summary"
         case .libraryAsk: return "Ask Your Library"
         case .before: return "Before You Start"
@@ -51,11 +51,11 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
     /// One plain line under the switch.
     var line: String {
         switch self {
-        case .previously: return "Recaps of the chapters you've finished."
-        case .who: return "Everyone named so far, and Who Is This? on a selected name."
-        case .connections: return "How the people in Who's Who know each other, and the Cast Map."
+        case .previously: return "Recaps of the chapters you've finished, and a line for each."
+        case .who: return "Everyone you've met, and Who Is This? on a selected name."
+        case .connections: return "What the people are to each other, on a map and on their cards."
         case .timeline: return "What happened when, in books that jump in time."
-        case .lost: return "Explains the scene you're in: where, who, and what led here."
+        case .lost: return "Where you are, who is there, and what led here."
         case .ask: return "Answers questions from what you've read."
         case .talk: return "A conversation about a book, only as far as you've read."
         case .theories: return "Your guesses, checked once you finish the book."
@@ -63,7 +63,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .words: return "What a saved word means in its sentence."
         case .wordPractice: return "Your saved words again, just before you'd forget them."
         case .afterword: return "The ending explained, once you've finished."
-        case .series: return "Earlier books in a series, before you start the next."
+        case .series: return "What happened in the books before this one."
         case .year: return "A few written lines about your reading year."
         case .libraryAsk: return "Answers from everything you've read, in all your books."
         case .before: return "What kind of read an unopened book is."

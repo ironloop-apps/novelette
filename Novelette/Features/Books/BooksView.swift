@@ -87,7 +87,6 @@ struct BookDetailView: View {
     @State private var series: SeriesRecap?
     @State private var showAfterword = false
     @State private var castMap: CastMapSource?
-    @State private var castRequest = 0
     @State private var showCastMap = false
     @State private var afterword: BriefSession?
     @State private var talk: TalkSession?
@@ -189,9 +188,6 @@ struct BookDetailView: View {
             if app.ai.on(.afterword), book.finished == true {
                 Section { AfterwordRow { showAfterword = true } }
             }
-            if app.ai.on(.connections), castMap != nil {
-                Section { CastMapRow { castMap?.start = nil; showCastMap = true } }
-            }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
                     VStack(alignment: .leading, spacing: 4) {
@@ -215,7 +211,7 @@ struct BookDetailView: View {
         .listStyle(.plain)
         // Before the sheets: added after them it reaches into each, and their lists would pull to
         // refresh where a drag down should close them.
-        .refreshable { await reload(); await loadCastMap(); await loadTimeline() }
+        .refreshable { await reload(); await loadTimeline() }
         .readableColumn()
         .navigationTitle(book.title)
         .themedBackground()
@@ -241,8 +237,6 @@ struct BookDetailView: View {
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await placeReset() } }
         .task { await loadNavigation() }
-        // Once its switch is known to be on and the contents can name the sections.
-        .task(id: "\(app.ai.on(.connections)) \(navigationTried)") { if navigationTried { await loadCastMap() } }
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task { await reload(); await app.ai.refreshStatus() }
         .task { await loadSeries() }
@@ -252,6 +246,7 @@ struct BookDetailView: View {
             if !Task.isCancelled { BookWebWarm.shared.prepare(app) }
         }
         .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors)
+        .onChange(of: app.ai.on(.connections)) { _, on in if !on { castMap = nil } }
         .sheet(isPresented: $showAfterword) {
             if let afterword {
                 BriefSheet(session: afterword, start: { afterword.startAfterword(book.id) },
@@ -290,7 +285,7 @@ struct BookDetailView: View {
             if offersBefore { await before?.look() }
             await loadTimeline()
         }
-        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadCastMap(); await loadTimeline() } }
+        .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadTimeline() } }
     }
 
     // MARK: The book's tools
@@ -305,7 +300,7 @@ struct BookDetailView: View {
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
                                inSeries: SeriesLogic.state(series) != .none, hasContents: !navigation.isEmpty,
                                beforeAvailable: before?.unsupported != true,
-                               castReady: castMap != nil, timelineReady: timeline?.isReady == true,
+                               timelineReady: timeline?.isReady == true,
                                offline: BookOfflineState.of(book, in: app.books))
     }
 
@@ -332,7 +327,6 @@ struct BookDetailView: View {
         case .before: showBefore = true
         case .catchUp: showCatchUp = true
         case .who: showWho = true
-        case .cast: castMap?.start = nil; showCastMap = true
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .talk, .theories, .timeline: tool = BookTool(action)
@@ -360,7 +354,9 @@ struct BookDetailView: View {
         if found == nil { found = try? await app.api.publicationProgress(id) }
         guard !Task.isCancelled else { return }
         place = found
-        let position = BookActions.position(of: found, in: readingOrder) ?? app.store.read(Int.self, key: "book-section:\(id)")
+        var position = BookActions.position(of: found, in: readingOrder) ?? app.store.read(Int.self, key: "book-section:\(id)")
+        // Finished at its end: the last section has been read as well.
+        if book.finished == true, !app.unfinishWaits(id), let last = readingOrder.last?.position, position == last { position = last + 1 }
         ai?.opened(position: position, revision: book.activeRevisionId)
     }
 
@@ -393,9 +389,19 @@ struct BookDetailView: View {
             Task { @MainActor in try? await Task.sleep(nanoseconds: 650_000_000); work() }
         }
         return PersonDoors(jump: { place, position in close(); lookAt(place, position) },
-                           map: castMap == nil ? nil : { name in after { castMap?.start = name; showCastMap = true } },
+                           map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
                            mentions: { card in after { findMentions(of: card) } },
                            ask: app.ai.on(.ask) && ask?.featureDisabled != true ? { question in after { askDraft = question; showAsk = true } } : nil)
+    }
+
+    /// From a card in Catch Up; People has the map over its own list.
+    private func openCastMap(on person: String) {
+        guard let ai else { return }
+        Task {
+            await ai.loadRelations()
+            castMap = CastMapSource.make(relations: ai.relations, who: ai.who, start: person, label: sectionLabel)
+            if castMap != nil { showCastMap = true }
+        }
     }
 
     private func findMentions(of card: PersonCard) {
@@ -536,7 +542,6 @@ struct BookDetailView: View {
         lost?.reset()
         lostAskedAt = nil
         await reload()
-        await loadCastMap()
         await loadTimeline()
     }
 
@@ -548,50 +553,6 @@ struct BookDetailView: View {
             series = fresh
             app.store.write(fresh, key: "series:\(book.id)")
         }
-    }
-
-    /// The people so far and their ties. Offline, what was last saved, if it goes no further
-    /// than the reader's place now: they may have started the book over since.
-    private func loadCastMap() async {
-        castRequest += 1
-        let request = castRequest
-        guard app.ai.on(.connections) else { castMap = nil; return }
-        let id = book.id, revision = book.activeRevisionId
-        let api = app.api
-        // Until the server knows the book isn't finished any more, its answer is about all of it.
-        if app.unfinishWaits(id) {
-            await app.sendFinished()
-            guard request == castRequest else { return }
-        }
-        let whole = app.unfinishWaits(id)
-        let relationsKey = "castmap-relations:\(id)", whoKey = "castmap-who:\(id)"
-        async let r = try? api.publicationRelations(id)
-        async let w = try? api.publicationWho(id, upto: nil)
-        var (relations, who) = await (r, w)
-        // One asked for before the book was started over says nothing about it now.
-        guard !Task.isCancelled, request == castRequest else { return }
-        if !whole, let relations, let who {
-            app.store.write(BookAISession.Cached(revision: revision, boundary: relations.upto, value: relations), key: relationsKey)
-            app.store.write(BookAISession.Cached(revision: revision, boundary: who.upto, value: who), key: whoKey)
-        } else {
-            let place = app.store.read(PublicationLocator.self, key: "book-position:\(id)")
-            let position = readingOrder.first { $0.resource.id == place?.resourceId }?.position
-                ?? app.store.read(Int.self, key: "book-section:\(id)")
-            guard let wanted = book.finished == true ? Int.max : position.map({ $0 - 1 }) else { castMap = nil; return }
-            func saved<T: Codable>(_ type: T.Type, _ key: String) -> T? {
-                guard let kept = app.store.read(BookAISession.Cached<T>.self, key: key),
-                      RecapLogic.cacheUsable(cachedBoundary: kept.boundary, cachedRevision: kept.revision, wanted: wanted, revision: revision)
-                else { return nil }
-                return kept.value
-            }
-            // Under names of their own: the server answers here for its saved place, which may be past
-            // the one the reader keeps its copies for.
-            relations = saved(PublicationRelations.self, relationsKey) ?? saved(PublicationRelations.self, "ai-relations:\(id)")
-            who = saved(PublicationWho.self, whoKey) ?? saved(PublicationWho.self, "ai-who:\(id)")
-        }
-        var titles: [Int: String] = [:]
-        for item in readingOrder { titles[item.position] = item.navigationTitle }
-        castMap = CastMapSource.make(relations: relations, who: who) { [titles] in titles[$0] }
     }
 
     private func loadNavigation() async {
@@ -3635,7 +3596,6 @@ struct BookReaderView: View {
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
-                               castReady: model.ai?.whoState == .ready,
                                timelineReady: model.offerTimeline,
                                offline: BookOfflineState.of(model.book, in: app.books))
     }
@@ -3654,7 +3614,6 @@ struct BookReaderView: View {
         case .find: showFind = true
         case .catchUp: showCatchUp = true
         case .who: showWho = true
-        case .cast: openCastMap()
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .talk, .theories, .timeline: tool = BookTool(action)
@@ -3667,7 +3626,7 @@ struct BookReaderView: View {
         }
     }
 
-    private func openCastMap(on person: String? = nil) {
+    private func openCastMap(on person: String) {
         guard let model, let ai = model.ai else { return }
         Task {
             await ai.loadRelations()

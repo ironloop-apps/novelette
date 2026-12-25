@@ -1,8 +1,9 @@
 import Foundation
 
 // What a book's ••• menu lists, on its page and in its reader, and the AI tools its page shows
-// in one strip. Every action there is for the book is listed, in three groups, as Books does;
-// one that needs a place in the book waits until the book has been begun. Foundation-only, so it
+// in one strip. Every action there is for the book is listed, in three groups, as Books does, and
+// what is listed opens: one with nothing to show yet says why. What needs a place in the book waits
+// until the book has been begun. Foundation-only, so it
 // is unit tested in NoveletteTests/Portable.
 
 /// One thing that can be done with a book. The raw value is the end of its accessibility
@@ -11,7 +12,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case catchUp, before, who, cast, timeline, ask, talk, theories, afterword
+    case catchUp, before, who, timeline, ask, talk, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -24,7 +25,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .catchUp: return CatchUpLogic.features
         case .before: return [.before]
         case .who: return [.who]
-        case .cast: return [.connections]
         case .timeline: return [.timeline]
         case .ask: return [.ask]
         case .talk: return [.talk]
@@ -37,7 +37,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     /// Asks about the book as far as it has been read: only once it has been begun.
     var needsPlace: Bool {
         switch self {
-        case .find, .who, .cast, .timeline, .ask, .talk, .theories: return true
+        case .find, .who, .timeline, .ask, .talk, .theories: return true
         default: return false
         }
     }
@@ -51,7 +51,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .before: return "Before You Start"
         case .catchUp: return "Catch Up"
         case .who: return "People"
-        case .cast: return "Cast Map"
         case .timeline: return "Timeline"
         case .ask: return "Ask the Book"
         case .talk: return "Talk About the Book"
@@ -80,7 +79,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .before: return "sparkles.rectangle.stack"
         case .catchUp: return "signpost.right"
         case .who: return "person.2"
-        case .cast: return "point.3.connected.trianglepath.dotted"
         case .timeline: return "calendar.day.timeline.left"
         case .ask: return "text.bubble"
         case .talk: return "bubble.left.and.bubble.right"
@@ -151,8 +149,6 @@ struct BookActionFacts: Equatable {
     var hasContents = false
     /// The server answers Before You Start.
     var beforeAvailable = true
-    /// There are names with ties to map.
-    var castReady = false
     /// The book jumps in time and has a Timeline; a book told in order has none.
     var timelineReady = false
     var offline: BookOfflineState = .none
@@ -160,7 +156,7 @@ struct BookActionFacts: Equatable {
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.catchUp, .before, .who, .cast, .timeline, .ask, .talk, .theories, .afterword]
+    static let understanding: [BookAction] = [.catchUp, .before, .who, .timeline, .ask, .talk, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -216,7 +212,6 @@ enum BookActions {
         case .before: return facts.context == .bookPage && !isBegun(facts) && facts.beforeAvailable
         // An unopened later volume has the ones before it to catch up on.
         case .catchUp: return isBegun(facts) ? facts.inSeries || !facts.ai.isDisjoint(with: [.previously, .lost]) : facts.inSeries && facts.ai.contains(.series)
-        case .cast: return facts.castReady
         case .timeline: return facts.timelineReady
         case .afterword: return facts.finished || facts.atEnd
         default: return true

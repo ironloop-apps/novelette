@@ -155,6 +155,8 @@ final class BookAISession {
     /// They have been at the end while the book was open, so the menu has it too.
     private(set) var reachedEnd = false
 
+    /// The ties as the server told them; `relations` has everybody under one name.
+    @ObservationIgnored private var told: PublicationRelations?
     @ObservationIgnored private var position: Int?
     @ObservationIgnored private var revision = ""
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -202,6 +204,7 @@ final class BookAISession {
         if revision != self.revision || position < (self.position ?? .max) {
             previously = nil
             who = nil
+            told = nil
             relations = nil
         }
         self.position = position
@@ -336,19 +339,26 @@ final class BookAISession {
 
     /// The people and their ties as far as the reader has finished; kept for offline as People is.
     func loadRelations() async {
-        guard service.on(.connections) else { relations = nil; return }
-        if let existing = relations, let who, existing.upto == who.upto { return }
+        guard service.on(.connections) else { told = nil; relations = nil; return }
+        if let existing = told, let who, existing.upto == who.upto {
+            // The names may have come in after the ties.
+            relations = RelationsLogic.canonical(existing, who: who)
+            return
+        }
         let asked = position, revision = self.revision, key = "ai-relations:\(bookId)"
         do {
-            let fetched = try await api.publicationRelations(bookId)
+            // As far as People, whatever the server still counts as read (a book just started over).
+            let fetched = try await api.publicationRelations(bookId, upto: asked.map { $0 - 1 })
             // The reader went back while it loaded: it could be from further on.
             guard asked == position else { return }
+            told = fetched
             relations = RelationsLogic.canonical(fetched, who: who)
             store.write(Cached(revision: revision, boundary: fetched.upto, value: fetched), key: key)
         } catch {
             guard asked == position, let asked, let saved = store.read(Cached<PublicationRelations>.self, key: key),
                   RecapLogic.cacheUsable(cachedBoundary: saved.boundary, cachedRevision: saved.revision, wanted: asked - 1, revision: revision)
             else { return }
+            told = saved.value
             relations = RelationsLogic.canonical(saved.value, who: who)
         }
     }

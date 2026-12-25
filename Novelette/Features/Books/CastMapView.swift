@@ -26,32 +26,6 @@ struct CastMapSource {
     }
 }
 
-/// The way in, from People and the book's page.
-struct CastMapRow: View {
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 14) {
-                Image(systemName: "point.3.filled.connected.trianglepath.dotted")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Cast Map").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
-                    Text("Who is what to whom, so far").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("castmap.open")
-    }
-}
-
 extension View {
     /// Presents the map over a reader's panel or a page, in the same colours. `doors`: where the
     /// cards on it lead; each closes the map first.
@@ -87,11 +61,11 @@ private struct CastMapPresenter: ViewModifier {
                     .environment(\.readerCard, card)
                     .presentationBackground(surface ?? Color(.systemGroupedBackground))
             } else {
-                // Character Connections went off, here or on another device, with the map open. A
+                // The Cast Map went off, here or on another device, with the map open. A
                 // full-screen cover can't be swiped away.
                 NavigationStack {
                     ContentUnavailableView("The Cast Map Is Gone", systemImage: "point.3.connected.trianglepath.dotted",
-                                           description: Text("Character Connections was turned off, or the book was started over."))
+                                           description: Text("It was turned off, or the book was started over."))
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { shown = false }.accessibilityIdentifier("castmap.done") } }
                 }
                 .preferredColorScheme(surface == nil ? nil : scheme)

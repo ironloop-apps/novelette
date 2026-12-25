@@ -1,7 +1,7 @@
 import Foundation
 
 // Portable Foundation-only models and pure rules for the four AI discovery features:
-// Find in Book / Search Inside Books, Character Connections, Pick by Mood, and Year in Books.
+// Find in Book / Search Inside Books, the people's ties, Pick by Mood, and Year in Books.
 
 // MARK: - Find in Book / Search Inside Books
 
@@ -470,7 +470,7 @@ enum FindLogic {
     }
 }
 
-// MARK: - Character Connections
+// MARK: - Who is what to whom
 
 /// GET /api/v1/publications/{id}/relations.
 struct PublicationRelations: Codable, Hashable {
