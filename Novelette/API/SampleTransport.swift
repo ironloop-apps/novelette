@@ -249,7 +249,7 @@ struct SampleTransport: Transport {
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
                              "textLength": Sample.prose.joined().count * 3,
-                             "contentHtml": "<h2>Part \(i + 1)</h2>" + (Sample.prose + Sample.prose + Sample.prose).enumerated()
+                             "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.plate + (Sample.prose + Sample.prose + Sample.prose).enumerated()
                                 .map { "<p\($0 == Sample.prose.count * 2 ? " id=\"wall\"" : "")>\($1)</p>" }.joined()] as J,
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
@@ -265,6 +265,8 @@ struct SampleTransport: Transport {
                                        "updatedAt": Sample.iso(hoursAgo: -1)] as J])
             }
             return ok(["locator": ["revisionId": "r1", "resourceId": "res-1", "progression": 0.3, "totalProgression": 0.42] as J])
+        case path.hasPrefix("/api/v1/publications/") && path.contains("/assets/"):
+            return (Sample.coverPNG(for: "sample://b-1"), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/styles"):
             return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/publications":
@@ -467,6 +469,10 @@ enum Sample {
 
     /// `-otherDevice`: the place hasn't been asked for yet.
     nonisolated(unsafe) static var firstPlace = true
+
+    /// `-bookPicture`: a picture at the start of each part.
+    static let plate = ProcessInfo.processInfo.arguments.contains("-bookPicture")
+        ? "<p><img alt=\"The harbour\" src=\"/api/v1/publications/b-1/assets/harbour\"></p>" : ""
 
     /// `-splitBook`: files that aren't chapters. One chapter starts two thirds into the first file and
     /// fills the second; the thanks are the third.

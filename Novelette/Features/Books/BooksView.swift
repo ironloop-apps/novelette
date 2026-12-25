@@ -799,6 +799,25 @@ final class BookReaderModel {
     var explainSelection: BookSelection?
     var whoSelection: BookSelection?
     var tappedHighlight: WordbankEntry?
+    /// A picture on the page, opened on the whole screen.
+    var picture: BookPicture?
+
+    /// Its file: from the book's copy on this device, else from the server.
+    func pictureImage(_ src: String) async -> UIImage? {
+        guard let url = URL(string: src) else { return nil }
+        let root = app.books.assetRoot, api = app.api
+        let data: Data?
+        if url.scheme == "data" { data = try? Data(contentsOf: url) }
+        else if url.path.hasPrefix("/api/v1/publications/") {
+            if let here = BookPackages.asset(root: root, path: url.path) { data = here }
+            else if let real = try? api.makeURL(url.path) { data = try? await api.imageData(api.authorizedRequest(real)) }
+            else { data = nil }
+        } else { data = nil }
+        // Sharp when looked at closely, without a scanned map filling the memory.
+        guard let data else { return nil }
+        return await Task.detached(priority: .userInitiated) { CoverCache.thumbnail(data, maxPixels: 4096) }.value
+    }
+
     /// JavaScript the web view should run next (navigation, highlights), keyed by a token.
     var command: Command?
     struct Command: Equatable { var token: Int; var script: String }
@@ -1160,7 +1179,7 @@ final class BookReaderModel {
     /// Gives the page the keyboard, set by the web view.
     @ObservationIgnored var focusPage: (() -> Void)?
     /// Whether something over the page has the keys.
-    var keysTaken: Bool { panelOpen || selection != nil || explainSelection != nil || whoSelection != nil || tappedHighlight != nil }
+    var keysTaken: Bool { panelOpen || selection != nil || explainSelection != nil || whoSelection != nil || tappedHighlight != nil || picture != nil }
 
     // MARK: The end
 
@@ -2158,7 +2177,7 @@ enum BookHTML {
         body { \(hyphens) }
         body * { color: inherit !important; background-color: transparent !important; }
         \(layout)
-        img, svg { max-width: 100% !important; height: auto !important; }
+        img, svg { max-width: 100% !important; height: auto !important; -webkit-touch-callout: none; }
         a { color: inherit !important; text-decoration: none; -webkit-tap-highlight-color: transparent; }
         </style>
         <style id="nv-text">\(textStyle(settings, tablet: tablet))</style>
@@ -2673,6 +2692,36 @@ enum BookHTML {
           const m = e.target.closest && e.target.closest('mark.nv-hl');
           if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
         }, true);
+        // A picture opens on the whole screen when it is tapped twice or held. The native side hears
+        // of a finger on one at once, as its first tap must not turn the page before the second.
+        const openable = t => {
+          if (!t.closest || t.closest('a[href]')) return null;
+          const svg = t.closest('svg'), e = t.tagName === 'IMG' ? t : svg ? svg.querySelector('image') : null;
+          if (!e) return null;
+          const b = e.getBoundingClientRect(); if (b.width < 80 || b.height < 80) return null;
+          const src = e.tagName === 'IMG' ? e.currentSrc || e.src : e.getAttribute('href') || e.getAttribute('xlink:href');
+          return src ? { e, src: new URL(src, document.baseURI).href, alt: e.getAttribute('alt') || e.getAttribute('aria-label') || '' } : null;
+        };
+        let picture = null, pictureTimer = 0, pictureTap = null, pictureX = 0, pictureY = 0;
+        const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
+        const openPicture = p => { letPictureGo(); pictureTap = null; post({ type: 'picture', src: p.src, alt: p.alt }); };
+        document.addEventListener('touchstart', e => {
+          letPictureGo();
+          if (e.touches.length !== 1) return;
+          const p = openable(e.target); if (!p) { pictureTap = null; return; }
+          picture = p; pictureX = e.touches[0].clientX; pictureY = e.touches[0].clientY;
+          post({ type: 'pictureTouch' });
+          pictureTimer = setTimeout(() => openPicture(p), 500);
+        }, { passive: true, capture: true });
+        document.addEventListener('touchmove', e => {
+          if (picture && Math.hypot(e.touches[0].clientX - pictureX, e.touches[0].clientY - pictureY) > 10) letPictureGo();
+        }, { passive: true, capture: true });
+        document.addEventListener('touchend', () => {
+          const p = picture; letPictureGo(); if (!p) return;
+          const now = performance.now();
+          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 350) openPicture(p); else pictureTap = { e: p.e, at: now };
+        }, true);
+        document.addEventListener('touchcancel', letPictureGo, true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
         function keepPlace() {
@@ -2685,25 +2734,19 @@ enum BookHTML {
           const s = lastQuote ? document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]') : null;
           const r = s ? nearestQuote(s, lastQuote, page, window.scrollY, lastFraction) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
-          if (paged) scrollToPage(pageOfRange(r), false);
-          else {
+          if (paged) {
+            // Until the reader moves, these stay the words looked for: the ones that begin this page
+            // come before them, and after several reflows the page would be found earlier and earlier.
+            if (!held) held = { resource: lastResource, quote: lastQuote, fraction: lastFraction, range: r, until: 0 };
+            scrollToPage(pageOfRange(r), false);
+          } else {
             const y = Math.max(0, startRect(r).top + window.scrollY - (lastTop ?? 90));
             if (Math.abs(y - window.scrollY) > 1) window.scrollTo(0, y);
           }
           locate();
         }
-        // The reader's text settings changed. However many steps that takes, the page is found by the
-        // words that were at its top before the first one.
-        function restyle(css) {
-          if (paged && placed && lastQuote) {
-            const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]');
-            const range = s && !held ? nearestQuote(s, lastQuote, page, 0, lastFraction) : null;
-            if (range) held = { resource: lastResource, quote: lastQuote, fraction: lastFraction, range };
-            if (held) { held.until = performance.now() + 4000; requestAnimationFrame(holdTick); }
-          }
-          document.getElementById('nv-text').textContent = css;
-          keepPlace();
-        }
+        // The reader's text settings changed.
+        function restyle(css) { document.getElementById('nv-text').textContent = css; keepPlace(); }
         let reflowTimer = null;
         let reflows = 0;
         function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
@@ -3161,6 +3204,10 @@ struct BookReaderView: View {
                                   jump: { jumpTo(locator: $0, position: $1) }))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .castMap(isPresented: $showCastMap, source: castMap)
+            .fullScreenCover(item: Binding(get: { model?.picture }, set: { model?.picture = $0 }), onDismiss: { model?.focusPage?() }) { picture in
+                BookPictureView(picture: picture, background: palette.background) { await model?.pictureImage($0) }
+                    .readerPanelScheme(palette)
+            }
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
             .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
@@ -3658,7 +3705,12 @@ final class BookWKWebView: WKWebView {
 
     /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
     /// reader's bars: they come and go over the page and must not reflow the book.
-    override var safeAreaInsets: UIEdgeInsets { window?.safeAreaInsets ?? super.safeAreaInsets }
+    /// Nor does something over the whole screen, which takes the page out of its window for a while.
+    override var safeAreaInsets: UIEdgeInsets {
+        if let window { windowInsets = window.safeAreaInsets }
+        return windowInsets ?? super.safeAreaInsets
+    }
+    private var windowInsets: UIEdgeInsets?
 
     override func buildMenu(with builder: UIMenuBuilder) {
         if builder.system == .main {
@@ -3803,6 +3855,10 @@ struct BookWebView: UIViewRepresentable {
         private var lastHighlightTap = Date.distantPast
         /// A finger is down on a highlight; its tap belongs to the highlight sheet.
         private var highlightDown = false
+        /// A finger came down on a picture; a tap there waits to see whether it is the first of two.
+        private var pictureTouched = Date.distantPast
+        private var pictureOpened = Date.distantPast
+        private var pictureTap: Task<Void, Never>?
         /// Kept from the page's selection reports so taps and drags can be decided without a JS round trip.
         private var hasSelection = false
         private var selectionClearedAt = Date.distantPast
@@ -3900,6 +3956,13 @@ struct BookWebView: UIViewRepresentable {
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
                     model.showHighlight(entry)
                 }
+            case "pictureTouch":
+                pictureTouched = Date()
+            case "picture":
+                guard placed, !hasSelection, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
+                pictureTap?.cancel()
+                pictureOpened = Date()
+                model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
             default: break
             }
         }
@@ -3966,6 +4029,7 @@ struct BookWebView: UIViewRepresentable {
         private func start(_ web: WKWebView) {
             placingTask?.cancel()
             placingTask = nil
+            pictureTap?.cancel()
             gate.start(resource: model.expectedResource, token: model.documentToken)
             setSelection(false)
             highlightDown = false
@@ -4530,8 +4594,18 @@ struct BookWebView: UIViewRepresentable {
             // A tap with a selection only clears it (WebKit does that); the selection report can
             // land just before or after this tap, so a just-cleared selection counts too.
             if hasSelection || Date().timeIntervalSince(selectionClearedAt) < 0.35 { return }
+            guard model.picture == nil, Date().timeIntervalSince(pictureOpened) > 0.6 else { return }
             let p = tap.location(in: web)
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
+            guard Date().timeIntervalSince(pictureTouched) < 0.5 else { return act(at: point) }
+            pictureTap?.cancel()
+            pictureTap = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 380_000_000)
+                if !Task.isCancelled { self?.act(at: point) }
+            }
+        }
+
+        private func act(at point: CGPoint) {
             let settings = model.app.reader
             if model.panelOpen { model.closePanels += 1; return }
             // A tap on the page puts the Previously card away, as a tap outside a popover does.

@@ -1,0 +1,144 @@
+import SwiftUI
+import UIKit
+
+/// A picture on the book's page that was double-tapped or held: a map, a family tree, a plate.
+struct BookPicture: Identifiable, Equatable {
+    let src: String
+    /// The publisher's description of it.
+    var alt = ""
+    var id: String { src }
+}
+
+/// That picture on the whole screen: pinched or double-tapped to look closer, put away with its
+/// button or a swipe down.
+struct BookPictureView: View {
+    let picture: BookPicture
+    let background: UIColor
+    let load: (String) async -> UIImage?
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color(background).ignoresSafeArea()
+                if let image {
+                    ZoomableImage(image: image, label: picture.alt.isEmpty ? "Picture" : picture.alt) { dismiss() }
+                        .ignoresSafeArea()
+                } else if failed {
+                    ContentUnavailableView {
+                        Label("Couldn't Open the Picture", systemImage: "photo")
+                    } actions: {
+                        Button("Try Again") { Task { await open() } }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    ReaderCloseButton { dismiss() }.accessibilityIdentifier("picture.close")
+                }
+            }
+            .toolbarBackground(.hidden, for: .navigationBar)
+        }
+        .task { await open() }
+    }
+
+    private func open() async {
+        failed = false
+        image = await load(picture.src)
+        failed = image == nil
+    }
+}
+
+/// UIKit's own zooming scroll view, as Photos has it.
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    let label: String
+    let close: () -> Void
+
+    func makeUIView(context: Context) -> ZoomView {
+        let view = ZoomView(image: image)
+        view.picture.accessibilityLabel = label
+        view.close = close
+        return view
+    }
+
+    func updateUIView(_ view: ZoomView, context: Context) { view.close = close }
+
+    final class ZoomView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        let picture: UIImageView
+        var close: () -> Void = {}
+        private var fitted: CGSize = .zero
+
+        init(image: UIImage) {
+            picture = UIImageView(image: image)
+            super.init(frame: .zero)
+            delegate = self
+            showsHorizontalScrollIndicator = false
+            showsVerticalScrollIndicator = false
+            contentInsetAdjustmentBehavior = .never
+            decelerationRate = .fast
+            picture.isAccessibilityElement = true
+            picture.accessibilityTraits = .image
+            picture.accessibilityIdentifier = "picture.view"
+            addSubview(picture)
+            contentSize = picture.bounds.size
+            let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice(_:)))
+            twice.numberOfTapsRequired = 2
+            addGestureRecognizer(twice)
+            let down = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
+            down.direction = .down
+            down.delegate = self
+            addGestureRecognizer(down)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            fit()
+            centre()
+        }
+
+        /// The whole picture on the screen, again when the screen turns.
+        private func fit() {
+            let size = picture.image?.size ?? .zero
+            guard bounds.size != fitted, bounds.width > 0, bounds.height > 0, size.width > 0, size.height > 0 else { return }
+            fitted = bounds.size
+            let scale = min(bounds.width / size.width, bounds.height / size.height)
+            minimumZoomScale = scale
+            maximumZoomScale = max(scale * 5, 1)
+            zoomScale = scale
+            centre()
+            contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        }
+
+        private func centre() {
+            let x = max(0, (bounds.width - contentSize.width) / 2), y = max(0, (bounds.height - contentSize.height) / 2)
+            let inset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+            if contentInset != inset { contentInset = inset }
+        }
+
+        private var isWhole: Bool { zoomScale <= minimumZoomScale * 1.01 }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centre() }
+
+        @objc private func tappedTwice(_ tap: UITapGestureRecognizer) {
+            guard isWhole else { setZoomScale(minimumZoomScale, animated: true); return }
+            let scale = min(minimumZoomScale * 2.5, maximumZoomScale), point = tap.location(in: picture)
+            let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+            zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
+
+        /// Beside the scrolling, which has nothing to do while the whole picture shows.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            g is UISwipeGestureRecognizer
+        }
+
+        @objc private func swipedDown() { if isWhole { close() } }
+    }
+}

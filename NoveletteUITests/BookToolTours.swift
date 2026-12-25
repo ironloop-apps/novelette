@@ -353,6 +353,32 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertFalse(element("bookdetail.offline").exists, "removed, it stays removed")
     }
 
+    /// A picture in the book opens on the whole screen, held or tapped twice.
+    func testAPictureOpensOnTheWholeScreen() {
+        launch(["-bookPicture"])
+        openBookPage()
+        openReader()
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-0").tap()
+        waitForBookPage("Part 1")
+        if element("book.close").exists { tapAt(0.5, 0.75); sleep(1) }
+        let picture = app.webViews.images.firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 10))
+        let page = element("book.page").label
+        picture.press(forDuration: 1.2)
+        XCTAssertTrue(wait("picture.view", 10).exists, "held, it opens")
+        sleep(1)
+        snap("six-49-picture")
+        wait("picture.close").tap()
+        XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
+        picture.doubleTap()
+        XCTAssertTrue(wait("picture.view", 10).exists, "tapped twice, it opens")
+        wait("picture.close").tap()
+        XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(element("book.page").label, page, "and the page has not turned")
+    }
+
     /// Two taps in quick succession are two pages, though the first is still turning.
     func testQuickTapsTurnEveryPage() throws {
         try XCTSkipIf(pad, "its sections are too short to go back two pages")
