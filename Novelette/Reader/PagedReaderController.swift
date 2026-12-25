@@ -570,9 +570,11 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             anchorProbe.accessibilityLabel = ReaderGeometry.describe(chapter: vc.chapterId, offset: start, in: vc.layout.storage.string as NSString)
             view.bringSubviewToFront(anchorProbe)
         }
-        let fraction = vc.layout.pageCount > 1 ? Double(vc.page) / Double(vc.layout.pageCount - 1) : 1
+        // Of two facing pages the right one tells the end: by the left, a chapter was never finished.
+        let atEnd = vc.lastPage >= vc.layout.pageCount - 1
+        let fraction = atEnd ? 1 : Double(vc.page) / Double(vc.layout.pageCount - 1)
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
-        if vc.lastPage == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }
+        if atEnd { model.reachedEnd(of: vc.chapterId) }
         if turned, model.chromeVisible { model.chromeVisible = false }
     }
 
