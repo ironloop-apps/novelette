@@ -33,6 +33,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         app.scenePhase = .inactive
         app.downloads.resume()
         app.watchConnection()
+        // A tap on a notification leads somewhere else.
+        if connectionOptions.notificationResponse == nil { app.reopenBook() }
         // Updates and History load alongside the library rather than when first opened.
         Task { await app.preloadFeeds() }
         Task { await app.loadLibrary() }
@@ -65,6 +67,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func phase(_ phase: ScenePhase) {
         app?.scenePhase = phase
+        if phase == .background { app?.rememberOpenBook() }
         lock?.phaseChanged(to: phase)
     }
 }

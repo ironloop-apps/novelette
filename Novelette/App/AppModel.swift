@@ -371,7 +371,26 @@ final class AppModel {
     var historyReselected = 0
 
     /// Books open full screen from the root too, so the wordbank can jump into one.
-    var bookRequest: BookRequest?
+    var bookRequest: BookRequest? {
+        // Closed by the reader: nothing to come back to.
+        didSet { if bookRequest == nil, oldValue != nil { store.remove(folder: "cache", key: Self.openBookKey) } }
+    }
+
+    private static let openBookKey = "book-open"
+
+    /// The app is leaving the screen, and iOS may close it there: the open book is remembered.
+    func rememberOpenBook() {
+        if let book = bookRequest?.book { store.write(book, key: Self.openBookKey) }
+    }
+
+    /// Opens the book that was open when iOS closed the app, at its saved place. Once: were it to
+    /// fail, the next launch starts in the Library.
+    func reopenBook() {
+        guard bookRequest == nil, readerRequest == nil, credentials.isComplete,
+              let book = store.read(Publication.self, key: Self.openBookKey) else { return }
+        store.remove(folder: "cache", key: Self.openBookKey)
+        open(book: book)
+    }
 
     /// `visit`: the place is looked up (a search result, a saved word) rather than read on from.
     func open(book: Publication, at locator: PublicationLocator? = nil, visit: Bool = false, from source: String? = nil) {
