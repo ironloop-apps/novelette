@@ -170,7 +170,6 @@ struct LibraryAskView: View {
             }
             .answersOnScreen("ask_library")
             .themedBackground()
-            .readerSurfaceInside()
             .navigationTitle("Ask Your Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -213,7 +212,7 @@ struct LibraryAskView: View {
                             }
                         }
                     }
-                    .frame(minHeight: proxy.size.height)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -221,7 +220,7 @@ struct LibraryAskView: View {
     }
 
     private func footer(_ session: LibraryAskSession) -> String {
-        (session.loadError == nil ? "" : "You're offline; these are the answers kept on this device. ")
+        (session.loadError == nil ? "" : "Couldn't refresh; these are the answers kept on this device. ")
             + AskLogic.attribution(session.items.first { $0.model != nil }?.model) + ". Only from what you've read. AI can make mistakes."
     }
 

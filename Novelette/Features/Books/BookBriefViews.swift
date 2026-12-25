@@ -357,7 +357,6 @@ struct NextReadSheet: View {
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
             .themedBackground()
-            .readerSurfaceInside()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
@@ -609,7 +608,7 @@ struct WhoIsThisSheet: View {
     private func explain(_ match: WhoLogic.Match) -> (title: String, text: String) {
         switch ai.whoState {
         case .loading: return ("Looking…", "The names in this book are loading.")
-        case .offline: return ("Can't Look This Up", "The names haven't been saved on this device yet, and the server can't be reached.")
+        case .offline: return ("Can't Look This Up", "The names haven't been saved on this device yet, and you can't connect right now.")
         case .failed: return ("Can't Look This Up", "The names couldn't be loaded right now.")
         case .nothingRead: return ("Too Early to Say", "Names are gathered from the chapters you've finished, and you're still in the first.")
         case .notYet: return ("Not Written Yet", "The names in this book are still being gathered.")

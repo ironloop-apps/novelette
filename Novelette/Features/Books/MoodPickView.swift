@@ -97,9 +97,9 @@ final class MoodPickSession {
 
     private func errorMessage(for error: Error) -> String {
         switch error as? APIError {
-        case .network?: return "Can't reach the server."
+        case .network?: return "Can't connect right now."
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
-        case .status(501)?: return "Pick by Mood isn't turned on for this server."
+        case .status(501)?: return "Pick by Mood isn't turned on."
         default: return "Couldn't pick books right now."
         }
     }

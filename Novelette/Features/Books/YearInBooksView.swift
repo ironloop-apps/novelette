@@ -471,9 +471,9 @@ struct YearInBooksSheet: View {
 
     private func errorMessage(for error: Error) -> String {
         switch error as? APIError {
-        case .network?: return "Can't reach the server."
+        case .network?: return "Can't connect right now."
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
-        case .status(501)?: return "Year in Books isn't turned on for this server."
+        case .status(501)?: return "Year in Books isn't turned on."
         default: return "Couldn't load your reading review right now."
         }
     }

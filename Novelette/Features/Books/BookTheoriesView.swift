@@ -201,7 +201,6 @@ struct BookTheoriesView: View {
                 }
             }
             .themedBackground()
-            .readerSurfaceInside()
             .navigationTitle("My Theories")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -227,7 +226,7 @@ struct BookTheoriesView: View {
         } else {
             GeometryReader { proxy in
                 ScrollView {
-                    if let error = session.error {
+                    if !session.loaded, let error = session.error {
                         ContentUnavailableView {
                             Label("Couldn't Load Theories", systemImage: "lightbulb")
                         } description: {
@@ -239,15 +238,20 @@ struct BookTheoriesView: View {
                             .glassButton()
                             .accessibilityIdentifier("theories.retry")
                         }
-                        .frame(minHeight: proxy.size.height)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     } else {
                         ContentUnavailableView {
                             Label("My Theories", systemImage: "lightbulb")
                         } description: {
                             Text(session.finished ? "You didn't write any down for this book." : TheoryLogic.promise)
                                 .accessibilityIdentifier("theories.promise")
+                        } actions: {
+                            // The list came; something done to it since didn't work.
+                            if let error = session.error {
+                                Text(error).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("theories.error")
+                            }
                         }
-                        .frame(minHeight: proxy.size.height)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -312,11 +316,13 @@ struct TheoryRow: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("theory.checking")
             } else if finished, theory.failed || (theory.status == "saved" && !theory.isLocal) {
-                Button(theory.failed ? "Couldn't Check It. Try Again" : "How Did It Turn Out?", action: again)
-                    .font(.subheadline.weight(.medium))
+                Button(action: again) {
+                    Text(theory.failed ? "Couldn't Check It. Try Again" : "How Did It Turn Out?")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.borderless)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                     .accessibilityIdentifier("theory.again")
             } else if let why = theory.why, theory.ruling != nil {
                 CitedText(segments: AskLogic.segments(answer: why, citations: theory.citations ?? []), jump: open)
@@ -359,7 +365,6 @@ private struct TheoryEditor: View {
                     .accessibilityIdentifier("theory.edit.field")
             }
             .themedBackground()
-            .readerSurfaceInside()
             .navigationTitle("Edit Theory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

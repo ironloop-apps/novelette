@@ -455,7 +455,7 @@ struct AskBookView: View {
                             .glassButton()
                             .accessibilityIdentifier("ask.retry")
                     }
-                    .frame(minHeight: proxy.size.height)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -480,7 +480,7 @@ struct AskBookView: View {
                             }
                         }
                     }
-                    .frame(minHeight: proxy.size.height)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -741,7 +741,7 @@ struct ExplainSheet: View {
                 pendingView
             } else if item.status.lowercased() == "failed" {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("The server couldn't explain this passage.")
+                    Text("Couldn't explain this passage.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Button("Try Again") {

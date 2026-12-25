@@ -529,7 +529,7 @@ struct BookShelvesView: View {
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
         }
-        .accessibilityLabel("Pick Options")
+        .accessibilityLabel("More")
         .accessibilityIdentifier("\(id).menu")
     }
 
@@ -561,7 +561,7 @@ struct BookShelvesView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottomTrailing) { if byAI { refreshMenu(id: id) } }
+            .overlay(alignment: .bottomTrailing) { if byAI { refreshMenu(id: id).padding(.vertical, -7).padding(.horizontal, -4) } }
             .frame(height: ShelfLayout.titleRow - 8, alignment: .bottomLeading)
             .padding(.horizontal, ShelfMetrics.margin)
             ScrollView(.horizontal) {

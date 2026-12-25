@@ -96,7 +96,6 @@ struct BookTimelineView: View {
                 }
             }
             .themedBackground()
-            .readerSurfaceInside()
             .navigationTitle("Timeline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

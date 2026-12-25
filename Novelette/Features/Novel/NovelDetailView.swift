@@ -628,7 +628,7 @@ struct NovelDetailPage: View {
         Task {
             do {
                 try await app.api.cacheChaptersOnServer(novel: novelId, chapters: list.map(\.id))
-                notice = "Caching \(list.count) \(list.count == 1 ? "chapter" : "chapters")."
+                notice = "Caching \(list.count) \(list.count == 1 ? "chapter" : "chapters") on the server."
             } catch { notice = error.localizedDescription }
         }
     }

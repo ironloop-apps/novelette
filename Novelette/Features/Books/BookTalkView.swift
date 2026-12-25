@@ -254,7 +254,6 @@ struct BookTalkView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .scrollDismissesKeyboard(.interactively)
                 .refreshable { await session.load() }
                 .accessibilityIdentifier("talk.list")
                 .overlay { if session.turns.isEmpty { empty } }
@@ -276,7 +275,6 @@ struct BookTalkView: View {
                 }
             }
             .themedBackground()
-            .readerSurfaceInside()
             .navigationTitle("Talk About the Book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -335,7 +333,7 @@ struct BookTalkView: View {
                         } actions: {
                             Button("Try Again") { Task { await session.load() } }.glassButton().accessibilityIdentifier("talk.reload")
                         }
-                        .frame(minHeight: proxy.size.height)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     } else {
                         ContentUnavailableView {
                             Label("Talk About the Book", systemImage: "bubble.left.and.bubble.right")
@@ -355,7 +353,7 @@ struct BookTalkView: View {
                                 }
                             }
                         }
-                        .frame(minHeight: proxy.size.height)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)

@@ -112,7 +112,7 @@ final class BookDiscoveryTours: ScreenshotTests {
         let offlineField = wait("find.field")
         offlineField.tap()
         offlineField.typeText("map\n")
-        XCTAssertTrue(anyText(containing: "Can't reach the server").waitForExistence(timeout: 10))
+        XCTAssertTrue(anyText(containing: "Can't connect").waitForExistence(timeout: 10))
         snap("find-07-offline")
     }
 

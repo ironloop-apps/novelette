@@ -127,7 +127,8 @@ struct CastMapView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { legend }
             .themedBackground()
-            .readerSurfaceInside()
+            // The map is no list: without a colour of its own the navigation stack paints white.
+            .background((surface ?? Color(.systemGroupedBackground)).ignoresSafeArea())
             .navigationTitle("Cast Map")
             .modifier(CastSubtitle(text: source.label(source.relations.upto).map { "Up to \($0)" }))
             .navigationBarTitleDisplayMode(.inline)

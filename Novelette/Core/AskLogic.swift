@@ -95,10 +95,10 @@ enum AskLogic {
     static func errorMessage(status code: Int) -> String {
         switch code {
         case 400: return "That request wasn't valid."
-        case 404: return "This book isn't available on the server."
+        case 404: return "This book isn't available right now."
         case 429: return "Too many questions this hour. Try again later."
-        case 501: return "Ask the Book isn't turned on for this server."
-        default: return "The server couldn't answer right now."
+        case 501: return "Ask the Book isn't turned on."
+        default: return "Couldn't answer right now."
         }
     }
 
