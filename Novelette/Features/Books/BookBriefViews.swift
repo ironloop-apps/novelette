@@ -1,7 +1,7 @@
 import SwiftUI
 
-// "I'm Lost", "After the Last Page" and "What to Read Next": one tap asks the server for a text,
-// which arrives in its sheet; and "Who Is This?", the card for a name selected in a book.
+// Catch Up's scene, "After the Last Page" and "What to Read Next": one tap asks the server for a
+// text, which arrives in its sheet.
 
 /// One of the three texts: asked for, waited on, and kept while its book (or the shelf) is open.
 @MainActor
@@ -92,9 +92,6 @@ struct BriefSheet: View {
     var markFinished: (() -> Void)? = nil
     /// The reader's own theories, under the ending.
     var theories: AfterwordTheories? = nil
-    /// I'm Lost: who is in the scene opens their card.
-    var people: BookPeople? = nil
-    var doors: PersonDoors? = nil
 
     var body: some View {
         NavigationStack {
@@ -104,12 +101,7 @@ struct BriefSheet: View {
                         ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                             Section {
                                 ForEach(Array(BriefLogic.lines(part.text).enumerated()), id: \.offset) { _, line in
-                                    if case .item(let lead?, _) = line, let people, let doors, BriefLogic.namesPeople(part.title, lead) {
-                                        NavigationLink { PersonPage(name: lead, people: people, doors: doors) } label: { BriefLineView(line: line) }
-                                            .accessibilityIdentifier("brief.person.\(lead)")
-                                    } else {
-                                        BriefLineView(line: line)
-                                    }
+                                    BriefLineView(line: line)
                                 }
                             } header: {
                                 Text(part.title).textCase(nil).accessibilityIdentifier("brief.part.\(index)")
@@ -125,11 +117,6 @@ struct BriefSheet: View {
             // The ending has been told: how the theories turned out may be too.
             .task(id: session.brief != nil) {
                 if session.brief != nil { await theories?.session.openedAfterTheEnd() }
-            }
-            // Who is around, for their cards.
-            .task(id: people?.items.count) {
-                await people?.look()
-                await people?.ai.loadRelations()
             }
             .accessibilityIdentifier("brief.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: start, markFinished: markFinished) } }

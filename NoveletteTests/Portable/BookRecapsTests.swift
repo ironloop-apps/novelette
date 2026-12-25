@@ -119,10 +119,12 @@ final class BookRecapsTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let threeDays = now.addingTimeInterval(-3 * 86_400)
         let yesterday = now.addingTimeInterval(-86_400)
-        XCTAssertTrue(RecapLogic.shouldOfferPreviously(lastRead: threeDays, now: now, jumped: false))
-        XCTAssertFalse(RecapLogic.shouldOfferPreviously(lastRead: yesterday, now: now, jumped: false))
-        XCTAssertFalse(RecapLogic.shouldOfferPreviously(lastRead: threeDays, now: now, jumped: true), "a chosen place is not a return")
-        XCTAssertFalse(RecapLogic.shouldOfferPreviously(lastRead: nil, now: now, jumped: false), "never read: nothing to recap")
+        XCTAssertEqual(CatchUpLogic.away(lastRead: threeDays, now: now, jumped: false), .brief)
+        XCTAssertEqual(CatchUpLogic.away(lastRead: yesterday, now: now, jumped: false), .none)
+        XCTAssertEqual(CatchUpLogic.away(lastRead: threeDays, now: now, jumped: true), .none, "a chosen place is not a return")
+        XCTAssertEqual(CatchUpLogic.away(lastRead: nil, now: now, jumped: false), .none, "never read: nothing to recap")
+        XCTAssertEqual(CatchUpLogic.away(lastRead: now.addingTimeInterval(-8 * 86_400), now: now, jumped: false), .whole)
+        XCTAssertEqual(CatchUpLogic.away(lastRead: now.addingTimeInterval(-20 * 86_400), now: now, jumped: false), .people)
     }
 
     func testLatestStampAcrossFormats() {

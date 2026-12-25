@@ -1,16 +1,15 @@
 import SwiftUI
 
-// A series' "story so far": the earlier volumes' recaps and one combined account, offered on a
-// later volume's page, in its reader's menu, and when it is opened with nothing of its own to
-// recap. The server only ever sends the EARLIER volumes, never the book itself.
+// A series' earlier volumes: their recaps and one combined account, on a later volume's page, in
+// Catch Up, and offered when the book opens with nothing of its own to recap. The server only ever
+// sends the EARLIER volumes, never the book itself.
 
 /// The row on a later volume's page, as Books puts a series' other books on a book's page.
-struct StorySoFarRow: View {
+struct EarlierBooksRow: View {
     let recap: SeriesRecap
     let open: () -> Void
 
     var body: some View {
-        let ready = SeriesLogic.state(recap) == .ready
         Button(action: open) {
             HStack(spacing: 14) {
                 Image(systemName: "books.vertical")
@@ -18,75 +17,56 @@ struct StorySoFarRow: View {
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("The Story So Far").font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text(subtitle(ready: ready)).font(.footnote).foregroundStyle(.secondary)
+                    Text("Catch Up").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                if ready { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!ready)
         .accessibilityIdentifier("bookdetail.story")
     }
 
-    private func subtitle(ready: Bool) -> String {
+    private var subtitle: String {
         let what = [SeriesLogic.covered(recap), recap.series.map { "of \($0.title)" }].compactMap { $0 }.joined(separator: " ")
-        if !ready { return [what, "Being written…"].filter { !$0.isEmpty }.joined(separator: " · ") }
-        return [what, "Summarized by AI"].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [what, SeriesLogic.state(recap) == .ready ? "Summarized by AI" : "Being written…"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
 /// The story so far, then each earlier book's own recap, a book per row.
-struct SeriesStoryView: View {
-    @Environment(\.dismiss) private var dismiss
+struct EarlierBooks: View {
     @Environment(AppModel.self) private var app
     let recap: SeriesRecap
 
     var body: some View {
-        NavigationStack {
-            List {
-                Group {
-                    if let story = recap.storySoFar, SeriesLogic.hasStory(recap) {
-                        Section {
-                            Text(story.text)
-                                .font(.body)
-                                .lineSpacing(3)
-                                .padding(.vertical, 4)
-                                .textSelection(.enabled)
-                                .accessibilityIdentifier("story.text")
-                        } footer: {
-                            Text(RecapLogic.attribution(story.model) + " from the earlier books, as far as you read them.")
-                        }
-                    }
-                    Section {
-                        ForEach(Array((recap.items ?? []).enumerated()), id: \.offset) { _, volume in
-                            if volume.isReady {
-                                NavigationLink { VolumeRecapView(volume: volume) } label: { row(volume) }
-                            } else {
-                                row(volume)
-                            }
-                        }
-                    } header: {
-                        Text("Book by Book")
-                    } footer: {
-                        if (recap.items ?? []).contains(where: { !$0.isReady }) {
-                            Text("Recaps marked “Being written…” will appear here once they are.")
-                        }
-                    }
+        Section {
+            if let story = recap.storySoFar, SeriesLogic.hasStory(recap) {
+                Text(story.text)
+                    .lineSpacing(3)
+                    .padding(.vertical, 2)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("story.text")
+            }
+            ForEach(Array((recap.items ?? []).enumerated()), id: \.offset) { _, volume in
+                if volume.isReady {
+                    NavigationLink { VolumeRecapView(volume: volume) } label: { row(volume) }
+                } else {
+                    row(volume)
                 }
-                .readerCards()
             }
-            .navigationTitle("The Story So Far")
-            .modifier(StorySubtitle(text: SeriesLogic.placement(recap)))
-            .navigationBarTitleDisplayMode(.inline)
-            .themedBackground()
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("story.done") }
-            }
+        } header: {
+            Text(SeriesLogic.placement(recap).map { "Earlier Books · \($0)" } ?? CatchUpLogic.Part.earlier.title).textCase(nil)
+        } footer: {
+            Text(footnote)
         }
-        .accessibilityIdentifier("story.sheet")
+    }
+
+    private var footnote: String {
+        let waiting = (recap.items ?? []).contains { !$0.isReady }
+        return RecapLogic.attribution(recap.storySoFar?.model ?? recap.items?.first { $0.isReady }?.model) + ", as far as you read them."
+            + (waiting ? " The others are still being written." : "")
     }
 
     private func row(_ volume: SeriesRecap.Volume) -> some View {
@@ -109,21 +89,11 @@ struct SeriesStoryView: View {
         let coverage = v.partial ? "Up to where you stopped" : "Whole book"
         return [book, v.isReady ? coverage : "Being written…"].compactMap { $0 }.joined(separator: " · ")
     }
-
-    private struct StorySubtitle: ViewModifier {
-        let text: String?
-        func body(content: Content) -> some View {
-            if let text {
-                if #available(iOS 26, *) { content.navigationSubtitle(text) } else { content }
-            } else {
-                content
-            }
-        }
-    }
 }
 
 /// One earlier book's recap, to read through.
 struct VolumeRecapView: View {
+    @Environment(\.readerSurface) private var surface
     let volume: SeriesRecap.Volume
 
     var body: some View {
@@ -145,9 +115,12 @@ struct VolumeRecapView: View {
             .frame(maxWidth: 700, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
+        .themedBackground()
+        // A pushed page draws its own background, white over sepia otherwise.
+        .background { if let surface { surface.ignoresSafeArea() } }
         .navigationTitle(volume.title)
         .navigationBarTitleDisplayMode(.inline)
-        .themedBackground()
     }
 }
 
@@ -171,11 +144,11 @@ struct SeriesOfferCard: View {
                     Spacer()
                     CardCloseButton(id: "seriesoffer.close", action: close)
                 }
-                Text(neverRead ? "Before you start, catch up on \(SeriesLogic.covered(recap) ?? "the earlier books")."
-                               : "Catch up on the story so far.")
+                Text(neverRead ? "Before you start, read again what happened in \(SeriesLogic.covered(recap) ?? "the earlier books")."
+                               : "Read again what happened in the earlier books.")
                     .font(.callout)
                 Button(action: read) {
-                    Text("Read the Story So Far").frame(maxWidth: .infinity).padding(.vertical, 2)
+                    Text("Catch Up").frame(maxWidth: .infinity).padding(.vertical, 2)
                 }
                 .glassProminentButton()
                 .accessibilityIdentifier("seriesoffer.read")

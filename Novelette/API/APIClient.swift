@@ -440,7 +440,7 @@ final class APIClient: @unchecked Sendable {
     }
     func explanation(id: String) async throws -> BookExplanation { try await get("/api/v1/explains/\(esc(id))") }
 
-    // I'm Lost, After the Last Page, What to Read Next
+    // Catch Up's scene, After the Last Page, What to Read Next
     func lost(publicationId: String, resourceId: String, progression: Double) async throws -> BookBrief {
         try await send("POST", "/api/v1/publications/\(esc(publicationId))/lost",
                        body: LostRequestBody(locator: .init(resourceId: resourceId, progression: progression)))

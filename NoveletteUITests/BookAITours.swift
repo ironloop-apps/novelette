@@ -74,9 +74,12 @@ final class BookAITours: ScreenshotTests {
         let recap = wait("contents.recap.nav-0")
         XCTAssertFalse(element("contents.recap.nav-1").exists, "the section being read has no recap")
         XCTAssertFalse(element("contents.recaptext.nav-0").exists, "recaps start folded")
+        XCTAssertTrue(recap.label.contains("still smoking"), "a finished chapter has its one line: \(recap.label)")
+        snap("ai-02a-goto-lines")
         recap.tap()
         let text = wait("contents.recaptext.nav-0")
         XCTAssertTrue(text.label.contains("Summarized by AI"), "an open recap says it is AI-written: \(text.label)")
+        XCTAssertFalse(recap.label.contains("smoking"), "the recap takes its line's place")
         sleep(1)
         snap("ai-02-goto-recap-open")
         closePanel("contents.nav-0", title: "Contents")
@@ -97,7 +100,7 @@ final class BookAITours: ScreenshotTests {
         showBookControls()
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3), "the reader's menu offers Who's Who")
-        XCTAssertTrue(menuItem("Previously On").isEnabled, "and Previously On")
+        XCTAssertTrue(menuItem("Catch Up").exists, "and Catch Up")
         sleep(1)
         snap("ai-04-reader-menu")
         menuItem("Who's Who").tap()
@@ -253,25 +256,13 @@ final class BookAITours: ScreenshotTests {
         XCTAssertEqual(place().page, now.count - 1, "and back again is the page before that: \(place().text)")
     }
 
-    /// Previously On from the menu at any time (turning the page puts it away), recaps in the
-    /// reader's contents, and the AI settings.
+    /// Recaps in the reader's contents, and the AI settings.
     func testMenuRecapsAndSettings() {
         launch()
         openBookPage()
         openReader()
         sleep(3)
         XCTAssertFalse(element("previously.card").exists, "a book read recently opens without the card")
-
-        showBookControls()
-        wait("book.more").tap()
-        menuItem("Previously On").tap()
-        let card = wait("previously.card")
-        sleep(1)
-        snap("ai-08-previously-from-menu")
-        // Reading on (a drag to the next page) puts it away.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4)))
-        XCTAssertTrue(card.waitForNonExistence(timeout: 8), "turning the page puts the card away [\(element("book.page").label)]")
 
         showBookControls()
         wait("book.contents").tap()
@@ -310,7 +301,6 @@ final class BookAITours: ScreenshotTests {
         let who = menuItem("Who's Who")
         XCTAssertTrue(who.waitForExistence(timeout: 3))
         XCTAssertFalse(who.isEnabled, "Who's Who waits for names")
-        XCTAssertFalse(menuItem("Previously On").isEnabled, "Previously On waits for recaps")
         XCTAssertTrue(anyText(containing: "Not written yet").exists, "the menu says why")
         sleep(1)
         snap("ai-11-menu-nothing-yet")
@@ -343,7 +333,7 @@ final class BookAITours: ScreenshotTests {
         // The ••• menu stays for the book's own actions, with no AI tool in it.
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
-        for gone in ["Previously On", "Who's Who", "Ask the Book"] {
+        for gone in ["Catch Up", "Who's Who", "Ask the Book"] {
             XCTAssertFalse(menuItem(gone).exists, "no \(gone) when the server has the feature off")
         }
         XCTAssertTrue(menuItem("Find in Book").exists, "Find in Book isn't AI")
@@ -376,9 +366,9 @@ final class BookAITours: ScreenshotTests {
         sleep(1)
     }
 
-    /// A series' second book: the story so far on its page, in its own sheet book by book, offered
-    /// when the book is opened for the first time, and in the reader's menu.
-    func testStorySoFar() {
+    /// A series' second book: Catch Up on its page has the earlier books, one by one; it is offered
+    /// when the book is opened for the first time, and in the reader.
+    func testEarlierBooks() {
         launch(["-aiBooks"])
         openBook("b-3")
         let row = wait("bookdetail.story")
@@ -386,14 +376,15 @@ final class BookAITours: ScreenshotTests {
         snap("x-01-book-page-story-row")
         row.tap()
         XCTAssertTrue(wait("story.text").label.contains("Gull Rock"), "the combined story so far shows first")
+        XCTAssertFalse(element("brief.working").exists, "no scene to explain in a book not opened yet")
         sleep(1)
         snap("x-02-story-so-far")
         wait("story.volume.b-1").tap()
         XCTAssertTrue(wait("story.volume.text").label.contains("Who's who"), "each earlier book has its own recap")
         sleep(1)
         snap("x-03-earlier-book-recap")
-        app.navigationBars.buttons.firstMatch.tap()
-        closePanel("story.done", title: "The Story So Far")
+        app.navigationBars["Notes from a Lighthouse"].buttons.firstMatch.tap()
+        closePanel("catchup.done", title: "Catch Up")
         // The first book of the series has nothing before it.
         app.navigationBars.buttons.firstMatch.tap()
         openBook("b-1")
@@ -407,18 +398,17 @@ final class BookAITours: ScreenshotTests {
         snap("x-04-series-offer-on-open")
         wait("seriesoffer.read").tap()
         XCTAssertTrue(offer.waitForNonExistence(timeout: 3), "the offer goes once taken up")
-        XCTAssertTrue(wait("story.text").exists, "the offer opens the story so far")
-        closePanel("story.done", title: "The Story So Far")
+        XCTAssertTrue(wait("story.text").exists, "the offer opens the earlier books")
+        closePanel("catchup.done", title: "Catch Up")
         showBookControls()
-        wait("book.more").tap()
-        XCTAssertTrue(menuItem("Story So Far").waitForExistence(timeout: 3), "the reader's menu has the story so far")
-        XCTAssertTrue(menuItem("Story So Far").isEnabled)
+        wait("book.catchup").tap()
+        XCTAssertTrue(wait("story.text").exists, "and so does the button")
         sleep(1)
-        snap("x-05-reader-menu-story")
+        snap("x-05-reader-earlier-books")
     }
 
-    /// Nothing written yet: the story row says so and can't be opened, and empty shelves are hidden.
-    func testStorySoFarPendingAndNoShelves() {
+    /// Nothing written yet: the row and the sheet say so, and empty shelves are hidden.
+    func testEarlierBooksPendingAndNoShelves() {
         launch(["-aiBooks", "-aiState", "empty"])
         showBooksShelf()
         wait("book.b-1")
@@ -429,8 +419,10 @@ final class BookAITours: ScreenshotTests {
         openBook("b-3")
         let row = wait("bookdetail.story")
         XCTAssertTrue(row.label.contains("Being written"), "the row says the recap is coming: \(row.label)")
-        XCTAssertFalse(row.isEnabled, "nothing to open yet")
-        snap("x-07-story-row-pending")
+        row.tap()
+        XCTAssertTrue(wait("story.volume.b-1").label.contains("Being written"), "it opens, and says why there is nothing yet")
+        sleep(1)
+        snap("x-07-earlier-books-pending")
     }
 
     private func saveWordFromDictionary() {

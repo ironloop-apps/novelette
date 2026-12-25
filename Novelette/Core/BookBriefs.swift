@@ -1,6 +1,6 @@
 import Foundation
 
-// The texts a reader asks for with one tap: "I'm Lost" (the scene they are in), "After the Last
+// The texts a reader asks for with one tap: the scene they are in (Catch Up), "After the Last
 // Page" (the ending of a finished book) and "What to Read Next" (their unread books, compared).
 // The server writes them and holds the spoiler rules; here are their shapes and wording.
 
@@ -44,7 +44,7 @@ enum BriefKind: String {
 
     var title: String {
         switch self {
-        case .lost: return "I'm Lost"
+        case .lost: return "Catch Up"
         case .afterword: return "After the Last Page"
         case .nextRead: return "What to Read Next"
         }

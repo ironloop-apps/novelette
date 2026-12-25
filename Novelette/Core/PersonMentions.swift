@@ -224,6 +224,22 @@ extension SectionText {
         return i
     }
 
+    /// The text sentence by sentence, each with the quote that closes it.
+    func sentences() -> [String] {
+        var found: [String] = [], from = 0, i = 0
+        while i < bytes.count {
+            i += 1
+            guard isBreak(i - 1) else { continue }
+            // "Stop!" and "What?!" run on; so does anything without a space after it.
+            while i < bytes.count, isBreak(i) || closer(i) != nil { i += closer(i) ?? 1 }
+            if i < bytes.count, bytes[i - 1] != 0x0A, bytes[i] != 0x20, bytes[i] != 0x0A { continue }
+            found.append(string(from..<i))
+            from = i
+        }
+        found.append(string(from..<bytes.count))
+        return found.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
     /// The sentence around a name, no longer than a few lines and never past `end`, where reading
     /// has come to.
     func excerpt(_ name: Range<Int>, upTo end: Int, most: Int = 200) -> Excerpt {

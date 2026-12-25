@@ -392,11 +392,17 @@ enum Sample {
     /// The extra books (a series' second volume, two unread ones) come only with `-aiBooks`.
     static let books: [J] = baseBooks + (ProcessInfo.processInfo.arguments.contains("-aiBooks") ? SampleExtras.extraBooks : [])
 
+    private static let gap: Double? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-aiGap") else { return nil }
+        return i + 1 < args.count ? Double(args[i + 1]) ?? 5 : 5
+    }()
+
     private static let baseBooks: [J] = [
         ["id": "b-1", "title": "Notes from a Lighthouse", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r1", "source": "shelf",
          "seriesTitle": "The Lighthouse Years", "seriesIndex": 1, "description": "Letters from a keeper who never once saw the ship she was waiting for.", "cover": "sample://b-1", "totalProgression": 0.42, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10),
-         // `-aiGap`: last read five days ago, so opening it offers "previously on".
-         "lastReadAt": ProcessInfo.processInfo.arguments.contains("-aiGap") ? iso(hoursAgo: 120) as Any : NSNull() as Any],
+         // `-aiGap`: last read five days ago, so opening it offers "previously on"; `-aiGap 20`: twenty.
+         "lastReadAt": gap.map { iso(hoursAgo: $0 * 24) as Any } ?? NSNull() as Any],
         ["id": "b-2", "title": "The Patient Orchard", "author": "Lio Brandt", "format": "epub", "activeRevisionId": "r2", "source": "shelf", "totalProgression": 0.9, "finished": true, "createdAt": iso(hoursAgo: 900), "updatedAt": iso(hoursAgo: 10)],
     ]
 
@@ -581,6 +587,7 @@ enum SampleAI {
         guard hasData, position < 1, let text = recaps[position] else { return item }
         var item = item
         item["recap"] = ["text": text, "model": model, "generatedAt": Sample.iso(hoursAgo: 3)] as J
+        item["line"] = "Wren unrolls a map that is still smoking, and agrees to chart the cold city."
         return item
     }
 

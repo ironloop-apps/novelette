@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The server's AI book tools in the app: "Previously On" when returning to a book, "Who's Who"
-// from the reader's menu, recaps under finished sections in the contents and tags on the book's
+// The server's AI book tools in the app: the recap when returning to a book, "Who's Who" from the
+// reader's menu, a line and a recap under finished sections in the contents and tags on the book's
 // page. The rules (what to show when, spoiler safety) live in Core/BookRecaps.swift.
 
 /// App-wide: whether the server writes AI recaps, with which model, and the reader's switches.
@@ -139,8 +139,9 @@ final class BookAISession {
     private(set) var previouslyError: APIError? = nil
     private(set) var whoError: APIError? = nil
     private(set) var loading = false
-    /// The "previously on" card over the page.
+    /// The "previously on" card over the page, and how much it says: by how long the book lay.
     private(set) var card: PublicationPreviously? = nil
+    private(set) var back = CatchUpLogic.Return.none
     /// The earlier volumes' recaps when this book continues a series; nil for none or not yet known.
     private(set) var series: SeriesRecap? = nil
     /// The offer of the story so far over the page (a later volume with nothing of its own to recap).
@@ -155,11 +156,11 @@ final class BookAISession {
     @ObservationIgnored private var position: Int?
     @ObservationIgnored private var revision = ""
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var offerOnReturn = false
+    @ObservationIgnored private var offerOnReturn = CatchUpLogic.Return.none
     @ObservationIgnored private var offerSeries = false
     @ObservationIgnored private var seriesFetched = false
     @ObservationIgnored private var stillAtStart: () -> Bool = { false }
-    /// Where the page was when the card was asked for from the menu; moving on closes it.
+    /// Where the page was when the end was offered; moving on closes it.
     @ObservationIgnored private var cardPlace: String?
 
     init(bookId: String, service: BookAIService, api: APIClient, store: OfflineStore) {
@@ -178,12 +179,12 @@ final class BookAISession {
     /// Over the ••• menu's AI group: who writes the recaps and the names, where either is on.
     var menuCredit: String? { service.on(.previously) || service.on(.who) ? attribution : nil }
 
-    /// The book is open at `position`. After a break (`returning`), "previously on" shows by
-    /// itself once the answer is in, unless the reader has already turned a page.
-    func opened(position: Int?, revision: String, returning: Bool, neverRead: Bool = false, stillAtStart: @escaping () -> Bool) {
-        offerOnReturn = returning && service.previouslyOnReturn
+    /// The book is open at `position`. After a break (`back`), "previously on" shows by itself once
+    /// the answer is in, unless the reader has already turned a page.
+    func opened(position: Int?, revision: String, back: CatchUpLogic.Return = .none, neverRead: Bool = false, stillAtStart: @escaping () -> Bool = { false }) {
+        offerOnReturn = service.previouslyOnReturn ? back : .none
         // A later volume opened for the first time, or after a break, may offer the story so far.
-        offerSeries = (returning || neverRead) && service.previouslyOnReturn
+        offerSeries = (back != .none || neverRead) && service.previouslyOnReturn
         self.neverRead = neverRead
         self.stillAtStart = stillAtStart
         moved(to: position, revision: revision)
@@ -278,11 +279,12 @@ final class BookAISession {
             break
         }
 
-        if offerOnReturn {
-            offerOnReturn = false
+        if offerOnReturn != .none {
+            let away = offerOnReturn
+            offerOnReturn = .none
             if stillAtStart(), let previously, RecapLogic.hasContent(previously) {
                 cardPlace = nil
-                withAnimation(.snappy) { card = previously }
+                withAnimation(.snappy) { back = away; card = previously }
             }
         }
         if offerSeries {
@@ -333,13 +335,6 @@ final class BookAISession {
         task = Task { [weak self] in await self?.fetch(position: position, revision: revision) }
     }
 
-    /// From the reader's menu. `place`: where the page is, so turning it closes the card.
-    func showCard(place: String) {
-        guard let previously, RecapLogic.hasContent(previously) else { return }
-        cardPlace = place
-        withAnimation(.snappy) { card = previously }
-    }
-
     /// Closes the card; false when there was none (the tap then does what it normally does).
     @discardableResult
     func dismissCard() -> Bool {
@@ -358,7 +353,7 @@ final class BookAISession {
         withAnimation(.snappy) { endOffer = true }
     }
 
-    /// The page moved: a card opened from the menu goes once the reader reads on.
+    /// The page moved: the card of the last page goes once the reader reads on.
     func pageChanged(to place: String) {
         guard card != nil || seriesOffer != nil || endOffer, let cardPlace, place != cardPlace else { return }
         dismissCard()
@@ -371,7 +366,15 @@ final class BookAISession {
 /// the page, a drag down or the close button puts it away; it never covers the controls.
 struct PreviouslyCard: View {
     let previously: PublicationPreviously
+    /// How much of it: two sentences after a few days, all of it after a week, and who matters now
+    /// after two.
+    let back: CatchUpLogic.Return
+    var who: PublicationWho? = nil
     let attribution: String
+    /// Opens Catch Up.
+    let more: () -> Void
+    /// Opens a person's card.
+    let person: (String) -> Void
     let close: () -> Void
     @State private var drag: CGFloat = 0
     /// The page area's height; long recaps scroll inside the card past a share of it.
@@ -422,14 +425,21 @@ struct PreviouslyCard: View {
                     }
             )
             .frame(height: min(self.textHeight ?? cap, cap))
-            Text(attribution)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("previously.model")
+            HStack(alignment: .firstTextBaseline) {
+                Text(attribution)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("previously.model")
+                Spacer(minLength: 8)
+                Button(action: more) { Text("More").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("Opens Catch Up")
+                    .accessibilityIdentifier("previously.more")
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 14)
-        .padding(.bottom, 14)
+        .padding(.bottom, 4)
         .frame(maxWidth: 620, alignment: .leading)
         .glassSurface(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .padding(.horizontal, 12)
@@ -450,20 +460,55 @@ struct PreviouslyCard: View {
     }
 
     private var paragraphs: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(RecapLogic.blocks(previously).enumerated()), id: \.offset) { _, block in
-                VStack(alignment: .leading, spacing: 3) {
-                    if let label = block.label {
-                        Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        let blocks = RecapLogic.blocks(previously)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                if back == .brief {
+                    Text(CatchUpLogic.ending(blocks.last?.text ?? "")).font(.callout)
+                } else {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                        VStack(alignment: .leading, spacing: 3) {
+                            if let label = block.label {
+                                Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                            Text(block.text).font(.callout)
+                        }
                     }
-                    Text(block.text).font(.callout)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("previously.text")
+            if back == .people { people(CatchUpLogic.whoMatters(who, recap: blocks.map(\.text).joined(separator: " "))) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("previously.text")
+    }
+
+    /// Who to know again; each opens their card.
+    @ViewBuilder private func people(_ items: [PublicationWho.Item]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Who Matters Now").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(items, id: \.name) { item in
+                    Button { person(item.name) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name).font(.subheadline.weight(.semibold))
+                            if let description = item.description, !description.isEmpty {
+                                Text(description).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Opens who they are")
+                    .accessibilityIdentifier("previously.person.\(item.name)")
+                }
+            }
+        }
     }
 }
 
@@ -589,31 +634,38 @@ struct WhoIsWhoView: View {
 
 // MARK: Contents
 
-/// Under a finished section in the contents: a small "Recap" that opens the AI recap in place.
+/// Under a finished section in the contents: one line of what happened there, which unfolds into the
+/// AI recap in place. Without a line, a small "Recap" does.
 struct RecapDisclosure: View {
     let id: String
     let recaps: [SectionRecap]
     @Binding var open: Bool
+
+    private var line: String? { recaps.lazy.compactMap(\.line).first { !$0.isEmpty } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
-                HStack(spacing: 4) {
-                    Text("Recap")
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // The recap says it again, and more.
+                    Text(open ? "Recap" : line ?? "Recap")
+                        .font(line == nil || open ? .footnote.weight(.medium) : .footnote)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
                     Image(systemName: "chevron.down")
                         .imageScale(.small)
+                        .font(.footnote.weight(.medium))
                         .rotationEffect(.degrees(open ? 180 : 0))
                 }
-                .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.trailing, 24)
-                .frame(minHeight: 44)
+                .frame(minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(open ? "Hide Recap" : "Show Recap")
+            .accessibilityLabel(open ? "Hide Recap" : line.map { "\($0) Show Recap" } ?? "Show Recap")
             .accessibilityIdentifier("contents.recap.\(id)")
             if open {
                 VStack(alignment: .leading, spacing: 6) {

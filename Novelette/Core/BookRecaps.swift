@@ -123,6 +123,7 @@ struct SectionRecap: Hashable {
     var position: Int
     var text: String
     var model: String?
+    var line: String? = nil
 }
 
 /// What a reader-menu entry for an AI tool can do right now, and the short line that says why not.
@@ -135,6 +136,22 @@ enum AIEntryState: Equatable {
     case nothingRead
     case offline
     case failed
+
+    enum Wanted { case recap, names }
+
+    /// The same said in full, where there is room for it: in the sheet that waits for the answer.
+    func reason(_ wanted: Wanted) -> String {
+        switch (self, wanted) {
+        case (.ready, _), (.loading, .recap): return "Getting the recap…"
+        case (.loading, .names): return "Getting the names…"
+        case (.notYet, .recap): return "The last chapters' recap hasn't been written yet."
+        case (.notYet, .names): return "The people of the chapters you've finished haven't been written down yet."
+        case (.nothingRead, .recap): return "There's a recap here once you've finished a chapter."
+        case (.nothingRead, .names): return "The people are gathered once you've finished a chapter."
+        case (.offline, _): return "Can't connect right now."
+        case (.failed, _): return "Couldn't load right now."
+        }
+    }
 
     func subtitle(names: Bool) -> String? {
         switch self {
@@ -195,13 +212,6 @@ enum RecapLogic {
     /// Two days away from a book is long enough to want reminding where the story is.
     static let returnGap: TimeInterval = 2 * 86_400
 
-    /// Whether opening a book should offer "previously on": only after a break, never for a
-    /// book with no reading history, and never when the reader opened it at a chosen place.
-    static func shouldOfferPreviously(lastRead: Date?, now: Date = Date(), jumped: Bool, gap: TimeInterval = returnGap) -> Bool {
-        guard !jumped, let lastRead else { return false }
-        return now.timeIntervalSince(lastRead) >= gap
-    }
-
     /// The paragraphs a "previously on" shows: the stitched paragraph, or each recent
     /// section's recap under its name.
     static func blocks(_ p: PublicationPreviously) -> [(label: String?, text: String)] {
@@ -242,7 +252,7 @@ enum RecapLogic {
             guard let recap = item.recap, !recap.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             if let before, item.position >= before { continue }
             guard let owner = starts.last(where: { $0.index <= i }) else { continue }
-            out[owner.row, default: []].append(SectionRecap(position: item.position, text: recap.text, model: recap.model))
+            out[owner.row, default: []].append(SectionRecap(position: item.position, text: recap.text, model: recap.model, line: item.line))
         }
         return out
     }

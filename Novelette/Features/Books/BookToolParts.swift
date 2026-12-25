@@ -100,54 +100,6 @@ extension BookOfflineState {
     }
 }
 
-/// Previously On as a sheet, from the book's page, where there is no page to lay the card over:
-/// the recaps up to the saved place, or why there are none yet.
-struct PreviouslySheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let session: BookAISession
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let previously = session.previously, RecapLogic.hasContent(previously) {
-                    Section {
-                        ForEach(Array(RecapLogic.blocks(previously).enumerated()), id: \.offset) { _, block in
-                            VStack(alignment: .leading, spacing: 3) {
-                                if let label = block.label {
-                                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                }
-                                Text(block.text).font(.body).lineSpacing(3)
-                            }
-                            .padding(.vertical, 2)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("previously.text")
-                        }
-                    } footer: {
-                        Text(RecapLogic.attribution(previously.model) + ". Only from the chapters you've finished. AI can make mistakes.")
-                            .accessibilityIdentifier("previously.model")
-                    }
-                    .readerCards()
-                }
-            }
-            .readerSurfaceInside()
-            .overlay {
-                if !RecapLogic.hasContent(session.previously) {
-                    AIEntryWaiting(title: "Previously On", icon: "clock.arrow.circlepath", state: session.previouslyState,
-                                   names: false, retry: { session.retryIfFailed() })
-                }
-            }
-            .navigationTitle("Previously On")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("previously.done")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
 /// Who's Who from the book's page before there are names to list: the same short reason the
 /// menu gives, so the sheet is never empty.
 struct WhoWaitingSheet: View {
@@ -359,7 +311,7 @@ struct ToolField: View {
     }
 }
 
-/// A tool as a row on a book's page, as The Story So Far is.
+/// A tool as a row on a book's page, as Catch Up is on a later volume's.
 struct BookToolRow: View {
     let title: String
     let detail: String

@@ -317,6 +317,8 @@ struct PublicationReadingOrderItem: Codable, Hashable {
     var navigationTitle: String?
     /// Only on sections the reader has finished, once the server's AI has summarised them.
     var recap: PublicationRecap?
+    /// The same in one short sentence, for the contents.
+    var line: String? = nil
 }
 
 struct PublicationContentPage: Codable {

@@ -11,35 +11,33 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case before, previously, lost, who, cast, timeline, ask, talk, theories, afterword, series
+    case catchUp, before, who, cast, timeline, ask, talk, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
 
     var id: String { rawValue }
 
-    /// The AI switch it goes with; nil for what isn't AI.
-    var feature: AIFeature? {
+    /// The AI switches it goes with, any one of them; none for what isn't AI.
+    var features: Set<AIFeature> {
         switch self {
-        case .before: return .before
-        case .previously: return .previously
-        case .lost: return .lost
-        case .who: return .who
-        case .cast: return .connections
-        case .timeline: return .timeline
-        case .ask: return .ask
-        case .talk: return .talk
-        case .theories: return .theories
-        case .afterword: return .afterword
-        case .series: return .series
-        default: return nil
+        case .catchUp: return CatchUpLogic.features
+        case .before: return [.before]
+        case .who: return [.who]
+        case .cast: return [.connections]
+        case .timeline: return [.timeline]
+        case .ask: return [.ask]
+        case .talk: return [.talk]
+        case .theories: return [.theories]
+        case .afterword: return [.afterword]
+        default: return []
         }
     }
 
     /// Asks about the book as far as it has been read: only once it has been begun.
     var needsPlace: Bool {
         switch self {
-        case .find, .previously, .lost, .who, .cast, .timeline, .ask, .talk, .theories: return true
+        case .find, .who, .cast, .timeline, .ask, .talk, .theories: return true
         default: return false
         }
     }
@@ -51,8 +49,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .goTo: return "Go To"
         case .find: return "Find in Book"
         case .before: return "Before You Start"
-        case .previously: return "Previously On"
-        case .lost: return "I'm Lost"
+        case .catchUp: return "Catch Up"
         case .who: return "Who's Who"
         case .cast: return "Cast Map"
         case .timeline: return "Timeline"
@@ -60,7 +57,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .talk: return "Talk About the Book"
         case .theories: return "My Theories"
         case .afterword: return "After the Last Page"
-        case .series: return "Story So Far"
         case .finish: return "Mark as Finished"
         case .unfinish: return "Undo Finished"
         case .startOver: return "Start From Beginning"
@@ -82,8 +78,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .goTo: return "list.bullet"
         case .find: return "text.magnifyingglass"
         case .before: return "sparkles.rectangle.stack"
-        case .previously: return "clock.arrow.circlepath"
-        case .lost: return "signpost.right"
+        case .catchUp: return "signpost.right"
         case .who: return "person.2"
         case .cast: return "point.3.connected.trianglepath.dotted"
         case .timeline: return "calendar.day.timeline.left"
@@ -91,7 +86,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .talk: return "bubble.left.and.bubble.right"
         case .theories: return "lightbulb"
         case .afterword: return "text.book.closed"
-        case .series: return "books.vertical"
         case .finish: return "checkmark.circle"
         case .unfinish: return "arrow.uturn.backward"
         case .startOver: return "arrow.counterclockwise"
@@ -161,14 +155,12 @@ struct BookActionFacts: Equatable {
     var castReady = false
     /// The book jumps in time and has a Timeline; a book told in order has none.
     var timelineReady = false
-    /// I'm Lost has a button of its own in the reader's bar (iPad).
-    var lostInBar = false
     var offline: BookOfflineState = .none
 }
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.before, .previously, .lost, .who, .cast, .timeline, .ask, .talk, .theories, .afterword, .series]
+    static let understanding: [BookAction] = [.catchUp, .before, .who, .cast, .timeline, .ask, .talk, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -210,7 +202,7 @@ enum BookActions {
     /// Nothing before the book is begun, and nothing in the reader.
     static func strip(_ facts: BookActionFacts) -> [BookAction] {
         guard facts.context == .bookPage, facts.started else { return [] }
-        return [.previously, .who, .ask, .talk, .timeline, .theories].filter { shows($0, facts) }
+        return [.catchUp, .who, .ask, .talk, .timeline, .theories].filter { shows($0, facts) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {
@@ -218,15 +210,15 @@ enum BookActions {
     }
 
     private static func shows(_ action: BookAction, _ facts: BookActionFacts) -> Bool {
-        guard let feature = action.feature, facts.ai.contains(feature) else { return false }
+        guard !action.features.isDisjoint(with: facts.ai) else { return false }
         if action.needsPlace, !isBegun(facts) { return false }
         switch action {
         case .before: return facts.context == .bookPage && !isBegun(facts) && facts.beforeAvailable
-        case .lost: return !facts.lostInBar
+        // An unopened later volume has the ones before it to catch up on.
+        case .catchUp: return isBegun(facts) ? facts.inSeries || !facts.ai.isDisjoint(with: [.previously, .lost]) : facts.inSeries && facts.ai.contains(.series)
         case .cast: return facts.castReady
         case .timeline: return facts.timelineReady
         case .afterword: return facts.finished || facts.atEnd
-        case .series: return facts.inSeries
         default: return true
         }
     }

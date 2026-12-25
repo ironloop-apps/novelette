@@ -23,7 +23,7 @@ final class BookActionsTests: XCTestCase {
         XCTAssertEqual(sections.map(\.group), [.reading, .understand, .book])
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo, .find])
         XCTAssertEqual(actions(facts, .understand),
-                       [.previously, .lost, .who, .cast, .timeline, .ask, .talk, .theories, .series],
+                       [.catchUp, .who, .cast, .timeline, .ask, .talk, .theories],
                        "no Before You Start once begun, no ending before the end")
         XCTAssertEqual(actions(facts, .book), [.finish, .startOver, .download])
     }
@@ -34,13 +34,15 @@ final class BookActionsTests: XCTestCase {
         facts.castReady = true
         facts.timelineReady = true
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo], "nothing to find before the first page")
-        XCTAssertEqual(actions(facts, .understand), [.before, .series], "Before You Start, and the earlier volumes")
+        XCTAssertEqual(actions(facts, .understand), [.catchUp, .before], "the earlier volumes, and Before You Start")
         XCTAssertEqual(actions(facts, .book), [.finish, .download], "nothing to start over")
         XCTAssertEqual(BookAction.read.title(started: false), "Read")
         XCTAssertEqual(BookAction.read.title(started: true), "Continue Reading")
 
         facts.beforeAvailable = false
-        XCTAssertEqual(actions(facts, .understand), [.series], "a server without it has none")
+        XCTAssertEqual(actions(facts, .understand), [.catchUp], "a server without it has none")
+        facts.inSeries = false
+        XCTAssertEqual(actions(facts, .understand), [], "nothing to catch up on before the first page")
     }
 
     func testOnlyWhatIsSwitchedOnIsListed() {
@@ -69,11 +71,13 @@ final class BookActionsTests: XCTestCase {
         var reader = BookActionFacts(context: .reader, ai: allAI, hasContents: true, offline: .current)
         reader.timelineReady = true
         XCTAssertEqual(actions(reader, .reading), [.goTo, .find], "the book is open already")
-        XCTAssertEqual(actions(reader, .understand), [.previously, .lost, .who, .timeline, .ask, .talk, .theories],
+        XCTAssertEqual(actions(reader, .understand), [.catchUp, .who, .timeline, .ask, .talk, .theories],
                        "begun by being open; never Before You Start")
         XCTAssertEqual(actions(reader, .book), [.finish], "the copy being read isn't removed under it")
-        reader.lostInBar = true
-        XCTAssertFalse(actions(reader, .understand).contains(.lost), "I'm Lost has its own button on iPad")
+        reader.ai = [.series]
+        XCTAssertEqual(actions(reader, .understand), [], "only earlier books are on, and there are none")
+        reader.inSeries = true
+        XCTAssertEqual(actions(reader, .understand), [.catchUp])
         reader.finished = true
         reader.offline = .none
         XCTAssertEqual(actions(reader, .book), [.download])
@@ -91,9 +95,9 @@ final class BookActionsTests: XCTestCase {
     func testTheStripLeadsWithTheThreeMostUsed() {
         var facts = page()
         facts.timelineReady = true
-        XCTAssertEqual(BookActions.strip(facts), [.previously, .who, .ask, .talk, .timeline, .theories])
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .talk, .timeline, .theories])
         facts.timelineReady = false
-        XCTAssertEqual(BookActions.strip(facts), [.previously, .who, .ask, .talk, .theories], "a book told in order has no Timeline")
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .talk, .theories], "a book told in order has no Timeline")
         XCTAssertTrue(BookActions.strip(page(started: false)).isEmpty, "nothing before the first page")
         XCTAssertEqual(BookAction.talk.shortTitle, "Talk About It")
     }
@@ -103,7 +107,10 @@ final class BookActionsTests: XCTestCase {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)
         }
-        XCTAssertEqual(Set(BookActions.understanding.compactMap(\.feature)).count, BookActions.understanding.count)
+        XCTAssertTrue(BookActions.understanding.allSatisfy { !$0.features.isEmpty })
+        for feature in [AIFeature.previously, .lost, .series] {
+            XCTAssertTrue(actions(page(ai: [feature]), .understand).contains(.catchUp) == (feature != .series), "one switch is reason enough: \(feature)")
+        }
     }
 
     func testTheSavedPlaceIsFoundAsTheReaderFindsIt() {

@@ -1,6 +1,6 @@
 import XCTest
 
-/// The people of a book: one person's card, wherever a person is tapped. Runs on iPhone and iPad: the
+/// The people of a book, one person's card wherever a person is tapped, and Catch Up. Runs on iPhone and iPad: the
 /// card is a low sheet on one and a popover beside the word on the other. The sample casts name
 /// their people in the text (SampleCast), and one woman the finished parts don't have.
 final class PeopleTours: ScreenshotTests {
@@ -143,7 +143,7 @@ final class PeopleTours: ScreenshotTests {
 
     // MARK: From the other places
 
-    func testTheCardFromWhosWhoAndImLost() {
+    func testTheCardFromWhosWhoAndCatchUp() {
         launch(["-castDemo", "-readerTheme", "sepia"])
         openBookPage()
         openReader()
@@ -159,15 +159,15 @@ final class PeopleTours: ScreenshotTests {
         wait("ask.back").tap()
         waitForBookPage()
 
-        if pad { showBookControls(); wait("book.lost").tap() } else { pick("book.lost", "I'm Lost") }
+        openCatchUp()
         wait("brief.part.0", 25)
         scrollTo("brief.person.Maren Oakes")
         sleep(1)
-        snap("people-13-lost-names")
+        snap("people-13-scene-names")
         element("brief.person.Maren Oakes").tap()
         XCTAssertTrue(wait("person.first", 15).label.contains("barrow of eels"), "even somebody new")
         sleep(1)
-        snap("people-14-card-from-lost")
+        snap("people-14-card-from-catch-up")
     }
 
     /// From the book's page, for the saved place.
@@ -183,6 +183,95 @@ final class PeopleTours: ScreenshotTests {
         wait("person.first").tap()
         waitForBookPage(timeout: 60)
         XCTAssertTrue(wait("ask.back", 20).exists, "opened to look: the book's own page is kept")
+    }
+
+    // MARK: Catch Up
+
+    private func openCatchUp() {
+        showBookControls()
+        wait("book.catchup").tap()
+        wait("catchup.list")
+    }
+
+    /// The last chapters at once, the scene while they are read; both lead on.
+    func testCatchUp() {
+        launch(["-castDemo", "-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        openCatchUp()
+        XCTAssertTrue(wait("previously.text", 10).exists, "the recap is there at once")
+        snap("catch-01-open")
+        XCTAssertTrue(wait("catchup.chapter.0").label.contains("still smoking"), "each chapter with its line")
+        XCTAssertTrue(scrollTo("brief.part.0").exists, "then the scene")
+        wait("brief.part.0", 25)
+        sleep(1)
+        snap("catch-02-scene")
+        assertSepia(under: app.navigationBars["Catch Up"], "Catch Up")
+        scrollTo("catchup.chapter.0", up: true).tap()
+        XCTAssertTrue(wait("ask.back", 25).exists, "a chapter opens, and the page left is kept")
+        XCTAssertFalse(element("catchup.list").exists)
+        snap("catch-03-chapter")
+        wait("ask.back").tap()
+        waitForBookPage()
+        openCatchUp()
+        XCTAssertTrue(wait("brief.part.0", 6).exists, "the scene of this page isn't asked for again")
+        // Closed with a drag down, like any sheet.
+        let bar = app.navigationBars["Catch Up"]
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.98)))
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "a drag down closes it")
+    }
+
+    /// Back after a few days: two sentences and the way to more. After weeks: who matters, too.
+    func testComingBack() {
+        launch(["-castDemo", "-aiGap", "4"])
+        openBookPage()
+        wait("bookdetail.read").tap()
+        wait("previously.card", 60)
+        sleep(1)
+        snap("catch-10-after-days")
+        XCTAssertFalse(first("previously.person.").exists)
+        wait("previously.more").tap()
+        XCTAssertTrue(wait("catchup.list", 6).exists, "More is Catch Up")
+        XCTAssertFalse(element("previously.card").exists)
+        app.terminate()
+
+        launch(["-castDemo", "-aiGap", "20", "-readerTheme", "dark"])
+        openBookPage()
+        wait("bookdetail.read").tap()
+        wait("previously.card", 60)
+        XCTAssertTrue(first("previously.person.").waitForExistence(timeout: 5), "who matters now")
+        sleep(1)
+        snap("catch-11-after-weeks")
+        element("previously.person.The clerk").tap()
+        XCTAssertEqual(wait("person.name", 8).label, "The clerk", "each is a way to their card")
+        sleep(1)
+        snap("catch-12-person")
+        closeTheCard()
+        app.terminate()
+
+        launch(["-castDemo", "-aiGap", "1"])
+        openBookPage()
+        openReader()
+        sleep(5)
+        XCTAssertFalse(element("previously.card").exists, "after a night, nothing by itself")
+    }
+
+    func testCatchUpWithNothingYetOrOffline() {
+        launch(["-aiState", "empty"])
+        openBookPage()
+        openReader()
+        openCatchUp()
+        XCTAssertTrue(wait("catchup.chapters.waiting", 8).exists, "it opens, and says why there is no recap")
+        sleep(1)
+        snap("catch-20-nothing-yet")
+        app.terminate()
+        launch(["-aiState", "offline"])
+        openBookPage()
+        openReader()
+        openCatchUp()
+        XCTAssertTrue(wait("brief.retry", 12).exists, "with a way to try again")
+        XCTAssertTrue(wait("ai.retry").exists)
+        snap("catch-21-offline")
     }
 
     // MARK: The Cast Map

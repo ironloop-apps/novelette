@@ -1,7 +1,7 @@
 import SwiftUI
 
-// One card for a person, wherever one is tapped: a name held in the text, Who's Who, the map, I'm
-// Lost. What it says is decided in Core/PersonCard.swift; the places come from the book's text on
+// One card for a person, wherever one is tapped: a name held in the text, Who's Who, the map, Catch
+// Up. What it says is decided in Core/PersonCard.swift; the places come from the book's text on
 // this device (Core/PersonMentions.swift), so it needs no connection and never goes past the page.
 
 /// The people of an open book, or of a book's page, around the reader's place.
@@ -460,7 +460,7 @@ struct WhoIsThisCard: View {
     }
 }
 
-/// A person's card as a page of a sheet: from Who's Who and from I'm Lost.
+/// A person's card as a page of a sheet: from Who's Who and from Catch Up.
 struct PersonPage: View {
     @Environment(\.readerSurface) private var surface
     let name: String

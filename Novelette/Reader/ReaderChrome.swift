@@ -49,8 +49,8 @@ struct ReaderToolbar: ToolbarContent {
     /// they go to another chapter.
     var chapterButtons = false
     var popovers: Popovers?
-    /// "I'm Lost" in the book reader, where the bar has room for it.
-    var lost: (() -> Void)?
+    /// Catch Up in the book reader: the way back in is one tap away, not in a menu.
+    var catchUp: (() -> Void)?
     var more: More?
 
     private var tint: Color { Color(palette.text) }
@@ -87,12 +87,12 @@ struct ReaderToolbar: ToolbarContent {
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
                 popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
             }
-            if let lost {
-                Button(action: lost) {
-                    Label(BriefKind.lost.title, systemImage: "signpost.right")
+            if let catchUp {
+                Button(action: catchUp) {
+                    Label("Catch Up", systemImage: "signpost.right")
                 }
                 .tint(tint)
-                .accessibilityIdentifier("book.lost")
+                .accessibilityIdentifier("book.catchup")
             }
             if let more {
                 Menu {

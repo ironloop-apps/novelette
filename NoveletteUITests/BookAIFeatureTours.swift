@@ -1,6 +1,6 @@
 import XCTest
 
-/// I'm Lost, After the Last Page, What to Read Next, New Recommendations and the
+/// After the Last Page, What to Read Next, New Recommendations and the
 /// Book AI switches. Runs on iPhone and iPad: the reader's bar and its sheets differ there.
 final class BookAIFeatureTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -35,15 +35,6 @@ final class BookAIFeatureTours: ScreenshotTests {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    /// In the bar on iPad, first in the menu on iPhone.
-    private func openLost() {
-        showBookControls()
-        if !pad { wait("book.more").tap() }
-        let lost = pad ? wait("book.lost") : menuItem("I'm Lost")
-        XCTAssertTrue(lost.waitForExistence(timeout: 4), "the reader offers I'm Lost")
-        lost.tap()
-    }
-
     /// The sheet is the page's sepia as it opens, and on iPhone pulled to full height too.
     private func checkSepia(_ title: String, done: String) {
         let bar = app.navigationBars[title]
@@ -72,40 +63,14 @@ final class BookAIFeatureTours: ScreenshotTests {
 
     // MARK: Reader
 
-    func testImLost() {
-        launch()
-        openBookPage()
-        openReader()
-        openLost()
-        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20), "the scene is explained")
-        XCTAssertTrue(text(containing: "harbour wall").exists)
-        XCTAssertTrue(text(containing: "Wren Halloway").exists, "and who is in it")
-        sleep(1)
-        snap("five-01-lost")
-        scrollTo("brief.model")
-        XCTAssertTrue(element("brief.model").label.contains("Claude"), "it names its writer")
-        wait("brief.done").tap()
-        XCTAssertTrue(element("brief.done").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(element("book.page").exists, "back on the page")
-    }
-
-    func testImLostOffline() {
-        launch(["-aiState", "offline"])
-        openBookPage()
-        openReader()
-        openLost()
-        XCTAssertTrue(element("brief.retry").waitForExistence(timeout: 10), "it says why, with a way to try again")
-        XCTAssertTrue(text(containing: "Can't connect").exists)
-        snap("five-02-lost-offline")
-    }
-
     func testNewSheetsStaySepia() {
         launch(["-readerTheme", "sepia"])
         openBookPage()
         openReader()
-        openLost()
-        wait("brief.part.0", 20)
-        checkSepia("I'm Lost", done: "brief.done")
+        showBookControls()
+        wait("book.catchup").tap()
+        wait("brief.part.0", 25)
+        checkSepia("Catch Up", done: "catchup.done")
         showBookControls()
         wait("book.close").tap()
         sleep(1)
@@ -167,7 +132,7 @@ final class BookAIFeatureTours: ScreenshotTests {
     func testBookPageMenuHasEveryAction() {
         launch()
         openBookPage()
-        XCTAssertTrue(wait("bookdetail.previously").exists, "Previously On is on the page of a book begun")
+        XCTAssertTrue(wait("bookdetail.catchUp").exists, "Catch Up is on the page of a book begun")
         XCTAssertTrue(element("bookdetail.who").exists, "and Who's Who")
         XCTAssertTrue(element("bookdetail.ask").exists, "and Ask the Book")
         XCTAssertTrue(element("bookdetail.talk").exists, "in one strip with the tools that were there")
@@ -175,7 +140,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-27-book-page-tools")
 
         wait("bookdetail.more").tap()
-        for (id, title) in [("book.read", "Continue Reading"), ("book.find", "Find in Book"), ("book.lost", "I'm Lost"),
+        for (id, title) in [("book.read", "Continue Reading"), ("book.find", "Find in Book"), ("book.catchUp", "Catch Up"),
                             ("book.talk", "Talk About the Book"), ("book.theories", "My Theories"),
                             ("book.finish", "Mark as Finished"), ("book.startOver", "Start From Beginning")] {
             XCTAssertTrue(menuItem(id, title).waitForExistence(timeout: 3), "the menu has \(title)")
@@ -186,16 +151,17 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-28-book-page-menu")
 
         // From the page, about the saved place, in the sheet the reader uses.
-        menuItem("book.lost", "I'm Lost").tap()
-        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 20), "I'm Lost opens from the book's page")
+        menuItem("book.catchUp", "Catch Up").tap()
+        XCTAssertTrue(wait("previously.text", 15).label.contains("cold city"), "the last chapters at once, up to the saved place")
+        XCTAssertTrue(element("brief.part.0").waitForExistence(timeout: 25), "and the scene there once it is written")
         sleep(1)
-        snap("five-29-book-page-lost")
-        wait("brief.done").tap()
-        XCTAssertTrue(element("brief.done").waitForNonExistence(timeout: 5))
+        snap("five-29-book-page-catch-up")
+        wait("catchup.done").tap()
+        XCTAssertTrue(element("catchup.done").waitForNonExistence(timeout: 5))
     }
 
-    /// Who's Who and Previously On from the book's page go no further than the saved place.
-    func testWhosWhoAndPreviouslyOnFromTheBookPage() {
+    /// Who's Who from the book's page goes no further than the saved place.
+    func testWhosWhoFromTheBookPage() {
         launch()
         openBookPage()
         wait("bookdetail.who").tap()
@@ -205,14 +171,6 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-30-book-page-who")
         wait("who.done").tap()
         XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
-
-        wait("bookdetail.previously").tap()
-        XCTAssertTrue(wait("previously.text", 15).label.contains("cold city"), "the story so far, up to the saved place")
-        XCTAssertTrue(element("previously.model").label.contains("Claude"), "it names its writer")
-        sleep(1)
-        snap("five-31-book-page-previously")
-        wait("previously.done").tap()
-        XCTAssertTrue(element("previously.done").waitForNonExistence(timeout: 5))
         XCTAssertTrue(element("bookdetail.title").exists, "back on the book's page")
     }
 
@@ -341,11 +299,10 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertFalse(element("bookdetail.tags").exists, "no tags")
         openReader()
         showBookControls()
-        XCTAssertFalse(element("book.lost").exists)
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("Previously On").waitForExistence(timeout: 3), "what is still on stays")
+        XCTAssertTrue(menuItem("Catch Up").waitForExistence(timeout: 3), "it still has the recaps, which are on")
         XCTAssertTrue(menuItem("Find in Book").exists)
-        for gone in ["I'm Lost", "Ask the Book", "Who's Who"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
+        for gone in ["Ask the Book", "Who's Who"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
         snap("five-21-reader-menu-some-off")
         tapAt(0.5, 0.8)
         sleep(1)
@@ -381,7 +338,8 @@ final class BookAIFeatureTours: ScreenshotTests {
         showBookControls()
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
-        for gone in ["I'm Lost", "Ask the Book", "Who's Who", "Previously On"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
+        XCTAssertFalse(element("book.catchup").exists)
+        for gone in ["Ask the Book", "Who's Who", "Catch Up"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
         snap("five-24-menu-only-find")
 
         // The end of the book is not AI: it can still be marked finished there.

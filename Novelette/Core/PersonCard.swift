@@ -233,9 +233,13 @@ enum PersonCardLogic {
         return nil
     }
 
+    static func named(_ item: PublicationWho.Item) -> NamedPerson {
+        NamedPerson(name: item.name, aliases: item.aliases ?? [], forms: item.names, kind: item.kind)
+    }
+
     /// The cast as the text is searched for it, and with somebody the list doesn't have.
     static func cast(_ who: PublicationWho?, adding name: String? = nil) -> [NamedPerson] {
-        let known = (who?.items ?? []).map { NamedPerson(name: $0.name, aliases: $0.aliases ?? [], forms: $0.names, kind: $0.kind) }
+        let known = (who?.items ?? []).map(named)
         guard let name else { return known }
         return known + [NamedPerson(name: name)]
     }
