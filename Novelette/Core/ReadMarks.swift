@@ -122,6 +122,12 @@ enum ReadMarks {
         return Array(list.filter { order($0) > last && !held($0.id) }.sorted { order($0) < order($1) }.prefix(count))
     }
 
+    /// What is missing of the next `count` chapters to read. Unlike `ahead`, asking again adds nothing
+    /// until some have been read.
+    static func missing(ofNext count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {
+        ahead(count, in: list) { _ in false }.filter { !held($0.id) }
+    }
+
     /// The fewest marks that say the same: one for a whole novel or all of it up to a chapter, else
     /// one a chapter. Only reading has an "up to": the server's opposite takes the same end back.
     static func marks(for chosen: [ChapterSummary], of all: [ChapterSummary], novel: String, read: Bool) -> [ReadMark] {

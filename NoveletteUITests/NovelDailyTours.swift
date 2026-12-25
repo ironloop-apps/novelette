@@ -103,6 +103,25 @@ final class NovelDailyTours: ScreenshotTests {
         return n.count == 2 && n[0] == n[1]
     }
 
+    // MARK: On this device
+
+    /// The next five unread are on the device without being asked for, and only those.
+    func testKeepTheNextFive() {
+        launch()
+        openFirstNovel()
+        wait("novel.more").tap()
+        let keep = app.buttons["Keep Next 5 on This Device"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Server Auto-Download"].firstMatch.exists, "the server's own is another switch")
+        snap("day-08-keep-menu")
+        keep.tap()
+        app.alerts.buttons.firstMatch.tap() // it says what will happen
+        let row = scrollTo("chapter.n-ember-c4")
+        let here = expectation(for: NSPredicate(format: "label CONTAINS[c] 'downloaded'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 10), .completed, row.label)
+        snap("day-09-kept")
+    }
+
     func testDefineWhileScrolling() {
         launch(["-readerMode", "scroll"])
         openFirstNovel()

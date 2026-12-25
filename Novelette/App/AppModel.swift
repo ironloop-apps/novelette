@@ -505,6 +505,7 @@ final class AppModel {
         self.isUITesting = testing
         self.defaults = defaults
         self.store = store
+        self.keptNovels = Set(store.read([String].self, key: "kept-novels") ?? [])
         self.api = api
         self.credentials = creds
         self.reader = settings
@@ -658,6 +659,7 @@ final class AppModel {
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
+            keptNovels = []; keptSeen = [:]
             sourceChecks = [:]
             ai.reset()
             wordbankSync.reset()
@@ -779,6 +781,7 @@ final class AppModel {
             libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
+            keepAhead()
             // Counted here so far; once the server has them, it counts with what came out since.
             Task { if await outbox.drain(using: api) { await loadLibrary() } }
         } catch is CancellationError {
@@ -825,6 +828,53 @@ final class AppModel {
     func updateLibraryNovel(_ id: String, _ change: (inout LibraryNovel) -> Void) {
         guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         change(&library[i])
+    }
+
+    // MARK: Kept on this device
+
+    static let keptCount = 5
+    /// Novels whose next unread chapters are downloaded to this device by themselves. The server's
+    /// own auto-download only fills the server's cache.
+    private(set) var keptNovels: Set<String>
+    /// How each stood when last looked at: one that hasn't changed needs no second look.
+    @ObservationIgnored private var keptSeen: [String: String] = [:]
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+
+    func isKept(_ id: String) -> Bool { keptNovels.contains(id) }
+
+    func setKept(_ ids: [String], _ on: Bool) {
+        if on { keptNovels.formUnion(ids) } else { keptNovels.subtract(ids) }
+        store.write(keptNovels.sorted(), key: "kept-novels")
+        for id in ids { keptSeen[id] = nil }
+        if on {
+            notice = "The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi."
+            keepAhead()
+        }
+    }
+
+    /// Queues what is missing of them. After the Library has loaded, which is also after reading.
+    func keepAhead() {
+        guard !keptNovels.isEmpty, BackgroundRefresh.onWiFi || isUITesting else { return }
+        let before = keeping
+        keeping = Task {
+            await before?.value
+            for novel in library where keptNovels.contains(novel.id) {
+                let place = progress[novel.id]?.resumeChapterId ?? ""
+                let state = "\(novel.unreadCount ?? -1)|\(novel.latestChapter ?? "")|\(place)"
+                guard keptSeen[novel.id] != state else { continue }
+                // Chapters have come out that the list kept here doesn't have.
+                var list = novelEntry(novel.id).chapters
+                if list.isEmpty || (novel.unreadCount ?? 0) > ReadMarks.unread(in: list) {
+                    await loadNovel(novel.id, force: true)
+                    list = novelEntry(novel.id).chapters
+                }
+                guard !list.isEmpty, keptNovels.contains(novel.id) else { continue }
+                keptSeen[novel.id] = state
+                downloads.enqueue(ReadMarks.missing(ofNext: Self.keptCount, in: list) {
+                    downloads.isDownloaded($0) || downloads.isQueued($0) || downloads.failedIDs.contains($0)
+                }, novelTitle: novel.title)
+            }
+        }
     }
 
     // MARK: Library switches

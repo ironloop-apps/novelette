@@ -1234,13 +1234,25 @@ final class LibraryViewController: UIViewController {
             })
         }
         if picked.contains(where: { !$0.autoDownloadNewChapters }) {
-            settings.append(UIAction(title: "Auto-Download On", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+            settings.append(UIAction(title: "Server Auto-Download On", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
                 self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: true))
             })
         }
         if picked.contains(where: \.autoDownloadNewChapters) {
-            settings.append(UIAction(title: "Auto-Download Off", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in
+            settings.append(UIAction(title: "Server Auto-Download Off", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in
                 self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: false))
+            })
+        }
+        if picked.contains(where: { !app.isKept($0.id) }) {
+            settings.append(UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "ipad.and.arrow.forward")) { [weak self] _ in
+                self?.app.setKept(ids, true)
+                self?.endSelecting()
+            })
+        }
+        if picked.contains(where: { app.isKept($0.id) }) {
+            settings.append(UIAction(title: "Stop Keeping on This Device", image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
+                self?.app.setKept(ids, false)
+                self?.endSelecting()
             })
         }
         let cache = UIMenu(title: "Cache on Server", image: UIImage(systemName: "externaldrive"), children: [
@@ -1384,8 +1396,14 @@ final class LibraryViewController: UIViewController {
                 let on = !novel.notifyNewChapters
                 self.app.attempt { try await self.app.setNotify(novel.id, on) }
             },
-            UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
-                     image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { [weak self] _ in
+            // To this device, and to the server's cache: two different things.
+            UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "arrow.down.circle"),
+                     state: app.isKept(novel.id) ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.app.setKept([novel.id], !self.app.isKept(novel.id))
+            },
+            UIAction(title: "Server Auto-Download", image: UIImage(systemName: "square.and.arrow.down.on.square"),
+                     state: novel.autoDownloadNewChapters ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.autoDownloadNewChapters
                 self.app.attempt { try await self.app.setAutoDownload(novel.id, on) }

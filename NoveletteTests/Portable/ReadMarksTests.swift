@@ -395,4 +395,13 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(transport.asked.map(query), [["at": stamp!, "prefetch": "0", "title": "Chapter 2"]])
         XCTAssertTrue(box.opened.isEmpty)
     }
+
+    func testTheNextFiveAreKeptNotFiveMore() {
+        let list = (1...12).map { n in
+            ChapterSummary(id: "c\(n)", novelId: "n", title: "Chapter \(n)", number: Double(n), lastReadAt: n <= 3 ? "2026-12-01T10:00:00Z" : nil, chapterIndex: n)
+        }
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { _ in false }.map(\.id), ["c4", "c5", "c6", "c7", "c8"])
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { ["c4", "c5", "c6"].contains($0) }.map(\.id), ["c7", "c8"], "what is here isn't fetched, nor more after it")
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { _ in true }, [])
+    }
 }

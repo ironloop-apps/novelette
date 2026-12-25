@@ -696,6 +696,9 @@ struct NovelDetailPage: View {
                         Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
                             app.attempt { try await app.setNotify(novelId, on) }
                         })) { Label("Notify New Chapters", systemImage: "bell") }
+                        Toggle(isOn: Binding(get: { app.isKept(novelId) }, set: { on in app.setKept([novelId], on) })) {
+                            Label("Keep Next \(AppModel.keptCount) on This Device", systemImage: "arrow.down.circle")
+                        }
                         Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
                             app.attempt { try await app.setAutoDownload(novelId, on) }
                         })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
