@@ -54,7 +54,7 @@ struct SettingsView: View {
     private static let device: [SettingsPage] = [
         SettingsPage("notifications", "Notifications", "bell.badge.fill", .red, ["Push alerts"]) { NotificationSettingsView() },
         SettingsPage("background", "Background Refresh", "arrow.clockwise", .green, ["Refresh Library in Background", "Download Queued Chapters on Wi-Fi"]) { BackgroundSettingsView() },
-        SettingsPage("downloads", "Downloads", "arrow.down.circle.fill", .blue, ["Offline chapters", "Delete All Downloads"]) { DownloadsView() },
+        SettingsPage("downloads", "Downloads", "arrow.down.circle.fill", .blue, ["Offline chapters", "Delete All Downloads", "Keep the Book You're Reading"]) { DownloadsView() },
         SettingsPage("storage", "Storage", "internaldrive.fill", .gray, ["Clear Reading Cache", "Clear Cover Cache", "Offline books"]) { StorageSettingsView() },
         SettingsPage("logs", "Logs", "doc.text.magnifyingglass", .gray, ["Memory in use"]) { LogsView() },
     ]

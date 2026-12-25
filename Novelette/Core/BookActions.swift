@@ -127,6 +127,12 @@ enum BookOfflineState: Equatable {
     case current
     /// Here, of an older version of the book.
     case outdated
+
+    /// Whether the book being read is fetched to this device without being asked for: once it is
+    /// begun, and not after the person removed or stopped it.
+    func keepsItself(on: Bool, begun: Bool, finished: Bool, declined: Bool) -> Bool {
+        on && begun && !finished && !declined && (self == .none || self == .outdated)
+    }
 }
 
 /// What is known about the book where the menu is opened.

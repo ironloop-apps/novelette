@@ -327,6 +327,30 @@ final class BookToolTours: ScreenshotTests {
         snap("six-48-contents-book-page")
     }
 
+    /// A book once begun is kept on the device by itself, until its copy is removed.
+    func testTheBookBeingReadIsKeptOffline() {
+        launch(["-keepOffline"])
+        openBookPage()
+        openReader()
+        pageForward()
+        sleep(4) // its place is saved a moment after the turn
+        showBookControls()
+        wait("book.close").tap()
+        XCTAssertTrue(wait("bookdetail.offline", 15).exists, "it is on this device")
+        wait("bookdetail.more").tap()
+        let remove = menuItem("book.removeOffline", "Remove Offline Copy")
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(element("bookdetail.offline").waitForNonExistence(timeout: 5))
+        openReader()
+        pageForward()
+        sleep(4)
+        showBookControls()
+        wait("book.close").tap()
+        sleep(3)
+        XCTAssertFalse(element("bookdetail.offline").exists, "removed, it stays removed")
+    }
+
     /// Two taps in quick succession are two pages, though the first is still turning.
     func testQuickTapsTurnEveryPage() throws {
         try XCTSkipIf(pad, "its sections are too short to go back two pages")

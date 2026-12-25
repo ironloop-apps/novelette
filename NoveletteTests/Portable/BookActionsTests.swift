@@ -117,4 +117,17 @@ final class BookActionsTests: XCTestCase {
         XCTAssertNil(BookActions.position(of: PublicationLocator(revisionId: "r", resourceId: "gone"), in: order))
         XCTAssertNil(BookActions.position(of: nil, in: order))
     }
+
+    func testTheBookBeingReadKeepsItself() {
+        func keeps(_ state: BookOfflineState, on: Bool = true, begun: Bool = true, finished: Bool = false, declined: Bool = false) -> Bool {
+            state.keepsItself(on: on, begun: begun, finished: finished, declined: declined)
+        }
+        XCTAssertTrue(keeps(.none))
+        XCTAssertTrue(keeps(.outdated), "a new version of the book")
+        XCTAssertFalse(keeps(.none, on: false))
+        XCTAssertFalse(keeps(.none, begun: false), "only opened")
+        XCTAssertFalse(keeps(.none, finished: true))
+        XCTAssertFalse(keeps(.none, declined: true), "removed by the person")
+        for state in [BookOfflineState.current, .downloading, .failed] { XCTAssertFalse(keeps(state)) }
+    }
 }

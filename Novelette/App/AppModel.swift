@@ -401,6 +401,8 @@ final class AppModel {
     /// Seconds in the background before the lock engages.
     var lockGrace: Int { didSet { defaults.set(lockGrace, forKey: "lock.grace") } }
     var blurNsfwCovers: Bool { didSet { defaults.set(blurNsfwCovers, forKey: "covers.blurNsfw") } }
+    /// The book being read is fetched to this device once it is begun.
+    var keepBooksOffline: Bool { didSet { defaults.set(keepBooksOffline, forKey: "books.keepOffline") } }
     var gridColumns: Int { didSet { defaults.set(gridColumns, forKey: "library.columns") } }
 
     /// Grid density, as in the old app: Standard and Compact pick columns per device class,
@@ -493,6 +495,8 @@ final class AppModel {
         self.lockEnabled = testing ? false : defaults.bool(forKey: "lock.enabled")
         self.lockGrace = defaults.object(forKey: "lock.grace") as? Int ?? 60
         self.blurNsfwCovers = defaults.object(forKey: "covers.blurNsfw") as? Bool ?? true
+        // The tours download when they mean to.
+        self.keepBooksOffline = defaults.object(forKey: "books.keepOffline") as? Bool ?? (!testing || arguments.contains("-keepOffline"))
         self.gridColumns = defaults.object(forKey: "library.columns") as? Int ?? 3
         self.gridDensity = GridDensity(rawValue: defaults.string(forKey: "grid.density") ?? "") ?? .compact
         self.customColumnsPhone = defaults.object(forKey: "grid.custom.phone") as? Int ?? 3
@@ -631,7 +635,7 @@ final class AppModel {
         if changedServer {
             // Another server's library, positions and downloads must never leak into this one.
             downloads.cancelAll()
-            books.removeAll()
+            books.reset()
             store.wipe()
             outbox.reset()
             downloads.reset()

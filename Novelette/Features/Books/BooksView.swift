@@ -616,7 +616,10 @@ struct ContentsSheet: View {
 struct BookDownloadsSection: View {
     @Environment(AppModel.self) private var app
     var body: some View {
+        @Bindable var app = app
         Section {
+            Toggle("Keep the Book You're Reading", isOn: $app.keepBooksOffline)
+                .accessibilityIdentifier("downloads.keepReading")
             if app.books.installed.isEmpty && app.books.jobs.isEmpty {
                 Text("No books downloaded. Use Download for Offline on a book.").foregroundStyle(.secondary)
             }
@@ -640,6 +643,8 @@ struct BookDownloadsSection: View {
             }
         } header: {
             Text("Offline Books")
+        } footer: {
+            Text("A book you begin is downloaded on Wi-Fi, to read without a connection. One you remove stays removed.")
         }
     }
 }
@@ -1920,6 +1925,7 @@ final class BookReaderModel {
         var stored = completed(locator)
         if remoteCheck != .offered, let total = stored.totalProgression { app.notePublicationProgress(book.id, total: total, atEnd: isAtEnd(locator)) }
         stored.updatedAt = ISO8601DateFormatter().string(from: Date())
+        if let total = stored.totalProgression { keepOffline(total) }
         app.store.write(stored, key: "book-position:\(book.id)")
         // Which of the chapters in its section, for the contents on the book's page.
         if visit == nil, let chapterEntry, currentResource == locator.resourceId { app.store.write(chapterEntry, key: "book-chapter:\(book.id)") }
@@ -1939,6 +1945,16 @@ final class BookReaderModel {
         if place.totalProgression == nil { place.totalProgression = textFraction(resource: place.resourceId, progression: place.progression ?? 0) }
         return place
     }
+
+    /// Asked at every saved page, so also when the Wi-Fi comes back or the book has a new version.
+    private func keepOffline(_ total: Double) {
+        guard BookOfflineState.of(book, in: app.books)
+            .keepsItself(on: app.keepBooksOffline, begun: total > 0.005, finished: finished, declined: app.books.declined.contains(book.id)),
+            isShown, BackgroundRefresh.onWiFi || app.isUITesting, Date().timeIntervalSince(keptAt) > 60 else { return }
+        keptAt = Date()
+        app.books.download(book, unasked: true)
+    }
+    @ObservationIgnored private var keptAt = Date.distantPast
 
     /// Whether this device's saved place is this one, not one from a later opening.
     private func isStored(_ place: PublicationLocator) -> Bool {

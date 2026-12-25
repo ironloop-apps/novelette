@@ -30,6 +30,14 @@ final class BookPackages {
     private(set) var jobs: [String: Job] = [:]
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
+    /// Books whose copy the person removed, or stopped: not fetched again unless asked for.
+    @ObservationIgnored private(set) var declined: Set<String> = []
+    private func decline(_ id: String, _ on: Bool) {
+        guard on != declined.contains(id) else { return }
+        if on { declined.insert(id) } else { declined.remove(id) }
+        if let data = try? JSONEncoder().encode(declined) { try? data.write(to: root.appendingPathComponent("declined.json"), options: .atomic) }
+    }
+
     init(store: OfflineStore) {
         root = store.root.appendingPathComponent("books", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -37,6 +45,8 @@ final class BookPackages {
            let index = try? JSONDecoder().decode([String: Summary].self, from: data) {
             installed = index
         }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("declined.json")),
+           let ids = try? JSONDecoder().decode(Set<String>.self, from: data) { declined = ids }
     }
 
     private func folder(_ id: String) -> URL {
@@ -77,16 +87,25 @@ final class BookPackages {
 
     var totalBytes: Int64 { installed.values.reduce(0) { $0 + $1.bytes } }
 
-    func download(_ book: Publication) {
+    /// `unasked`: the book being read is kept by itself. One that fails is tried again another time,
+    /// without a word.
+    func download(_ book: Publication, unasked: Bool = false) {
+        if !unasked { decline(book.id, false) }
         guard tasks[book.id] == nil, let api else { return }
         jobs[book.id] = Job(done: 0, total: 1)
         tasks[book.id] = Task { [weak self] in
             await self?.run(book, api: api)
+            if unasked, self?.jobs[book.id]?.failed != nil { self?.jobs[book.id] = nil }
             self?.tasks[book.id] = nil
         }
     }
 
     func cancel(_ id: String) {
+        decline(id, true)
+        stop(id)
+    }
+
+    private func stop(_ id: String) {
         tasks[id]?.cancel()
         tasks[id] = nil
         jobs[id] = nil
@@ -101,6 +120,12 @@ final class BookPackages {
 
     func removeAll() {
         for id in Array(installed.keys) + Array(jobs.keys) { remove(id) }
+    }
+
+    /// Another server's books have nothing to do with these.
+    func reset() {
+        removeAll()
+        for id in declined { decline(id, false) }
     }
 
     private func run(_ book: Publication, api: APIClient) async {
