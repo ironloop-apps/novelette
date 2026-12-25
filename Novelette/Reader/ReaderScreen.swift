@@ -284,11 +284,11 @@ struct ReaderSettingsForm: View {
                         Toggle("Swipe to turn pages", isOn: $app.reader.swipe)
                         Toggle("Right-to-left", isOn: $app.reader.rightToLeft)
                         Toggle("Progress bar", isOn: $app.reader.pagedProgressBar)
+                        Toggle("Page numbers", isOn: $app.reader.showProgress)
                         if !forBook {
                             Picker("Page breaks", selection: $app.reader.pageBreak) {
                                 ForEach(ReaderSettings.PageBreak.allCases) { Text($0.label).tag($0) }
                             }
-                            Toggle("Page numbers", isOn: $app.reader.showProgress)
                             Toggle("Mark read on the last page", isOn: $app.reader.markReadOnLastPage)
                             Toggle("Load the next chapter ahead", isOn: $app.reader.preloadNext)
                         }

@@ -283,6 +283,8 @@ final class BookToolTours: ScreenshotTests {
         launch(["-splitBook"])
         openBookPage()
         openReader()
+        XCTAssertTrue(wait("book.pagesLeft").label.hasSuffix("in chapter"), "the pages left stand at the foot")
+        snap("six-39-pages-left")
         showBookControls()
         XCTAssertTrue(app.staticTexts["The Harbour Wall"].waitForExistence(timeout: 5), "the chapter's name shows in a file it only runs on into")
         XCTAssertTrue(element("book.progress").label.contains("in chapter"), element("book.progress").label)
@@ -452,6 +454,10 @@ final class BookToolTours: ScreenshotTests {
         showBookControls()
         wait("book.settings").tap()
         wait("settings.mode")
+        wait("settings.larger").tap()
+        XCTAssertEqual(wait("settings.fontSize").label, "Text size 20", "the size comes first, with two buttons")
+        sleep(1)
+        snap("six-45a-larger-text")
         // On iPad they are in a popover, which a swipe on the page behind it closes.
         let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
         for _ in 0..<14 where !element("settings.resetReader").exists { area.swipeUp() }

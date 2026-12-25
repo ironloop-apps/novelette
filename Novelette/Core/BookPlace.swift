@@ -185,6 +185,11 @@ enum PlaceLogic {
         return precise.string(from: date)
     }
 
+    /// At the foot of the page while the controls are away.
+    static func pagesLeft(_ left: Int) -> String {
+        left <= 0 ? "Last page in chapter" : left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter"
+    }
+
     /// The page readout. Where the numbers are the chapter's, it says so.
     static func pageReadout(page: Int, count: Int, chapter: Bool) -> String {
         "Page \(page) of \(count)" + (chapter ? " in chapter" : "")

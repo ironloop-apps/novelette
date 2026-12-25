@@ -1706,6 +1706,21 @@ final class BookReaderModel {
         return list
     }
 
+    /// Small at the foot of the page while the controls are away; nil where something else is said there.
+    var footText: String? {
+        guard isShown, app.reader.mode == .paged, app.reader.showProgress, page != nil,
+              !visiting, wayBack == nil, otherDevice == nil, notice == nil else { return nil }
+        guard chapterIndex != nil else { return readoutText(.page) }
+        if let chapterPlace { return PlaceLogic.pagesLeft(chapterPlace.count - chapterPlace.page) }
+        // The whole book laid out: counted where the chapter's end is in this section.
+        if let report = chapterReport, let currentIndex {
+            var end = report
+            end.last = true
+            if chapters.ends(section: currentIndex, report: end) { return PlaceLogic.pagesLeft(report.to - report.page - 1) }
+        }
+        return readoutText(.page)
+    }
+
     func readoutText(_ readout: ReaderSettings.Readout) -> String {
         let shown = availableReadouts.contains(readout) ? readout : (availableReadouts.first ?? .percent)
         switch shown {
@@ -2892,6 +2907,7 @@ struct BookReaderView: View {
             if !controlsShown, let model, showsProgressLine {
                 BookProgressLine(model: model, palette: palette)
             }
+            if !controlsShown, let model { BookFoot(model: model, palette: palette) }
             cards
         }
     }
@@ -3554,6 +3570,27 @@ private struct BookReadout: View {
 
     var body: some View {
         ReaderReadout(palette: palette, text: model?.readoutText(readout) ?? "", id: "book.progress", tap: tap)
+    }
+}
+
+/// The pages left in the chapter, in the margin under the text.
+private struct BookFoot: View {
+    let model: BookReaderModel
+    let palette: ReaderPalette
+
+    var body: some View {
+        if let text = model.footText {
+            Text(text)
+                .font(.caption2.monospacedDigit())
+                // The margin it sits in doesn't grow with the text size.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .foregroundStyle(Color(palette.secondary))
+                .lineLimit(1)
+                .padding(.bottom, 8)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("book.pagesLeft")
+        }
     }
 }
 

@@ -254,4 +254,10 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: 7, within: 6), .offer, "reading by now")
         XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: true, shownFor: 1, within: 6), .offer)
     }
+
+    func testPagesLeft() {
+        XCTAssertEqual(PlaceLogic.pagesLeft(6), "6 pages left in chapter")
+        XCTAssertEqual(PlaceLogic.pagesLeft(1), "1 page left in chapter")
+        XCTAssertEqual(PlaceLogic.pagesLeft(0), "Last page in chapter")
+    }
 }
