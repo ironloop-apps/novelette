@@ -610,6 +610,8 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.contents").tap()
         wait("contents.nav-0").tap()
         waitForBookPage("Part 1")
+        // A chapter picked in the contents is a look, until the reader says to read on there.
+        wait("ask.stay", 10).tap()
         sleep(1) // the place is kept a moment after the page comes
         showBookControls()
         wait("book.close").tap()

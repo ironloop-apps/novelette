@@ -294,7 +294,7 @@ final class BookToolTours: ScreenshotTests {
         if app.popovers.firstMatch.exists { tapAt(0.5, 0.9) } else { app.navigationBars["Contents"].buttons["Done"].tap() }
         sleep(1)
         showBookControls()
-        let page = element("book.page").label
+        let page = element("book.page").label, before = element("book.page").value ?? ""
         wait("book.prev").tap()
         XCTAssertTrue(wait("ask.back", 15).exists, "another chapter is a look, with a way back")
         waitForBookPage("Part 1")
@@ -303,7 +303,28 @@ final class BookToolTours: ScreenshotTests {
         snap("six-42-previous-chapter")
         wait("ask.back").tap()
         waitForBookPage("Part 2")
-        XCTAssertEqual(element("book.page").label, page, "back on the very page")
+        XCTAssertEqual(element("book.page").label, page, "back on the very page: \(before) || \(element("book.page").value ?? "")")
+    }
+
+    /// A chapter picked in the contents is a look: the page left is one tap away, and the contents
+    /// on the book's own page mark where it is.
+    func testAChapterPickedInTheContentsKeepsThePlace() {
+        launch()
+        openBookPage()
+        openReader()
+        let page = element("book.page").label
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-0").tap()
+        waitForBookPage("Part 1")
+        wait("ask.back", 10).tap()
+        waitForBookPage("Part 2")
+        XCTAssertEqual(element("book.page").label, page, "\(element("book.page").value ?? "")")
+        showBookControls()
+        wait("book.close").tap()
+        wait("bookdetail.goto").tap()
+        XCTAssertTrue(wait("contents.nav-1", 10).isSelected, "the book's page marks the chapter too")
+        snap("six-48-contents-book-page")
     }
 
     /// Two taps in quick succession are two pages, though the first is still turning.

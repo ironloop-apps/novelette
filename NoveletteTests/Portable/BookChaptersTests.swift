@@ -98,4 +98,13 @@ final class BookChaptersTests: XCTestCase {
         XCTAssertTrue(ends(3, mark: 3), "the last chapter")
         XCTAssertFalse(book.ends(section: 1, report: nil))
     }
+
+    func testTheContentsMarkTheSavedPlacesChapter() {
+        let book = BookChapters(navigation: [item("1", "One", "a"), item("2", "Two", "b", "x"), item("3", "Three", "b", "y")], order: order("a", "b", "c"))
+        XCTAssertEqual(book.entry(saved: "3", section: 1), "3", "one of several in the section")
+        XCTAssertEqual(book.entry(saved: "1", section: 1), "1", "running on into it")
+        XCTAssertEqual(book.entry(saved: "1", section: 2), "3", "saved before the place moved on")
+        XCTAssertEqual(book.entry(saved: nil, section: 1), "2")
+        XCTAssertEqual(book.entry(saved: "gone", section: 0), "1", "imported again since")
+    }
 }

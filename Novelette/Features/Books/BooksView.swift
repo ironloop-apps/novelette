@@ -224,10 +224,11 @@ struct BookDetailView: View {
             }
         }
         .sheet(isPresented: $showContents) {
-            ContentsSheet(items: navigation, order: app.ai.on(.previously) ? readingOrder : []) { item in
+            ContentsSheet(items: navigation, current: currentEntry, order: app.ai.on(.previously) ? readingOrder : []) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
-                app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0))
+                app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0),
+                         visit: BookReaderModel.hasPlace(book))
             }
         }
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
@@ -411,6 +412,13 @@ struct BookDetailView: View {
         }
         let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
         await timeline?.load(position: position, revision: book.activeRevisionId)
+    }
+
+    /// The chapter the saved place is in, for the contents.
+    private var currentEntry: String? {
+        guard started, let place, let section = readingOrder.firstIndex(where: { $0.resource.id == place.resourceId }) else { return nil }
+        return BookChapters(navigation: navigation, order: readingOrder.map { ($0.resource.id, $0.navigationTitle) })
+            .entry(saved: app.store.read(String.self, key: "book-chapter:\(book.id)"), section: section)
     }
 
     private func sectionLabel(_ position: Int) -> String? { readingOrder.first { $0.position == position }?.navigationTitle }
@@ -861,8 +869,16 @@ final class BookReaderModel {
         return flashNext
     }
 
-    /// A section picked in the contents: somewhere to read on, not something to look up, so it
-    /// ends a look-up too.
+    /// Whether the book is being read somewhere: not at its very start, and not to its end.
+    static func hasPlace(_ book: Publication) -> Bool { book.finished != true && (book.totalProgression ?? 0) > 0.005 }
+
+    /// A chapter picked in the contents. Often only to look, so the page left can be gone back to;
+    /// reading on there makes it the reader's place (see PlaceVisit).
+    func choose(_ resource: String, fragment: String?) {
+        if visit != nil || (!finished && progress > 0.005) { look(at: resource, fragment: fragment) } else { pick(resource, fragment: fragment) }
+    }
+
+    /// Somewhere to read on, not something to look up, so it ends a look-up too.
     func pick(_ resource: String, fragment: String?) {
         if let visit {
             // The page left is the one being read, not the one looked up: only that may be saved.
@@ -1878,6 +1894,8 @@ final class BookReaderModel {
         if remoteCheck != .offered, let total = stored.totalProgression { app.notePublicationProgress(book.id, total: total) }
         stored.updatedAt = ISO8601DateFormatter().string(from: Date())
         app.store.write(stored, key: "book-position:\(book.id)")
+        // Which of the chapters in its section, for the contents on the book's page.
+        if visit == nil, let chapterEntry, currentResource == locator.resourceId { app.store.write(chapterEntry, key: "book-chapter:\(book.id)") }
         writeNote()
     }
 
@@ -2818,7 +2836,7 @@ struct BookReaderView: View {
                             compact: model.offerPassed)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let model, model.visiting || model.wayBack != nil {
+        } else if let model, model.visiting || model.wayBack != nil, model.ai?.endOffer != true {
             // Before the other cards: it is what says this page isn't being kept.
             AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
                           compact: model.visitTurned || !model.visiting)
@@ -3268,7 +3286,7 @@ struct BookReaderView: View {
         ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry,
                       order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
             showContents = false
-            if let resource = item.resourceId { model?.pick(resource, fragment: item.fragment) }
+            if let resource = item.resourceId { model?.choose(resource, fragment: item.fragment) }
         }
     }
 

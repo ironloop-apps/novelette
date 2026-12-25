@@ -70,6 +70,14 @@ struct BookChapters: Equatable {
         marks = found.enumerated().sorted { ($0.element.section, $0.offset) < ($1.element.section, $1.offset) }.map(\.element)
     }
 
+    /// The contents entry of a saved place: the one it was saved with, where that chapter reaches
+    /// into its section (a section can hold several), otherwise the section's own.
+    func entry(saved: String?, section: Int) -> String? {
+        if let saved, let i = marks.firstIndex(where: { $0.id == saved }),
+           marks[i].section == section || i == marks.lastIndex(where: { $0.section < section }) { return saved }
+        return chapter(section: section).map { marks[$0].id }
+    }
+
     /// Whether nothing to read comes before the element with this id.
     static func isAtTop(_ fragment: String, of html: String) -> Bool {
         let found = ["id=\"\(fragment)\"", "id='\(fragment)'", "name=\"\(fragment)\""].compactMap { html.range(of: $0)?.lowerBound }.min()
