@@ -622,6 +622,9 @@ struct BookTagsRow: View {
     let tags: [String]
     let notes: [String]
     let model: String?
+    var bookId: String = ""
+    var books: [Publication] = []
+    var openTag: ((String) -> Void)? = nil
     @State private var showNotes = false
 
     var body: some View {
@@ -630,16 +633,28 @@ struct BookTagsRow: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
-                            Text(tag)
-                                .font(.footnote.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                            if let openTag, BookTagLogic.hasOtherBooks(for: tag, excluding: bookId, in: books) {
+                                Button { openTag(tag) } label: {
+                                    Text(tag)
+                                        .font(.footnote.weight(.medium))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("bookdetail.tag.\(tag)")
+                            } else {
+                                Text(tag)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 2)
+                            }
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("bookdetail.tags")
             }
             if !notes.isEmpty {
@@ -663,6 +678,47 @@ struct BookTagsRow: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Library books sharing a tag, opened from a tappable tag on a book's page.
+struct TaggedBooksView: View {
+    @Environment(AppModel.self) private var app
+    let tag: String
+
+    var body: some View {
+        let books = BookTagLogic.matching(tag: tag, in: app.publications)
+        List {
+            Section {
+                ForEach(books) { book in
+                    RouteLink(.book(book), row: true) {
+                        HStack(spacing: 12) {
+                            Color.clear.frame(width: 40, height: 60)
+                                .overlay { CoverImage(url: book.cover, title: book.title) }
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(book.title).font(.headline).lineLimit(2)
+                                let status = book.finished == true ? "Finished" : book.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? "New"
+                                let detail = [book.author, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                                if !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .accessibilityIdentifier("taggedbooks.book.\(book.id)")
+                }
+            } header: {
+                Text(books.count == 1 ? "1 book" : "\(books.count) books")
+                    .textCase(nil)
+                    .accessibilityIdentifier("taggedbooks.count")
+            }
+        }
+        .accessibilityIdentifier("taggedbooks.list")
+        .navigationTitle("Books tagged \(tag)")
+        .navigationBarTitleDisplayMode(.inline)
+        .themedBackground()
     }
 }
 

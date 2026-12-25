@@ -175,6 +175,7 @@ struct WordPracticeView: View {
     @State private var undoFailed: String?
     @State private var undoing = false
     @State private var now = Date()
+    @State private var cannotOpen = false
 
     var body: some View {
         NavigationStack {
@@ -208,6 +209,9 @@ struct WordPracticeView: View {
             .alert("Can't Undo", isPresented: Binding(get: { undoFailed != nil }, set: { if !$0 { undoFailed = nil } })) {
                 Button("OK") {}
             } message: { Text(undoFailed ?? "") }
+            .alert("Book Not Available", isPresented: $cannotOpen) {
+                Button("OK") {}
+            } message: { Text("This book couldn't be found in your library.") }
         }
     }
 
@@ -223,14 +227,17 @@ struct WordPracticeView: View {
 
     private func card(_ word: PracticeState.Word) -> some View {
         let card = word.card
+        let target = resolvedPlace(for: card)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(card.word).font(.largeTitle.weight(.semibold)).accessibilityIdentifier("practice.word")
                 if let sentence = card.sentence, !sentence.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(marked(sentence, card.word)).font(.title3).lineSpacing(4).accessibilityIdentifier("practice.sentence")
-                        if let book = card.bookTitle, !book.isEmpty { Text(book).font(.footnote).foregroundStyle(.secondary) }
+                        if let book = card.bookTitle, !book.isEmpty { bookTitle(book, target: target) }
                     }
+                } else if let book = card.bookTitle, !book.isEmpty {
+                    bookTitle(book, target: target)
                 }
                 if shown {
                     Divider()
@@ -258,6 +265,47 @@ struct WordPracticeView: View {
     private func reveal() {
         guard !shown else { return }
         withAnimation(.snappy) { shown = true }
+    }
+
+    @ViewBuilder private func bookTitle(_ title: String, target: (place: PracticeLogic.Place, highlight: String?)?) -> some View {
+        if shown, let target {
+            Button { Task { await openBook(target.place, highlight: target.highlight) } } label: {
+                Label(title, systemImage: "book").font(.footnote)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint("Opens the page where you saved this word")
+            .accessibilityIdentifier("practice.book")
+        } else {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func resolvedPlace(for card: PracticeCard) -> (place: PracticeLogic.Place, highlight: String?)? {
+        let entry = UUID(uuidString: card.id).flatMap { id in app.wordbank.entries.first { $0.id == id } }
+        if let direct = PracticeLogic.place(for: card) {
+            return (direct, entry?.quoteHighlight ?? card.word)
+        }
+        if let entry, let res = entry.resourceId, !res.isEmpty,
+           let pubId = (entry.publicationId ?? card.publicationId)?.trimmingCharacters(in: .whitespacesAndNewlines), !pubId.isEmpty {
+            return (PracticeLogic.Place(publicationId: pubId, resourceId: res, progression: entry.progression ?? card.progression),
+                    entry.quoteHighlight ?? card.word)
+        }
+        return nil
+    }
+
+    private func openBook(_ place: PracticeLogic.Place, highlight: String?) async {
+        let found: Publication?
+        if let local = app.publications.first(where: { $0.id == place.publicationId }) {
+            found = local
+        } else if let fetched = try? await app.api.publication(place.publicationId) {
+            found = app.heard(fetched)
+        } else {
+            found = nil
+        }
+        guard let book = found else { cannotOpen = true; return }
+        let locator = PublicationLocator(revisionId: book.activeRevisionId, resourceId: place.resourceId,
+                                         progression: place.progression ?? 0, highlight: highlight)
+        app.open(book: book, at: locator, visit: true)
     }
 
     private func marked(_ sentence: String, _ word: String) -> AttributedString {

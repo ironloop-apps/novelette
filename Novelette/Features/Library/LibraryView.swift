@@ -7,6 +7,7 @@ enum Route: Hashable {
     /// A genre, optionally opened filtered to one source (a genre tapped on a novel's page).
     case genre(String, source: String = "")
     case book(Publication)
+    case bookTag(String)
     case downloads
     case connection
     case related(RelatedNovels)
@@ -73,6 +74,7 @@ func routeDestination(_ route: Route) -> some View {
     case .source(let source): SourceListingView(source: source)
     case .genre(let genre, let source): GenreView(genre: genre, initialSource: source)
     case .book(let book): BookDetailView(book: book)
+    case .bookTag(let tag): TaggedBooksView(tag: tag)
     case .downloads: DownloadsView()
     case .connection: ConnectionSettingsView()
     case .related(let r): RelatedNovelsPage(title: r.title, linked: r.linked, related: r.related, similar: r.similar)

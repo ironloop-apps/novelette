@@ -181,4 +181,34 @@ final class BookRecapsTests: XCTestCase {
         XCTAssertEqual(WhoLogic.find("The", in: items), .unknown)
         XCTAssertEqual(WhoLogic.find("Mr unknown", in: items), .unknown)
     }
+
+    func testBookTagsMatchAndDetectOtherBooks() {
+        let a = Publication(id: "a", title: "Book A", activeRevisionId: "r1", tags: ["Locked Room", "Mystery"])
+        let b = Publication(id: "b", title: "Book B", activeRevisionId: "r1", tags: ["locked room", "Winter"])
+        let c = Publication(id: "c", title: "Book C", activeRevisionId: "r1", tags: nil)
+        let books = [a, b, c]
+
+        XCTAssertTrue(BookTagLogic.hasOtherBooks(for: "Locked Room", excluding: "a", in: books))
+        XCTAssertFalse(BookTagLogic.hasOtherBooks(for: "Mystery", excluding: "a", in: books))
+        XCTAssertFalse(BookTagLogic.hasOtherBooks(for: "  ", excluding: "a", in: books))
+        XCTAssertEqual(BookTagLogic.matching(tag: " LOCKED ROOM ", in: books).map(\.id), ["a", "b"])
+        XCTAssertEqual(BookTagLogic.matching(tag: "", in: books), [])
+    }
+
+    func testWhoMentionedFindsKnownPeopleRespectingPlaceAndKind() {
+        let wren = PublicationWho.Item(name: "Wren Halloway", description: "Courier",
+                                       firstAppearance: .init(position: 0, label: "Part 1"), mentions: 5, aliases: ["Halloway"], kind: "person")
+        let guild = PublicationWho.Item(name: "Watch", description: "City guard",
+                                        firstAppearance: .init(position: 0, label: "Part 1"), mentions: 4, kind: "group")
+        let late = PublicationWho.Item(name: "Mira Hale", description: "Archivist",
+                                       firstAppearance: .init(position: 3, label: "Part 4"), mentions: 2, kind: "person")
+        let items = [late, guild, wren]
+
+        let passage = "The Watch watched while Wren slipped past Halloway's door toward Mira."
+        let upToPartOne = WhoLogic.mentioned(in: passage, from: items, upto: 1, includeGroups: false)
+        XCTAssertEqual(upToPartOne.map(\.name), ["Wren Halloway"], "spoilers past upto and groups stay hidden")
+
+        let upToPartFour = WhoLogic.mentioned(in: passage, from: items, upto: 4, includeGroups: true)
+        XCTAssertEqual(upToPartFour.map(\.name), ["Watch", "Wren Halloway", "Mira Hale"], "ordered by first mention")
+    }
 }

@@ -59,36 +59,71 @@ struct BookTimelineView: View {
     let reload: () async -> Void
     /// Shows where the book tells an event.
     let show: (BookTimeline.Event) -> Void
+    var who: PublicationWho? = nil
+    var upto: Int? = nil
+
+    @State private var selectedPerson: String?
+    @State private var openPeriods: Set<String> = []
+    @State private var seededPeriods = false
 
     var body: some View {
+        let people = visiblePeople
+        let activePerson = people.first { $0.name == selectedPerson }
+
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
                     if let timeline = session.timeline, timeline.isReady {
-                        let rows = TimelineLogic.rows(timeline)
-                        Section {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                TimelineRowView(row: row, first: index == 0, last: index == rows.count - 1) { event in
-                                    dismiss()
-                                    show(event)
+                        let rows = TimelineLogic.rows(timeline, person: activePerson)
+                        let periods = activePerson == nil ? TimelineLogic.periods(rows) : []
+                        if !periods.isEmpty {
+                            ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
+                                let isOpen = openPeriods.contains(period.id)
+                                Section {
+                                    if isOpen {
+                                        eventRows(period.rows)
+                                    }
+                                } header: {
+                                    periodHeader(period, isOpen: isOpen, index: index)
+                                } footer: {
+                                    if index == periods.count - 1 {
+                                        Text(footer(timeline))
+                                            .accessibilityIdentifier("timeline.model")
+                                    }
                                 }
-                                .id(row.id)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                .readerCards()
                             }
-                        } header: {
-                            Text("In the order it happened, as far as you've read").textCase(nil)
-                        } footer: {
-                            Text(footer(timeline))
-                                .accessibilityIdentifier("timeline.model")
+                        } else {
+                            Section {
+                                eventRows(rows)
+                            } footer: {
+                                Text(footer(timeline))
+                                    .accessibilityIdentifier("timeline.model")
+                            } header: {
+                                Text(activePerson.map { "Events with \($0.name)" } ?? "In the order it happened, as far as you've read")
+                                    .textCase(nil)
+                            }
+                            .readerCards()
                         }
-                        .readerCards()
                     }
                 }
                 .accessibilityIdentifier("timeline.list")
                 .overlay { if !session.isReady { empty } }
-                .task(id: session.isReady) {
-                    guard session.isReady else { return }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if !people.isEmpty {
+                        personFilter(people: people, selected: activePerson?.name)
+                            .readerFieldBar()
+                    }
+                }
+                .task(id: "\(session.isReady)|\(session.timeline?.events?.count ?? 0)") {
+                    guard session.isReady, let timeline = session.timeline else { return }
+                    let periods = TimelineLogic.periods(TimelineLogic.rows(timeline))
+                    if !periods.isEmpty, !seededPeriods {
+                        if let here = periods.first(where: \.containsHere) ?? periods.last {
+                            openPeriods = [here.id]
+                        }
+                        seededPeriods = true
+                    }
                     // The rows have to be laid out before one can be scrolled to.
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     proxy.scrollTo("here", anchor: .center)
@@ -105,6 +140,93 @@ struct BookTimelineView: View {
             .task { await reload() }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private var visiblePeople: [PublicationWho.Item] {
+        guard let timeline = session.timeline, timeline.isReady, let items = who?.items else { return [] }
+        let limit = upto.flatMap { u in who.map { min($0.upto, u) } } ?? who?.upto
+        return TimelineLogic.people(in: timeline, from: items, upto: limit)
+    }
+
+    @ViewBuilder private func eventRows(_ rows: [TimelineLogic.Row]) -> some View {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            TimelineRowView(row: row, first: index == 0, last: index == rows.count - 1) { event in
+                dismiss()
+                show(event)
+            }
+            .id(row.id)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        }
+    }
+
+    private func periodHeader(_ period: TimelineLogic.Period, isOpen: Bool, index: Int) -> some View {
+        Button {
+            withAnimation(.snappy) {
+                if isOpen { openPeriods.remove(period.id) } else { openPeriods.insert(period.id) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(period.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                if period.containsHere {
+                    Text("You Are Here")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                }
+                Spacer(minLength: 8)
+                Text("\(period.eventCount)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
+        .accessibilityHint(isOpen ? "Collapses this period" : "Expands this period")
+        .accessibilityIdentifier("timeline.period.\(index)")
+    }
+
+    private func personFilter(people: [PublicationWho.Item], selected: String?) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                filterChip("All", active: selected == nil, id: "timeline.person.all") {
+                    withAnimation(.snappy) { selectedPerson = nil }
+                }
+                ForEach(people, id: \.name) { person in
+                    filterChip(person.name, active: selected == person.name, id: "timeline.person.\(person.name)") {
+                        withAnimation(.snappy) { selectedPerson = selected == person.name ? nil : person.name }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("timeline.filter")
+    }
+
+    private func filterChip(_ title: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(active ? Color.accentColor : Color.secondary.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
     private func footer(_ timeline: BookTimeline) -> String {

@@ -241,3 +241,27 @@ enum RecapLogic {
         return name.map { "First in \($0)" }
     }
 }
+
+enum BookTagLogic {
+    static func normalized(_ tag: String) -> String {
+        tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    static func hasTag(_ book: Publication, _ tag: String) -> Bool {
+        let needle = normalized(tag)
+        guard !needle.isEmpty else { return false }
+        return (book.tags ?? []).contains { normalized($0) == needle }
+    }
+
+    /// True when at least one other book in the library carries this tag.
+    static func hasOtherBooks(for tag: String, excluding bookId: String, in books: [Publication]) -> Bool {
+        books.contains { $0.id != bookId && hasTag($0, tag) }
+    }
+
+    /// Books in the library with this tag, sorted by title.
+    static func matching(tag: String, in books: [Publication]) -> [Publication] {
+        books.filter { hasTag($0, tag) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+}

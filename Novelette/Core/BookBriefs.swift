@@ -347,6 +347,81 @@ enum WhoLogic {
         }
         return runs.filter { !$0.isEmpty }.map { $0.joined(separator: " ") }
     }
+
+    private struct TaggedWord {
+        var word: String
+        var capital: Bool
+    }
+
+    private static func taggedWords(_ text: String) -> [TaggedWord] {
+        text.split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" || $0 == "-") }.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'-’"))
+            guard !trimmed.isEmpty else { return nil }
+            let capital = trimmed.first(where: \.isLetter)?.isUppercase == true
+            var w = String(trimmed)
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .replacingOccurrences(of: "’", with: "'")
+            if w.hasSuffix("'s") { w.removeLast(2) }
+            guard !w.isEmpty else { return nil }
+            return TaggedWord(word: shortTitles[w] ?? w, capital: capital)
+        }
+    }
+
+    /// Glossary people named in `text`, strictly up to `upto` (by first appearance), ordered by
+    /// first mention in `text`. Used for Explain (while waiting) and Timeline (person filter).
+    static func mentioned(in text: String, from items: [PublicationWho.Item], upto: Int? = nil, includeGroups: Bool = false) -> [PublicationWho.Item] {
+        let haystack = taggedWords(text)
+        guard !haystack.isEmpty, !items.isEmpty else { return [] }
+
+        var matched: [(item: PublicationWho.Item, at: Int, mentions: Int, order: Int)] = []
+        for (order, item) in items.enumerated() {
+            if let upto, let first = item.firstAppearance?.position, first > upto { continue }
+            if let kind = item.kind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !kind.isEmpty {
+                let allowed = includeGroups ? (kind == "person" || kind == "group") : kind == "person"
+                guard allowed else { continue }
+            }
+            let isGroup = item.kind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "group"
+            let forms = [item.name] + (item.aliases ?? [])
+            var earliest: Int?
+
+            for form in forms {
+                let needle = taggedWords(form)
+                guard !needle.isEmpty else { continue }
+                if needle.count <= haystack.count {
+                    for i in 0...(haystack.count - needle.count) {
+                        var matches = true
+                        for j in 0..<needle.count {
+                            if haystack[i + j].word != needle[j].word { matches = false; break }
+                            if needle.count == 1 && needle[j].capital && !haystack[i + j].capital { matches = false; break }
+                        }
+                        if matches {
+                            if needle.count == 1 && (titles.contains(needle[0].word) || openers.contains(needle[0].word)) {
+                                continue
+                            }
+                            earliest = min(earliest ?? i, i)
+                            break
+                        }
+                    }
+                }
+                // For multi-word person names ("Wren Halloway"), also match a capitalized name part ("Wren").
+                if earliest == nil, !isGroup, needle.count >= 2 {
+                    let parts = needle.filter { $0.capital && $0.word.count >= 2 && !titles.contains($0.word) && !openers.contains($0.word) }
+                    for (i, tok) in haystack.enumerated() where tok.capital && parts.contains(where: { $0.word == tok.word }) {
+                        earliest = min(earliest ?? i, i)
+                        break
+                    }
+                }
+            }
+            if let at = earliest {
+                matched.append((item, at, item.mentions ?? 0, order))
+            }
+        }
+        return matched.sorted {
+            if $0.at != $1.at { return $0.at < $1.at }
+            if $0.mentions != $1.mentions { return $0.mentions > $1.mentions }
+            return $0.order < $1.order
+        }.map(\.item)
+    }
 }
 
 // MARK: New recommendations

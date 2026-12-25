@@ -69,6 +69,7 @@ final class TheorySession {
     /// Writes the draft down, here at once and on the server when it can be reached.
     func add() async {
         guard let text = TheoryLogic.validate(draft) else { return }
+        guard !TheoryLogic.contains(text, in: items) else { draft = ""; return }
         let local = BookTheory(id: BookTheory.localPrefix + UUID().uuidString, publicationId: bookId, text: text, status: "saved",
                                createdAt: ISO8601DateFormatter().string(from: Date()))
         withAnimation(.snappy) { items.append(local) }
@@ -306,7 +307,7 @@ struct TheoryRow: View {
                     .accessibilityIdentifier("theory.verdict")
             }
             Text(theory.text).font(.body).accessibilityIdentifier("theory.text")
-            if let line = where_ { Text(line).font(.caption).foregroundStyle(.secondary) }
+            placeLine
             if theory.isChecking {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -333,6 +334,21 @@ struct TheoryRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var placeLine: some View {
+        if let line = where_ {
+            if !theory.isLocal, let place = theory.place, place.locator != nil || place.position != nil {
+                Button { jump(place.locator, place.position) } label: {
+                    Text(line).font(.caption).foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("Opens that place in the book")
+                .accessibilityIdentifier("theory.place")
+            } else {
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var where_: String? {

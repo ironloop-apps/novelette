@@ -222,6 +222,8 @@ struct BookTalkView: View {
     @Bindable var session: TalkSession
     let sectionLabel: (Int) -> String?
     let jump: (BookAnswer.Citation) -> Void
+    var isTheorySaved: ((String) -> Bool)? = nil
+    var saveAsTheory: ((String) -> Void)? = nil
     @FocusState private var typing: Bool
     @State private var confirmDelete = false
 
@@ -242,7 +244,9 @@ struct BookTalkView: View {
                                 }
                                 TalkTurnView(turn: turn, index: index, chips: CitationChips.chips(turn.citations ?? [], label: sectionLabel),
                                              open: { open($0, in: turn) }, retry: { Task { await session.retry(turn) } },
-                                             delete: { Task { await session.delete(turn) } })
+                                             delete: { Task { await session.delete(turn) } },
+                                             saveAsTheory: saveAsTheory.map { save in { save(turn.question) } },
+                                             theorySaved: isTheorySaved?(turn.question) ?? false)
                             }
                             .id(turn.id)
                         }
@@ -396,13 +400,44 @@ private struct TalkTurnView: View {
     let open: (Int) -> Void
     let retry: () -> Void
     let delete: () -> Void
+    var saveAsTheory: (() -> Void)? = nil
+    var theorySaved: Bool = false
+    @State private var swipeOffset: CGFloat = 0
+    @State private var swipeTriggered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            bubble(Color.accentColor) {
-                Text(turn.question).foregroundStyle(.white)
+            ZStack(alignment: .trailing) {
+                if saveAsTheory != nil, !theorySaved, swipeOffset < -4 {
+                    Image(systemName: "lightbulb")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.orange)
+                        .padding(.trailing, 8)
+                        .opacity(min(1, Double(-swipeOffset / 44)))
+                }
+                bubble(Color.accentColor) {
+                    Text(turn.question).foregroundStyle(.white)
+                }
+                .offset(x: swipeOffset)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 20)
+                        .onChanged { value in
+                            guard let saveAsTheory, !theorySaved else { return }
+                            let dx = value.translation.width, dy = value.translation.height
+                            guard dx < 0, abs(dx) > abs(dy) * 1.5 else { return }
+                            swipeOffset = max(dx, -72)
+                            if dx <= -56, !swipeTriggered {
+                                swipeTriggered = true
+                                saveAsTheory()
+                            }
+                        }
+                        .onEnded { _ in
+                            withAnimation(.snappy) { swipeOffset = 0 }
+                            swipeTriggered = false
+                        }
+                )
             }
-            .contextMenu { menu(copy: turn.question) }
+            .contextMenu { menu(copy: turn.question, own: true) }
             .padding(.leading, 48)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("You: \(turn.question)")
@@ -422,7 +457,7 @@ private struct TalkTurnView: View {
             bubble(Color.secondary.opacity(0.16)) {
                 CitedText(segments: AskLogic.segments(answer: turn.answer ?? "", citations: turn.citations ?? []), jump: open)
             }
-            .contextMenu { menu(copy: turn.answer ?? "") }
+            .contextMenu { menu(copy: turn.answer ?? "", own: false) }
             .accessibilityIdentifier("talk.answer.\(index)")
             if !chips.isEmpty { CitationChips(chips: chips, id: "talk.\(index)", jump: open) }
         } else {
@@ -440,8 +475,16 @@ private struct TalkTurnView: View {
         }
     }
 
-    @ViewBuilder private func menu(copy text: String) -> some View {
+    @ViewBuilder private func menu(copy text: String, own: Bool) -> some View {
         Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+        if own, let saveAsTheory {
+            if theorySaved {
+                Button {} label: { Label("Saved as Theory", systemImage: "lightbulb.fill") }
+                    .disabled(true)
+            } else {
+                Button(action: saveAsTheory) { Label("Save as Theory", systemImage: "lightbulb") }
+            }
+        }
         Button(role: .destructive, action: delete) { Label("Delete Question and Answer", systemImage: "trash") }
     }
 

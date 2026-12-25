@@ -75,6 +75,7 @@ private struct BookConfirmations: ViewModifier {
 
 struct BookDetailView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.router) private var router
     /// This page's cover as the book's zoom source.
     @State private var zoomSource = UUID().uuidString
     @State var book: Publication
@@ -109,6 +110,7 @@ struct BookDetailView: View {
     @State private var showLost = false
     @State private var showFind = false
     @State private var tool: BookTool?
+    @State private var pendingTool: BookTool?
     @State private var showBefore = false
     @State private var showContents = false
     @State private var expanded = false
@@ -160,8 +162,11 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 if app.ai.on(.tags), !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
-                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel)
-                        .listRowSeparator(.hidden)
+                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel,
+                                bookId: book.id, books: app.publications) { tag in
+                        router?.push(.bookTag(tag))
+                    }
+                    .listRowSeparator(.hidden)
                 }
             }
             if !strip.isEmpty {
@@ -256,10 +261,19 @@ struct BookDetailView: View {
         }
         .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
-                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
+                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) },
+                              who: ai?.who, upto: timelineUpto,
+                              isTheorySaved: detailTheorySaved,
+                              saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
+                              loadTheories: loadDetailTheories,
+                              onDismiss: openPendingTool))
         .modifier(DetailAISheets(showPreviously: $showPreviously, showWho: $showWho, showAsk: $showAsk, showLost: $showLost,
                                  showFind: $showFind, ai: ai, ask: ask, lost: lost, find: find, label: sectionLabel, look: lookAt,
-                                 askLost: askLost))
+                                 askLost: askLost,
+                                 isTheorySaved: detailTheorySaved,
+                                 saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
+                                 loadTheories: loadDetailTheories,
+                                 onAskDismiss: openPendingTool))
         .onAppear {
             makeSessions()
             talk?.reopen()
@@ -419,6 +433,36 @@ struct BookDetailView: View {
         guard started, let place, let section = readingOrder.firstIndex(where: { $0.resource.id == place.resourceId }) else { return nil }
         return BookChapters(navigation: navigation, order: readingOrder.map { ($0.resource.id, $0.navigationTitle) })
             .entry(saved: app.store.read(String.self, key: "book-chapter:\(book.id)"), section: section)
+    }
+
+    private var timelineUpto: Int? {
+        book.finished == true ? .max : BookActions.position(of: place, in: readingOrder) ?? app.store.read(Int.self, key: "book-section:\(book.id)")
+    }
+
+    private var canSaveTheory: Bool { app.ai.on(.theories) && theories != nil && book.finished != true }
+
+    private func detailTheorySaved(_ text: String) -> Bool {
+        theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false
+    }
+
+    private func loadDetailTheories() {
+        guard canSaveTheory, let theories, !theories.loaded else { return }
+        Task { await theories.load() }
+    }
+
+    private func detailSaveAsTheory(_ text: String) {
+        guard canSaveTheory, let theories else { return }
+        theories.draft = TheoryLogic.prefill(text)
+        pendingTool = .theories
+        tool = nil
+        showAsk = false
+    }
+
+    private func openPendingTool() {
+        if let next = pendingTool {
+            pendingTool = nil
+            tool = next
+        }
     }
 
     private func sectionLabel(_ position: Int) -> String? { readingOrder.first { $0.position == position }?.navigationTitle }
@@ -763,10 +807,21 @@ final class BookReaderModel {
         pendingAsk = true
         whoSelection = nil
     }
+    func askMore(_ draft: String) {
+        save()
+        askDraft = draft
+        pendingAsk = true
+        explainSelection = nil
+    }
+    func queueTool(_ tool: BookTool) {
+        pendingTool = tool
+    }
     private var pendingAsk = false
+    private var pendingTool: BookTool?
     /// What Ask the Book opens with.
     var askDraft: String?
     var askRequests = 0
+    var requestedTool: BookTool?
 
     /// Said at the foot of the page for a moment.
     private(set) var notice: String?
@@ -784,6 +839,7 @@ final class BookReaderModel {
     /// Called when a panel finished dismissing.
     func presentPending() {
         if pendingAsk { pendingAsk = false; askRequests += 1 }
+        if let t = pendingTool { pendingTool = nil; requestedTool = t }
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
         if let e = pendingExplain { pendingExplain = nil; explainSelection = e }
@@ -2931,6 +2987,7 @@ struct BookReaderView: View {
             }
             .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.html != nil { showFind = true } }
             .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
+            .onChange(of: model?.requestedTool) { _, next in if let next { tool = next; model?.requestedTool = nil } }
     }
 
     private var bars: some View {
@@ -3187,7 +3244,15 @@ struct BookReaderView: View {
             .sheet(isPresented: $showAsk, onDismiss: { model?.askDraft = nil; model?.presentPending() }) {
                 if let ask = model?.ask {
                     AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }, onJump: { jumpToCitation($0) },
-                                suggested: model?.askDraft)
+                                suggested: model?.askDraft,
+                                isTheorySaved: { text in model?.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
+                                saveAsTheory: (model?.offerTheories == true && model?.finished != true) ? { text in
+                                    guard let theories = model?.theories else { return }
+                                    theories.draft = TheoryLogic.prefill(text)
+                                    model?.queueTool(.theories)
+                                    showAsk = false
+                                } : nil)
+                    .task { if let theories = model?.theories, model?.offerTheories == true, model?.finished != true, !theories.loaded { await theories.load() } }
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
                 }
@@ -3203,7 +3268,8 @@ struct BookReaderView: View {
             }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
-                    ExplainSheet(selection: selection, session: ask)
+                    ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition,
+                                 askMore: model?.offerAsk == true ? { draft in model?.askMore(draft) } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -3505,7 +3571,16 @@ private struct ToolSheets: ViewModifier {
             switch tool {
             case .talk:
                 if let talk = model.talk {
-                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) }) { jump($0.locator, $0.position) }
+                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) },
+                                 jump: { jump($0.locator, $0.position) },
+                                 isTheorySaved: { text in model.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
+                                 saveAsTheory: (model.offerTheories && !model.finished) ? { text in
+                                     guard let theories = model.theories else { return }
+                                     theories.draft = TheoryLogic.prefill(text)
+                                     model.queueTool(.theories)
+                                     self.tool = nil
+                                 } : nil)
+                    .task { if let theories = model.theories, model.offerTheories, !model.finished, !theories.loaded { await theories.load() } }
                 }
             case .theories:
                 if let theories = model.theories {
@@ -3513,9 +3588,12 @@ private struct ToolSheets: ViewModifier {
                 }
             case .timeline:
                 if let timeline = model.timeline {
-                    BookTimelineView(session: timeline, reload: { await model.loadTimeline() }) { event in
-                        if let resource = event.resourceId { model.look(at: resource) } else { jump(nil, event.position) }
-                    }
+                    BookTimelineView(session: timeline, reload: { await model.loadTimeline() },
+                                     show: { event in
+                                         if let resource = event.resourceId { model.look(at: resource) } else { jump(nil, event.position) }
+                                     },
+                                     who: model.ai?.who,
+                                     upto: model.finished ? .max : model.placePosition)
                 }
             }
         }
@@ -3536,19 +3614,31 @@ private struct DetailTools: ViewModifier {
     let loadTimeline: () async -> Void
     let openBook: (String) -> Void
     let read: () -> Void
+    let who: PublicationWho?
+    let upto: Int?
+    let isTheorySaved: (String) -> Bool
+    let saveAsTheory: ((String) -> Void)?
+    let loadTheories: () -> Void
+    let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $tool) { tool in
+            .sheet(item: $tool, onDismiss: onDismiss) { tool in
                 switch tool {
                 case .talk:
-                    if let talk { BookTalkView(session: talk, sectionLabel: label) { look($0.locator, $0.position) } }
+                    if let talk {
+                        BookTalkView(session: talk, sectionLabel: label, jump: { look($0.locator, $0.position) },
+                                     isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)
+                            .task { loadTheories() }
+                    }
                 case .theories:
                     if let theories { BookTheoriesView(session: theories, sectionLabel: label, jump: look) }
                 case .timeline:
-                    if let timeline { BookTimelineView(session: timeline, reload: loadTimeline) { event in
-                        look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
-                    } }
+                    if let timeline {
+                        BookTimelineView(session: timeline, reload: loadTimeline, show: { event in
+                            look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
+                        }, who: who, upto: upto)
+                    }
                 }
             }
             .sheet(isPresented: $showBefore) {
@@ -3574,6 +3664,10 @@ private struct DetailAISheets: ViewModifier {
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
     let askLost: () -> Void
+    let isTheorySaved: (String) -> Bool
+    let saveAsTheory: ((String) -> Void)?
+    let loadTheories: () -> Void
+    let onAskDismiss: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -3589,12 +3683,13 @@ private struct DetailAISheets: ViewModifier {
                     }
                 }
             }
-            .sheet(isPresented: $showAsk) {
+            .sheet(isPresented: $showAsk, onDismiss: onAskDismiss) {
                 if let ask {
                     AskBookView(session: ask, sectionLabel: label, onJump: { citation in
                         showAsk = false
                         look(citation.locator, citation.position)
-                    })
+                    }, isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)
+                    .task { loadTheories() }
                 }
             }
             .sheet(isPresented: $showLost) {
