@@ -83,7 +83,6 @@ struct BookBeforeView: View {
                     if before.isReady { notes(before) }
                 }
             }
-            .refreshable { await session.open() }
             .accessibilityIdentifier("before.list")
             .overlay { if session.before == nil { nothing } }
             .safeAreaInset(edge: .bottom, spacing: 0) {

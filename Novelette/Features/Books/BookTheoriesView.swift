@@ -189,7 +189,6 @@ struct BookTheoriesView: View {
                 .readerCards()
             }
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { if session.finished { await session.openedAfterTheEnd() } else { await session.load() } }
             .accessibilityIdentifier("theories.list")
             .overlay { if session.items.isEmpty { empty } }
             .safeAreaInset(edge: .bottom, spacing: 0) {

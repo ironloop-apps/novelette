@@ -377,6 +377,9 @@ struct PreviouslyCard: View {
     @State private var height: CGFloat = 600
     /// The recap's own height; the text area takes that, up to its share of the page.
     @State private var textHeight: CGFloat?
+    /// The recap is at its top, and whether the drag under way began there.
+    @State private var atTop = true
+    @State private var pulling: Bool?
 
     var body: some View {
         // A spacer above the card, not a geometry reader: touches outside the card reach the page.
@@ -400,8 +403,23 @@ struct PreviouslyCard: View {
             ScrollView {
                 paragraphs
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { self.textHeight = $0 }
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .named("previously.scroll")).minY > -1 } action: { atTop = $0 }
             }
+            .coordinateSpace(name: "previously.scroll")
             .scrollBounceBehavior(.basedOnSize)
+            // From the top, a drag down moves the card, as it does a sheet.
+            .scrollDisabled(pulling == true && drag > 0)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .onChanged { value in
+                        if pulling == nil { pulling = atTop && value.translation.height > 0 }
+                        if pulling == true { drag = value.translation.height }
+                    }
+                    .onEnded { value in
+                        if pulling == true { dropped(value) }
+                        pulling = nil
+                    }
+            )
             .frame(height: min(self.textHeight ?? cap, cap))
             Text(attribution)
                 .font(.caption2)
@@ -417,15 +435,17 @@ struct PreviouslyCard: View {
         .padding(.bottom, 10)
         .offset(y: max(drag, 0))
         .gesture(
-            DragGesture(minimumDistance: 10)
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag = $0.translation.height }
-                .onEnded { value in
-                    if value.translation.height > 50 || value.predictedEndTranslation.height > 140 { close() }
-                    withAnimation(.snappy) { drag = 0 }
-                }
+                .onEnded(dropped)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("previously.card")
+    }
+
+    private func dropped(_ value: DragGesture.Value) {
+        if value.translation.height > 50 || value.predictedEndTranslation.height > 140 { close() }
+        withAnimation(.snappy) { drag = 0 }
     }
 
     private var paragraphs: some View {

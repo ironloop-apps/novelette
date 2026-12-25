@@ -85,7 +85,6 @@ struct BookTimelineView: View {
                         .readerCards()
                     }
                 }
-                .refreshable { await reload() }
                 .accessibilityIdentifier("timeline.list")
                 .overlay { if !session.isReady { empty } }
                 .task(id: session.isReady) {

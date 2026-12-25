@@ -190,6 +190,15 @@ final class BookToolTours: ScreenshotTests {
         show.tap()
         XCTAssertTrue(wait("before.note").exists)
         snap("six-15-before-notes")
+        wait("before.done").tap()
+        XCTAssertTrue(element("before.kind").waitForNonExistence(timeout: 5))
+        // From its content, which is at the top, a drag down closes a sheet.
+        scrollTo("bookdetail.before").tap()
+        let kind = wait("before.kind", 10)
+        sleep(1)
+        kind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(kind.waitForNonExistence(timeout: 5), "a drag down on the content closes the sheet")
     }
 
     // MARK: Word Practice

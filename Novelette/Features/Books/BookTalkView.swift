@@ -254,7 +254,6 @@ struct BookTalkView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .refreshable { await session.load() }
                 .accessibilityIdentifier("talk.list")
                 .overlay { if session.turns.isEmpty { empty } }
                 .safeAreaInset(edge: .bottom, spacing: 0) { field }

@@ -151,7 +151,6 @@ struct LibraryAskView: View {
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .refreshable { await session.load() }
                 .accessibilityIdentifier("library.ask.list")
                 .overlay { if session.items.isEmpty { empty(session) } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
