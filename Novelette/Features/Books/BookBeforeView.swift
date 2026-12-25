@@ -98,6 +98,9 @@ struct BookBeforeView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .accessibilityIdentifier("before.read")
+                // On a bar of its own, or the small print shows around it until scrolled away.
+                .frame(maxWidth: .infinity)
+                .readerFieldBar()
             }
             .themedBackground()
             .navigationTitle("Before You Start")

@@ -312,6 +312,8 @@ struct WordPracticeView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
+        // A long card scrolls under it.
+        .readerFieldBar()
     }
 
     private func answerButton(_ answer: PracticeAnswer, _ word: PracticeState.Word) -> some View {
