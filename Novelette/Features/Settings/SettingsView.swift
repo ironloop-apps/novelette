@@ -1,6 +1,5 @@
 import SwiftUI
 import UserNotifications
-import LocalAuthentication
 
 /// One page of Settings: its row, and what a search finds it by.
 @MainActor private struct SettingsPage: Identifiable {
@@ -149,10 +148,7 @@ struct SettingsView: View {
 
     private func setLock(_ on: Bool) {
         guard on else { app.lockEnabled = false; return }
-        let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on app lock") { ok, _ in
-            DispatchQueue.main.async { if ok { app.lockEnabled = true } }
-        }
+        AppLock.turnOn(app)
     }
 }
 

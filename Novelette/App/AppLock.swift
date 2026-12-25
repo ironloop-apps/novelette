@@ -68,6 +68,8 @@ final class AppLock {
         case .inactive:
             obscured = true // hide content in the app switcher
         case .active:
+            app.retrySignIn()
+            if app.retrySettings() { locked = true }
             // Only a real return from the background prompts. The Face ID sheet itself also
             // goes inactive and active, and must not re-prompt after a cancel.
             let returned = backgroundedAt != nil
@@ -75,7 +77,6 @@ final class AppLock {
             backgroundedAt = nil
             obscured = false
             if returned && app.lockEnabled && locked { unlock() }
-            app.retrySignIn()
             app.push.tidy()
             Task { await app.returned() }
             // The server upserts device tokens, so re-registering on each return keeps it current.
@@ -85,6 +86,7 @@ final class AppLock {
                 started = true
                 if app.lockEnabled { unlock() } else { locked = false }
             }
+            askAboutLock()
         @unknown default: break
         }
     }
@@ -95,7 +97,9 @@ final class AppLock {
         guard !authenticating else { return }
         authenticating = true
         let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Novelette") { [weak self] ok, _ in
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Novelette") { [weak self] ok, error in
+            // The device has no passcode (any more), so nothing could ever unlock it.
+            let ok = ok || (error as? LAError)?.code == .passcodeNotSet
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -104,6 +108,36 @@ final class AppLock {
                 }
             }
         }
+    }
+}
+
+extension AppLock {
+    /// Turning it on takes the same proof as opening it, so nobody locks themselves out.
+    static func turnOn(_ app: AppModel) {
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on app lock") { ok, _ in
+            DispatchQueue.main.async { if ok { MainActor.assumeIsolated { app.lockEnabled = true } } }
+        }
+    }
+
+    /// After an update from the old app that may have been locked, when that can't be told or was
+    /// noticed late (see LegacySettings). Once, whatever the answer; with something else open, at the next return.
+    private func askAboutLock() {
+        guard app.asksAboutLock, LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil),
+              let root = scene?.windows.first(where: { $0.rootViewController is RootTabBarController })?.rootViewController,
+              root.presentedViewController == nil else { return }
+        let app = self.app
+        let alert = UIAlertController(title: "Turn On App Lock?",
+                                      message: "The lock from the previous version of Novelette didn't carry over. With it on, opening the app takes Face ID, Touch ID or your passcode. You can change this in Settings.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Not Now", style: .cancel) { _ in app.asksAboutLock = false })
+        let on = UIAlertAction(title: "Turn On", style: .default) { _ in
+            app.asksAboutLock = false
+            Self.turnOn(app)
+        }
+        alert.addAction(on)
+        alert.preferredAction = on
+        root.present(alert, animated: true)
     }
 }
 

@@ -413,6 +413,7 @@ final class AppModel {
             defaults = .standard
             store = .main
             creds = Self.savedSignIn(defaults)
+            _ = Self.savedSettings(defaults)
             transport = URLSessionTransport()
             settings = ReaderSettings.load(defaults)
         }
@@ -484,11 +485,49 @@ final class AppModel {
             Keychain.set(old.baseURL, for: "baseURL")
             Keychain.set(old.apiKey, for: "apiKey")
             defaults.set(true, forKey: "push.carryOver")
+            let step = defaults.string(forKey: LegacySettings.stepKey).flatMap(LegacySettings.Step.init)
+            if step == nil || step == .later { defaults.set(LegacySettings.Step.first.rawValue, forKey: LegacySettings.stepKey) }
             if Keychain.get("baseURL") == old.baseURL, Keychain.get("apiKey") == old.apiKey {
                 defaults.set(true, forKey: LegacyApp.signInDone)
             }
         }
         return saved
+    }
+
+    /// Takes over the old app's lock and reader settings, once, into the defaults. Before the lock
+    /// is first looked at, so an update in place opens locked.
+    private static func savedSettings(_ defaults: UserDefaults) -> LegacySettings.Plan? {
+        let step = defaults.string(forKey: LegacySettings.stepKey).flatMap(LegacySettings.Step.init)
+        guard step != .done, step != .ask else { return nil }
+        let files = FileManager.default
+        let store = LegacySettings.store(applicationSupport: files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+                                         documents: files.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let plan = LegacySettings.plan(store, step: step, lockChosen: defaults.object(forKey: "lock.enabled") != nil,
+                                       readerChosen: defaults.object(forKey: ReaderSettings.storageKey) != nil)
+        if let grace = plan.lock {
+            defaults.set(true, forKey: "lock.enabled")
+            defaults.set(grace, forKey: "lock.grace")
+        }
+        plan.reader?.save(defaults)
+        defaults.set(plan.next.rawValue, forKey: LegacySettings.stepKey)
+        return plan
+    }
+
+    /// The same when the app comes on screen, for a start with the device still locked. True when
+    /// that turned the lock on.
+    func retrySettings() -> Bool {
+        guard !isUITesting, let plan = Self.savedSettings(defaults) else { return false }
+        if let old = plan.reader { reader = old }
+        guard let grace = plan.lock else { return false }
+        lockGrace = grace
+        lockEnabled = true
+        return true
+    }
+
+    /// Whether to ask, once, if the lock should be on: the old app's may have been, and this one's isn't.
+    var asksAboutLock: Bool {
+        get { !isUITesting && !lockEnabled && defaults.string(forKey: LegacySettings.stepKey) == LegacySettings.Step.ask.rawValue }
+        set { if !newValue { defaults.set(LegacySettings.Step.done.rawValue, forKey: LegacySettings.stepKey) } }
     }
 
     /// Launched in the background with the device locked, the keychain gives nothing: asked again
