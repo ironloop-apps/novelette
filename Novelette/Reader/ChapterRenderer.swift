@@ -1,3 +1,5 @@
+import CoreText
+import NaturalLanguage
 import UIKit
 
 /// Builds the attributed string the reader lays out. Pure function of content,
@@ -28,13 +30,21 @@ struct ChapterRenderer {
                block.runs.map(\.text).joined().caseInsensitiveCompare(title) == .orderedSame {
                 continue // the chapter already carries its title
             }
+            let start = out.length
             out.append(render(block))
+            if settings.justify, block.kind.isProse {
+                out.addAttribute(.fillsLines, value: true, range: NSRange(location: start, length: out.length - start))
+            }
             out.append(NSAttributedString(string: "\n", attributes: baseAttributes(for: block)))
         }
         // No trailing newline: it would create an empty last page.
         if out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
         if settings.letterSpacing != 0 {
             out.addAttribute(.kern, value: CGFloat(settings.letterSpacing), range: NSRange(location: 0, length: out.length))
+        }
+        // Words are broken by the rules of the text's language, not the device's.
+        if settings.justify, let language = NLLanguageRecognizer.dominantLanguage(for: String(out.string.prefix(2000))) {
+            out.addAttribute(NSAttributedString.Key(kCTLanguageAttributeName as String), value: language.rawValue, range: NSRange(location: 0, length: out.length))
         }
         return out
     }
@@ -47,8 +57,9 @@ struct ChapterRenderer {
         func fixed(_ height: CGFloat) { style.minimumLineHeight = height; style.maximumLineHeight = height }
         fixed(size * CGFloat(settings.lineSpacing))
         style.paragraphSpacing = size * CGFloat(settings.paragraphSpacing)
-        style.alignment = settings.justify ? .justified : .natural
-        style.hyphenationFactor = settings.justify ? 0.25 : 0
+        // Never `.justified`, which spreads the letters of a loose line: `WordGaps` fills the lines.
+        style.alignment = .natural
+        style.hyphenationFactor = settings.justify ? 1 : 0
         switch kind {
         case .heading(let level):
             style.alignment = .left
@@ -130,6 +141,15 @@ struct ChapterRenderer {
                 s.append(NSAttributedString(string: run.text, attributes: attrs))
             }
             return s
+        }
+    }
+}
+
+private extension ReaderBlock.Kind {
+    var isProse: Bool {
+        switch self {
+        case .paragraph, .quote, .listItem: return true
+        case .heading, .pre, .rule, .image: return false
         }
     }
 }

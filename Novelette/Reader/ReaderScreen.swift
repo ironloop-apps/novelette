@@ -217,13 +217,11 @@ struct ReaderSettingsForm: View {
     @ViewBuilder
     private func sections(palette: ReaderPalette) -> some View {
         @Bindable var app = app
-            // The preview sits on the panel itself, above the first group, as Books shows its
-            // sample text: inside the group its square page-coloured block covered the group's corners.
+            // The page's colour is the row's own background, so the system cuts its corners.
             Section {
                 ReaderPreview(settings: app.reader, palette: palette)
-                    .clipped()
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                    .listRowBackground(Color(palette.background))
             }
             Group {
                 Section {
@@ -375,7 +373,8 @@ struct ReaderSettingsForm: View {
     }
 }
 
-/// Two short lines in the current settings: font, size, spacing and colours at a glance.
+/// A few lines in the current settings, long enough to wrap: font, size, spacing, justification
+/// and colours at a glance, laid out as the page is.
 /// Kept small, since the page itself shows every change behind the panel.
 struct ReaderPreview: View {
     let settings: ReaderSettings
@@ -385,19 +384,17 @@ struct ReaderPreview: View {
         let renderer = ChapterRenderer(settings: settings, palette: palette, contentWidth: 300, images: [:])
         let rendered = NSMutableAttributedString(attributedString: renderer.render(title: "", blocks: ChapterContent.blocks(for: ChapterDetail(
             id: "preview", novelId: "", title: "", number: 1,
-            contentParagraphs: ["The lamplighters came out at dusk.", "“Again?” she asked. He nodded."]))))
+            contentParagraphs: ["The lamplighters came out at dusk, and one by one the streets turned gold.",
+                                "“Again?” she asked. He nodded, and together they started up the long hill home."]))))
         // No heading: the empty title line is dropped.
         if rendered.string.hasPrefix("\n") { rendered.deleteCharacters(in: NSRange(location: 0, length: 1)) }
         return rendered
     }
 
     var body: some View {
-        PreviewLabel(text: text)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+        PreviewText(text: text, maxHeight: CGFloat(settings.fontSize * (settings.lineSpacing * 5 + settings.paragraphSpacing)) + 2)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(palette.background))
             .accessibilityIdentifier("settings.preview")
     }
 }
@@ -688,27 +685,61 @@ private struct ChapterProgressLine: View {
     var body: some View { ReaderProgressLine(palette: palette, progress: model.progress) }
 }
 
-/// The rendered preview, shown as is: converting it to a SwiftUI AttributedString (and
-/// SwiftUI converting it back) cost more than drawing it, on every settings change.
-private struct PreviewLabel: UIViewRepresentable {
+/// The sample, laid out and drawn as a page of a chapter is.
+private struct PreviewText: UIViewRepresentable {
     let text: NSAttributedString
+    /// About five lines; past that the rest is cut rather than growing the panel.
+    let maxHeight: CGFloat
 
-    func makeUIView(context: Context) -> UILabel {
-        let label = UILabel()
-        // The largest sizes wrap; past four lines the rest is cut rather than growing the panel.
-        label.numberOfLines = 4
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
+    func makeUIView(context: Context) -> PreviewTextView { PreviewTextView() }
+
+    func updateUIView(_ view: PreviewTextView, context: Context) { view.show(text, maxHeight: maxHeight) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PreviewTextView, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 20 ? $0 : nil } ?? 300
+        return CGSize(width: width, height: view.height(width: width))
+    }
+}
+
+private final class PreviewTextView: UIView {
+    private var text = NSAttributedString()
+    private var maxHeight: CGFloat = 0
+    private var made: ChapterLayout?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
     }
 
-    func updateUIView(_ label: UILabel, context: Context) {
-        if label.attributedText != text { label.attributedText = text }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: NSAttributedString, maxHeight: CGFloat) {
+        guard text != self.text || maxHeight != self.maxHeight else { return }
+        self.text = text
+        self.maxHeight = maxHeight
+        accessibilityLabel = text.string
+        made = nil
+        setNeedsDisplay()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
-        let width = proposal.width ?? 300
-        let fit = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(fit.height))
+    private func layout(width: CGFloat) -> ChapterLayout {
+        if let made, abs(made.pageSize.width - width) < 0.01 { return made }
+        let new = ChapterLayout(chapterId: "preview", text: text, pageSize: CGSize(width: width, height: max(maxHeight, 60)))
+        made = new
+        return new
+    }
+
+    func height(width: CGFloat) -> CGFloat {
+        let layout = self.layout(width: width)
+        return ceil(layout.layoutManager.usedRect(for: layout.containers[0]).maxY)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard bounds.width > 20 else { return }
+        let layout = self.layout(width: bounds.width)
+        layout.layoutManager.drawGlyphs(forGlyphRange: layout.glyphRange(ofPage: 0), at: .zero)
     }
 }

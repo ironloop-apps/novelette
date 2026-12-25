@@ -283,6 +283,7 @@ struct Publication: Codable, Hashable, Identifiable {
     var seriesIndex: Double?
     var description: String?
     var format: String?
+    var language: String?
     var activeRevisionId: String
     var cover: String?
     var totalProgression: Double?

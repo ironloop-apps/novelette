@@ -22,6 +22,7 @@ final class ChapterLayout {
         self.pageSize = pageSize
         self.pageBreak = pageBreak
         storage = NSTextStorage(attributedString: text)
+        WordGaps.fill(storage, width: pageSize.width)
         layoutManager = NSLayoutManager()
         layoutManager.usesFontLeading = true
         storage.addLayoutManager(layoutManager)

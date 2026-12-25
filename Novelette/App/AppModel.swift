@@ -255,7 +255,7 @@ final class AppModel {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { try? await store.settleCopy(listed, using: api) }
             group.addTask { try? await Task.sleep(nanoseconds: 4_000_000_000) }
-            await group.next()
+            _ = await group.next()
             group.cancelAll()
         }
         return store.chapter(id) ?? held
@@ -437,6 +437,7 @@ final class AppModel {
                let mode = ReaderSettings.Mode(rawValue: arguments[i + 1]) { settings.mode = mode }
             if let i = arguments.firstIndex(of: "-readerTheme"), i + 1 < arguments.count,
                let theme = ReaderSettings.Theme(rawValue: arguments[i + 1]) { settings.theme = theme }
+            if let i = arguments.firstIndex(of: "-readerFontSize"), i + 1 < arguments.count, let size = Double(arguments[i + 1]) { settings.fontSize = size }
             if let i = arguments.firstIndex(of: "-readerAutoHide"), i + 1 < arguments.count, let wait = Double(arguments[i + 1]) { settings.autoHide = wait }
             if arguments.contains("-readerRTL") { settings.rightToLeft = true }
             if let i = arguments.firstIndex(of: "-readerTurn"), i + 1 < arguments.count,

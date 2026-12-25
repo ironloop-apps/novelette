@@ -240,6 +240,9 @@ struct BookDetailView: View {
             }
         }
         .listStyle(.plain)
+        // Before the sheets: added after them it reaches into each, and their lists would pull to
+        // refresh where a drag down should close them.
+        .refreshable { await reload(); await loadCastMap(); await loadTimeline() }
         .readableColumn()
         .navigationTitle(book.title)
         .themedBackground()
@@ -299,7 +302,6 @@ struct BookDetailView: View {
             await loadTimeline()
         }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadCastMap(); await loadTimeline() } }
-        .refreshable { await reload(); await loadCastMap(); await loadTimeline() }
     }
 
     // MARK: The book's tools
@@ -1655,7 +1657,7 @@ final class BookReaderModel {
 
     private func document(section: Int, palette: ReaderPalette) -> String {
         let shown = windowed && items.indices.contains(section) ? [items[section]] : items
-        return BookHTML.document(items: shown, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles,
+        return BookHTML.document(items: shown, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles, language: book.language,
                                  previous: windowed && section > 0 ? "Go Back" : nil,
                                  next: windowed && section < items.count - 1 ? boundaryTitle(section + 1, otherwise: "Read On") : nil,
                                  chapters: chapters.marks)
@@ -1907,7 +1909,7 @@ enum BookHTML {
     }()
 
     static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
-                         publisherCSS: String, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = []) -> String {
+                         publisherCSS: String, language: String? = nil, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = []) -> String {
         let family: String = {
             switch settings.font {
             case .literata: return "Literata, Georgia, serif"
@@ -1958,7 +1960,7 @@ enum BookHTML {
         let marks = chapters.enumerated().filter { shown.contains($0.element.resource) }
             .map { "{i:\($0.offset),r:\(js($0.element.resource)),f:\(js($0.element.fragment ?? ""))}" }.joined(separator: ",")
         return """
-        <!DOCTYPE html><html class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
+        <!DOCTYPE html><html lang="\(escapeAttr(HTMLLanguage.tag(language)))" class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
         <style>\(safePublisher)</style>
         <style>

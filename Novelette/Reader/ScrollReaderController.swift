@@ -168,7 +168,8 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         textView.textContainerInset = inset
         let renderer = ChapterRenderer(settings: key.settings, palette: key.palette,
                                        contentWidth: view.bounds.width - inset.left - inset.right, images: model.images)
-        let text = NSMutableAttributedString(attributedString: renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail)))
+        let text = NSTextStorage(attributedString: renderer.render(title: detail.title, blocks: ChapterContent.blocks(for: detail)))
+        WordGaps.fill(text, width: renderer.contentWidth)
         textView.attributedText = text
         textView.linkTextAttributes = [.foregroundColor: key.palette.text]
         textView.layoutManager.ensureLayout(for: textView.textContainer)

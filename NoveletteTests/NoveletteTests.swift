@@ -24,6 +24,77 @@ final class PaginationTests: XCTestCase {
         XCTAssertEqual(expected, text.length)
     }
 
+    /// Lays the text out as a page does, and gives each character's place and line.
+    private func places(_ paragraphs: [String], size: Double, width: CGFloat, justify: Bool, spacing: Double = 0) -> (text: NSString, x: [CGFloat], line: [CGFloat]) {
+        var settings = ReaderSettings()
+        settings.fontSize = size
+        settings.justify = justify
+        settings.letterSpacing = spacing
+        let renderer = ChapterRenderer(settings: settings, palette: .resolve(.light, systemDark: false), contentWidth: width)
+        let detail = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1, contentParagraphs: paragraphs)
+        let layout = ChapterLayout(chapterId: "c", text: renderer.render(title: "T", blocks: ChapterContent.blocks(for: detail)),
+                                   pageSize: CGSize(width: width, height: 20_000))
+        var x: [CGFloat] = [], line: [CGFloat] = []
+        for i in 0..<layout.length {
+            let glyph = layout.layoutManager.glyphIndexForCharacter(at: i)
+            x.append(layout.layoutManager.location(forGlyphAt: glyph).x)
+            line.append(layout.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY)
+        }
+        return (layout.storage.string as NSString, x, line)
+    }
+
+    func testJustifyingNeverSpreadsLetters() {
+        let samples = [["The lamplighters came out at dusk.", "“Again?” she asked. He nodded."],
+                       ["The lamplighters came out at dusk, and one by one the streets turned gold. Extraordinarily complicated "
+                        + "constellations illuminated the cartographer’s uncomfortable accommodation, and nobody understood why it was so."]]
+        let space = unichar(32)
+        var widened = 0
+        for sample in samples {
+            for width in [180, 260, 330] as [CGFloat] {
+                for size in [19, 26, 34, 40] as [Double] {
+                    for spacing in [0, 1.5] as [Double] {
+                        let plain = places(sample, size: size, width: width, justify: false, spacing: spacing)
+                        let full = places(sample, size: size, width: width, justify: true, spacing: spacing)
+                        XCTAssertEqual(plain.text, full.text, "no character is added")
+                        for i in 1..<full.text.length where full.line[i] == full.line[i - 1] && plain.line[i] == plain.line[i - 1] {
+                            let grown = (full.x[i] - full.x[i - 1]) - (plain.x[i] - plain.x[i - 1])
+                            if full.text.character(at: i - 1) == space {
+                                XCTAssertGreaterThan(grown, -0.6)
+                                XCTAssertLessThanOrEqual(grown, CGFloat(size) * 0.4 + 0.6, "gaps grow moderately")
+                                if grown > 0.6 { widened += 1 }
+                            } else {
+                                XCTAssertEqual(grown, 0, accuracy: 0.6, "“\(full.text.substring(with: NSRange(location: i - 1, length: 2)))” is spread at \(size) pt, \(width) wide")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(widened, 20, "lines are still filled")
+    }
+
+    func testJustifyingALongChapterIsQuick() {
+        let paragraph = String(repeating: "The lamplighters came out at dusk, and one by one the streets of the harbour turned gold. ", count: 6)
+        let start = Date()
+        let text = places([paragraph], size: 19, width: 330, justify: true).text
+        XCTAssertGreaterThan(text.length, 500)
+        let once = Date().timeIntervalSince(start)
+        let long = Array(repeating: paragraph, count: 80)
+        var settings = ReaderSettings()
+        settings.fontSize = 19
+        let detail = ChapterDetail(id: "c", novelId: "n", title: "T", number: 1, contentParagraphs: long)
+        for justify in [false, true] {
+            settings.justify = justify
+            let from = Date()
+            let rendered = ChapterRenderer(settings: settings, palette: .resolve(.light, systemDark: false), contentWidth: 330)
+                .render(title: "T", blocks: ChapterContent.blocks(for: detail))
+            _ = ChapterLayout(chapterId: "c", text: rendered, pageSize: CGSize(width: 330, height: 560))
+            let took = Date().timeIntervalSince(from)
+            print("layout of \(rendered.length) characters, justify \(justify): \(Int(took * 1000)) ms (first \(Int(once * 1000)) ms)")
+            XCTAssertLessThan(took, 4)
+        }
+    }
+
     func testPageLookupAndRelayoutKeepsPlace() {
         let small = ChapterLayout(chapterId: "c", text: sampleText(), pageSize: CGSize(width: 330, height: 560))
         let page = small.pageCount / 2

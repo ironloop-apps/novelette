@@ -1507,6 +1507,33 @@ final class ReaderTours: ScreenshotTests {
         snap("22-reader-settings-tap-guide")
     }
 
+    /// Justify is on by default; large type on a narrow page is where it can go wrong.
+    func testJustifiedLargeType() {
+        launch(["-readerTheme", "sepia", "-readerFontSize", "30"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3 " + page(1))
+        app.swipeLeft()
+        waitForState(containing: page(2))
+        sleep(1)
+        snap("23-justified-large-page")
+        showControls()
+        wait("reader.settings").tap()
+        wait("settings.preview")
+        sleep(1)
+        snap("24-justified-large-reader-settings")
+        closeReaderSettings()
+        showControls()
+        wait("reader.close").tap()
+        wait("novel.title")
+        app.navigationBars.buttons.firstMatch.tap()
+        tab("Settings").tap()
+        scrollTo("settings.reader").tap()
+        wait("settings.preview")
+        sleep(1)
+        snap("25-justified-large-settings-reading")
+    }
+
     /// The default slide pager: a swipe down closes the reader (the system's zoom dismissal,
     /// iOS 18+), a swipe sideways still turns the page.
     func testPagedSwipeDownCloses() throws {
