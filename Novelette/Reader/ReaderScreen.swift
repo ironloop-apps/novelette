@@ -331,6 +331,18 @@ struct ReaderSettingsForm: View {
                         .onChange(of: app.reader.keepAwake) { _, on in if books != nil { ScreenAwake.touched(on: on) } }
                     if !forBook { Toggle("Copy button in the reader", isOn: $app.reader.showCopyButton) }
                 }
+                if books != false, app.ai.enabled, app.ai.known(.marginNotes) {
+                    Section {
+                        Toggle("Margin notes", isOn: Binding(get: { app.ai.chosen(.marginNotes) }, set: { on in
+                            // Back on, the ones put away one by one are there again.
+                            if on { MarginNotesSession.showHidden(in: app.store) }
+                            app.ai.set(.marginNotes, on)
+                        }))
+                        .accessibilityIdentifier("settings.marginNotes")
+                    } footer: {
+                        Text("A dot in the margin beside a word or a hint worth a note. Off and on again brings back notes you've hidden.")
+                    }
+                }
                 if books != false {
                     Section {
                         Toggle("Whole book at once", isOn: $app.reader.wholeBook)

@@ -1081,6 +1081,7 @@ final class BookReaderModel {
     }
 
     func pageShown() {
+        if !isShown { askNotes() }
         if shownAt == nil { shownAt = Date() }
         isShown = true
     }
@@ -1279,7 +1280,7 @@ final class BookReaderModel {
     /// Gives the page the keyboard, set by the web view.
     @ObservationIgnored var focusPage: (() -> Void)?
     /// Whether something over the page has the keys.
-    var keysTaken: Bool { panelOpen || selection != nil || explainSelection != nil || whoSelection != nil || tappedHighlight != nil || picture != nil }
+    var keysTaken: Bool { panelOpen || selection != nil || explainSelection != nil || whoSelection != nil || openedNote != nil || tappedHighlight != nil || picture != nil }
 
     // MARK: The end
 
@@ -1769,9 +1770,9 @@ final class BookReaderModel {
         return nil
     }
 
-    func edgeDocument(_ work: EdgeWork) -> (html: String, highlights: String)? {
+    func edgeDocument(_ work: EdgeWork) -> (html: String, highlights: String, notes: String)? {
         guard let lastPalette, items.indices.contains(work.section) else { return nil }
-        return (document(section: work.section, palette: lastPalette), highlightList)
+        return (document(section: work.section, palette: lastPalette), highlightList, noteList([items[work.section]]))
     }
 
     func keepEdge(_ image: UIImage, for work: EdgeWork, stamp: EdgeStamp) {
@@ -2044,6 +2045,7 @@ final class BookReaderModel {
                     known?.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     held = known
                     if !closed || isStored(now) { writeNote() }
+                    if !closed { askNotes() }
                 } catch {
                     // Another device may have read on by the time it gets through, so the server is
                     // asked first.
@@ -2143,6 +2145,46 @@ final class BookReaderModel {
                     "after": e.quoteAfter ?? "", "progression": e.progression.map { "\($0)" } ?? ""]
         }
         return (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+
+    // MARK: Margin notes
+
+    /// The book's notes, set when the reader opens; nil where they are switched off.
+    var margin: MarginNotesSession?
+    /// The one open beside its mark.
+    var openedNote: OpenNote?
+
+    func paintNotes() {
+        guard margin != nil else { return }
+        run("paintNotes(\(noteList(windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items)))")
+    }
+
+    /// The marks to draw in these sections. The page leaves out what it can't find exactly once.
+    private func noteList(_ shown: [PublicationReadingOrderItem]) -> String {
+        guard let margin, app.ai.on(.marginNotes) else { return "[]" }
+        let list = shown.flatMap { item in margin.notes(in: item.position).map { ["id": $0.id, "resource": item.resource.id, "anchor": $0.anchor] } }
+        return (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+
+    /// More have come, one was hidden, or they were switched on or off.
+    func notesChanged() {
+        dropEdges()
+        paintNotes()
+    }
+
+    func openNote(_ id: String, mark: CGRect?, words: CGRect?) {
+        guard let note = margin?.note(id) else { return }
+        if panelOpen { closePanels += 1; run("unmarkSelection()"); return }
+        openedNote = OpenNote(note: note, mark: mark, words: words)
+    }
+
+    /// The place was saved, or the book has just opened: the server tells as far as that.
+    private func askNotes() {
+        guard let margin, visit == nil, app.ai.on(.marginNotes), let locator, let item = items.first(where: { $0.resource.id == locator.resourceId }) else { return }
+        let position = item.position, progression = locator.progression ?? 0, length = item.resource.textLength
+        Task { [weak self] in
+            if await margin.reach(position: position, progression: progression, length: length) { self?.notesChanged() }
+        }
     }
 
     func saveHighlight(_ s: BookSelection) {
@@ -2293,6 +2335,11 @@ enum BookHTML {
         <style id="nv-colours">\(colours(palette))</style>
         <style>
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
+        #nv-notes { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+        .nv-note { position: absolute; margin: 0; padding: 0; border: 0; height: 44px; background: none; -webkit-appearance: none; -webkit-tap-highlight-color: transparent;
+                   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        .nv-note::after { content: ''; position: absolute; top: 18.5px; left: var(--dot); width: 7px; height: 7px; border-radius: 50%;
+                          background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))99; }
         ::highlight(nv-cited), ::highlight(nv-held) { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))40; }
         </style></head><body>
         \(nav.0)
@@ -2512,7 +2559,7 @@ enum BookHTML {
             post({ type: 'position', token: docToken, resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q, chapter: chapterIn(secs[i], p, start, end),
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
                           + ' h=' + window.innerHeight + ' insets=' + insets().join(',') + ' text=' + Math.round(secs[i].offsetHeight)
-                          + ' fonts=' + Array.from(document.fonts || []).filter(f => f.status === 'loaded').length + ' reflows=' + reflows
+                          + ' fonts=' + Array.from(document.fonts || []).filter(f => f.status === 'loaded').length + ' reflows=' + reflows + ' notes=' + notes.filter(n => Math.floor((n.e.offsetLeft + 1) / W()) === p).length
                           + ' ' + goTrace + ' moves=' + moves.join('>') + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
@@ -2854,13 +2901,15 @@ enum BookHTML {
         });
         let hlDown = false;
         document.addEventListener('touchstart', (e) => {
-          hlDown = !!(e.touches.length === 1 && e.target.closest && e.target.closest('mark.nv-hl'));
+          hlDown = !!(e.touches.length === 1 && e.target.closest && e.target.closest('mark.nv-hl, .nv-note'));
           if (hlDown) post({ type: 'highlightTouch', down: true });
         }, { passive: true, capture: true });
         const hlUp = () => { if (hlDown) { hlDown = false; post({ type: 'highlightTouch', down: false }); } };
         document.addEventListener('touchend', hlUp, true);
         document.addEventListener('touchcancel', hlUp, true);
         document.addEventListener('click', (e) => {
+          const note = e.target.closest && e.target.closest('.nv-note');
+          if (note) { e.stopPropagation(); noteTapped(note, e.detail ? e.clientY : note.getBoundingClientRect().top + 22); return; }
           const m = e.target.closest && e.target.closest('mark.nv-hl');
           if (m) { e.stopPropagation(); post({ type: 'highlight', id: m.dataset.id }); }
         }, true);
@@ -2904,7 +2953,69 @@ enum BookHTML {
         document.addEventListener('touchcancel', letPictureGo, true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
-        function keepPlace() {
+        function keepPlace() { holdPlace(); placeNotes(); }
+        // Margin notes: a dot beside the line, in the margin and outside the text's flow, so nothing
+        // moves and no page is added. Drawn in the page, so it turns with it.
+        let notes = [];
+        const noteBox = document.createElement('div'); noteBox.id = 'nv-notes'; document.body.appendChild(noteBox);
+        // Where the words stand, when they stand there once and only once.
+        function onlyOnce(section, words, whole, bare) {
+          const skip = /[\\s\\u00ad\\u200b]/, w = Array.from({ length: words.length }, (_, i) => words[i]).filter(c => !skip.test(c)).join('');
+          const i = w ? bare.text.indexOf(w) : -1;
+          if (i < 0 || bare.text.indexOf(w, i + 1) >= 0) return null;
+          const pieces = piecesOf(whole, bare.at[i], bare.at[i + w.length - 1] + 1); if (!pieces.length) return null;
+          const last = pieces[pieces.length - 1], r = document.createRange();
+          r.setStart(pieces[0].node, pieces[0].from); r.setEnd(last.node, last.to);
+          return r;
+        }
+        function paintNotes(list) {
+          noteBox.textContent = ''; notes = [];
+          for (const s of sections()) {
+            const mine = list.filter(n => n.resource === s.dataset.resource); if (!mine.length) continue;
+            const whole = textOf(s), skip = /[\\s\\u00ad\\u200b]/, bare = { text: '', at: [] };
+            for (let i = 0; i < whole.text.length; i++) if (!skip.test(whole.text[i])) { bare.at.push(i); bare.text += whole.text[i]; }
+            for (const n of mine) {
+              const range = onlyOnce(s, n.anchor, whole, bare); if (!range) continue;
+              const e = document.createElement('button'); e.className = 'nv-note'; e.dataset.id = n.id; e.setAttribute('aria-label', 'Note on ' + n.anchor);
+              noteBox.appendChild(e); notes.push({ e, range, id: n.id });
+            }
+          }
+          placeNotes();
+        }
+        function placeNotes() {
+          if (!notes.length) return;
+          const pad = paged ? parseFloat(getComputedStyle(document.body).paddingLeft) || 0 : (window.innerWidth - document.body.clientWidth) / 2;
+          const looks = getComputedStyle(document.body), taken = [];
+          // A spread puts two columns on a screen, with one margin on the left and one on the right.
+          const spread = paged && (parseFloat(looks.columnWidth) || W()) + (parseFloat(looks.columnGap) || 0) < W() - 1;
+          // Close to the text; the whole margin takes the tap where it is narrow, and no part of the text does.
+          const away = Math.min(pad / 2, 16), wide = pad >= 44 ? 44 : Math.max(pad, 28);
+          for (const n of notes) {
+            const r = startRect(n.range); if (!r || !r.height) { n.e.hidden = true; continue; }
+            const x = paged ? docX(r) : r.left, p = paged ? Math.floor((x + 1) / W()) : 0;
+            const left = spread && x - p * W() < W() / 2 - 1;
+            let y = r.top + r.height / 2 + (paged ? 0 : window.scrollY);
+            while (taken.some(t => t.p === p && t.left === left && Math.abs(t.y - y) < 14)) y += 14;
+            taken.push({ p, left, y });
+            n.e.hidden = false; n.e.style.width = wide + 'px'; n.e.style.top = (y - 22) + 'px';
+            const text = left ? p * W() + pad : (p + 1) * W() - pad;
+            const from = pad >= 44 ? (left ? text - wide : text) : left ? p * W() : (p + 1) * W() - wide;
+            n.e.style.left = from + 'px';
+            n.e.style.setProperty('--dot', (text + (left ? -away : away) - 3.5 - from) + 'px');
+          }
+        }
+        function noteTapped(e, y) {
+          // Two on neighbouring lines share their room: the nearer dot is the one meant.
+          const at = e => e.getBoundingClientRect(), left = at(e).left;
+          const n = notes.filter(n => !n.e.hidden && Math.abs(at(n.e).left - left) < 1)
+            .sort((a, b) => Math.abs(at(a.e).top + 22 - y) - Math.abs(at(b.e).top + 22 - y))[0];
+          if (!n) return;
+          e = n.e;
+          if (window.Highlight && CSS.highlights) CSS.highlights.set('nv-held', new Highlight(n.range));
+          const b = e.getBoundingClientRect(), dot = parseFloat(e.style.getPropertyValue('--dot'));
+          post({ type: 'note', id: n.id, mark: [b.left + dot, b.top + 18.5, 7, 7], rect: boxOf(n.range) });
+        }
+        function holdPlace() {
           if (!placed) return;
           if (peeked !== 0) { reflowed(); return; }
           if (held && held.end) {
@@ -3201,11 +3312,13 @@ struct BookReaderView: View {
                          attachmentAnchor: heldAnchor(model.whoSelection)) { selection in
                     personCard(selection, model)
                 }
+                .modifier(NotePopover(model: model, wide: wide, card: noteCard))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
                 // The low sheet on iPhone comes up over the foot of the page: words there move clear of it.
-                .offset(y: -lift(model.whoSelection))
+                .offset(y: -lift(model.whoSelection?.rect ?? model.openedNote?.words))
                 .ignoresSafeArea()
                 .animation(reduceMotion ? nil : .snappy, value: model.whoSelection)
+                .animation(reduceMotion ? nil : .snappy, value: model.openedNote)
                 .id(model.viewID)
         } else {
             waiting
@@ -3222,6 +3335,14 @@ struct BookReaderView: View {
         }
         .readerPanelScheme(palette)
         .readerSheetSurface(palette)
+    }
+
+    private func noteCard(_ open: OpenNote, _ model: BookReaderModel) -> some View {
+        MarginNoteCard(open: open, label: { model.sectionLabel(position: $0) }, popover: wide,
+                       jump: { place, position in model.openedNote = nil; jumpTo(locator: place, position: position) },
+                       hide: { model.openedNote = nil; model.margin?.hide(open.note); model.notesChanged() })
+            .readerPanelScheme(palette)
+            .readerSheetSurface(palette)
     }
 
     private func heldDoors(_ selection: BookSelection, _ model: BookReaderModel) -> PersonDoors {
@@ -3259,8 +3380,8 @@ struct BookReaderView: View {
     }
 
     private static let cardHeight: CGFloat = 340
-    private func lift(_ selection: BookSelection?) -> CGFloat {
-        guard !wide, let words = selection?.rect, pageHeight > 0 else { return 0 }
+    private func lift(_ words: CGRect?) -> CGFloat {
+        guard !wide, let words, pageHeight > 0 else { return 0 }
         // The sheet's own height, and the strip under it by the home indicator.
         let top = pageHeight - Self.cardHeight - 40
         // Never so far that the words go off the top.
@@ -3366,6 +3487,7 @@ struct BookReaderView: View {
                 (showFind, showAfterword, showNext, tool) = (false, false, false, nil)
                 showCastMap = false
                 (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
+                model.openedNote = nil
                 // One sheet can't open while another is still going.
                 try? await Task.sleep(nanoseconds: 700_000_000)
             }
@@ -3404,7 +3526,7 @@ struct BookReaderView: View {
     }
 
     private var panelOpen: Bool {
-        bookPanelOpen || model?.explainSelection != nil || model?.whoSelection != nil || model?.selection != nil || model?.tappedHighlight != nil
+        bookPanelOpen || model?.explainSelection != nil || model?.whoSelection != nil || model?.openedNote != nil || model?.selection != nil || model?.tappedHighlight != nil
     }
 
     /// The footer readout is not layout; everything else re-renders the page.
@@ -3467,6 +3589,7 @@ struct BookReaderView: View {
             .modifier(BriefSheets(model: model, palette: palette, showCatchUp: $showCatchUp, showAfterword: $showAfterword, showNext: $showNext,
                                   jump: { jumpTo(locator: $0, position: $1) }, doors: model.map { panelDoors($0) { showCatchUp = false } }))
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
+            .modifier(NoteSheet(model: model, wide: wide, height: Self.cardHeight, on: app.ai.on(.marginNotes), card: noteCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .castMap(isPresented: $showCastMap, source: castMap, people: model?.people, doors: model.map { panelDoors($0) { showCastMap = false } })
             .modifier(BookPictureCover(model: model, palette: palette))
@@ -3493,6 +3616,7 @@ struct BookReaderView: View {
         m.ai = ai
         m.ask = ask
         m.find = BookFindSession(publicationId: request.book.id, api: app.api)
+        m.margin = MarginNotesSession(bookId: request.book.id, api: app.api, store: app.store)
         m.lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
         m.afterword = .afterword(request.book.id, app: app)
         m.talk = TalkSession(bookId: request.book.id, api: app.api, store: app.store) { [weak m] in (m?.placePosition, m?.finished ?? false) }
@@ -4272,6 +4396,9 @@ struct BookWebView: UIViewRepresentable {
                 if let id = body["id"] as? String, let entry = model.app.wordbank.entries.first(where: { $0.id.uuidString == id }) {
                     model.showHighlight(entry)
                 }
+            case "note":
+                lastHighlightTap = Date()
+                if let id = body["id"] as? String { model.openNote(id, mark: Self.rect(body["mark"]), words: Self.rect(body["rect"])) }
             case "pictureTouch":
                 pictureTouched = Date()
             case "picture":
@@ -4424,6 +4551,7 @@ struct BookWebView: UIViewRepresentable {
                 guard !Task.isCancelled, round == self.gate.round else { return }
                 self.gate.markPlaced()
                 self.model.paintHighlights()
+                self.model.paintNotes()
                 let waiting = self.queued
                 self.queued = []
                 for script in waiting { _ = try? await web.evaluateJavaScript(script) }
@@ -4850,7 +4978,7 @@ struct BookWebView: UIViewRepresentable {
                 ready = (try? await spare.evaluateJavaScript("document.readyState === 'complete' && typeof goTo === 'function'")) as? Bool ?? false
             }
             guard ready else { return nil }
-            _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(document.highlights)); true")
+            _ = try? await spare.evaluateJavaScript("goTo(\(BookHTML.js(work.resource)), '', \(work.direction > 0 ? 0 : 1), ''); paintHighlights(\(document.highlights)); paintNotes(\(document.notes)); true")
             _ = try? await spare.callAsyncJavaScript(
                 "const late = new Promise(r => setTimeout(r, 2000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 250)); return true;",
                 arguments: [:], in: nil, contentWorld: .page)

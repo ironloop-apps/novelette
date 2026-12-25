@@ -177,6 +177,9 @@ struct SampleTransport: Transport {
             if path.hasSuffix("/who") { return ok(SampleAI.who(book: id, upto: Int(q["upto"] ?? "") ?? 0)) }
             if path.hasSuffix("/relations") { return ok(SampleDiscovery.relations(book: id)) }
             return ok(SampleAI.previously(book: id, before: Int(q["before"] ?? "") ?? 1))
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/notes"):
+            if SampleAI.state == "offline" { throw URLError(.notConnectedToInternet) }
+            return ok(SampleCast.marginNotes(position: q["position"].flatMap { Int($0) }))
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/find"):
             if SampleDiscovery.findState == "offline" { throw URLError(.notConnectedToInternet) }
             return ok(SampleDiscovery.find(book: String(path.split(separator: "/")[3]), query: q["q"] ?? ""))

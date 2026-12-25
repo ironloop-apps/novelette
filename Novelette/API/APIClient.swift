@@ -407,6 +407,11 @@ final class APIClient: @unchecked Sendable {
     func publicationRelations(_ id: String, upto: Int?) async throws -> PublicationRelations {
         try await get("/api/v1/publications/\(esc(id))/relations", query: ["upto": upto.map { String($0) }])
     }
+    /// Margin notes up to the saved place and one page on; with `position`, one section's.
+    func marginNotes(_ id: String, position: Int? = nil) async throws -> [MarginNote] {
+        let list: MarginNoteList = try await get("/api/v1/publications/\(esc(id))/notes", query: ["position": position.map { String($0) }])
+        return list.notes ?? []
+    }
     /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
     func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }
     /// The earlier volumes' recaps and the combined story so far (never this book's own).

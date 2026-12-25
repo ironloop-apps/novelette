@@ -37,7 +37,7 @@ enum SampleBriefs {
         lock.lock(); defer { lock.unlock() }
         if let on = body?["enabled"] as? Bool { enabled = on }
         for (name, on) in body?["features"] as? [String: Bool] ?? [:] { features[name] = on }
-        return ["enabled": enabled, "features": ["libraryAsk": true].merging(features) { $1 }]
+        return ["enabled": enabled, "features": ["libraryAsk": true, "marginNotes": true, "clues": true].merging(features) { $1 }]
     }
 
     // MARK: The three texts

@@ -143,7 +143,7 @@ final class BookAIFeaturesTests: XCTestCase {
 
     func testEverythingStartsOnAndConnectionsGoWithWhosWho() throws {
         var state = AISwitchState()
-        XCTAssertTrue(AIFeature.allCases.filter { $0 != .libraryAsk }.allSatisfy(state.shown.on))
+        XCTAssertTrue(AIFeature.allCases.filter { !AISwitches.newest.contains($0) }.allSatisfy(state.shown.on))
         XCTAssertFalse(state.shown.on(.libraryAsk), "offered only once the server names it")
         XCTAssertTrue(try decode(AISwitches.self, #"{"enabled":true,"features":{"libraryAsk":true}}"#).on(.libraryAsk))
         state.set(.who, false)

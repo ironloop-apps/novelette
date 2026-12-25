@@ -38,7 +38,10 @@ final class BookPackages {
         if let data = try? JSONEncoder().encode(declined) { try? data.write(to: root.appendingPathComponent("declined.json"), options: .atomic) }
     }
 
+    private let store: OfflineStore
+
     init(store: OfflineStore) {
+        self.store = store
         root = store.root.appendingPathComponent("books", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: root.appendingPathComponent("index.json")),
@@ -157,6 +160,8 @@ final class BookPackages {
             let data = try JSONEncoder().encode(package)
             try data.write(to: dir.appendingPathComponent("package.json"), options: .atomic)
             bytes += Int64(data.count)
+            // The notes in its margins, as far as they may be told.
+            await MarginNotesSession.keep(book.id, api: api, store: store)
             installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
             saveIndex()
             jobs[book.id] = nil

@@ -5,8 +5,8 @@ import Foundation
 
 /// One tool with its own switch. The raw value is the server's name for it.
 enum AIFeature: String, CaseIterable, Codable, Hashable {
-    case previously, lost, series, who, connections, timeline, ask, talk, theories, explain, words, wordPractice
-    case afterword, year
+    case previously, lost, series, who, connections, timeline, ask, talk, theories, explain, marginNotes, words, wordPractice
+    case afterword, clues, year
     case libraryAsk, before, nextRead, mood, recommendations, tags
 
     enum Group: String, CaseIterable, Identifiable {
@@ -17,8 +17,8 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
 
     var group: Group {
         switch self {
-        case .previously, .lost, .series, .who, .connections, .timeline, .ask, .talk, .theories, .explain, .words, .wordPractice: return .reading
-        case .afterword, .year: return .finished
+        case .previously, .lost, .series, .who, .connections, .timeline, .ask, .talk, .theories, .explain, .marginNotes, .words, .wordPractice: return .reading
+        case .afterword, .clues, .year: return .finished
         case .libraryAsk, .before, .nextRead, .mood, .recommendations, .tags: return .choosing
         }
     }
@@ -34,10 +34,12 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .talk: return "Talk About the Book"
         case .theories: return "My Theories"
         case .explain: return "Explain"
+        case .marginNotes: return "Margin Notes"
         case .words: return "Word Explanations"
         case .wordPractice: return "Word Practice"
         case .afterword: return "After the Last Page"
         case .series: return "Catch Up: Earlier Books"
+        case .clues: return "The Clues You Missed"
         case .year: return "Year in Books Summary"
         case .libraryAsk: return "Ask Your Library"
         case .before: return "Before You Start"
@@ -60,10 +62,12 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .talk: return "A conversation about a book, only as far as you've read."
         case .theories: return "Your guesses, checked once you finish the book."
         case .explain: return "Explains a passage you select."
+        case .marginNotes: return "A small mark beside a word or a hint, with a short note behind it."
         case .words: return "What a saved word means in its sentence."
         case .wordPractice: return "Your saved words again, just before you'd forget them."
         case .afterword: return "The ending explained, once you've finished."
         case .series: return "What happened in the books before this one."
+        case .clues: return "What a mystery had told you all along, once you've finished."
         case .year: return "A few written lines about your reading year."
         case .libraryAsk: return "Answers from everything you've read, in all your books."
         case .before: return "What kind of read an unopened book is."
@@ -94,7 +98,8 @@ struct AISwitches: Codable, Equatable {
 
     /// The server names every tool it has. The newest is offered only once it does, as the app
     /// can be ahead of it; the others are older than the list.
-    func known(_ feature: AIFeature) -> Bool { feature != .libraryAsk || features[feature.rawValue] != nil }
+    func known(_ feature: AIFeature) -> Bool { !Self.newest.contains(feature) || features[feature.rawValue] != nil }
+    static let newest: Set<AIFeature> = [.libraryAsk, .marginNotes, .clues]
 
     /// Whether the tool may show at all.
     func on(_ feature: AIFeature) -> Bool {

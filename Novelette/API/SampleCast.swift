@@ -181,6 +181,7 @@ enum SampleCast {
                          "The harbour master counted his ships and pretended not to know them.", "“He'll come,” Wren said. “Corin always does, once there's nothing left to carry.”"]
             var text: [String] = met
             for round in 0..<10 {
+                text.append(asides[round].line)
                 text += scene
                 for i in [round * 3 + 3, round * 3 + 4] { text.append(Sample.prose[i % Sample.prose.count]) }
             }
@@ -188,6 +189,30 @@ enum SampleCast {
         default:
             return Sample.prose + ["Corin Halloway drowned that winter, and Wren burned every map she had."] + Sample.prose
         }
+    }
+
+    /// One line in each round of the scene that a margin note belongs to (`-marginNotes`).
+    private static let asides: [(line: String, anchor: String, kind: String, note: String)] = [
+        ("In the chandler's window an athanor stood cold.", "athanor", "word", "A furnace that keeps an even heat for days; alchemists used it."),
+        ("Somebody had chalked a pilcrow on the bollard.", "pilcrow", "word", "The paragraph sign, ¶."),
+        ("“You'll want a coin for the ferryman,” said the clerk.", "a coin for the ferryman", "allusion", "In Greek myth the dead pay Charon to be rowed across. He is joking, mostly."),
+        ("The dog watch was half over.", "dog watch", "knowledge", "Two short watches between four and eight in the evening, so that a crew's hours change from day to day."),
+        ("It still smelled of the fire on Tuesday.", "the fire on Tuesday", "earlier", "The street Wren had drawn is the one that burned."),
+        ("A binnacle lamp swung, and nobody steered.", "binnacle", "word", "The case beside the wheel that holds a ship's compass."),
+        ("The tide was making, by the sound of it.", "tide was making", "phrase", "Coming in."),
+        ("Someone whistled, which is bad luck on a quay.", "bad luck on a quay", "knowledge", "Whistling was said to call up a wind."),
+        ("They had an hour before slack water.", "slack water", "word", "The short while between tides when nothing moves."),
+        ("The lamps went out like the seven foolish virgins'.", "seven foolish virgins", "allusion", "A slip of the clerk's: in the parable there are five."),
+    ]
+
+    static let hasNotes = ProcessInfo.processInfo.arguments.contains("-marginNotes")
+    static func marginNotes(position: Int?) -> [String: Any] {
+        guard hasNotes, enabled, position ?? 1 == 1 else { return ["notes": [J]()] }
+        return ["notes": asides.map { aside -> J in
+            var note: J = ["position": 1, "resourceId": "res-1", "anchor": aside.anchor, "kind": aside.kind, "text": aside.note, "model": "claude"]
+            if aside.kind == "earlier" { note["earlier"] = ["position": 0, "resourceId": "res-0", "section": "Part 1", "quote": "it had burned on a Tuesday"] as J }
+            return note
+        }]
     }
 
     private static func inText(_ name: String) -> String { name.hasPrefix("The ") ? "the" + name.dropFirst(3) : name }
