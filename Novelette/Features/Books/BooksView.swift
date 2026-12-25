@@ -4006,6 +4006,7 @@ struct BookWebView: UIViewRepresentable {
             if model.chrome { model.chrome = false }
             let settings = model.app.reader
             if settings.mode == .paged, settings.turn == .curl {
+                if curling || bookCurl?.turning == true { waitingCurls.add(forward: dir > 0); return }
                 // Curl and Slide count the turn themselves, once it has happened.
                 if bookCurl?.turn(dir) != true { Task { await curl(dir, in: web) } }
             } else if settings.mode == .paged, settings.turn == .slide {
@@ -4020,6 +4021,15 @@ struct BookWebView: UIViewRepresentable {
         // MARK: Curl
 
         private(set) var bookCurl: BookCurl?
+        /// Taps during a curl. UIKit's curl can't be hurried, so they are turned without one after it.
+        private var waitingCurls = PendingTurns()
+
+        private func turnWaiting() {
+            while let forward = waitingCurls.next() {
+                model.notePageTurn()
+                web?.evaluateJavaScript("turn(\(forward ? 1 : -1))", completionHandler: nil)
+            }
+        }
 
         func setUpCurl(on web: WKWebView, gestures: Bool) {
             let made = BookCurl(web: web, gestures: gestures)
@@ -4039,6 +4049,7 @@ struct BookWebView: UIViewRepresentable {
                 if self.model.chrome { self.model.chrome = false }
             }
             made.turned = { [weak self] in self?.model.notePageTurn() }
+            made.landed = { [weak self] in self?.turnWaiting() }
             bookCurl = made
         }
 
@@ -4054,6 +4065,13 @@ struct BookWebView: UIViewRepresentable {
             made.begin = { [weak self, weak web] forward in
                 guard let self, let web else { return nil }
                 return await self.beginStackTurn(forward: forward, web: web)
+            }
+            // The turn before may have gone over a section's edge: the next one is of the page there.
+            made.ready = { [weak self] in
+                for _ in 0..<200 {
+                    guard let self, self.web?.window != nil, !(self.placed && !self.model.switching && self.model.isShown) else { return }
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                }
             }
             stack = made
         }
@@ -4324,7 +4342,7 @@ struct BookWebView: UIViewRepresentable {
         private func curl(_ dir: Int, in web: WKWebView) async {
             guard !curling, let host = web.superview else { return }
             curling = true
-            defer { if curlPager == nil { curling = false } }
+            defer { if curlPager == nil { curling = false; turnWaiting() } }
             model.notePageTurn()
             guard let before = try? await web.takeSnapshot(configuration: nil) else {
                 web.evaluateJavaScript("turn(\(dir))", completionHandler: nil); return
@@ -4357,6 +4375,7 @@ struct BookWebView: UIViewRepresentable {
                 pager.view.removeFromSuperview()
                 self?.curlPager = nil
                 self?.curling = false
+                self?.turnWaiting()
             }
         }
 

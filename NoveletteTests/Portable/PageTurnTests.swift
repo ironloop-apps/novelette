@@ -14,4 +14,17 @@ final class PageTurnTests: XCTestCase {
         XCTAssertTrue(PageTurn.commits(dx: -200, velocity: 0, width: 400, toLeft: true))
         XCTAssertTrue(PageTurn.commits(dx: 200, velocity: 0, width: 400, toLeft: false))
     }
+
+    func testEveryTapDuringATurnIsAPage() {
+        var waiting = PendingTurns()
+        XCTAssertNil(waiting.next())
+        for _ in 0..<4 { waiting.add(forward: true) }
+        XCTAssertEqual((0..<5).map { _ in waiting.next() }, [true, true, true, true, nil])
+        waiting.add(forward: true); waiting.add(forward: false)
+        XCTAssertTrue(waiting.isEmpty, "a tap back takes back one forward")
+        waiting.add(forward: false)
+        XCTAssertEqual(waiting.next(), false)
+        waiting.add(forward: true); waiting.clear()
+        XCTAssertNil(waiting.next())
+    }
 }

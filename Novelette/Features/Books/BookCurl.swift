@@ -26,6 +26,8 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     var began: () -> Void = {}
     /// The turn happened; called before the live page moves.
     var turned: () -> Void = {}
+    /// The curl is over and the live page is in place.
+    var landed: () -> Void = {}
     /// The edge a drag is pulling at.
     private var edgePull = 0
 
@@ -38,7 +40,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     private var preparedFor: (page: Int, count: Int, size: CGSize)?
     private var lastPlace: (page: Int, count: Int)?
     private var preparing = false
-    private var turning = false
+    private(set) var turning = false
     private var pendingStep = 0
     private var refreshScheduled = false
 
@@ -252,7 +254,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
 
     /// The curl landed: the live page moves on under the pictures, then they go.
     private func land(_ dir: Int) async {
-        defer { turning = false; pendingStep = 0 }
+        defer { turning = false; pendingStep = 0; landed() }
         turned()
         let moved = await step(dir)
         if moved {

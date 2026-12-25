@@ -11,3 +11,22 @@ enum PageTurn {
         return along > 300 || (progress > 0.4 && along > -300)
     }
 }
+
+/// Turns asked for while a page is still turning: each tap is a page, however quick.
+struct PendingTurns: Equatable {
+    /// Pages still to turn, forward when positive. A tap back takes back one forward.
+    private(set) var pages = 0
+    var isEmpty: Bool { pages == 0 }
+
+    mutating func add(forward: Bool) { pages += forward ? 1 : -1 }
+
+    /// The next turn to make, true for forward.
+    mutating func next() -> Bool? {
+        guard pages != 0 else { return nil }
+        let forward = pages > 0
+        pages -= forward ? 1 : -1
+        return forward
+    }
+
+    mutating func clear() { pages = 0 }
+}

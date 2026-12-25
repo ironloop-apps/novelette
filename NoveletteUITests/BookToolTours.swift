@@ -306,6 +306,19 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertEqual(element("book.page").label, page, "back on the very page")
     }
 
+    /// Two taps in quick succession are two pages, though the first is still turning.
+    func testQuickTapsTurnEveryPage() throws {
+        try XCTSkipIf(pad, "its sections are too short to go back two pages")
+        launch()
+        openBookPage()
+        openReader()
+        if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
+        XCTAssertTrue(element("book.page").label.hasPrefix("Page 3 "), element("book.page").label)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).doubleTap()
+        let first = expectation(for: NSPredicate(format: "label BEGINSWITH 'Page 1 '"), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [first], timeout: 8), .completed, "\(element("book.page").label) \(element("book.page").value ?? "")")
+    }
+
     /// From one file of the book to the next the page slides like any other, and letting go halfway
     /// puts it back.
     func testPagesSlideAcrossASectionEdge() {

@@ -28,10 +28,15 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
     var simultaneous = false
     /// Sets up a turn; nil at an end, where nothing moves.
     var begin: ((_ forward: Bool) async -> Turn?)?
+    /// Waits until the page can turn again, before a turn that was asked for during the last one.
+    var ready: (() async -> Void)?
     let pan = UIPanGestureRecognizer()
 
     private var turn: Turn?
     private var preparing = false
+    private var waiting = PendingTurns()
+    /// Ends the motion under way at once, at the place it is going to.
+    private var land: (() -> Void)?
     private var dx: CGFloat = 0
     private var endedVelocity: CGFloat?
     private let dim = UIView()
@@ -54,9 +59,11 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
     // MARK: Gesture
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard g === pan, !isBusy else { return g !== pan }
+        guard g === pan else { return true }
         let v = pan.velocity(in: host)
-        return abs(v.x) > abs(v.y)
+        guard abs(v.x) > abs(v.y) else { return false }
+        land?()
+        return !isBusy
     }
 
     /// Only alongside the page's own gestures (WebKit's, for a book): never alongside the
@@ -89,10 +96,19 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// A tap turn: the same motion, played through.
-    func animateTurn(forward: Bool, edge: @escaping () -> Void = {}) {
-        guard !isBusy else { return }
-        start(forward: forward, edge: edge) { [weak self] in
+    /// A tap turn: the same motion, played through. A tap during a turn ends that one at once and
+    /// turns the next page.
+    func animateTurn(forward: Bool) {
+        guard !isBusy else {
+            waiting.add(forward: forward)
+            land?()
+            return
+        }
+        play(forward: forward)
+    }
+
+    private func play(forward: Bool) {
+        start(forward: forward) { [weak self] in
             guard let self, let turn = self.turn, let host = self.host else { return }
             let w = host.bounds.width
             // A full drag's worth in the turning direction, then let it settle as a flick.
@@ -100,16 +116,28 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
             self.dx = 0
             self.apply()
             self.settle(velocity: sign * w * 3, forceCommit: true)
+            // More are waiting: no time to watch this one.
+            if !self.waiting.isEmpty { self.land?() }
         }
     }
 
-    private func start(forward: Bool, edge: @escaping () -> Void = {}, ready: @escaping () -> Void) {
+    private func playWaiting() {
+        guard !isBusy, !waiting.isEmpty else { return }
+        preparing = true
+        Task { @MainActor in
+            await ready?()
+            preparing = false
+            if let forward = waiting.next() { play(forward: forward) }
+        }
+    }
+
+    private func start(forward: Bool, ready: @escaping () -> Void) {
         guard let begin else { return }
         preparing = true
         Task { @MainActor in
             let prepared = await begin(forward)
             preparing = false
-            guard let prepared, let host else { edge(); return }
+            guard let prepared, let host else { playWaiting(); return }
             turn = prepared
             let moving = prepared.moving
             moving.layer.shadowColor = UIColor.black.cgColor
@@ -162,15 +190,29 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         let target: CGFloat = turn.stops ? 0 : turn.outgoing ? (commit ? -s * w : 0) : (commit ? 0 : -s * w)
         let remaining = max(abs(target - turn.moving.transform.tx), 1)
         let spring = min(max(abs(along) / remaining, 0), 8)
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.land = nil
+            turn.moving.layer.removeAllAnimations()
+            self.dim.layer.removeAllAnimations()
+            turn.moving.layer.shadowOpacity = 0
+            self.dim.removeFromSuperview()
+            self.turn = nil
+            // At the ends of a book there is nothing more to turn to.
+            if turn.stops { self.waiting.clear() }
+            turn.done(commit)
+            self.playWaiting()
+        }
+        landing += 1
+        let mine = landing
+        land = finish
         UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: spring,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             turn.moving.transform = CGAffineTransform(translationX: target, y: 0)
             self.dim.alpha = turn.stops ? 0 : (turn.outgoing == commit) ? 0 : Self.dimAlpha
         } completion: { _ in
-            turn.moving.layer.shadowOpacity = 0
-            self.dim.removeFromSuperview()
-            self.turn = nil
-            turn.done(commit)
+            if self.landing == mine { self.land?() }
         }
     }
+    private var landing = 0
 }
