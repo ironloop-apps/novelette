@@ -39,6 +39,10 @@ struct SampleTransport: Transport {
             case path.hasPrefix("/api/v1/admin/mark-read/"):
                 SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
                 return empty
+            case path == "/api/v1/admin/migrate/execute":
+                return ok(["status": "ok", "to": body["to"] ?? "", "read": 2, "matched": ProcessInfo.processInfo.arguments.contains("-migrateLoss") ? 1 : 2])
+            case path.hasPrefix("/api/v1/admin/refresh/chapter/"):
+                return ok(Sample.chapterJSON(String(path.split(separator: "/").last ?? "")))
             case path.hasPrefix("/api/v1/admin/refresh/novel/"):
                 SampleReads.checked(String(path.split(separator: "/").last ?? ""))
                 return ok(["status": "queued"])
@@ -213,6 +217,8 @@ struct SampleTransport: Transport {
             }
             return ok(book)
         case path == "/api/v1/covers":
+            // With `-chaptersOffline`, a chapter's own pictures only from this device.
+            if (q["url"] ?? "").contains("chart"), ProcessInfo.processInfo.arguments.contains("-chaptersOffline") { throw URLError(.notConnectedToInternet) }
             return (Sample.coverPNG(for: q["url"] ?? ""), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case path == "/api/v1/genres":
             let groups: [J] = [["source": "lanternhall", "genres": ["fantasy", "mystery", "slice of life"]],
@@ -234,6 +240,9 @@ struct SampleTransport: Transport {
             return ok(["updates": Sample.novels.prefix(4).enumerated().map { i, n -> J in
                 Sample.summaryJSON(n, extra: ["unreadCount": SampleReads.unread(n.id, [3, 1, 12, 2][i]), "latestChapterAt": Sample.iso(hoursAgo: Double(i * 5 + 1))])
             }])
+        // `-historyOffline`: only what was saved last time.
+        case path == "/api/v1/admin/history" && ProcessInfo.processInfo.arguments.contains("-historyOffline"):
+            throw URLError(.notConnectedToInternet)
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
                 "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
@@ -282,6 +291,7 @@ struct SampleTransport: Transport {
             return ok(["items": Sample.novels.suffix(4).map { Sample.summaryJSON($0) } as [J]])
         case path.hasSuffix("/chapters") && path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
+            if Sample.unlisted { return ok(["items": [J]()]) }
             return ok(["items": (1...Sample.chapters(in: id)).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
         case path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
@@ -290,12 +300,21 @@ struct SampleTransport: Transport {
             json["description"] = n.blurb
             json["author"] = n.author
             json["chapterCount"] = Sample.chapters(in: id)
-            json["chaptersHydrated"] = true
+            json["chaptersHydrated"] = !Sample.unlisted
+            if Sample.unlisted { json["chapterCount"] = 0 }
             return ok(json)
         case path.hasPrefix("/api/v1/chapters/"):
             let id = String(path.split(separator: "/")[3])
             // `-lostChapter`: a chapter its source no longer has.
             if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
+            // `-chaptersOffline`: read lately or downloaded, or not at all.
+            if ProcessInfo.processInfo.arguments.contains("-chaptersOffline") { throw URLError(.notConnectedToInternet) }
+            // `-brokenChapter 4`: the source won't give that one.
+            if Sample.argument("-brokenChapter") == id.components(separatedBy: "-c").last {
+                return json(502, ["error": "chapter upstream fetch: lanternhall sent an empty chapter"])
+            }
+            // `-slowChapter 4`: that chapter takes its source 25 seconds.
+            if Sample.argument("-slowChapter") == id.components(separatedBy: "-c").last { try? await Task.sleep(nanoseconds: 25_000_000_000) }
             // For the tours: a slow source, to prove the reader can be closed while loading.
             if ProcessInfo.processInfo.arguments.contains("-slowChapters") { try? await Task.sleep(nanoseconds: 8_000_000_000) }
             return ok(Sample.chapterJSON(id))
@@ -468,6 +487,13 @@ enum Sample {
         ])
     }
 
+    /// What follows a launch argument.
+    static func argument(_ flag: String) -> String? {
+        let all = ProcessInfo.processInfo.arguments
+        guard let i = all.firstIndex(of: flag), i + 1 < all.count else { return nil }
+        return all[i + 1]
+    }
+
     static func chapterSummaryJSON(novel: String, number: Int) -> [String: Any] {
         var json: [String: Any] = [
             "id": "\(novel)-c\(number)", "novelId": novel, "source": "lanternhall",
@@ -482,6 +508,13 @@ enum Sample {
 
     /// `-otherDevice`: the place hasn't been asked for yet.
     nonisolated(unsafe) static var firstPlace = true
+
+    /// `-lateChapterList 6`: for so many seconds the server has no novel's chapters yet.
+    private static let started = Date()
+    static var unlisted: Bool {
+        guard let late = argument("-lateChapterList").flatMap(Double.init) else { return false }
+        return Date().timeIntervalSince(started) < late
+    }
 
     /// `-bookPicture`: a picture at the start of each part.
     static let plate = ProcessInfo.processInfo.arguments.contains("-bookPicture")
@@ -525,6 +558,10 @@ enum Sample {
             blocks.append(b)
         }
         add("h2", "Part \(number): Embers")
+        // `-chapterPicture`: one at the start of each chapter.
+        if ProcessInfo.processInfo.arguments.contains("-chapterPicture") {
+            add("p", "", html: "<img src=\"https://img.example.invalid/chart-\(number).png\" alt=\"A chart\">")
+        }
         for round in 0..<4 {
             for (i, p) in prose.enumerated() {
                 if round == 0 && i == 2 {
@@ -537,7 +574,7 @@ enum Sample {
         }
         var json: [String: Any] = [
             "id": id, "novelId": novel, "source": "lanternhall", "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)",
-            "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
+            "number": number, "url": "https://lanternhall.example.invalid/\(id)", "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
         ]
         if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] as J }
         if number < chapters(in: novel) { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }

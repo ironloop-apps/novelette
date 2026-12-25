@@ -79,6 +79,9 @@ struct ReaderScreen: View {
         .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
             ChapterListSheet(model: model).readerPanelScheme(palette).readerSheetSurface(palette)
         }
+        .sheet(item: $model.lookup, onDismiss: { model.lookupClosed?() }) { words in
+            WordLookupSheet(selection: words, novel: model.novelTitle).readerPanelScheme(palette).readerSheetSurface(palette)
+        }
     }
 
     private var page: some View {
@@ -98,13 +101,25 @@ struct ReaderScreen: View {
                 .ignoresSafeArea()
             }
             if model.isLoading {
-                ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
+                VStack(spacing: 14) {
+                    ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
+                    if model.slow {
+                        Text(ReaderModel.stillTrying).font(.footnote).foregroundStyle(Color(palette.secondary)).accessibilityIdentifier("reader.slow")
+                    }
+                }
             } else if model.current == nil, let error = model.loadError {
                 errorView(error)
             }
             if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ChapterProgressLine(model: model, palette: palette)
             }
+            if let look = model.look, model.trouble == nil, model.waitingText == nil, !model.isLoading {
+                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.lookMoved, backTitle: "Back to \(look.label)")
+                    .readerPanelScheme(palette)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let trouble = model.trouble { ReaderTrouble(model: model, trouble: trouble).readerPanelScheme(palette) }
+            if let text = model.waitingText { ReaderWaiting(text: text).readerPanelScheme(palette) }
         }
     }
 
@@ -117,8 +132,9 @@ struct ReaderScreen: View {
             copy: app.reader.showCopyButton ? copyChapter : nil,
             readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged,
                                             rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft)),
-            canGoPrevious: model.current != nil && model.previous(before: model.currentId) != nil,
-            canGoNext: model.current != nil && model.next(after: model.currentId) != nil,
+            // Also with a chapter that won't load: they lead past it.
+            canGoPrevious: model.previous(before: model.currentId) != nil,
+            canGoNext: model.next(after: model.currentId) != nil,
             // Clears the request that presents the reader, the same path the system's swipe down
             // takes, rather than the environment's dismiss, which a close while loading sometimes missed.
             close: leave,
@@ -134,7 +150,19 @@ struct ReaderScreen: View {
                 contentsShown: $model.showChapters,
                 contents: { AnyView(ChapterListSheet(model: model).environment(app)) },
                 settingsShown: $model.showSettings,
-                settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil)
+                settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil,
+            more: model.current == nil ? nil : .init(id: "reader.more", items: { AnyView(chapterActions) }))
+    }
+
+    /// For a chapter whose text is garbled or cut short, or read better at its source.
+    @ViewBuilder private var chapterActions: some View {
+        Button { Task { await model.fetchAgain() } } label: { Label("Fetch Chapter Again", systemImage: "arrow.clockwise") }
+            .disabled(model.fetchingAgain)
+            .accessibilityIdentifier("reader.fetchAgain")
+        if let url = model.original(of: model.currentId) {
+            Link(destination: url) { Label("Open Original Page", systemImage: "safari") }
+                .accessibilityIdentifier("reader.original")
+        }
     }
 
     private func leave() {
@@ -154,7 +182,13 @@ struct ReaderScreen: View {
         } description: {
             Text(error)
         } actions: {
-            Button("Try Again") { Task { await model.retry() } }.glassProminentButton()
+            Button("Try Again") { Task { await model.retry() } }.glassProminentButton().accessibilityIdentifier("reader.retry")
+            if model.canSkip(model.currentId) {
+                Button("Skip to the Next Chapter") { Task { await model.skip(model.currentId) } }.accessibilityIdentifier("reader.skip")
+            }
+            if let url = model.original(of: model.currentId) {
+                Link("Open Original Page", destination: url).accessibilityIdentifier("reader.original")
+            }
         }
         .foregroundStyle(Color(palette.text))
     }
@@ -713,6 +747,71 @@ private struct ChapterReadout: View {
             .sensoryFeedback(.selection, trigger: page) { _, _ in paged && held != nil }
             .onDisappear { model.isScrubbing = false }
         }
+    }
+}
+
+/// Over the page: the chapter gone on to didn't come, why, and what can be done.
+private struct ReaderTrouble: View {
+    let model: ReaderModel
+    let trouble: ReaderModel.Trouble
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Couldn't load “\(trouble.title)”").font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Spacer(minLength: 8)
+                    CardCloseButton(id: "reader.trouble.close") { model.forgetTrouble() }
+                }
+                Text(trouble.reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("reader.trouble.reason")
+                HStack(spacing: 10) {
+                    Button("Try Again") { Task { await model.open(trouble.chapter, atEnd: !trouble.forward, startIfFinished: true) } }
+                        .glassProminentButton().accessibilityIdentifier("reader.trouble.retry")
+                    if model.canSkip(trouble.chapter, forward: trouble.forward) {
+                        Button("Skip It") { Task { await model.skip(trouble.chapter, forward: trouble.forward) } }
+                            .glassButton().accessibilityIdentifier("reader.trouble.skip")
+                    }
+                    if let url = model.original(of: trouble.chapter) {
+                        Link(destination: url) { Label("Original", systemImage: "safari") }
+                            .glassButton().accessibilityIdentifier("reader.trouble.original")
+                    }
+                }
+                .font(.footnote.weight(.medium))
+            }
+            .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
+            .frame(maxWidth: 520, alignment: .leading)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("reader.trouble")
+            .padding(.horizontal, 12).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// At the foot of the page while a chapter is on its way: what is being waited for.
+private struct ReaderWaiting: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(text).font(.footnote.weight(.medium))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .glassSurface(in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("reader.waiting")
+            .padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 

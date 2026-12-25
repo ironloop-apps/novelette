@@ -1216,7 +1216,8 @@ final class NovelTours: ScreenshotTests {
         snap("18-reader-jumped-chapter-5")
 
         // Paging back from the first page crosses into the previous chapter's last page.
-        tapAt(0.5, 0.88)
+        // Above the way back to the chapter left, which stands at the foot of the page.
+        tapAt(0.5, 0.75)
         waitForState(containing: "n-ember-c4 page")
         let label = readerState
         if let r = label.range(of: "page "), let ofR = label.range(of: " of ") {
@@ -1325,11 +1326,15 @@ final class ReaderTours: ScreenshotTests {
             sleep(2)
             app.terminate()
             launch(["-readerMode", mode, "-storeSuite", suite])
+            wait("reader.anchor", 15)
+            sleep(3)
+            print("restore \(mode): after relaunch \(place.offset)")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): after a relaunch, the chapter is open again at the place")
+            closeReader(mode)
             openFirstNovel()
             wait("novel.read").tap()
             sleep(3)
-            print("restore \(mode): after relaunch \(place.offset)")
-            XCTAssertEqual(place.offset, left.offset, "\(mode): after a relaunch, Continue opens at the place")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): and Continue opens at it")
             app.terminate()
         }
     }

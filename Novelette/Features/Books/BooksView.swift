@@ -5198,6 +5198,8 @@ struct WordLookupSheet: View {
     @Environment(\.dismiss) private var dismiss
     let selection: BookSelection
     var model: BookReaderModel? = nil
+    /// Looked up in a web novel: its title, kept with the word.
+    var novel: String? = nil
     @State private var result: LookupResult?
     @State private var resolved = false
     @State private var copied = false
@@ -5256,7 +5258,7 @@ struct WordLookupSheet: View {
                             else if let model { model.saveHighlight(selection) }
                             else {
                                 app.wordbank.add(WordbankEntry(kind: result == nil ? .passage : .word, word: text, lemma: result?.matched,
-                                                               sentence: selection.sentence, createdAt: Date()))
+                                                               sentence: selection.sentence, publicationTitle: novel, createdAt: Date()))
                             }
                             saved = true
                         }

@@ -1236,15 +1236,33 @@ final class LibraryViewController: UIViewController {
             })
         }
         if picked.contains(where: { !$0.autoDownloadNewChapters }) {
-            settings.append(UIAction(title: "Auto-Download On", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+            settings.append(UIAction(title: "Server Auto-Download On", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
                 self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: true))
             })
         }
         if picked.contains(where: \.autoDownloadNewChapters) {
-            settings.append(UIAction(title: "Auto-Download Off", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in
+            settings.append(UIAction(title: "Server Auto-Download Off", image: UIImage(systemName: "arrow.down.circle.dotted")) { [weak self] _ in
                 self?.bulk(.init(action: "autodownload", novelIds: ids, enabled: false))
             })
         }
+        if picked.contains(where: { !app.isKept($0.id) }) {
+            settings.append(UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "ipad.and.arrow.forward")) { [weak self] _ in
+                self?.app.setKept(ids, true)
+                self?.endSelecting()
+            })
+        }
+        if picked.contains(where: { app.isKept($0.id) }) {
+            settings.append(UIAction(title: "Stop Keeping on This Device", image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
+                self?.app.setKept(ids, false)
+                self?.endSelecting()
+            })
+        }
+        // Before a trip: one choice for all of them.
+        let device = UIMenu(title: "Download to This Device", image: UIImage(systemName: "arrow.down.circle"), children: [
+            UIAction(title: "Next 10 Chapters of Each") { [weak self] _ in self?.download(ids, ahead: 10) },
+            UIAction(title: "Next 25 Chapters of Each") { [weak self] _ in self?.download(ids, ahead: 25) },
+            UIAction(title: "All Unread Chapters") { [weak self] _ in self?.download(ids, ahead: .max) },
+        ])
         let cache = UIMenu(title: "Cache on Server", image: UIImage(systemName: "externaldrive"), children: [
             UIAction(title: "Next 10 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 10)) },
             UIAction(title: "Next 25 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 25)) },
@@ -1259,7 +1277,7 @@ final class LibraryViewController: UIViewController {
             self.confirmBulkRemove(from: self.actionsItem)
         }
         return [UIMenu(options: .displayInline, children: mark), UIMenu(options: .displayInline, children: settings),
-                UIMenu(options: .displayInline, children: [cache, refresh, remove])]
+                UIMenu(options: .displayInline, children: [device, cache, refresh, remove])]
     }
 
     @objc private func removeSelected() { confirmBulkRemove(from: removeItem) }
@@ -1271,6 +1289,11 @@ final class LibraryViewController: UIViewController {
         let alert = UIAlertController(title: "Remove \(ids.count) \(ids.count == 1 ? "novel" : "novels") from your Library?",
                                       message: "Reading history and device downloads are kept.", preferredStyle: .actionSheet)
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in self?.bulk(.init(action: "remove", novelIds: ids)) })
+        if ids.contains(where: { app.downloadCount(novel: $0) > 0 }) {
+            alert.addAction(UIAlertAction(title: "Remove and Delete Downloads", style: .destructive) { [weak self] _ in
+                self?.bulk(.init(action: "remove", novelIds: ids), deletingDownloads: true)
+            })
+        }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.popoverPresentationController?.sourceItem = item
         presenter.present(alert, animated: true)
@@ -1284,12 +1307,16 @@ final class LibraryViewController: UIViewController {
         if isEditing { setEditing(false, animated: true) }
     }
 
-    private func bulk(_ request: LibraryBulkRequest) {
+    private func bulk(_ request: LibraryBulkRequest, deletingDownloads: Bool = false) {
         Task {
             do {
                 let result = try await app.api.bulk(request)
-                await app.loadLibrary()
                 let failed = result.failed ?? []
+                if request.action == "remove" {
+                    let refused = Set(failed.map(\.novelId))
+                    app.dropped(request.novelIds.filter { !refused.contains($0) }, deletingDownloads: deletingDownloads)
+                }
+                await app.loadLibrary()
                 if failed.isEmpty {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     if isEditing { setEditing(false, animated: true) }
@@ -1386,8 +1413,14 @@ final class LibraryViewController: UIViewController {
                 let on = !novel.notifyNewChapters
                 self.app.attempt { try await self.app.setNotify(novel.id, on) }
             },
-            UIAction(title: novel.autoDownloadNewChapters ? "Stop Downloading New Chapters" : "Auto-Download New Chapters",
-                     image: UIImage(systemName: novel.autoDownloadNewChapters ? "arrow.down.circle.fill" : "arrow.down.circle")) { [weak self] _ in
+            // To this device, and to the server's cache: two different things.
+            UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "arrow.down.circle"),
+                     state: app.isKept(novel.id) ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.app.setKept([novel.id], !self.app.isKept(novel.id))
+            },
+            UIAction(title: "Server Auto-Download", image: UIImage(systemName: "square.and.arrow.down.on.square"),
+                     state: novel.autoDownloadNewChapters ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 let on = !novel.autoDownloadNewChapters
                 self.app.attempt { try await self.app.setAutoDownload(novel.id, on) }
@@ -1451,6 +1484,12 @@ final class LibraryViewController: UIViewController {
             guard let self else { return }
             self.app.attempt { try await self.app.removeFromLibrary(novel.id) }
         })
+        if app.downloadCount(novel: novel.id) > 0 {
+            alert.addAction(UIAlertAction(title: "Remove and Delete Downloads", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.app.attempt { try await self.app.removeFromLibrary(novel.id, deletingDownloads: true) }
+            })
+        }
         presenter.present(alert, animated: true)
     }
 
@@ -1458,7 +1497,8 @@ final class LibraryViewController: UIViewController {
         guard let navigation else { return }
         weak var sheet: UIViewController?
         sheet = navigation.presentSheet(MigrateSheet(novelId: novel.id, title: novel.title) { [weak self] target in
-            sheet?.dismiss(animated: true)
+            // From below: a question may still be going away on top of the sheet.
+            sheet?.presentingViewController?.dismiss(animated: true)
             guard let self else { return }
             Task { await self.app.loadLibrary() }
             self.navigation?.push(.novel(id: target, title: ""))
@@ -1469,24 +1509,51 @@ final class LibraryViewController: UIViewController {
     private func download(_ novel: LibraryNovel, ahead: Int? = nil) {
         Task {
             // As the novel's own page has it: saved for offline, and with the marks still to be sent.
-            await app.loadNovel(novel.id)
-            let entry = app.novelEntry(novel.id)
-            let chapters = entry.chapters
-            guard !chapters.isEmpty else { return showNotice(entry.error ?? "No chapters yet.") }
-            let downloads = app.downloads
-            let held = Set(chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-            let wanted = ahead.map { ReadMarks.ahead($0, in: chapters, held: held.contains) } ?? chapters
-            let chosen = wanted.filter { !held.contains($0.id) }
+            let plan = await app.planDownload([novel.id], ahead: ahead)
+            guard plan.without == 0 else { return showNotice(plan.error ?? "No chapters yet.") }
             let queue: @MainActor () -> Void = { [weak self] in
-                self?.showNotice(DownloadQueue.said(downloads.enqueue(chosen, novelTitle: novel.title)))
+                guard let self else { return }
+                self.showNotice(DownloadQueue.said(self.app.start(plan)))
             }
-            guard chosen.count > DownloadQueue.askAbove else { return queue() }
-            let alert = UIAlertController(title: "Download \(chosen.count) chapters?", message: "They download one after another, which takes a while.",
+            guard plan.count > DownloadQueue.askAbove else { return queue() }
+            let alert = UIAlertController(title: "Download \(plan.count) chapters?", message: DownloadQueue.takesTime,
                                           preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
             presenter.present(alert, animated: true)
         }
+    }
+
+    /// Several novels at once: their lists are looked at first, then one summary says what it comes to.
+    private func download(_ ids: [String], ahead: Int) {
+        countLabel.text = "Looking at \(ids.count) \(ids.count == 1 ? "novel" : "novels")…"
+        countLabel.sizeToFit()
+        actionsItem.isEnabled = false
+        Task {
+            let plan = await app.planDownload(ids, ahead: ahead)
+            // Done was tapped meanwhile: not wanted any more.
+            guard isEditing else { return }
+            endSelecting()
+            confirmDownload(plan)
+        }
+    }
+
+    private func confirmDownload(_ plan: AppModel.DownloadPlan) {
+        let some = plan.novels.filter { !$0.chapters.isEmpty }.count
+        var lines: [String] = []
+        if plan.without > 0 { lines.append("\(plan.without) \(plan.without == 1 ? "novel has" : "novels have") no chapter list here yet and \(plan.without == 1 ? "is" : "are") left out.") }
+        guard plan.count > 0 else {
+            return showNotice((["Nothing new to download."] + lines).joined(separator: " "))
+        }
+        lines.append(DownloadQueue.takesTime)
+        let alert = UIAlertController(title: "Download \(plan.count) \(plan.count == 1 ? "chapter" : "chapters") of \(some) \(some == 1 ? "novel" : "novels")?",
+                                      message: lines.joined(separator: "\n\n"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
+            self?.app.start(plan)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        })
+        presenter.present(alert, animated: true)
     }
 
     private func menu(for book: Publication) -> UIMenu {

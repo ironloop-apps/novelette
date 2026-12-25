@@ -106,6 +106,28 @@ enum ReadMarks {
         return list.filter { order($0) > order(last) }.min { order($0) < order($1) } ?? last
     }
 
+    /// Everything up to a chapter, or from it on, itself included: by the server's order, as the marks
+    /// themselves go. By number, "up to here" took other chapters where numbering starts over with
+    /// every volume.
+    static func upTo(_ id: String, in list: [ChapterSummary]) -> [ChapterSummary] {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return [] }
+        return list.filter { order($0) <= here }
+    }
+    static func from(_ id: String, in list: [ChapterSummary]) -> [ChapterSummary] {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return [] }
+        return list.filter { order($0) >= here }
+    }
+
+    /// How many chapters on from one to another, back when negative; nil when either isn't listed.
+    static func distance(from: String, to: String, in list: [ChapterSummary]) -> Int? {
+        let order = serverOrder(list)
+        let sorted = list.sorted { order($0) < order($1) }
+        guard let a = sorted.firstIndex(where: { $0.id == from }), let b = sorted.firstIndex(where: { $0.id == to }) else { return nil }
+        return b - a
+    }
+
     /// The chapter after this one, or before it.
     static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)
@@ -120,6 +142,12 @@ enum ReadMarks {
         let order = serverOrder(list)
         let last = list.filter(\.isRead).map(order).max() ?? -.infinity
         return Array(list.filter { order($0) > last && !held($0.id) }.sorted { order($0) < order($1) }.prefix(count))
+    }
+
+    /// What is missing of the next `count` chapters to read. Unlike `ahead`, asking again adds nothing
+    /// until some have been read.
+    static func missing(ofNext count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {
+        ahead(count, in: list) { _ in false }.filter { !held($0.id) }
     }
 
     /// The fewest marks that say the same: one for a whole novel or all of it up to a chapter, else

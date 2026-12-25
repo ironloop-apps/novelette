@@ -19,7 +19,7 @@ final class OfflineStore: @unchecked Sendable {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Novelette", isDirectory: true)
         self.root = base
-        for dir in ["cache", "chapters", "positions", "books"] {
+        for dir in ["cache", "chapters", "positions", "books", "recent", "pictures"] {
             try? FileManager.default.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
     }
@@ -120,12 +120,42 @@ final class OfflineStore: @unchecked Sendable {
     func hasChapter(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: url("chapters", id).path)
     }
-    /// Cached novel pages and chapter lists (what the reader re-fetches anyway), never
-    /// downloads, positions, the wordbank or the saved Library.
+
+    // MARK: Read lately
+
+    /// Chapters opened lately and the next few, kept without being asked for: enough to go on
+    /// reading in a tunnel, or after iOS closed the app. Not downloads; the oldest give way.
+    static let recentLimit = 80
+    func keepRecent(_ chapter: ChapterDetail) {
+        write(chapter, folder: "recent", key: chapter.id)
+        let dir = root.appendingPathComponent("recent")
+        queue.async {
+            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            guard files.count > Self.recentLimit else { return }
+            func age(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+            for old in files.map({ ($0, age($0)) }).sorted(by: { $0.1 > $1.1 }).dropFirst(Self.recentLimit) {
+                try? FileManager.default.removeItem(at: old.0)
+            }
+        }
+    }
+
+    /// `listed`: the title the list has for it. Under another one the id is another chapter's by now.
+    func recent(_ id: String, listed: String?) -> ChapterDetail? {
+        guard let kept = read(ChapterDetail.self, folder: "recent", key: id) else { return nil }
+        return listed == nil || listed == kept.title ? kept : nil
+    }
+    func hasRecent(_ id: String) -> Bool { FileManager.default.fileExists(atPath: url("recent", id).path) }
+
+    /// Cached novel pages, chapter lists and chapters read lately (what the reader re-fetches anyway),
+    /// never downloads, positions, the wordbank or the saved Library.
     private func readingCacheFiles() -> [URL] {
         let dir = root.appendingPathComponent("cache")
         return keys(in: "cache").filter { $0.key.hasPrefix("novel:") || $0.key.hasPrefix("chapters:") }
-            .map { dir.appendingPathComponent($0.file) }
+            .map { dir.appendingPathComponent($0.file) } + recentFiles()
+    }
+
+    private func recentFiles() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("recent"), includingPropertiesForKeys: nil)) ?? []
     }
 
     func readingCacheSize() -> Int64 {
@@ -169,6 +199,40 @@ final class OfflineStore: @unchecked Sendable {
         let ids = downloadIndex().values.filter { $0.novelId == id }.map(\.chapterId)
         for chapter in ids { remove(folder: "chapters", key: chapter) }
         forgetDownloads(ids)
+        let pictures = pictureFolder(id)
+        queue.async { try? FileManager.default.removeItem(at: pictures) }
+    }
+
+    // MARK: Their pictures
+
+    private func pictureFolder(_ novel: String) -> URL { root.appendingPathComponent("pictures").appendingPathComponent(safe(novel)) }
+    private func pictureFile(_ src: String, _ novel: String) -> URL { pictureFolder(novel).appendingPathComponent(ChapterPictures.file(src)) }
+
+    func hasPicture(_ src: String, novel: String) -> Bool { FileManager.default.fileExists(atPath: pictureFile(src, novel).path) }
+    func picture(_ src: String, novel: String) -> Data? { try? Data(contentsOf: pictureFile(src, novel)) }
+    func savePicture(_ data: Data, src: String, novel: String) {
+        let folder = pictureFolder(novel), file = pictureFile(src, novel)
+        queue.async {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    /// After some of a novel's chapters were deleted: the pictures no other one shows go too.
+    func prunePictures(novel: String) {
+        let folder = pictureFolder(novel)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        let left = downloadIndex().values.filter { $0.novelId == novel }.map { url("chapters", $0.chapterId) }
+        queue.async { [decoder] in
+            var used = Set<String>()
+            for file in left {
+                guard let data = try? Data(contentsOf: file), let chapter = try? decoder.decode(ChapterDetail.self, from: data) else { continue }
+                used.formUnion(ChapterPictures.sources(of: chapter).map(ChapterPictures.file))
+            }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !used.contains(name) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+        }
     }
 
     func downloadedChapterCount() -> Int {
@@ -176,16 +240,18 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     func downloadsSize() -> Int64 {
-        let dir = root.appendingPathComponent("chapters")
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        func list(_ dir: URL) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? [] }
+        let files = list(root.appendingPathComponent("chapters")) + list(root.appendingPathComponent("pictures")).flatMap(list)
         return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
     }
 
     func deleteAllDownloads() {
         queue.sync {
-            let dir = root.appendingPathComponent("chapters")
-            try? FileManager.default.removeItem(at: dir)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for name in ["chapters", "pictures"] {
+                let dir = root.appendingPathComponent(name)
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
         }
         editIndex { $0 = [:] }
     }
@@ -199,7 +265,7 @@ final class OfflineStore: @unchecked Sendable {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where name != keep {
                 try? FileManager.default.removeItem(at: cache.appendingPathComponent(name))
             }
-            for dir in ["chapters", "positions", "books"] {
+            for dir in ["chapters", "positions", "books", "recent", "pictures"] {
                 let d = root.appendingPathComponent(dir)
                 try? FileManager.default.removeItem(at: d)
                 try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

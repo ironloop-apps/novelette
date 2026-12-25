@@ -21,16 +21,7 @@ final class CoverCache: @unchecked Sendable {
     }
 
     private func key(_ url: String) -> String {
-        SHA256.hash(data: Data(Self.identity(url).utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// The image a URL names. Presigned object links (S3/R2 `X-Amz-*` query) get a new
-    /// signature every time the chapter is fetched, so the signature isn't part of it.
-    static func identity(_ url: String) -> String {
-        guard url.contains("X-Amz-"), var parts = URLComponents(string: url) else { return url }
-        parts.queryItems = parts.queryItems?.filter { !$0.name.lowercased().hasPrefix("x-amz-") }
-        if parts.queryItems?.isEmpty == true { parts.queryItems = nil }
-        return parts.string ?? url
+        SHA256.hash(data: Data(ChapterPictures.identity(url).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     func cached(_ url: String) -> UIImage? { memory.object(forKey: key(url) + "@600" as NSString) }
@@ -51,6 +42,9 @@ final class CoverCache: @unchecked Sendable {
 
     /// Full-size decode for images inside chapters, where detail matters.
     func image(for url: String, api: APIClient) async -> UIImage? { await load(url, api: api, maxPixels: 2400) }
+
+    /// The bytes it came as, if they are still in the cache.
+    func original(_ url: String) -> Data? { try? Data(contentsOf: dir.appendingPathComponent(key(url))) }
 
     /// Downsampled, decoded off the main thread, for covers.
     func cover(for url: String, api: APIClient) async -> UIImage? { await load(url, api: api, maxPixels: 600) }

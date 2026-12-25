@@ -166,6 +166,10 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        hold.addTarget(self, action: #selector(handleHold(_:)))
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
+        model.lookupClosed = { [weak self] in self?.letGoOfWords() }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -341,11 +345,13 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         // At a chapter's edge the next chapter may still be loading: wait for it instead of dropping the turn.
         if neighbour(of: current, forward: forward) == nil, let missing = unloadedNeighbour(of: current, forward: forward) {
             await loadNeighbour(missing, forward: forward)
+            stack?.forgetWaiting()
             // If the screen changed while waiting, this turn is stale.
             guard visible === current else { return nil }
         }
         guard let target = neighbour(of: current, forward: forward) else {
             if forward, model.next(after: model.currentId) == nil { model.notice = ReaderModel.atLatest }
+            stack?.forgetWaiting()
             return nil
         }
         guard let here = pageController(current.chapterId, page: current.page) else { return nil }
@@ -459,6 +465,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         clearTurnOverlays()
         anchor = offset == Int.max ? nil : (id, offset)
         isTurning = false
+        waitingTurns.clear()
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
         note("show")
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
@@ -491,11 +498,9 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     }
 
     /// The id of the adjacent chapter when it exists but its text hasn't arrived yet.
-    /// Loads the chapter a turn is waiting for; a failure says so rather than leaving the tap dead.
+    /// Loads the chapter a turn is waiting for; the model says that it waits, and why it failed.
     private func loadNeighbour(_ id: String, forward: Bool) async {
-        if await model.load(id, record: false) == nil {
-            model.notice = "The \(forward ? "next" : "previous") chapter couldn't be loaded."
-        }
+        _ = await model.loadForTurn(id, forward: forward)
     }
 
     private func unloadedNeighbour(of current: ReaderPageController, forward: Bool) -> String? {
@@ -511,13 +516,26 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     // Right-to-left reading swaps which swipe direction moves forward.
     func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-        guard let current = vc as? ReaderPageController else { return nil }
-        return neighbour(of: current, forward: !rtl)
+        (vc as? ReaderPageController).flatMap { offered(after: $0, forward: !rtl) }
     }
 
     func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
-        guard let current = vc as? ReaderPageController else { return nil }
-        return neighbour(of: current, forward: rtl)
+        (vc as? ReaderPageController).flatMap { offered(after: $0, forward: rtl) }
+    }
+
+    /// The pager remembers that there was no page on a side, and refuses the swipe there from then
+    /// on. Where the page only hadn't loaded yet, it is made to ask again once it has.
+    private func offered(after current: ReaderPageController, forward: Bool) -> ReaderPageController? {
+        if let missing = unloadedNeighbour(of: current, forward: forward) {
+            Task { [weak self] in
+                guard await self?.model.load(missing, record: false) != nil, let self,
+                      self.visible === current, !self.isTurning, let pager = self.pager, pager.dataSource != nil else { return }
+                pager.dataSource = nil
+                pager.dataSource = self
+            }
+            return nil
+        }
+        return neighbour(of: current, forward: forward)
     }
 
     /// A finger curl or slide has started: taps are ignored until it settles.
@@ -528,9 +546,11 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
         isTurning = false
-        guard completed, let v = visible else { return }
-        note("pager.finished")
-        report(v)
+        if completed, let v = visible {
+            note("pager.finished")
+            report(v)
+        }
+        turnWaiting()
     }
 
     private func report(_ vc: ReaderPageController, turned: Bool = true) {
@@ -550,16 +570,55 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             anchorProbe.accessibilityLabel = ReaderGeometry.describe(chapter: vc.chapterId, offset: start, in: vc.layout.storage.string as NSString)
             view.bringSubviewToFront(anchorProbe)
         }
-        let fraction = vc.layout.pageCount > 1 ? Double(vc.page) / Double(vc.layout.pageCount - 1) : 1
+        // Of two facing pages the right one tells the end: by the left, a chapter was never finished.
+        let atEnd = vc.lastPage >= vc.layout.pageCount - 1
+        let fraction = atEnd ? 1 : Double(vc.page) / Double(vc.layout.pageCount - 1)
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
-        if vc.lastPage == vc.layout.pageCount - 1 { model.reachedEnd(of: vc.chapterId) }
+        if atEnd { model.reachedEnd(of: vc.chapterId) }
         if turned, model.chromeVisible { model.chromeVisible = false }
     }
 
     // MARK: Taps
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Once a word is held, dragging goes on over the words: it turns no page.
+        g !== hold && other !== hold
+    }
+
+    // MARK: Looking a word up
+
+    private let hold = UILongPressGestureRecognizer()
+    /// The word first held, and what is marked by now.
+    private var picked: (view: PageTextView, held: NSRange, range: NSRange)?
+
+    /// Hold a word for its definition, as in Apple Books; drag on for the words after it.
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            letGoOfWords()
+            guard !model.showSettings, !model.showChapters, !isTurning, stack?.isBusy != true,
+                  let page = visible?.view.subviews.compactMap({ $0 as? PageTextView }).first(where: { $0.bounds.contains(g.location(in: $0)) }),
+                  let layout = page.layout, let at = layout.character(at: g.location(in: page), page: page.page),
+                  let word = WordPick.range(in: layout.storage.string as NSString, at: at) else { return }
+            picked = (page, word, word)
+            page.marked = word
+        case .changed:
+            guard let picked, let layout = picked.view.layout,
+                  let at = layout.character(at: g.location(in: picked.view), page: picked.view.page) else { return }
+            let range = WordPick.range(in: layout.storage.string as NSString, from: picked.held, to: at)
+            self.picked?.range = range
+            picked.view.marked = range
+        case .ended:
+            guard let picked, let layout = picked.view.layout else { return }
+            model.lookUp(picked.range, in: layout.storage.string as NSString, chapter: layout.chapterId)
+        default:
+            letGoOfWords()
+        }
+    }
+
+    private func letGoOfWords() {
+        picked?.view.marked = nil
+        picked = nil
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
@@ -579,16 +638,37 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     override func keyPage(forward: Bool) { turn(forward: forward) }
 
     /// True from the start of a pager turn (tap or finger) until it has settled, or while
-    /// a missing chapter is being fetched for one. Taps in that time are ignored: a second
+    /// a missing chapter is being fetched for one. Taps in that time wait: a second
     /// setViewControllers during a curl breaks the pager's appearance transitions.
     private var isTurning = false
+    private var waitingTurns = PendingTurns()
+
+    /// Each tap is a page, however quick. A curl can't be hurried, so those made during one turn
+    /// without one after it, as in Books.
+    private func turnWaiting() {
+        guard !waitingTurns.isEmpty else { return }
+        // Not within the pager's own completion.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            while !self.isTurning, let pager = self.pager, let current = self.visible, let forward = self.waitingTurns.next() {
+                guard let target = self.neighbour(of: current, forward: forward) else {
+                    self.waitingTurns.clear()
+                    // At a chapter's edge: waits for the next one, or says that there is none.
+                    return self.turn(forward: forward)
+                }
+                pager.setViewControllers([target], direction: forward != self.rtl ? .forward : .reverse, animated: false)
+                self.report(target)
+            }
+        }
+    }
 
     func turn(forward: Bool) {
         if key?.settings.turn == .slide, let stack {
             stack.animateTurn(forward: forward)
             return
         }
-        guard !isTurning, pager != nil, let current = visible else { return }
+        guard pager != nil, let current = visible else { return }
+        if isTurning { waitingTurns.add(forward: forward); return }
         if let target = neighbour(of: current, forward: forward) {
             perform(turnTo: target, forward: forward)
             return
@@ -599,6 +679,8 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             Task { [weak self] in
                 guard let self else { return }
                 await self.loadNeighbour(missing, forward: forward)
+                // Tapped again because nothing happened: that was this turn.
+                self.waitingTurns.clear()
                 guard let now = self.visible, now === current, let target = self.neighbour(of: now, forward: forward) else {
                     self.isTurning = false
                     return
@@ -618,7 +700,9 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         isTurning = true
         pager.setViewControllers([target], direction: direction, animated: animated) { [weak self] _ in
             self?.isTurning = false
-            if animated { self?.report(target) }
+            guard animated else { return }
+            self?.report(target)
+            self?.turnWaiting()
         }
         if !animated { report(target) }
     }

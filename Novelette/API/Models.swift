@@ -133,6 +133,8 @@ struct ChapterDetail: Codable, Hashable {
     var wordCount: Int?
     var estimatedMinutes: Int?
     var lastReadAt: String?
+    /// Its page at the source.
+    var url: String?
     /// The server's mark for this text, kept with it (it comes as a header).
     var etag: String?
 }
@@ -146,6 +148,20 @@ struct SearchResponse: Codable {
 
 struct HomeResponse: Codable {
     var updates: [NovelSummary]?
+}
+
+/// How a move to another source went: of the chapters read, how many were found again there. An
+/// older server doesn't say.
+struct MigrateResult: Codable, Equatable {
+    var read: Int?
+    var matched: Int?
+
+    /// What didn't come along; nil when all did.
+    var loss: String? {
+        guard let read, let matched, matched < read else { return nil }
+        let lost = read - matched
+        return "\(lost) of the \(read) chapters you've read \(lost == 1 ? "wasn't" : "weren't") found on the new source."
+    }
 }
 
 struct HistoryGroup: Codable, Hashable, Identifiable {

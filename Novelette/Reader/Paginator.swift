@@ -110,6 +110,18 @@ final class ChapterLayout {
         return characterRanges[page].location
     }
 
+    /// The character drawn at a point of a page; nil in the margins and past a line's end.
+    func character(at point: CGPoint, page: Int) -> Int? {
+        guard containers.indices.contains(page), length > 0 else { return nil }
+        let container = containers[page]
+        let glyph = layoutManager.glyphIndex(for: point, in: container)
+        guard NSLocationInRange(glyph, layoutManager.glyphRange(for: container)) else { return nil }
+        // The nearest glyph is given for any point: it has to be under the finger, or nearly.
+        let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        guard box.insetBy(dx: -8, dy: -6).contains(point) else { return nil }
+        return layoutManager.characterIndexForGlyph(at: glyph)
+    }
+
     func glyphRange(ofPage page: Int) -> NSRange {
         guard containers.indices.contains(page) else { return NSRange(location: 0, length: 0) }
         return layoutManager.glyphRange(for: containers[page])
@@ -120,6 +132,8 @@ final class ChapterLayout {
 final class PageTextView: UIView {
     var layout: ChapterLayout? { didSet { setNeedsDisplay() } }
     var page = 0 { didSet { setNeedsDisplay() } }
+    /// The words held, marked as a selection is.
+    var marked: NSRange? { didSet { if marked != oldValue { setNeedsDisplay() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -134,6 +148,14 @@ final class PageTextView: UIView {
         let glyphs = layout.glyphRange(ofPage: page)
         guard glyphs.length > 0 else { return }
         layout.layoutManager.drawBackground(forGlyphRange: glyphs, at: .zero)
+        if let marked, layout.containers.indices.contains(page) {
+            tintColor.withAlphaComponent(0.28).setFill()
+            let words = NSIntersectionRange(layout.layoutManager.glyphRange(forCharacterRange: marked, actualCharacterRange: nil), glyphs)
+            layout.layoutManager.enumerateEnclosingRects(forGlyphRange: words, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                         in: layout.containers[page]) { rect, _ in
+                UIBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 0), cornerRadius: 3).fill()
+            }
+        }
         layout.layoutManager.drawGlyphs(forGlyphRange: glyphs, at: .zero)
     }
 }

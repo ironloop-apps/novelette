@@ -395,4 +395,34 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(transport.asked.map(query), [["at": stamp!, "prefetch": "0", "title": "Chapter 2"]])
         XCTAssertTrue(box.opened.isEmpty)
     }
+
+    func testTheNextFiveAreKeptNotFiveMore() {
+        let list = (1...12).map { n in
+            ChapterSummary(id: "c\(n)", novelId: "n", title: "Chapter \(n)", number: Double(n), lastReadAt: n <= 3 ? "2026-12-01T10:00:00Z" : nil, chapterIndex: n)
+        }
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { _ in false }.map(\.id), ["c4", "c5", "c6", "c7", "c8"])
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { ["c4", "c5", "c6"].contains($0) }.map(\.id), ["c7", "c8"], "what is here isn't fetched, nor more after it")
+        XCTAssertEqual(ReadMarks.missing(ofNext: 5, in: list) { _ in true }, [])
+    }
+
+    func testHowFarApartChaptersAre() {
+        // The server's order, not the numbers: a side story sits between two of them.
+        let list = [("a", 1.0, 0), ("side", 100, 1), ("b", 2, 2), ("c", 3, 3)].map { id, number, index in
+            ChapterSummary(id: id, novelId: "n", title: id, number: number, chapterIndex: index)
+        }
+        XCTAssertEqual(ReadMarks.distance(from: "a", to: "b", in: list), 2)
+        XCTAssertEqual(ReadMarks.distance(from: "c", to: "side", in: list), -2)
+        XCTAssertEqual(ReadMarks.distance(from: "a", to: "a", in: list), 0)
+        XCTAssertNil(ReadMarks.distance(from: "a", to: "gone", in: list))
+    }
+
+    func testUpToHereGoesByTheServersOrder() {
+        // Numbering starts over with the second volume.
+        let list = [("a", 1.0), ("b", 2), ("c", 1), ("d", 2)].enumerated().map { i, c in
+            ChapterSummary(id: c.0, novelId: "n", title: c.0, number: c.1, chapterIndex: i)
+        }
+        XCTAssertEqual(ReadMarks.upTo("c", in: list).map(\.id), ["a", "b", "c"], "by number it was a and c")
+        XCTAssertEqual(ReadMarks.from("b", in: list).map(\.id), ["b", "c", "d"])
+        XCTAssertEqual(ReadMarks.upTo("gone", in: list), [])
+    }
 }

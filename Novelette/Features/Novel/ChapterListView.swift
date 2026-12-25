@@ -30,6 +30,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     var chapterHeader: () -> ChapterHeader
     var footer: () -> Footer
     var onTap: (String) -> Void
+    /// What is selected after a finger was drawn down the checkmarks.
+    var onSelect: (Set<String>) -> Void = { _ in }
     var menu: (String) -> UIMenu?
     var onRefresh: () async -> Void
     /// Swipe actions for a chapter row, as Mail's: leading marks, trailing files away.
@@ -69,7 +71,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     }
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDelegate {
+    final class Coordinator: NSObject, UICollectionViewDelegate, UIGestureRecognizerDelegate {
         var parent: ChapterListView
         private var dataSource: UICollectionViewDiffableDataSource<String, String>?
         private var states: [String: RowState] = [:]
@@ -119,8 +121,73 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
         }
 
+        // MARK: Selecting by dragging
+
+        /// Down the column of checkmarks, as in Mail: every row passed takes the first one's new state.
+        private let drag = UIPanGestureRecognizer()
+        private var dragged: (first: Int, adding: Bool, before: Set<String>, last: Int)?
+        private var scroller: CADisplayLink?
+        private let checkColumn: CGFloat = 72
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === drag, let view = collectionView, parent.selecting else { return false }
+            let p = drag.location(in: view), v = drag.velocity(in: view)
+            return p.x < checkColumn && abs(v.y) > abs(v.x) && row(at: p) != nil
+        }
+
+        private func row(at point: CGPoint) -> Int? {
+            guard let view = collectionView, let path = view.indexPathForItem(at: CGPoint(x: view.bounds.midX, y: point.y)),
+                  let id = dataSource?.itemIdentifier(for: path), states[id] != nil else { return nil }
+            return lastIds.firstIndex(of: id)
+        }
+
+        @objc private func dragSelect(_ g: UIPanGestureRecognizer) {
+            guard let view = collectionView else { return }
+            switch g.state {
+            case .began:
+                // Where the finger came down, a little before it counted as a drag.
+                let p = g.location(in: view), moved = g.translation(in: view)
+                guard let first = row(at: CGPoint(x: p.x, y: p.y - moved.y)) ?? row(at: p) else { return }
+                dragged = (first, !parent.selected.contains(lastIds[first]), parent.selected, -1)
+                extend()
+                let link = CADisplayLink(target: self, selector: #selector(scrollAtTheEdge))
+                link.add(to: .main, forMode: .common)
+                scroller = link
+            case .changed:
+                extend()
+            default:
+                dragged = nil
+                scroller?.invalidate()
+                scroller = nil
+            }
+        }
+
+        private func extend() {
+            guard let view = collectionView, let dragged, let now = row(at: drag.location(in: view)), now != dragged.last else { return }
+            self.dragged?.last = now
+            let passed = Set(lastIds[min(dragged.first, now)...max(dragged.first, now)])
+            parent.onSelect(dragged.adding ? dragged.before.union(passed) : dragged.before.subtracting(passed))
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+
+        /// Held near the top or bottom, the list goes on under the finger.
+        @objc private func scrollAtTheEdge() {
+            guard let view = collectionView, dragged != nil else { return }
+            let y = drag.location(in: view).y - view.contentOffset.y, edge: CGFloat = 90
+            let top = view.adjustedContentInset.top + edge, bottom = view.bounds.height - view.adjustedContentInset.bottom - edge
+            let step: CGFloat = y < top ? (y - top) / 8 : y > bottom ? (y - bottom) / 8 : 0
+            guard step != 0 else { return }
+            let most = max(-view.adjustedContentInset.top, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
+            view.contentOffset.y = min(max(view.contentOffset.y + step, -view.adjustedContentInset.top), most)
+            extend()
+        }
+
         func attach(_ view: UICollectionView) {
             collectionView = view
+            drag.addTarget(self, action: #selector(dragSelect(_:)))
+            drag.delegate = self
+            view.addGestureRecognizer(drag)
+            view.panGestureRecognizer.require(toFail: drag)
             let host = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()

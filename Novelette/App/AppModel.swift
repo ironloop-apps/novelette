@@ -372,7 +372,13 @@ final class AppModel {
     var scenePhase: ScenePhase = .inactive
 
     /// The reader is presented full screen from the root, whichever tab opened it.
-    var readerRequest: ReaderRequest?
+    var readerRequest: ReaderRequest? {
+        didSet { if readerRequest == nil, oldValue != nil { readingChapter = nil; store.remove(folder: "cache", key: Self.openChapterKey) } }
+    }
+    /// The chapter on show in the reader, which may be further on than the one it was opened with.
+    @ObservationIgnored var readingChapter: String?
+    private struct OpenChapter: Codable { var novelId: String; var novelTitle: String; var chapterId: String }
+    private static let openChapterKey = "chapter-open"
 
     /// `source`: the zoom source id of the cover the reader opens from, if the opener marked one.
     func read(novel id: String, title: String, chapter: String, from source: String? = nil) {
@@ -394,16 +400,24 @@ final class AppModel {
 
     private static let openBookKey = "book-open"
 
-    /// The app is leaving the screen, and iOS may close it there: the open book is remembered.
+    /// The app is leaving the screen, and iOS may close it there: what is being read is remembered.
     func rememberOpenBook() {
+        if let open = readerRequest {
+            store.write(OpenChapter(novelId: open.novelId, novelTitle: open.novelTitle, chapterId: readingChapter ?? open.chapterId), key: Self.openChapterKey)
+        }
         if let book = bookRequest?.book { store.write(book, key: Self.openBookKey) }
     }
 
-    /// Opens the book that was open when iOS closed the app, at its saved place. Once: were it to
-    /// fail, the next launch starts in the Library.
+    /// Opens the book or chapter that was open when iOS closed the app, at its saved place. Once: were
+    /// it to fail, the next launch starts in the Library.
     func reopenBook() {
-        guard bookRequest == nil, readerRequest == nil, credentials.isComplete,
-              let book = store.read(Publication.self, key: Self.openBookKey) else { return }
+        guard bookRequest == nil, readerRequest == nil, credentials.isComplete else { return }
+        if let open = store.read(OpenChapter.self, key: Self.openChapterKey) {
+            store.remove(folder: "cache", key: Self.openChapterKey)
+            read(novel: open.novelId, title: open.novelTitle, chapter: open.chapterId)
+            return
+        }
+        guard let book = store.read(Publication.self, key: Self.openBookKey) else { return }
         store.remove(folder: "cache", key: Self.openBookKey)
         open(book: book)
     }
@@ -505,6 +519,7 @@ final class AppModel {
         self.isUITesting = testing
         self.defaults = defaults
         self.store = store
+        self.keptNovels = Set(store.read([String].self, key: "kept-novels") ?? [])
         self.api = api
         self.credentials = creds
         self.reader = settings
@@ -658,6 +673,7 @@ final class AppModel {
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
+            keptNovels = []; keptSeen = [:]
             sourceChecks = [:]
             ai.reset()
             wordbankSync.reset()
@@ -706,6 +722,8 @@ final class AppModel {
     }
     var updatesStale: Bool { isStale(updatesStamp) }
     var historyStale: Bool { isStale(historyStamp) }
+    /// The first page as it was last time, for a start without a connection.
+    var savedHistory: HistoryResponse? { store.read(HistoryResponse.self, key: "history") }
     /// Bumped when returning to the app fetched History again, so its tab folds the new page in.
     private(set) var historyRefreshed = 0
 
@@ -752,6 +770,7 @@ final class AppModel {
     /// `reads`: `readerClosed` as it was when the request went out.
     func noteHistory(_ first: HistoryResponse, reads: Int) {
         historyFeed = first
+        store.write(first, key: "history")
         historyStamp = FeedStamp(at: Date(), reads: reads)
     }
 
@@ -779,6 +798,7 @@ final class AppModel {
             libraryFetchedAt = Date()
             showingCachedLibrary = false
             libraryError = nil
+            keepAhead()
             // Counted here so far; once the server has them, it counts with what came out since.
             Task { if await outbox.drain(using: api) { await loadLibrary() } }
         } catch is CancellationError {
@@ -827,6 +847,97 @@ final class AppModel {
         change(&library[i])
     }
 
+    // MARK: Downloads to this device, by novel
+
+    struct DownloadPlan {
+        var novels: [(title: String, chapters: [ChapterSummary])] = []
+        /// How many novels have no chapter list, and why the last of them hasn't.
+        var without = 0
+        var error: String?
+        var count: Int { novels.reduce(0) { $0 + $1.chapters.count } }
+    }
+
+    /// The chapters to fetch of each: the next `ahead` unread that aren't here or on their way, or,
+    /// with nil, every chapter. The lists are fetched if they are old, as the Library has none.
+    func planDownload(_ ids: [String], ahead: Int?) async -> DownloadPlan {
+        var plan = DownloadPlan()
+        for id in ids {
+            await loadNovel(id)
+            let entry = novelEntry(id)
+            guard !entry.chapters.isEmpty else { plan.without += 1; plan.error = entry.error; continue }
+            let held = Set(entry.chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
+            let wanted = ahead.map { ReadMarks.ahead($0, in: entry.chapters, held: held.contains) } ?? entry.chapters
+            plan.novels.append((inLibrary(id)?.title ?? entry.detail?.title ?? "", wanted.filter { !held.contains($0.id) }))
+        }
+        return plan
+    }
+
+    /// How many chapters were added to the queue.
+    @discardableResult
+    func start(_ plan: DownloadPlan) -> Int {
+        plan.novels.reduce(0) { $0 + downloads.enqueue($1.chapters, novelTitle: $1.title) }
+    }
+
+    /// After a move to another source: the chapters downloaded from the old one are fetched from the
+    /// new one, and each old copy goes once its new one is here. How many were queued.
+    func moveDownloads(from old: String, to new: String) async -> Int {
+        await loadNovel(new, force: true)
+        let entry = novelEntry(new)
+        let pairs = CopyReplacement.pairs(old: store.downloadIndex().values.filter { $0.novelId == old }, new: entry.chapters)
+        guard !pairs.isEmpty else { return 0 }
+        // The old source's chapters still on their way aren't wanted any more; those here stay.
+        downloads.cancel(novel: old)
+        return downloads.replace(pairs, with: entry.chapters, novelTitle: entry.detail?.title ?? "")
+    }
+    func downloadCount(novel id: String) -> Int { store.downloadIndex().values.reduce(0) { $0 + ($1.novelId == id ? 1 : 0) } }
+
+    // MARK: Kept on this device
+
+    static let keptCount = 5
+    /// Novels whose next unread chapters are downloaded to this device by themselves. The server's
+    /// own auto-download only fills the server's cache.
+    private(set) var keptNovels: Set<String>
+    /// How each stood when last looked at: one that hasn't changed needs no second look.
+    @ObservationIgnored private var keptSeen: [String: String] = [:]
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+
+    func isKept(_ id: String) -> Bool { keptNovels.contains(id) }
+
+    func setKept(_ ids: [String], _ on: Bool, quietly: Bool = false) {
+        if on { keptNovels.formUnion(ids) } else { keptNovels.subtract(ids) }
+        store.write(keptNovels.sorted(), key: "kept-novels")
+        for id in ids { keptSeen[id] = nil }
+        if on {
+            if !quietly { notice = "The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi." }
+            keepAhead()
+        }
+    }
+
+    /// Queues what is missing of them. After the Library has loaded, which is also after reading.
+    func keepAhead() {
+        guard !keptNovels.isEmpty, BackgroundRefresh.onWiFi || isUITesting else { return }
+        let before = keeping
+        keeping = Task {
+            await before?.value
+            for novel in library where keptNovels.contains(novel.id) {
+                let place = progress[novel.id]?.resumeChapterId ?? ""
+                let state = "\(novel.unreadCount ?? -1)|\(novel.latestChapter ?? "")|\(place)"
+                guard keptSeen[novel.id] != state else { continue }
+                // Chapters have come out that the list kept here doesn't have.
+                var list = novelEntry(novel.id).chapters
+                if list.isEmpty || (novel.unreadCount ?? 0) > ReadMarks.unread(in: list) {
+                    await loadNovel(novel.id, force: true)
+                    list = novelEntry(novel.id).chapters
+                }
+                guard !list.isEmpty, keptNovels.contains(novel.id) else { continue }
+                keptSeen[novel.id] = state
+                downloads.enqueue(ReadMarks.missing(ofNext: Self.keptCount, in: list) {
+                    downloads.isDownloaded($0) || downloads.isQueued($0) || downloads.failedIDs.contains($0)
+                }, novelTitle: novel.title)
+            }
+        }
+    }
+
     // MARK: Library switches
 
     /// Something to say from a place with no screen of its own to say it on (a menu, a sheet that
@@ -867,13 +978,23 @@ final class AppModel {
         try await change(id, \.categoryIds, to: ids) { try await api.setCategories(id, ids) }
     }
 
-    func removeFromLibrary(_ id: String) async throws {
+    func removeFromLibrary(_ id: String, deletingDownloads: Bool = false) async throws {
         guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         let novel = library.remove(at: i)
         do { try await api.removeFromLibrary(id) } catch {
             if inLibrary(id) == nil { library.insert(novel, at: min(i, library.count)) }
             throw error
         }
+        dropped([id], deletingDownloads: deletingDownloads)
+    }
+
+    /// Novels no longer in the Library: nothing more of them is downloaded. What is here stays,
+    /// unless it was to go too.
+    func dropped(_ ids: [String], deletingDownloads: Bool = false) {
+        for id in ids {
+            if deletingDownloads { downloads.deleteNovel(id) } else { downloads.cancel(novel: id) }
+        }
+        if ids.contains(where: isKept) { setKept(ids, false) }
     }
 
     // MARK: Read marks
@@ -891,6 +1012,25 @@ final class AppModel {
         mark(ReadMarks.marks(for: chosen, of: novelEntry(novel).chapters, novel: novel, read: read), novel: novel)
         saveLibrary()
     }
+
+    /// What a mark changed, to take it back.
+    struct MarkUndo {
+        var novel: String
+        var chapters: [ChapterSummary]
+        var read: Bool
+    }
+
+    /// The same, and what it takes to undo it: only the chapters it really changed. Nil when that
+    /// would be more marks than are worth sending one by one, or nothing changed.
+    func markWithUndo(_ chosen: [ChapterSummary], novel: String, read: Bool) -> MarkUndo? {
+        let ids = Set(chosen.map(\.id))
+        let changed = novelEntry(novel).chapters.filter { ids.contains($0.id) && $0.isRead != read }
+        markChapters(chosen, novel: novel, read: read)
+        let back = ReadMarks.marks(for: changed, of: novelEntry(novel).chapters, novel: novel, read: !read)
+        return changed.isEmpty || back.count > 300 ? nil : MarkUndo(novel: novel, chapters: changed, read: read)
+    }
+
+    func undo(_ mark: MarkUndo) { markChapters(mark.chapters, novel: mark.novel, read: !mark.read) }
 
     /// Whole novels, from the Library: all of their chapters, those not seen here yet too.
     func markNovels(_ ids: [String], read: Bool) {

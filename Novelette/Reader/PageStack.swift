@@ -121,6 +121,10 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    /// The page kept them waiting, for a chapter to load perhaps: the taps made out of impatience
+    /// are not pages to turn once it is there.
+    func forgetWaiting() { waiting.clear() }
+
     private func playWaiting() {
         guard !isBusy, !waiting.isEmpty else { return }
         preparing = true

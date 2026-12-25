@@ -170,11 +170,11 @@ struct NovelDetailPage: View {
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
-                                 linked: linked, related: related, similar: similar, wide: wide),
+                                 linked: linked, related: related, similar: similar, wide: wide, downloads: hasDownloads),
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
                      AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated, noMatch: noMatch),
+                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
                        AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
             jump: jump,
@@ -188,6 +188,7 @@ struct NovelDetailPage: View {
                     app.read(novel: novelId, title: title, chapter: id, from: ReaderZoomSources.chapter(id))
                 }
             },
+            onSelect: { selected = $0 },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
             onRefresh: {
                 // What the server has first, which ends the pull; then the source is asked behind it.
@@ -226,6 +227,7 @@ struct NovelDetailPage: View {
             // Ends once the main thread is free again: the cost of SwiftUI applying the change.
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
+        .noticeBar($marked)
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
         .hidesTabBar(selecting)
         .toolbar {
@@ -244,7 +246,7 @@ struct NovelDetailPage: View {
         .alert("Download \(asking.count) chapters?", isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             Button("Download") { [asking] in queue(asking) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("They download one after another, which takes a while. You can go on reading.") }
+        } message: { Text(DownloadQueue.takesTime) }
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
@@ -252,7 +254,10 @@ struct NovelDetailPage: View {
         .toolbar { toolbar }
         .sensoryFeedback(.success, trigger: markDone)
         .overlay { if loading && novel == nil && chapters.isEmpty { ProgressView() } }
-        .task { await load() }
+        .task {
+            await load()
+            await awaitList()
+        }
     }
 
     /// Adding is one tap. Removing asks first, in a menu that opens at the button itself
@@ -265,6 +270,9 @@ struct NovelDetailPage: View {
             if libraryEntry != nil {
                 Menu {
                     Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) { Task { await toggleLibrary() } }
+                    if hasDownloads {
+                        Button("Remove and Delete Downloads", systemImage: "trash", role: .destructive) { Task { await toggleLibrary(deletingDownloads: true) } }
+                    }
                 } label: { label }
             } else {
                 Button { Task { await toggleLibrary() } } label: { label }
@@ -285,10 +293,10 @@ struct NovelDetailPage: View {
         var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
         var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
         var busy: Bool; var expanded: Bool; var error: String?
-        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
+        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool; var downloads: Bool
     }
     private struct FooterKey: Hashable {
-        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var noMatch: Bool
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool
     }
 
     private var pageHeader: some View {
@@ -354,9 +362,18 @@ struct NovelDetailPage: View {
             if noMatch {
                 Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
             }
-            if (novel != nil || !chapters.isEmpty) && chapters.isEmpty && !loading {
-                Text(novel?.chaptersHydrated == false ? "Still fetching the chapter list. Pull to refresh in a moment." : "No chapters.")
-                    .foregroundStyle(.secondary)
+            if novel != nil && chapters.isEmpty {
+                if awaitingList {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("The server is fetching the chapter list…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("novel.awaitingList")
+                } else if !loading {
+                    Text(novel?.chaptersHydrated == false ? "The source hasn't given its chapter list yet. Pull down to ask again." : "No chapters.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
@@ -553,7 +570,7 @@ struct NovelDetailPage: View {
                 setRead([chapter], read: !chapter.isRead)
             },
             UIAction(title: "Mark Previous as Read", image: UIImage(systemName: "checkmark.circle.badge.questionmark")) { _ in
-                setRead(chapters.filter { $0.number < chapter.number }, read: true)
+                setRead(chaptersUpTo(chapter).filter { $0.id != chapter.id }, read: true)
             },
             UIAction(title: "Mark Read Up to Here", image: UIImage(systemName: "checkmark.circle")) { _ in setRead(chaptersUpTo(chapter), read: true) },
             UIAction(title: "Mark Unread From Here", image: UIImage(systemName: "circle")) { _ in setRead(chaptersFrom(chapter), read: false) },
@@ -644,8 +661,8 @@ struct NovelDetailPage: View {
         }
     }
 
-    private func chaptersUpTo(_ c: ChapterSummary) -> [ChapterSummary] { chapters.filter { $0.number <= c.number } }
-    private func chaptersFrom(_ c: ChapterSummary) -> [ChapterSummary] { chapters.filter { $0.number >= c.number } }
+    private func chaptersUpTo(_ c: ChapterSummary) -> [ChapterSummary] { ReadMarks.upTo(c.id, in: chapters) }
+    private func chaptersFrom(_ c: ChapterSummary) -> [ChapterSummary] { ReadMarks.from(c.id, in: chapters) }
 
     // MARK: Toolbar
 
@@ -696,6 +713,9 @@ struct NovelDetailPage: View {
                         Toggle(isOn: Binding(get: { entry.notifyNewChapters }, set: { on in
                             app.attempt { try await app.setNotify(novelId, on) }
                         })) { Label("Notify New Chapters", systemImage: "bell") }
+                        Toggle(isOn: Binding(get: { app.isKept(novelId) }, set: { on in app.setKept([novelId], on) })) {
+                            Label("Keep Next \(AppModel.keptCount) on This Device", systemImage: "arrow.down.circle")
+                        }
                         Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
                             app.attempt { try await app.setAutoDownload(novelId, on) }
                         })) { Label("Server Auto-Download", systemImage: "square.and.arrow.down.on.square") }
@@ -767,6 +787,21 @@ struct NovelDetailPage: View {
         if entry.fetchedAt != nil { Task { await loadShelves() } }
     }
 
+    /// A novel new to the server: its chapter list is fetched from the source only now that someone
+    /// looks at it. Asked again for a minute, so the list comes by itself; ever less often, as each ask
+    /// makes the server try a source that refused once more.
+    @State private var awaitingList = false
+    private func awaitList() async {
+        guard !awaitingList else { return }
+        defer { awaitingList = false }
+        for pause in [3, 3, 3, 3, 4, 5, 6, 8, 11, 14] as [UInt64] where chapters.isEmpty && novel?.chaptersHydrated == false {
+            awaitingList = true
+            try? await Task.sleep(nanoseconds: pause * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await app.loadNovel(novelId, force: true)
+        }
+    }
+
     /// The result shows for a few seconds.
     @State private var checkEnded = true
     private var checkShown: SourceCheck? {
@@ -825,15 +860,23 @@ struct NovelDetailPage: View {
     }
 
     private func setRead(_ list: [ChapterSummary], read: Bool) {
-        app.markChapters(list, novel: novelId, read: read)
+        let changed = list.filter { $0.isRead != read }.count
+        let undo = app.markWithUndo(list, novel: novelId, read: read)
+        // One is seen in its row.
+        guard list.count > 1, changed > 0 else { return }
+        marked = ShownNotice(text: "\(changed) \(changed == 1 ? "chapter" : "chapters") marked \(read ? "read" : "unread")",
+                             undo: undo.map { mark in { app.undo(mark) } })
     }
+    @State private var marked: ShownNotice?
 
-    private func toggleLibrary() async {
+    private var hasDownloads: Bool { chapters.contains { app.downloads.isDownloaded($0.id) } }
+
+    private func toggleLibrary(deletingDownloads: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
             if libraryEntry != nil {
-                try await app.removeFromLibrary(novelId)
+                try await app.removeFromLibrary(novelId, deletingDownloads: deletingDownloads)
             } else {
                 try await app.api.addToLibrary(novelId)
                 await app.loadLibrary()

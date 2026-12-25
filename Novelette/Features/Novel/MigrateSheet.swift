@@ -16,6 +16,20 @@ struct MigrateSheet: View {
     @State private var error: String?
     @State private var target: MigrateCandidate?
     @State private var moving = false
+    /// Moved: what is left to say or to ask before the sheet goes.
+    @State private var moved: Moved?
+    @State private var failure: String?
+
+    private struct Moved: Identifiable {
+        var target: String
+        var loss: String?
+        var downloads: Int
+        var id: String { target }
+        var text: String {
+            [loss, downloads > 0 ? "\(downloads) downloaded \(downloads == 1 ? "chapter is" : "chapters are") still the old source's. If you download them again, each old copy stays readable until its new one has arrived." : nil]
+                .compactMap { $0 }.joined(separator: "\n\n")
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -73,8 +87,19 @@ struct MigrateSheet: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Migrate") { if let target { Task { await migrate(to: target) } } }
             } message: {
-                Text("Read history and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")
+                Text("Read history, categories and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")
             }
+            .alert("Couldn't Move It", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK") {}
+            } message: { Text(failure ?? "") }
+            .alert("Moved", isPresented: Binding(get: { moved != nil }, set: { if !$0 { moved = nil } }), presenting: moved) { done in
+                if done.downloads > 0 {
+                    Button("Download Them Again") { Task { _ = await app.moveDownloads(from: novelId, to: done.target); onDone(done.target) } }
+                    Button("Keep the Old Ones") { onDone(done.target) }
+                } else {
+                    Button("OK") { onDone(done.target) }
+                }
+            } message: { Text($0.text) }
         }
     }
 
@@ -95,11 +120,17 @@ struct MigrateSheet: View {
         moving = true
         defer { moving = false }
         do {
-            try await app.api.migrate(from: novelId, to: candidate.targetId)
-            onDone(candidate.targetId)
+            let result = try await app.api.migrate(from: novelId, to: candidate.targetId)
+            // The same is wanted of the new copy.
+            if app.isKept(novelId) {
+                app.setKept([novelId], false)
+                app.setKept([candidate.targetId], true, quietly: true)
+            }
+            let done = Moved(target: candidate.targetId, loss: result.loss, downloads: app.downloadCount(novel: novelId))
+            if done.text.isEmpty { onDone(done.target) } else { moved = done }
         } catch {
-            self.error = error.localizedDescription
-            groups = []
+            // The results stay, to try again or pick another.
+            failure = ChapterTrouble.move(error)
         }
     }
 }

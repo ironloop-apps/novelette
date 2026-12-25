@@ -48,6 +48,8 @@ final class DownloadQueue {
 
     /// More than this at once asks first.
     static let askAbove = 100
+    /// Said before a large one. iOS gives an app that was left about half a minute.
+    static let takesTime = "They download one after another. Keep the app open and the screen on until they are done: iOS stops them soon after you leave, and they go on when you are back."
     static func said(_ queued: Int) -> String {
         queued == 0 ? "Nothing new to download" : "\(queued) \(queued == 1 ? "chapter" : "chapters") queued"
     }
@@ -72,6 +74,7 @@ final class DownloadQueue {
 
     func delete(_ chapters: [ChapterSummary]) {
         for c in chapters { store.deleteChapter(c.id); downloaded.remove(c.id) }
+        for novel in Set(chapters.map(\.novelId)) { store.prunePictures(novel: novel) }
         store.flush()
         revision += 1
     }
@@ -104,6 +107,7 @@ final class DownloadQueue {
     func reset() {
         failed = []
         cancelAll()
+        pictureless = []
         downloaded = []
         revision += 1
     }
@@ -158,6 +162,30 @@ final class DownloadQueue {
         outOfTime = false
         waiting = false
         start()
+        if pictureless.isEmpty { pictureless = store.read([String].self, key: "download-pictures") ?? [] }
+        fetchPictures()
+        // Pictures that came while the chapter was read, or the app was stopped in between.
+        for id in store.awaitedCopies().keys where downloaded.contains(id) { replaceOld(with: id) }
+    }
+
+    /// The copy from the source a novel was moved away from goes once this one is whole.
+    private func replaceOld(with id: String) {
+        guard let old = store.replaceCopy(arrived: id) else { return }
+        downloaded.remove(old.chapterId)
+        revision += 1
+        // Looks through all that is left of the novel, so only after the last one.
+        let index = store.downloadIndex()
+        if !store.awaitedCopies().values.contains(where: { index[$0]?.novelId == old.novelId }) { store.prunePictures(novel: old.novelId) }
+    }
+
+    /// Fetches chapters from the source a novel was moved to. `pairs`: which downloaded one each of
+    /// them takes the place of, once it has arrived.
+    func replace(_ pairs: [String: String], with chapters: [ChapterSummary], novelTitle: String) -> Int {
+        store.awaitCopies(pairs)
+        let queued = enqueue(chapters.filter { pairs[$0.id] != nil }, novelTitle: novelTitle)
+        // Those that were here already.
+        if queued == 0 { resume() }
+        return queued
     }
 
     /// A bounded slice for a background task: at most `limit` chapters, then stop.
@@ -170,6 +198,9 @@ final class DownloadQueue {
             guard await fetchNext() == .saved else { break }
             done += 1
         }
+        // Their pictures belong to the slice, and stop with it.
+        let pictures = picturing
+        await withTaskCancellationHandler { await pictures?.value } onCancel: { pictures?.cancel() }
         persist()
         draining = false
         // The app was opened meanwhile, or something added: on with the rest.
@@ -191,6 +222,47 @@ final class DownloadQueue {
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
         revision += 1
+        guard !ChapterPictures.sources(of: chapter).isEmpty else { return replaceOld(with: chapter.id) }
+        pictureless.append(chapter.id)
+        store.write(pictureless, key: "download-pictures")
+        fetchPictures()
+    }
+
+    // MARK: Their pictures
+
+    /// Downloaded chapters whose pictures are still to come.
+    @ObservationIgnored private var pictureless: [String] = []
+    @ObservationIgnored private var picturing: Task<Void, Never>?
+
+    /// Beside the chapters, one picture at a time. Without a connection the rest wait for the next
+    /// start or download; one that can't be had is left to when the chapter is read.
+    private func fetchPictures() {
+        guard picturing == nil, !pictureless.isEmpty, let api else { return }
+        picturing = Task { [weak self] in
+            await self?.workPictures(api)
+            self?.picturing = nil
+        }
+    }
+
+    private func workPictures(_ api: APIClient) async {
+        while let id = pictureless.first, !Task.isCancelled {
+            if let chapter = store.chapter(id) {
+                for src in ChapterPictures.sources(of: chapter) where !store.hasPicture(src, novel: chapter.novelId) {
+                    guard let request = api.coverRequest(for: src) else { continue }
+                    do {
+                        let data = try await api.imageData(request)
+                        // Deleted while it was on its way.
+                        guard downloaded.contains(id) else { break }
+                        store.savePicture(data, src: src, novel: chapter.novelId)
+                    } catch {
+                        if Task.isCancelled || error is CancellationError || (error as? APIError)?.isUnreachable == true { return }
+                    }
+                }
+            }
+            replaceOld(with: id)
+            pictureless.removeAll { $0 == id }
+            store.write(pictureless, key: "download-pictures")
+        }
     }
 
     func retryFailed() {

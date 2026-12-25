@@ -107,7 +107,7 @@ struct DictionariesSettingsView: View {
                     Button("Define", action: openLookup).disabled(lookupText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             } footer: {
-                Text("While reading a book, select a word and choose Define.")
+                Text("In a book, select a word and choose Define. In a web novel, hold the word; with scrolling, select it and choose Define.")
             }
             Section("Installed") {
                 if app.dictionaries.installed.isEmpty {
