@@ -827,6 +827,19 @@ final class BookReaderModel {
         withAnimation(.snappy) { visiting = false; canReturn = false }
     }
 
+    /// The place left, for a moment after reading on elsewhere has made that the reader's place.
+    private(set) var wayBack: PublicationLocator?
+    @ObservationIgnored private var wayBackTimer: Task<Void, Never>?
+    private func keepWayBack(_ home: PublicationLocator?) {
+        wayBackTimer?.cancel()
+        withAnimation(.snappy) { wayBack = home }
+        guard home != nil else { return }
+        wayBackTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            if !Task.isCancelled { self?.keepWayBack(nil) }
+        }
+    }
+
     /// Goes to a place to look something up, keeping the one the book is being read at.
     func look(at resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
         if visit != nil {
@@ -872,7 +885,7 @@ final class BookReaderModel {
 
     /// Back to Your Page.
     func returnFromVisit() {
-        guard let home = visit?.home else { return }
+        guard let home = visit?.home ?? wayBack else { return }
         endVisit()
         userNavigated = true
         locator = home
@@ -882,6 +895,8 @@ final class BookReaderModel {
 
     /// Stay Here: the page on screen becomes the reader's place.
     func stayHere() {
+        keepWayBack(nil)
+        guard visit != nil else { return }
         endVisit()
         // Chosen: another device's place arriving now is offered, not jumped to.
         userNavigated = true
@@ -1230,7 +1245,7 @@ final class BookReaderModel {
     func moveChapter(_ direction: Int) {
         guard let i = neighbour(direction) else { return }
         let mark = chapters.marks[i]
-        if direction > 0, visit == nil, let chapterPlace, chapterPlace.page >= chapterPlace.count {
+        if direction > 0, visit == nil, let currentIndex, chapters.ends(section: currentIndex, report: chapterReport) {
             movedOn = Date()
             pick(mark.resource, fragment: mark.fragment)
             readingOn = true
@@ -1245,7 +1260,9 @@ final class BookReaderModel {
     }
 
     private func setUpChapters() {
-        chapters = BookChapters(navigation: navigation, order: items.map { ($0.resource.id, $0.navigationTitle) })
+        chapters = BookChapters(navigation: navigation, order: items.map { ($0.resource.id, $0.navigationTitle) }) { [items] resource, fragment in
+            items.first { $0.resource.id == resource }?.resource.contentHtml.map { BookChapters.isAtTop(fragment, of: $0) } ?? false
+        }
         storyEnd = chapters.storyEnd(lengths: textLengths)
     }
 
@@ -1757,7 +1774,12 @@ final class BookReaderModel {
             if windowed, let top = textFraction(resource: resource, progression: 0), let end = textFraction(resource: resource, progression: 1) {
                 height *= end - top
             }
-            guard visit?.reached(here, home: home, samePage: samePage, screen: height) == true else { return }
+            if visit?.reached(here, home: home, samePage: samePage, screen: height) != true {
+                // What the publisher put after the story isn't read on into.
+                let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
+                guard visit?.readOn == true, !after else { return }
+                keepWayBack(visit?.home)
+            }
             endVisit()
         }
         // At most one save every few seconds while pages turn, and always one for the
@@ -1891,6 +1913,7 @@ final class BookReaderModel {
 
     func go(to resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
         readingOn = false
+        if wayBack != nil { keepWayBack(nil) }
         if windowed, let i = items.firstIndex(where: { $0.resource.id == resource }), i != sectionIndex {
             // Another section: load it, and the page goes to the locator once it has loaded.
             trailingSave?.cancel()
@@ -2256,9 +2279,9 @@ enum BookHTML {
             return { i: m.i, p: e ? Math.min(Math.max(Math.floor((docX(r) + 1) / W()), start), end - 1) : start };
           }).sort((a, b) => a.p - b.p || a.i - b.i);
           const here = at.filter(m => m.p <= (paged ? p : y)).pop();
-          if (!paged) return { mark: here ? here.i : -1 };
-          const next = at.find(m => m.p > p);
-          return { mark: here ? here.i : -1, page: p - start, from: here ? here.p - start : 0, to: (next ? next.p : end) - start, count: end - start,
+          const next = at.find(m => m.p > (paged ? p : y));
+          if (!paged) return { mark: here ? here.i : -1, last: (next ? next.p : s.getBoundingClientRect().bottom + window.scrollY) <= window.scrollY + window.innerHeight };
+          return { last: p >= (next ? next.p : end) - 1, mark: here ? here.i : -1, page: p - start, from: here ? here.p - start : 0, to: (next ? next.p : end) - start, count: end - start,
                    lead: at.length ? at[0].p - start : end - start, tail: at.length ? end - at[at.length - 1].p : end - start };
         }
         function locate() {
@@ -2795,9 +2818,10 @@ struct BookReaderView: View {
                             compact: model.offerPassed)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let model, model.visiting {
+        } else if let model, model.visiting || model.wayBack != nil {
             // Before the other cards: it is what says this page isn't being kept.
-            AskReturnPill(back: model.canReturn ? { model.returnFromVisit() } : nil, stay: { model.stayHere() }, compact: model.visitTurned)
+            AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
+                          compact: model.visitTurned || !model.visiting)
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let notice = model?.notice {
@@ -3763,7 +3787,7 @@ struct BookWebView: UIViewRepresentable {
             func n(_ key: String, _ missing: Int) -> Int { (body[key] as? NSNumber)?.intValue ?? missing }
             let mark = n("mark", -1)
             return ChapterReport(mark: mark < 0 ? nil : mark, page: n("page", 0), from: n("from", 0), to: n("to", 1), count: n("count", 1),
-                                 lead: n("lead", 1), tail: n("tail", 1))
+                                 lead: n("lead", 1), tail: n("tail", 1), last: (body["last"] as? Bool) ?? false)
         }
 
         /// While text is selected the page turns and curl stay off, so dragging a handle can't turn a page.

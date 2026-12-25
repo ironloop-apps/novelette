@@ -16,6 +16,9 @@ struct ChapterReport: Equatable {
     var count = 1
     var lead = 1
     var tail = 1
+    /// The chapter's last page, or the end of its text when scrolling, is on screen, as far as
+    /// this section goes.
+    var last = false
 }
 
 struct BookChapters: Equatable {
@@ -33,7 +36,10 @@ struct BookChapters: Equatable {
     let marks: [Mark]
     private let sections: Int
 
-    init(navigation: [PublicationNavigationItem] = [], order: [(id: String, title: String?)] = []) {
+    /// `atTop`: whether a spot (resource, fragment) is the very beginning of its section, as the
+    /// contents of many books name every chapter's heading rather than its file.
+    init(navigation: [PublicationNavigationItem] = [], order: [(id: String, title: String?)] = [],
+         atTop: (String, String) -> Bool = { _, _ in false }) {
         sections = order.count
         let index = Dictionary(order.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         var found: [Mark] = []
@@ -42,7 +48,7 @@ struct BookChapters: Equatable {
         func collect(_ list: [PublicationNavigationItem], depth: Int = 0) {
             for item in list {
                 if let resource = item.resourceId, let section = index[resource] {
-                    let fragment = item.fragment.flatMap { $0.isEmpty ? nil : $0 }
+                    let fragment = item.fragment.flatMap { $0.isEmpty || atTop(resource, $0) ? nil : $0 }
                     let mark = Mark(id: item.id, title: item.title, section: section, resource: resource, fragment: fragment)
                     let spot = resource + "#" + (fragment ?? "")
                     // "Part One" and "Chapter 1" at the very same spot are one place, and the
@@ -64,6 +70,16 @@ struct BookChapters: Equatable {
         marks = found.enumerated().sorted { ($0.element.section, $0.offset) < ($1.element.section, $1.offset) }.map(\.element)
     }
 
+    /// Whether nothing to read comes before the element with this id.
+    static func isAtTop(_ fragment: String, of html: String) -> Bool {
+        let found = ["id=\"\(fragment)\"", "id='\(fragment)'", "name=\"\(fragment)\""].compactMap { html.range(of: $0)?.lowerBound }.min()
+        guard let found, let tag = html[..<found].lastIndex(of: "<") else { return false }
+        let before = html[..<tag]
+        if before.contains("<img") || before.contains("<svg") || before.contains("<image") { return false }
+        return before.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: "").allSatisfy(\.isWhitespace)
+    }
+
     /// The chapter of a section when the page hasn't said: the first to start in it, or the one
     /// running on from before.
     func chapter(section: Int) -> Int? {
@@ -73,6 +89,16 @@ struct BookChapters: Equatable {
     func chapter(section: Int, report: ChapterReport?) -> Int? {
         guard let report else { return chapter(section: section) }
         return report.mark ?? marks.lastIndex { $0.section < section }
+    }
+
+    /// Whether the page is at the end of its chapter: the next one starts right after it, in this
+    /// section or at the beginning of the next.
+    func ends(section: Int, report: ChapterReport?) -> Bool {
+        guard let report, report.last else { return false }
+        let next = (chapter(section: section, report: report) ?? -1) + 1
+        guard marks.indices.contains(next) else { return true }
+        // One that starts further down in the next section has this chapter's last lines above it.
+        return marks[next].section == section || (marks[next].section == section + 1 && marks[next].fragment == nil)
     }
 
     // MARK: Where the story ends

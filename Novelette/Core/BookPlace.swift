@@ -16,6 +16,18 @@ struct PlaceVisit: Equatable {
     private var seen: Side?
     /// The last jump was a link in the text, which may be a note's way back to the page left.
     private var followed = false
+    /// Pages read since the last jump, on a stretch past home; a page back takes one off.
+    private var ahead = 0
+    private var last: Double?
+    /// Where the last jump landed.
+    private var landed: Double?
+    /// A link led here: to notes at the end of the book, most likely.
+    private var linked = false
+
+    /// Several pages read beyond home: nobody reads that far to look something up. This is where
+    /// the book is being read now.
+    var readOn: Bool { ahead >= Self.enough && !linked }
+    static let enough = 5
 
     init(home: PublicationLocator?) { self.home = home }
 
@@ -24,6 +36,9 @@ struct PlaceVisit: Equatable {
         moved = false
         seen = nil
         followed = false
+        linked = false
+        ahead = 0
+        last = nil
     }
 
     /// A link in the text while looking something up: a note, or the note's link back. It ends
@@ -33,6 +48,7 @@ struct PlaceVisit: Equatable {
         moved = true
         seen = nil
         followed = true
+        linked = true
     }
 
     /// The reader turned a page or scrolled.
@@ -50,11 +66,25 @@ struct PlaceVisit: Equatable {
         let below = followed ? max(0.005, screen) : 0.0001
         followed = false
         let side: Side = samePage || (total >= homeTotal - above && total <= homeTotal + below) ? .at : total < homeTotal ? .before : .after
+        count(total, past: side == .after, screen: screen)
         guard moved, let seen else {
             self.seen = side
             return moved && side == .at
         }
         return seen == .at || side != seen
+    }
+
+    private mutating func count(_ total: Double, past: Bool, screen: Double) {
+        defer { last = total }
+        guard moved, past, let last, let landed else {
+            ahead = 0
+            landed = total
+            return
+        }
+        // Scrolled text has no pages: what has gone by is measured in screens.
+        if screen > 0 { ahead = Int((total - landed) / screen + 0.001) }
+        else if total > last { ahead += 1 }
+        else if total < last { ahead = max(0, ahead - 1) }
     }
 }
 

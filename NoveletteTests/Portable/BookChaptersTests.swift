@@ -78,4 +78,24 @@ final class BookChaptersTests: XCTestCase {
             XCTAssertFalse(BookChapters.isBackMatter(title), title)
         }
     }
+
+    // MARK: A chapter's end
+
+    func testAChapterEndsWhereTheNextBegins() {
+        let html = "<body><div class=\"c\">\n<h2 id=\"two\">Two</h2><p>Text</p><h2 id=\"three\">Three</h2></div>"
+        XCTAssertTrue(BookChapters.isAtTop("two", of: html))
+        XCTAssertFalse(BookChapters.isAtTop("three", of: html))
+        XCTAssertFalse(BookChapters.isAtTop("four", of: html))
+        XCTAssertFalse(BookChapters.isAtTop("x", of: "<img src=\"map.png\"><p id=\"x\">"), "a picture comes first")
+        let book = BookChapters(navigation: [item("1", "One", "a"), item("2", "Two", "c", "two"), item("3", "Three", "c", "three"), item("4", "Four", "d", "four")],
+                                order: order("a", "b", "c", "d")) { $0 == "c" && BookChapters.isAtTop($1, of: html) }
+        func ends(_ section: Int, mark: Int?, last: Bool = true) -> Bool { book.ends(section: section, report: ChapterReport(mark: mark, last: last)) }
+        XCTAssertFalse(ends(0, mark: 0), "it runs on into the next file")
+        XCTAssertTrue(ends(1, mark: nil))
+        XCTAssertFalse(ends(1, mark: nil, last: false), "not its last page")
+        XCTAssertTrue(ends(2, mark: 1), "the next is in the same file")
+        XCTAssertFalse(ends(2, mark: 2), "its last lines are in the next file")
+        XCTAssertTrue(ends(3, mark: 3), "the last chapter")
+        XCTAssertFalse(book.ends(section: 1, report: nil))
+    }
 }

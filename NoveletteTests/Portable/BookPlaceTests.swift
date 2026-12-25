@@ -202,4 +202,43 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertNil(SeriesLogic.next(after: all[0], in: all), "the last one")
         XCTAssertNil(SeriesLogic.next(after: all[4], in: all), "not in a series")
     }
+
+    // MARK: Reading on somewhere else
+
+    func testFivePagesPastHomeAreReadingOn() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        _ = visit.reached(0.42) // late, from the page being left
+        _ = visit.reached(0.6)
+        visit.turned()
+        for total in [0.61, 0.62, 0.63, 0.64] { XCTAssertFalse(visit.reached(total)); XCTAssertFalse(visit.readOn) }
+        XCTAssertFalse(visit.reached(0.63), "a page back")
+        XCTAssertFalse(visit.reached(0.64)); XCTAssertFalse(visit.readOn)
+        XCTAssertFalse(visit.reached(0.65))
+        XCTAssertTrue(visit.readOn)
+        visit.jumped()
+        XCTAssertFalse(visit.readOn, "another jump starts over")
+    }
+
+    func testPagesBeforeHomeOrInTheNotesAreNotReadingOn() {
+        var early = PlaceVisit(home: place()), notes = PlaceVisit(home: place())
+        early.jumped(); notes.followedLink()
+        for i in 0..<9 {
+            _ = early.reached(0.1 + Double(i) / 100); _ = notes.reached(0.9 + Double(i) / 100)
+            early.turned(); notes.turned()
+        }
+        XCTAssertFalse(early.readOn)
+        XCTAssertFalse(notes.readOn)
+    }
+
+    func testScrollingOnCountsScreens() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        _ = visit.reached(0.6, screen: 0.01)
+        visit.turned()
+        for i in 1...9 { _ = visit.reached(0.6 + Double(i) / 200, screen: 0.01) }
+        XCTAssertFalse(visit.readOn, "four and a half screens in many reports")
+        _ = visit.reached(0.65, screen: 0.01)
+        XCTAssertTrue(visit.readOn)
+    }
 }
