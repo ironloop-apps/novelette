@@ -529,6 +529,13 @@ final class APIClient: @unchecked Sendable {
     func dismissRecommendation(hardcoverId: Int) async throws {
         try await raw("POST", "/api/v1/recommendations/dismiss", body: ["hardcoverId": hardcoverId])
     }
+    func undismissRecommendation(hardcoverId: Int) async throws {
+        try await raw("DELETE", "/api/v1/recommendations/dismiss", query: ["hardcoverId": String(hardcoverId)])
+    }
+    /// A suggested book was looked at: it is of interest, and stays on the list.
+    func openedRecommendation(hardcoverId: Int) async throws {
+        try await raw("POST", "/api/v1/recommendations/opened", body: ["hardcoverId": hardcoverId])
+    }
 
     // Get it: search, then the reader picks one copy; nothing is fetched without a pick.
     func getSearch(title: String, author: String?, hardcoverId: Int?) async throws -> GetRequest {

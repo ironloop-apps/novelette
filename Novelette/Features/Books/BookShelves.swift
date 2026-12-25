@@ -140,11 +140,49 @@ final class BookShelves {
         Task { try? await api.dismissRecommendation(publicationId: id) }
     }
 
-    func dismiss(discover id: Int) {
+    func dismiss(discover book: DiscoverBook) {
+        let id = book.hardcoverId
         dismissedDiscover.insert(id)
         save()
         revision += 1
-        Task { try? await api.dismissRecommendation(hardcoverId: id) }
+        let before = dismissing
+        dismissing = Task { await before?.value; try? await api.dismissRecommendation(hardcoverId: id) }
+        offerUndo(book)
+    }
+
+    func isDismissed(_ book: DiscoverBook) -> Bool { dismissedDiscover.contains(book.hardcoverId) }
+
+    /// The one just turned down, for a few seconds: See All offers it back.
+    private(set) var undoable: DiscoverBook?
+    @ObservationIgnored private var undoTimer: Task<Void, Never>?
+    /// One after the other: an undo must not overtake what it undoes.
+    @ObservationIgnored private var dismissing: Task<Void, Never>?
+
+    private func offerUndo(_ book: DiscoverBook?) {
+        undoTimer?.cancel()
+        withAnimation(.snappy) { undoable = book }
+        guard book != nil else { return }
+        undoTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled { self?.offerUndo(nil) }
+        }
+    }
+
+    func undoDismiss() {
+        guard let id = undoable?.hardcoverId else { return }
+        withAnimation { _ = dismissedDiscover.remove(id) }
+        save()
+        revision += 1
+        let before = dismissing
+        dismissing = Task { await before?.value; try? await api.undismissRecommendation(hardcoverId: id) }
+        offerUndo(nil)
+    }
+
+    @ObservationIgnored private var openedDiscover: Set<Int> = []
+    /// A suggested book's details were opened: told once, and again only if it didn't get through.
+    func opened(discover id: Int) {
+        guard openedDiscover.insert(id).inserted else { return }
+        Task { do { try await api.openedRecommendation(hardcoverId: id) } catch { openedDiscover.remove(id) } }
     }
 
     // MARK: Get it
@@ -272,7 +310,8 @@ final class BookShelves {
 
     func reset() {
         next = []; discover = []; gets = []
-        dismissedBooks = []; dismissedDiscover = []
+        dismissedBooks = []; dismissedDiscover = []; openedDiscover = []
+        offerUndo(nil)
         loadedAt = nil
         stopPolling()
         mood.reset()
@@ -446,13 +485,13 @@ private struct BookShelvesBody: View {
             }
             if !shelves.discoverShown.isEmpty {
                 shelf("You Might Like", byAI: true, model: shelves.discoverShown.first?.model, id: "shelf.discover", seeAll: openDiscoverAll) {
-                    ForEach(shelves.discoverShown, id: \.hardcoverId) { book in
+                    ForEach(shelves.discoverShown.prefix(ShelfLogic.discoverShelfCount), id: \.hardcoverId) { book in
                         ShelfCover(title: book.title, author: book.author, cover: book.cover,
-                                   subtitle: ShelfLogic.discoverSubtitle(book), pad: pad)
+                                   subtitle: ShelfLogic.discoverShelfLine(book), pad: pad)
                             .onTapGesture { openDiscover(book) }
                             .contextMenu {
                                 Button { openDiscover(book) } label: { Label("Get", systemImage: "arrow.down.circle") }
-                                Button { withAnimation { shelves.dismiss(discover: book.hardcoverId) } } label: {
+                                Button { withAnimation { shelves.dismiss(discover: book) } } label: {
                                     Label("Not Interested", systemImage: "hand.thumbsdown")
                                 }
                             }
@@ -756,7 +795,7 @@ struct DiscoverBookSheet: View {
                 }
                 if let reason = book.reason, !reason.isEmpty {
                     Section {
-                        Text(reason.capitalizedFirst).font(.body)
+                        Text(reason.capitalizedFirst).font(.body).accessibilityIdentifier("getsheet.reason")
                     } header: {
                         Text("Why You Might Like It")
                     } footer: {
@@ -784,7 +823,7 @@ struct DiscoverBookSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Button(role: .destructive) {
-                            app.shelves.dismiss(discover: book.hardcoverId)
+                            app.shelves.dismiss(discover: book)
                             dismiss()
                         } label: { Label("Not Interested", systemImage: "hand.thumbsdown") }
                     } label: { Image(systemName: "ellipsis") }
@@ -794,7 +833,7 @@ struct DiscoverBookSheet: View {
             }
         }
         .presentationDetents([.large])
-        .onAppear { app.shelves.watching = true }
+        .onAppear { app.shelves.watching = true; app.shelves.opened(discover: book.hardcoverId) }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")
     }

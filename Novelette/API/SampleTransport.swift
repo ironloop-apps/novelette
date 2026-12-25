@@ -77,7 +77,7 @@ struct SampleTransport: Transport {
                 return json(status, payload)
             case path == "/api/v1/recommendations/refresh":
                 return ok(SampleBriefs.refresh(start: true))
-            case path == "/api/v1/recommendations/dismiss":
+            case path == "/api/v1/recommendations/dismiss", path == "/api/v1/recommendations/opened":
                 return ok(["ok": true])
             case path == "/api/v1/get/search":
                 switch SampleExtras.getState {
@@ -650,7 +650,10 @@ enum SampleExtras {
     static let model = SampleAI.model
 
     static let coverTitles = ["b-3": "Letters to the Keeper", "b-4": "The Salt Archive", "b-5": "A Map of Quiet Hours",
-                              "d-101": "The Glass Lantern", "d-102": "Harbour of Small Hours", "d-103": "The Cartographer's Daughter"]
+                              "d-101": "The Glass Lantern", "d-102": "Harbour of Small Hours", "d-103": "The Cartographer's Daughter",
+                              "d-201": "The Glass Lantern", "d-202": "The Tide Clerk", "d-203": "Ninety Days of Ice", "d-204": "Harbour of Small Hours",
+                              "d-205": "Letters Never Posted", "d-206": "The Beekeeper's Ledger", "d-207": "The Long Ascent",
+                              "d-208": "Files from the Drowned Office", "d-209": "Salt and Signal"]
 
     // MARK: Series
 
@@ -730,8 +733,41 @@ enum SampleExtras {
 
     static func discover() -> [J] {
         guard enabled, SampleAI.state == "full" else { return [] }
+        // `-discoverLanes`: as a server that sorts its suggestions by idea.
+        if ProcessInfo.processInfo.arguments.contains("-discoverLanes") { return lanePicks }
         guard SampleBriefs.showsOtherPicks else { return firstPicks }
         return otherBooks.enumerated().map { i, b in b.merging(["rank": i + 1, "reason": "something you haven't been shown", "model": model]) { $1 } }
+    }
+
+    /// Mixed, as the server sends them: near ones, two ideas to the side, one idea further off.
+    private static var lanePicks: [J] {
+        let picks: [(title: String, author: String, year: Int, lane: String, idea: String?, reason: String)] = [
+            ("The Glass Lantern", "Ilse Marrow", 2019, "close", nil,
+             "You loved how Notes from a Lighthouse let silence do the talking. This keeper has a light that shows the drowned, and the same patience with what she won't look at."),
+            ("The Tide Clerk", "Benno Ashdown", 2014, "sideways", "Work as a way of life",
+             "A customs officer counts cargo for forty years and slowly counts himself out. The detail of the job carries the story, as the lamp does in yours."),
+            ("Ninety Days of Ice", "Runa Solvik", 2020, "new", "Alone against the weather",
+             "True diaries of a winter on a drifting station. No plot to speak of, but the loneliness you like has never been this cold."),
+            ("Harbour of Small Hours", "Corin Vale", 2021, "close", nil,
+             "Quiet night scenes in a port town, by the author of The Patient Orchard, which you gave five stars."),
+            ("Letters Never Posted", "Amara Quill", 2011, "sideways", "Told in papers and letters",
+             "A marriage told only through the letters neither of them sent. You read The Lighthouse Years for the letters; here they are all there is."),
+            ("The Beekeeper's Ledger", "Tove Hallam", 2017, "sideways", "Work as a way of life",
+             "One year of hives, weather and debts, kept in a ledger that starts to answer back."),
+            ("The Long Ascent", "Idris Pell", 2008, "new", "Alone against the weather",
+             "Two climbers, one rope and a decision told from both ends of it. Short, exact and hard to put down."),
+            ("Files from the Drowned Office", "Kit Sorrow", 2023, "sideways", "Told in papers and letters",
+             "Memos, minutes and one missing colleague: a ghost story filed in triplicate."),
+            ("Salt and Signal", "Ilse Marrow", 2022, "close", nil,
+             "A radio operator hears a ship that sank a century ago. Closest in mood to the chapters you lingered on last month."),
+        ]
+        return picks.enumerated().map { i, p in
+            var b: J = ["hardcoverId": 201 + i, "title": p.title, "author": p.author, "year": p.year, "cover": "sample://d-\(201 + i)", "rating": 4.1,
+                        "source": "ai", "rank": i + 1, "reason": p.reason, "model": model, "lane": p.lane, "tags": ["Literary Fiction"],
+                        "description": "A made-up book for the tours, with a short synopsis of its own."]
+            if let idea = p.idea { b["idea"] = idea }
+            return b
+        }
     }
 
     private static var firstPicks: [J] {

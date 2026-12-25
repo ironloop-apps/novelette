@@ -222,11 +222,61 @@ struct DiscoverBook: Codable, Hashable {
     /// From the server's AI pass over the synopsis: content notes and a two-sentence feel.
     var contentNotes: [String]?
     var vibe: String?
+    /// On You Might Like: how far it is from what the reader knows ("close", "sideways", "new"), and
+    /// the named idea it shares there with a few others. Absent from an older server.
+    var lane: String?
+    var idea: String?
+}
+
+/// You Might Like by idea: what is close to books they loved, then each idea a step to the side
+/// under its own name, then what is new to them.
+struct DiscoverSection: Identifiable, Equatable {
+    struct Group: Identifiable, Equatable {
+        /// The idea's name; nil for books without one.
+        var idea: String?
+        var books: [DiscoverBook]
+        var id: String { (idea ?? "").lowercased() }
+    }
+    var id: String
+    var title: String
+    var groups: [Group]
+
+    /// Nil when the server names no lanes: the picks are one plain list then. Books keep the order they came in.
+    static func sections(_ picks: [DiscoverBook]) -> [DiscoverSection]? {
+        guard picks.contains(where: { $0.lane != nil }) else { return nil }
+        func name(_ b: DiscoverBook) -> String? {
+            let idea = b.idea?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return idea.isEmpty ? nil : idea.capitalizedFirst
+        }
+        /// By idea, in the order each first comes; books without one lead.
+        func groups(_ books: [DiscoverBook]) -> [Group] {
+            var plain: [DiscoverBook] = [], ideas: [Group] = []
+            for b in books {
+                guard let idea = name(b) else { plain.append(b); continue }
+                if let i = ideas.firstIndex(where: { $0.id == idea.lowercased() }) { ideas[i].books.append(b) }
+                else { ideas.append(Group(idea: idea, books: [b])) }
+            }
+            return (plain.isEmpty ? [] : [Group(idea: nil, books: plain)]) + ideas
+        }
+        var out: [DiscoverSection] = []
+        let close = picks.filter { $0.lane == "close" }
+        if !close.isEmpty { out.append(DiscoverSection(id: "close", title: "Closest to What You Love", groups: [Group(idea: nil, books: close)])) }
+        let sideways = groups(picks.filter { $0.lane == "sideways" })
+        for g in sideways where g.idea != nil {
+            out.append(DiscoverSection(id: "idea." + g.id, title: g.idea ?? "", groups: [Group(idea: nil, books: g.books)]))
+        }
+        let new = groups(picks.filter { $0.lane == "new" })
+        if !new.isEmpty { out.append(DiscoverSection(id: "new", title: "Somewhere New", groups: new)) }
+        // Without a name, or of a lane this app doesn't know: still shown.
+        let other = picks.filter { b in !["close", "new"].contains(b.lane ?? "") && !(b.lane == "sideways" && name(b) != nil) }
+        if !other.isEmpty { out.append(DiscoverSection(id: "other", title: "More Picks", groups: [Group(idea: nil, books: other)])) }
+        return out
+    }
 }
 
 /// Where a pool book came from, as the server names it, with the label the app shows.
 enum DiscoverSource: String, CaseIterable, Identifiable {
-    case wantToRead = "want-to-read", series, similar, author, genrePopular = "genre-popular", genreNew = "genre-new"
+    case wantToRead = "want-to-read", series, similar, author, genrePopular = "genre-popular", genreNew = "genre-new", ai
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -236,6 +286,7 @@ enum DiscoverSource: String, CaseIterable, Identifiable {
         case .author: return "More by Authors You Like"
         case .genrePopular: return "Popular in Your Genres"
         case .genreNew: return "New in Your Genres"
+        case .ai: return "Suggested by AI"
         }
     }
 }
@@ -315,6 +366,16 @@ enum ShelfLogic {
     static func discover(_ items: [DiscoverBook], dismissed: Set<Int>) -> [DiscoverBook] {
         items.filter { !dismissed.contains($0.hardcoverId) }.sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }
     }
+
+    /// Under a cover on the shelf, two short lines: the idea it belongs to, as a reason of two
+    /// sentences would only be cut off there. See All has the reason.
+    static func discoverShelfLine(_ b: DiscoverBook) -> String? {
+        if let idea = b.idea?.trimmingCharacters(in: .whitespacesAndNewlines), !idea.isEmpty { return idea.capitalizedFirst }
+        return discoverSubtitle(b)
+    }
+
+    /// How many You Might Like has on the shelf; the rest are in See All.
+    static let discoverShelfCount = 12
 
     /// "On your Want to Read list" or the AI's reason.
     static func discoverSubtitle(_ b: DiscoverBook) -> String? {

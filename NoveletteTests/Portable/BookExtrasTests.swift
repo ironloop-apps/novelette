@@ -269,4 +269,36 @@ final class BookExtrasTests: XCTestCase {
             XCTAssertFalse(WhoLogic.looksLikeName(notName), notName)
         }
     }
+
+    func testYouMightLikeByIdea() throws {
+        let list = try decode(RecommendationList<DiscoverBook>.self, """
+        {"items":[{"hardcoverId":1,"title":"A","source":"ai","rank":1,"lane":"close","reason":"r"},
+                  {"hardcoverId":2,"title":"B","source":"ai","rank":2,"lane":"sideways","idea":"work as a way of life"},
+                  {"hardcoverId":3,"title":"C","source":"ai","rank":3,"lane":"new","idea":"Ice"},
+                  {"hardcoverId":4,"title":"D","source":"ai","rank":4,"lane":"sideways","idea":"Letters"},
+                  {"hardcoverId":5,"title":"E","source":"ai","rank":5,"lane":"sideways","idea":"Work as a way of life "},
+                  {"hardcoverId":6,"title":"F","source":"ai","rank":6,"lane":"new"},
+                  {"hardcoverId":7,"title":"G","source":"ai","rank":7,"lane":"beyond"},
+                  {"hardcoverId":8,"title":"H","source":"ai","rank":8,"lane":"sideways"},
+                  {"hardcoverId":9,"title":"I","source":"similar","rank":9}]}
+        """).items ?? []
+        let sections = try XCTUnwrap(DiscoverSection.sections(list))
+        XCTAssertEqual(sections.map(\.title), ["Closest to What You Love", "Work as a way of life", "Letters", "Somewhere New", "More Picks"])
+        XCTAssertEqual(sections.map { $0.groups.map { $0.books.map(\.hardcoverId) } }, [[[1]], [[2, 5]], [[4]], [[6], [3]], [[7, 8, 9]]],
+                       "each book once, and none is lost")
+        XCTAssertEqual(sections[3].groups.map(\.idea), [nil, "Ice"])
+        XCTAssertEqual(Set(sections.map(\.id)).count, sections.count)
+        XCTAssertEqual(ShelfLogic.discoverShelfLine(list[1]), "Work as a way of life", "the idea fits under a cover")
+        XCTAssertEqual(ShelfLogic.discoverShelfLine(list[0]), "R")
+    }
+
+    func testAnOlderServersPicksStayOneList() throws {
+        let list = try decode(RecommendationList<DiscoverBook>.self, #"{"items":[{"hardcoverId":1,"title":"A","rank":1,"reason":"quiet"}]}"#).items ?? []
+        XCTAssertNil(list.first?.lane)
+        XCTAssertNil(list.first?.idea)
+        XCTAssertNil(DiscoverSection.sections(list))
+        XCTAssertNil(DiscoverSection.sections([]))
+        // And what this version saves, an older copy of the shelf can read back.
+        XCTAssertEqual(try JSONDecoder().decode([DiscoverBook].self, from: JSONEncoder().encode(list)), list)
+    }
 }

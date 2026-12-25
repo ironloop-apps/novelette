@@ -26,31 +26,24 @@ struct DiscoverAllView: View {
 
     private var filtering: Bool { source != nil || tag != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// The pool without the picks, and without what was turned down.
+    private var others: [DiscoverBook] {
+        let picks = Set(app.shelves.discoverShown.map(\.hardcoverId))
+        return pool.filter { !picks.contains($0.hardcoverId) && !app.shelves.isDismissed($0) }
+    }
+
     var body: some View {
         let picks = app.shelves.discoverShown
-        let pickIds = Set(picks.map(\.hardcoverId))
-        let matches = DiscoverFilter.apply(pool, source: source, tag: tag, query: query)
-        // Unfiltered, the picks lead and the rest follow without repeating them.
-        let rest = filtering ? matches : matches.filter { !pickIds.contains($0.hardcoverId) }
-        List {
-            if !filtering {
-                Section { RecommendationsRefreshRow(refresher: app.shelves.refresher) }
-            }
-            if !filtering && !picks.isEmpty {
-                Section {
-                    ForEach(picks, id: \.hardcoverId) { book in row(book, note: ShelfLogic.discoverSubtitle(book)) }
-                } header: {
-                    Text("Top Picks")
-                } footer: {
-                    Text(RecapLogic.modelName(picks.first?.model).map { "Picked by AI · \($0) from your Hardcover reading" } ?? "Picked by AI")
+        // Unfiltered, the picks lead and the rest follow without repeating them; a filter goes over
+        // both, as the server's own ideas aren't all in the pool.
+        let rest = filtering ? DiscoverFilter.apply(picks + others, source: source, tag: tag, query: query) : others
+        Group {
+            if !filtering, let sections = DiscoverSection.sections(picks) {
+                DiscoverIdeas(sections: sections, rest: rest, attribution: attribution(picks)) { book, note, whole in
+                    row(book, note: note, whole: whole)
                 }
-            }
-            if !rest.isEmpty {
-                Section {
-                    ForEach(rest, id: \.hardcoverId) { book in row(book, note: book.vibe ?? sourceLabel(book)) }
-                } header: {
-                    Text(filtering ? "\(rest.count) \(rest.count == 1 ? "Book" : "Books")" : "More to Explore")
-                }
+            } else {
+                list(picks: picks, rest: rest)
             }
         }
         .accessibilityIdentifier("discover.all")
@@ -74,6 +67,9 @@ struct DiscoverAllView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let gone = app.shelves.undoable { UndoBar(title: gone.title) { app.shelves.undoDismiss() } }
+        }
         .navigationTitle("You Might Like")
         .navigationBarTitleDisplayMode(.inline)
         .themedBackground()
@@ -82,6 +78,35 @@ struct DiscoverAllView: View {
         // A new list came in while this page was open: the picks change by themselves, the rest here.
         .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
+    }
+
+    /// Without named ideas, and for what a filter finds: one plain list.
+    private func list(picks: [DiscoverBook], rest: [DiscoverBook]) -> some View {
+        List {
+            if !filtering {
+                Section { RecommendationsRefreshRow(refresher: app.shelves.refresher) }
+            }
+            if !filtering && !picks.isEmpty {
+                Section {
+                    ForEach(picks, id: \.hardcoverId) { book in row(book, note: ShelfLogic.discoverSubtitle(book), whole: true) }
+                } header: {
+                    Text("Top Picks")
+                } footer: {
+                    Text(attribution(picks))
+                }
+            }
+            if !rest.isEmpty {
+                Section {
+                    ForEach(rest, id: \.hardcoverId) { book in row(book, note: note(book), whole: book.reason != nil) }
+                } header: {
+                    Text(filtering ? "\(rest.count) \(rest.count == 1 ? "Book" : "Books")" : "More to Explore")
+                }
+            }
+        }
+    }
+
+    private func attribution(_ picks: [DiscoverBook]) -> String {
+        RecapLogic.modelName(picks.first?.model).map { "Picked by AI · \($0) from your Hardcover reading" } ?? "Picked by AI"
     }
 
     private func load() async {
@@ -96,11 +121,12 @@ struct DiscoverAllView: View {
 
     /// Where the book came from and what it's like, in the Library's filter style: one menu.
     private var filterMenu: some View {
-        let tags = DiscoverFilter.topTags(pool)
+        let all = app.shelves.discoverShown + others
+        let tags = DiscoverFilter.topTags(all)
         return Menu {
             Picker("Source", selection: $source) {
                 Text("All Sources").tag(String?.none)
-                ForEach(DiscoverFilter.sources(pool)) { s in Text(s.label).tag(Optional(s.rawValue)) }
+                ForEach(DiscoverFilter.sources(all)) { s in Text(s.label).tag(Optional(s.rawValue)) }
             }
             if !tags.isEmpty {
                 Picker("Tag", selection: $tag) {
@@ -119,11 +145,12 @@ struct DiscoverAllView: View {
         .accessibilityIdentifier("discover.filter")
     }
 
-    private func sourceLabel(_ book: DiscoverBook) -> String? {
-        book.source.flatMap(DiscoverSource.init(rawValue:))?.label
+    private func note(_ book: DiscoverBook) -> String? {
+        book.reason ?? book.vibe ?? book.source.flatMap(DiscoverSource.init(rawValue:))?.label
     }
 
-    private func row(_ book: DiscoverBook, note: String?) -> some View {
+    /// `whole`: the reason is why the book is here, so all of it shows.
+    private func row(_ book: DiscoverBook, note: String?, whole: Bool = false) -> some View {
         Button { open(book) } label: {
             HStack(alignment: .top, spacing: 12) {
                 Color.clear.frame(width: 56, height: 84)
@@ -135,7 +162,9 @@ struct DiscoverAllView: View {
                         .compactMap { $0 }.joined(separator: " · ")
                     if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     if let note, !note.isEmpty {
-                        Text(note.capitalizedFirst).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        Text(note.capitalizedFirst).font(whole ? .footnote : .caption).foregroundStyle(whole ? .primary : .secondary)
+                            .lineLimit(whole ? nil : 3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -146,12 +175,84 @@ struct DiscoverAllView: View {
         .contextMenu {
             Button { open(book) } label: { Label("Get", systemImage: "arrow.down.circle") }
             Button {
-                withAnimation {
-                    app.shelves.dismiss(discover: book.hardcoverId)
-                    pool.removeAll { $0.hardcoverId == book.hardcoverId }
-                }
+                withAnimation { app.shelves.dismiss(discover: book) }
             } label: { Label("Not Interested", systemImage: "hand.thumbsdown") }
         }
         .accessibilityIdentifier("discover.row.\(book.hardcoverId)")
+    }
+}
+
+/// You Might Like by idea, as the App Store sets out its lists: a large heading, then the books in
+/// as many columns as the screen has room for.
+private struct DiscoverIdeas<Row: View>: View {
+    @Environment(AppModel.self) private var app
+    let sections: [DiscoverSection]
+    let rest: [DiscoverBook]
+    let attribution: String
+    /// A book, what to say about it, and whether all of that shows.
+    let row: (DiscoverBook, String?, Bool) -> Row
+
+    private let columns = [GridItem(.adaptive(minimum: 320), spacing: 28, alignment: .topLeading)]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 32) {
+                RecommendationsRefreshRow(refresher: app.shelves.refresher)
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 14) {
+                        heading(section.title).accessibilityIdentifier("discover.section.\(section.id)")
+                        ForEach(section.groups) { group in
+                            if let idea = group.idea {
+                                Text(idea).font(.headline).foregroundStyle(.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .padding(.top, group == section.groups.first ? 0 : 8)
+                            }
+                            grid(group.books) { row($0, ShelfLogic.discoverSubtitle($0), true) }
+                        }
+                    }
+                }
+                Text(attribution).font(.footnote).foregroundStyle(.secondary)
+                if !rest.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        heading("More to Explore")
+                        grid(rest) { row($0, $0.vibe ?? $0.source.flatMap(DiscoverSource.init(rawValue:))?.label, false) }
+                    }
+                }
+            }
+            .padding(.horizontal, ShelfMetrics.margin)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+    }
+
+    private func grid(_ books: [DiscoverBook], row: @escaping (DiscoverBook) -> Row) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+            ForEach(books, id: \.hardcoverId) { book in row(book) }
+        }
+    }
+}
+
+/// Not Interested, taken back: at the foot of the page for a few seconds.
+private struct UndoBar: View {
+    let title: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("“\(title)” won't be suggested again").font(.subheadline).lineLimit(2)
+            Spacer(minLength: 8)
+            Button("Undo", action: undo)
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityIdentifier("discover.undo")
+        }
+        .padding(.leading, 18).padding(.trailing, 14).padding(.vertical, 2)
+        .frame(maxWidth: 520)
+        .glassSurface(in: Capsule())
+        .padding(.horizontal, 16).padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }

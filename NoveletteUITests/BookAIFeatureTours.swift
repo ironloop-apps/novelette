@@ -486,6 +486,37 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-15-shelf-menu")
     }
 
+    /// You Might Like by idea: near first, each idea under its name, the reasons in full; one turned
+    /// down can be taken back.
+    func testYouMightLikeByIdea() {
+        launch(["-aiBooks", "-discoverLanes"])
+        showBooksShelf()
+        wait("shelf.discover.all", 10).tap()
+        XCTAssertTrue(wait("discover.section.close").label.contains("Closest to What You Love"))
+        XCTAssertTrue(wait("discover.row.201").label.contains("won't look at"), "the whole reason: \(element("discover.row.201").label)")
+        sleep(1)
+        snap("five-17-ideas")
+        element("discover.row.201").tap()
+        XCTAssertTrue(wait("getsheet.get").exists)
+        XCTAssertTrue(scrollTo("getsheet.reason").label.hasSuffix("won't look at."), "and in the book's own page")
+        snap("five-17b-ideas-book")
+        wait("getsheet.done").tap()
+        XCTAssertTrue(element("getsheet.get").waitForNonExistence(timeout: 5))
+
+        element("discover.row.204").press(forDuration: 1.2)
+        let no = app.buttons["Not Interested"]
+        XCTAssertTrue(no.waitForExistence(timeout: 3))
+        no.tap()
+        XCTAssertTrue(element("discover.row.204").waitForNonExistence(timeout: 4))
+        wait("discover.undo").tap()
+        XCTAssertTrue(wait("discover.row.204").exists, "taken back")
+
+        XCTAssertTrue(scrollTo("discover.section.idea.work as a way of life").exists, "an idea has its own name")
+        XCTAssertTrue(scrollTo("discover.section.new").label.contains("Somewhere New"))
+        sleep(1)
+        snap("five-18-ideas-further")
+    }
+
     func testNewPicksFail() {
         launch(["-aiBooks", "-refreshState", "failed"])
         showBooksShelf()
