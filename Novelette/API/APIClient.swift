@@ -334,6 +334,24 @@ final class APIClient: @unchecked Sendable {
     func allPublicationContent(_ id: String) async throws -> PublicationContentPage {
         var page = try await publicationContent(id, start: 0, limit: 32)
         var items = page.items ?? []
+        // The rest are asked for together: a long book is several pages, and one after the other
+        // each cost a trip to the server before the first page could show.
+        let step = items.count
+        if step > 0, step < page.total {
+            let rest = try await withThrowingTaskGroup(of: PublicationContentPage.self) { group in
+                for start in stride(from: step, to: page.total, by: step) {
+                    group.addTask { try await self.publicationContent(id, start: start, limit: 32) }
+                }
+                var found: [PublicationContentPage] = []
+                for try await one in group { found.append(one) }
+                return found.sorted { $0.start < $1.start }
+            }
+            for next in rest {
+                guard next.start == items.count, next.revisionId == page.revisionId, let more = next.items else { break }
+                items += more
+            }
+        }
+        // A page that came back shorter than the first leaves a gap: from there on, one by one.
         while items.count < page.total {
             let next = try await publicationContent(id, start: items.count, limit: 32)
             guard next.revisionId == page.revisionId, let more = next.items, !more.isEmpty else {

@@ -51,6 +51,16 @@ final class BookPackages {
         SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The same, read and decoded off the main thread: a whole book is several megabytes, and the
+    /// reader is sliding open meanwhile.
+    func open(_ id: String) async -> BookPackage? {
+        guard installed[id] != nil else { return nil }
+        let file = folder(id).appendingPathComponent("package.json")
+        return await Task.detached(priority: .userInitiated) {
+            (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(BookPackage.self, from: $0) }
+        }.value
+    }
+
     func package(_ id: String) -> BookPackage? {
         guard installed[id] != nil, let data = try? Data(contentsOf: folder(id).appendingPathComponent("package.json")) else { return nil }
         return try? JSONDecoder().decode(BookPackage.self, from: data)

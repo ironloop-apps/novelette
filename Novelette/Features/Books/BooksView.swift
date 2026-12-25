@@ -268,6 +268,11 @@ struct BookDetailView: View {
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task { await reload(); await app.ai.refreshStatus() }
         .task { await loadSeries() }
+        // Most likely to be read next. Not while the page is still sliding in.
+        .task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !Task.isCancelled { BookWebWarm.shared.prepare(app) }
+        }
         .castMap(isPresented: $showCastMap, source: castMap)
         .sheet(isPresented: $showStory) {
             if let series { SeriesStoryView(recap: series).environment(app) }
@@ -595,7 +600,7 @@ final class BookAssetHandler: NSObject, WKURLSchemeHandler {
         // Bundled reader fonts: WebKit cannot see fonts registered by the app process.
         if url.path.hasPrefix("/fonts/") {
             let name = (url.lastPathComponent as NSString).deletingPathExtension
-            guard let file = Bundle.main.url(forResource: name, withExtension: "ttf"), let data = try? Data(contentsOf: file) else {
+            guard let file = Bundle.main.url(forResource: name, withExtension: "ttf"), let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
                 task.didFailWithError(URLError(.fileDoesNotExist)); return
             }
             respond(task, url: url, data: data, mime: "font/ttf")
@@ -1187,17 +1192,26 @@ final class BookReaderModel {
     }
 
     func load(palette: ReaderPalette, jump: PublicationLocator?, visit: Bool = false) async {
-        let package = app.books.package(book.id)
+        let api = app.api, id = book.id
+        // Never read on this device: the server's place is needed before a page can show, so it is
+        // asked for along with the book, not after it.
+        var place: (asked: Date, answer: Task<PublicationLocator?, Error>)?
+        if jump == nil, app.store.read(PublicationLocator.self, key: "book-position:\(id)") == nil {
+            place = (Date(), Task { try await api.publicationProgress(id) })
+        }
+        let package = await app.books.open(id)
         do {
             if let package, package.revisionId == book.activeRevisionId {
                 use(package)
             } else {
-                let content = try await app.api.allPublicationContent(book.id)
+                async let sheet = try? await api.publicationStyles(id)
+                async let manifest = try? await api.publicationManifest(id)
+                let content = try await api.allPublicationContent(id)
                 items = content.items ?? []
                 revision = content.revisionId
                 totalTextLength = content.totalTextLength
-                styles = (try? await app.api.publicationStyles(book.id)) ?? ""
-                navigation = (try? await app.api.publicationManifest(book.id))?.navigation ?? []
+                styles = await sheet ?? ""
+                navigation = await manifest?.navigation ?? []
             }
         } catch {
             guard let package else { self.error = error.localizedDescription; return }
@@ -1236,8 +1250,11 @@ final class BookReaderModel {
                 let progressStart = CFAbsoluteTimeGetCurrent()
                 var unknown = offline
                 if !offline {
-                    let asked = Date()
-                    do { locator = try await app.api.publicationProgress(book.id); heardAt = asked } catch { unknown = true }
+                    let asked = place?.asked ?? Date()
+                    do {
+                        if let place { locator = try await place.answer.value } else { locator = try await api.publicationProgress(id) }
+                        heardAt = asked
+                    } catch { unknown = true }
                 }
                 if unknown {
                     // The server may hold a place this device has never seen. The book opens at its
@@ -1625,8 +1642,16 @@ final class BookReaderModel {
     func render(palette: ReaderPalette) {
         lastPalette = palette
         isShown = false
-        html = document(section: sectionIndex, palette: palette)
+        let made = document(section: sectionIndex, palette: palette)
+        html = made
+        // One web view shows section after section. How pages turn is built into it, so another way
+        // of turning is another view; so is every section with Curl, whose pictures are of one section.
+        let s = app.reader
+        let curl = s.mode == .paged && s.turn == .curl
+        viewID = [s.mode.rawValue, s.turn.rawValue, "\(s.swipe)", "\(s.rightToLeft)", curl ? "\(made.hashValue)" : ""].joined(separator: "|")
     }
+    /// The web view the document belongs in; the same one while this stays the same.
+    private(set) var viewID = ""
 
     private func document(section: Int, palette: ReaderPalette) -> String {
         let shown = windowed && items.indices.contains(section) ? [items[section]] : items
@@ -2101,6 +2126,8 @@ enum BookHTML {
         // layout reflow the text, and the page's first words before the reflow are earlier
         // text, so holding onto them landed a page back (and saved that, drifting further).
         let held = null, lastFraction = null;
+        // Scrolling: how far down the screen those words were. Null: where goTo puts them.
+        let lastTop = null;
         function heldFor(resource) { return held && held.quote && held.resource === resource ? held : null; }
         // The words at the top of a section's page, and how far through the section they are.
         function placeIn(section, fallback) {
@@ -2145,6 +2172,10 @@ enum BookHTML {
             const within = place.within;
             const total = Math.min(Math.max(window.scrollY / Math.max(document.body.scrollHeight - window.innerHeight, 1), 0), 1);
             const q = place.q; lastQuote = q; lastResource = current.dataset.resource; lastFraction = within;
+            lastTop = null;
+            if (q && topAt && !heldFor(current.dataset.resource)) {
+              const r = document.createRange(); r.setStart(topAt.node, topAt.index); lastTop = startRect(r).top;
+            }
             post({ type: 'position', resource: current.dataset.resource, progression: within, total, quote: q, chapter: chapterIn(current, 0, 0, 1),
                    screen: Math.min(window.innerHeight / Math.max(document.body.scrollHeight - window.innerHeight, 1), 1) });
           }
@@ -2412,7 +2443,10 @@ enum BookHTML {
           const r = s ? nearestQuote(s, lastQuote, page, window.scrollY, lastFraction) : null;
           if (!r) { if (paged) scrollToPage(page, false); locate(); return; }
           if (paged) scrollToPage(pageOfRange(r), false);
-          else window.scrollTo(0, Math.max(0, startRect(r).top + window.scrollY - 90));
+          else {
+            const y = Math.max(0, startRect(r).top + window.scrollY - (lastTop ?? 90));
+            if (Math.abs(y - window.scrollY) > 1) window.scrollTo(0, y);
+          }
           locate();
         }
         let reflowTimer = null;
@@ -2453,7 +2487,77 @@ enum BookHTML {
           if (whole.size <= 3) whole.forEach(links => links.forEach(l => l.removeAttribute('href')));
         });
         document.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', reflowed); });
+        const frames = () => Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise(r => setTimeout(r, 400))]);
+        // What the page has to have before its place can be found: the fonts it is set in, or its
+        // pages would be counted in another font. Laying the text out is what asks for them, so
+        // that comes first. (document.fonts.ready also waits for every picture.) Pictures get a
+        // moment; one still on its way from the server then moves nothing, as the place is kept by its words.
+        async function settled() {
+          const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
+          const fonts = async () => {
+            for (let i = 0; i < 3 && document.fonts; i++) {
+              void document.body.offsetWidth;
+              const coming = Array.from(document.fonts).filter(f => f.status === 'loading');
+              if (!coming.length) return;
+              await Promise.all(coming.map(f => f.loaded.catch(() => null)));
+            }
+          };
+          const late = Array.from(document.images).filter(i => !i.complete);
+          const pictures = Promise.all(late.map(i => new Promise(r => { i.addEventListener('load', r); i.addEventListener('error', r); })));
+          await frames();
+          await Promise.all([within(fonts(), 2000), within(pictures, 600)]);
+        }
+        // Found; if the screen's insets came in meanwhile, found again before anyone sees it.
+        async function inPlace() { await frames(); keepPlace(); await frames(); }
+        post({ type: 'ready' });
         """
+    }
+}
+
+/// A web view started before it is needed. Starting WebKit is most of the wait for a book's first
+/// page (its processes are launched with the first web view), so one is started when a book's page
+/// opens, or at the latest while the book itself is being fetched. Let go of when no book follows.
+@MainActor
+final class BookWebWarm {
+    static let shared = BookWebWarm()
+    private var web: BookWKWebView?
+    private var expiry: Task<Void, Never>?
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { BookWebWarm.shared.drop() }
+        }
+    }
+
+    private func drop() {
+        expiry?.cancel()
+        web = nil
+    }
+
+    private func make(_ api: APIClient, _ root: URL) -> BookWKWebView {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(BookAssetHandler(api: api, packageRoot: root), forURLScheme: "novelette-book")
+        return BookWKWebView(frame: .zero, configuration: config)
+    }
+
+    func prepare(_ app: AppModel) {
+        if web == nil {
+            let made = make(app.api, app.books.assetRoot)
+            // From the same address as the books, so the process is kept for them.
+            made.loadHTMLString("<!DOCTYPE html><html><body></body></html>", baseURL: BookWebView.base)
+            web = made
+        }
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
+            if !Task.isCancelled { self?.web = nil }
+        }
+    }
+
+    func take(_ api: APIClient, _ root: URL) -> BookWKWebView {
+        let ready = web
+        drop()
+        return ready ?? make(api, root)
     }
 }
 
@@ -2583,7 +2687,7 @@ struct BookReaderView: View {
         if let model, let html = model.html {
             BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot, offerExplain: model.offerExplain, offerWho: model.offerWho)
                 .ignoresSafeArea()
-                .id(html.hashValue)
+                .id(model.viewID)
         } else {
             waiting
         }
@@ -2795,6 +2899,7 @@ struct BookReaderView: View {
         // When the book was last read, here or on another device, before this visit saves anything.
         let lastRead = RecapLogic.latest([app.store.read(PublicationLocator.self, key: "book-position:\(request.book.id)")?.updatedAt,
                                           request.book.lastReadAt])
+        BookWebWarm.shared.prepare(app)
         let m = BookReaderModel(book: request.book, app: app)
         let ai = BookAISession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
         let ask = BookAskSession(bookId: request.book.id, service: app.ai, api: app.api, store: app.store)
@@ -3167,6 +3272,7 @@ final class BookWKWebView: WKWebView {
 }
 
 struct BookWebView: UIViewRepresentable {
+    static let base = URL(string: "novelette-book://book/")
     let html: String
     let model: BookReaderModel
     let api: APIClient
@@ -3177,10 +3283,8 @@ struct BookWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(BookAssetHandler(api: api, packageRoot: packageRoot), forURLScheme: "novelette-book")
-        config.userContentController.add(WeakHandler(context.coordinator), name: "reader")
-        let web = BookWKWebView(frame: .zero, configuration: config)
+        let web = BookWebWarm.shared.take(api, packageRoot)
+        web.configuration.userContentController.add(WeakHandler(context.coordinator), name: "reader")
         web.offerExplain = offerExplain
         web.offerWho = offerWho
         web.isOpaque = false
@@ -3233,12 +3337,7 @@ struct BookWebView: UIViewRepresentable {
             coordinator.bookCurl?.invalidate()
             if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
         }
-        // Covered until the page is at its place: otherwise the first page shows, then jumps.
-        // A cover, not alpha 0: a transparent view takes no touches, so the book couldn't be
-        // swiped closed (the system's swipe down) while a part was loading.
-        context.coordinator.coverPage(web)
-        coordinator.html = html
-        web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
+        coordinator.show(html, in: web)
         return web
     }
 
@@ -3247,6 +3346,8 @@ struct BookWebView: UIViewRepresentable {
             bookWeb.offerExplain = offerExplain
         }
         if let bookWeb = web as? BookWKWebView, bookWeb.offerWho != offerWho { bookWeb.offerWho = offerWho }
+        // Another section, or other settings: into the same web view, whose process is running.
+        if context.coordinator.html != html { context.coordinator.show(html, in: web) }
         if let command = model.command, command.token != context.coordinator.lastCommand {
             context.coordinator.lastCommand = command.token
             context.coordinator.bookCurl?.invalidate()
@@ -3283,7 +3384,16 @@ struct BookWebView: UIViewRepresentable {
         private var hasSelection = false
         private var selectionClearedAt = Date.distantPast
         /// The document, kept to load it again if the web content process dies.
-        var html = ""
+        private(set) var html = ""
+        /// Counts the documents shown: what was begun for an earlier one stops when it sees another.
+        private var round = 0
+        /// The round whose page has been put in its place, or is being.
+        private var placing = 0
+        private var loading: WKNavigation?
+        /// The new document has taken over. Until then what is heard still comes from the old one.
+        private var committed = false
+        /// The page a turn over the section's edge slid in, beside the web view.
+        private var slidIn: UIView?
         private var offsetObservation: NSKeyValueObservation?
 
         init(model: BookReaderModel) { self.model = model }
@@ -3313,8 +3423,10 @@ struct BookWebView: UIViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let type = body["type"] as? String,
-                  model.activeView == ObjectIdentifier(self) else { return }
+                  model.activeView == ObjectIdentifier(self), committed else { return }
             switch type {
+            case "ready":
+                if let web { place(web) }
             case "position":
                 guard let resource = body["resource"] as? String else { return }
                 if let d = body["debug"] as? String, d != model.debug { model.debug = d }
@@ -3378,6 +3490,7 @@ struct BookWebView: UIViewRepresentable {
             // A turn across a section's edge has just slid this page's picture in: it stays up.
             let picture = model.takeArriving().map { UIImageView(image: $0) }
             let sheet = picture ?? cover ?? UIView()
+            if let cover, cover !== sheet { cover.removeFromSuperview() }
             sheet.isUserInteractionEnabled = false
             sheet.backgroundColor = model.app.reader.palette(systemDark: web.traitCollection.userInterfaceStyle == .dark).background
             sheet.frame = web.bounds
@@ -3393,47 +3506,90 @@ struct BookWebView: UIViewRepresentable {
             UIView.animate(withDuration: 0.15, animations: { sheet.alpha = 0 }) { _ in sheet.removeFromSuperview() }
         }
 
+        /// Loads a document over whatever the web view shows.
+        func show(_ html: String, in web: WKWebView) {
+            self.html = html
+            queued = []
+            failedEdges = []
+            picturing = false
+            // A finger still pulling the last section's end would pull the next one along too.
+            if model.app.reader.mode != .paged {
+                web.scrollView.setContentOffset(web.scrollView.contentOffset, animated: false)
+                web.scrollView.panGestureRecognizer.isEnabled = false
+                web.scrollView.panGestureRecognizer.isEnabled = true
+            }
+            start(web)
+        }
+
+        private func start(_ web: WKWebView) {
+            round += 1
+            loaded = false
+            placed = false
+            committed = false
+            setSelection(false)
+            highlightDown = false
+            // Covered until the page is at its place: otherwise the first page shows, then jumps.
+            // A cover, not alpha 0: a transparent view takes no touches, so the book couldn't be
+            // swiped closed (the system's swipe down) while a part was loading.
+            coverPage(web)
+            // The cover shows the same picture. Left there, it would lie over the next turn.
+            slidIn?.removeFromSuperview()
+            slidIn = nil
+            loading = web.loadHTMLString(html, baseURL: BookWebView.base)
+        }
+
+        // Only the document asked for last: one it replaced ends as "cancelled".
+        func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
+            if navigation === loading { committed = true }
+        }
+
         func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            recover(web)
+            if navigation === loading, placing != round { recover(web) }
         }
 
         func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            recover(web)
+            if navigation === loading { recover(web) }
         }
 
         /// The web content process was killed (usually memory): load the book again; didFinish
         /// then returns to the saved place.
         func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
-            loaded = false
-            placed = false
-            setSelection(false)
-            highlightDown = false
             model.switching = false
             guard !html.isEmpty else { recover(web); return }
-            coverPage(web)
-            web.loadHTMLString(html, baseURL: URL(string: "novelette-book://book/"))
+            start(web)
         }
 
+        /// Normally the page has said it is ready long before: this waits for every picture.
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+            if navigation === loading { committed = true; place(web) }
+        }
+
+        /// The text is there: finds the reader's place in it, then shows the page.
+        private func place(_ web: WKWebView) {
+            guard placing != self.round else { return }
+            let round = self.round
+            placing = round
             Task {
-                await MainActor.run { PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport") }
+                PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport")
+                // Its pages can only be counted at the size they will have.
+                for _ in 0..<100 where web.window == nil || web.bounds.width < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+                _ = try? await web.callAsyncJavaScript("await settled(); return true;", arguments: [:], in: nil, contentWorld: .page)
+                guard round == self.round else { return }
                 loaded = true
                 model.switching = false
-                highlightDown = false
                 if let l = model.locator {
                     _ = try? await web.evaluateJavaScript("goTo(\(BookHTML.js(l.resourceId)), \(BookHTML.js(l.fragment ?? "")), \(l.progression ?? 0), \(BookHTML.js(l.highlight ?? "")), \(model.takeFlash()))")
                 } else {
                     _ = try? await web.evaluateJavaScript("locate()")
                 }
+                guard round == self.round else { return }
                 placed = true
                 model.paintHighlights()
-                for script in queued { _ = try? await web.evaluateJavaScript(script) }
+                let waiting = queued
                 queued = []
-                // Fonts arriving reflow the text and the place is found again; show the page
-                // once that has happened (at most two seconds on), so it appears already in place.
-                _ = try? await web.callAsyncJavaScript(
-                    "const late = new Promise(r => setTimeout(r, 2000)); await Promise.race([document.fonts ? document.fonts.ready : late, late]); await new Promise(r => setTimeout(r, 150)); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
-                    arguments: [:], in: nil, contentWorld: .page)
+                for script in waiting { _ = try? await web.evaluateJavaScript(script) }
+                _ = try? await web.callAsyncJavaScript("await inPlace(); return true;", arguments: [:], in: nil, contentWorld: .page)
+                guard round == self.round else { return }
                 revealPage()
                 model.pageShown()
                 // Opened right at an edge: its first report came before it was in place.
@@ -3614,7 +3770,8 @@ struct BookWebView: UIViewRepresentable {
             // The last turn's picture may still lie over the page, which is there by now.
             self.cover?.removeFromSuperview()
             self.cover = nil
-            guard let host = web.superview, let cover = await picture(of: web) else { return nil }
+            let round = self.round
+            guard let host = web.superview, let cover = await picture(of: web), round == self.round else { return nil }
             cover.frame = web.frame
             host.insertSubview(cover, aboveSubview: web)
             // Unseen and unsaid: the page reports the new place only once the turn has happened. One
@@ -3628,11 +3785,13 @@ struct BookWebView: UIViewRepresentable {
                 return nil
             }
             let keep = { [weak self, weak web] in
-                self?.model.notePageTurn()
+                // A jump took the page elsewhere while it turned: nothing of this one is left to keep.
+                guard let self, self.round == round else { return }
+                self.model.notePageTurn()
                 web?.evaluateJavaScript("keepPeek()", completionHandler: nil)
             }
-            let undo: (@escaping () -> Void) -> Void = { [weak web] then in
-                guard let web else { then(); return }
+            let undo: (@escaping () -> Void) -> Void = { [weak self, weak web] then in
+                guard let web, self?.round == round else { then(); return }
                 Task {
                     _ = try? await web.callAsyncJavaScript(
                         "peekBack(pageCount()); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true;",
@@ -3708,6 +3867,7 @@ struct BookWebView: UIViewRepresentable {
                 cover.removeFromSuperview()
                 guard turned, let self else { page.removeFromSuperview(); return }
                 self.model.notePageTurn()
+                self.slidIn = page
                 self.model.cross(dir, showing: image, leaving: leaving, stamp: stamp)
                 // The new page comes with the same picture over it; this one goes with the old page.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { page.removeFromSuperview() }
@@ -3729,18 +3889,21 @@ struct BookWebView: UIViewRepresentable {
             if failedStamp != now { failedEdges = [] }
             guard model.edgeWork(stamp: now, not: failedEdges) != nil else { return }
             picturing = true
+            let round = self.round
             Task { [weak self] in
-                defer { self?.picturing = false }
+                defer { if let self, self.round == round { self.picturing = false } }
                 // One for each edge: a section can be a single page.
                 for _ in 0..<2 {
                     try? await Task.sleep(nanoseconds: 700_000_000)
                     // With the controls up the page has other insets than when it is turned.
-                    guard let self, let web = self.web, web.window != nil, let host = web.superview, !self.model.chrome, !self.model.switching,
+                    guard let self, self.round == round, let web = self.web, web.window != nil, let host = web.superview, !self.model.chrome, !self.model.switching,
                           self.stack?.isBusy != true, UIApplication.shared.applicationState == .active else { return }
                     let stamp = self.edgeStamp(web)
                     if self.failedStamp != stamp { self.failedEdges = [] }
                     guard let work = self.model.edgeWork(stamp: stamp, not: self.failedEdges) else { return }
-                    guard let image = await self.picture(of: work, behind: web, in: host) else {
+                    let image = await self.picture(of: work, behind: web, in: host)
+                    guard self.round == round else { return }
+                    guard let image else {
                         // Given up because the reader moved on or the bars came up: that says nothing.
                         guard !self.model.switching, web.window != nil, self.edgeStamp(web) == stamp else { return }
                         self.failedStamp = stamp
@@ -3772,12 +3935,13 @@ struct BookWebView: UIViewRepresentable {
                 config.userContentController.removeScriptMessageHandler(forName: "reader")
                 spare.removeFromSuperview()
             }
-            spare.loadHTMLString(document.html, baseURL: URL(string: "novelette-book://book/"))
+            let round = self.round
+            spare.loadHTMLString(document.html, baseURL: BookWebView.base)
             var ready = false
             for _ in 0..<60 where !ready {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 // Turned on or left meanwhile: the memory is wanted back.
-                guard web.window != nil, !model.switching else { return nil }
+                guard web.window != nil, !model.switching, round == self.round else { return nil }
                 ready = (try? await spare.evaluateJavaScript("document.readyState === 'complete' && typeof goTo === 'function'")) as? Bool ?? false
             }
             guard ready else { return nil }
