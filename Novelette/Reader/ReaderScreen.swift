@@ -223,6 +223,7 @@ struct ReaderSettingsForm: View {
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                     .listRowBackground(Color(palette.background))
             }
+            Section { sizeButtons }.readerCards()
             Group {
                 Section {
                     Picker("Mode", selection: $app.reader.mode) {
@@ -240,10 +241,6 @@ struct ReaderSettingsForm: View {
                     Picker("Font", selection: $app.reader.font) {
                         ForEach(ReaderSettings.Font.allCases) { Text($0.label).tag($0) }
                     }
-                    Stepper(value: $app.reader.fontSize, in: 13...34, step: 1) {
-                        LabeledContent("Size", value: "\(Int(app.reader.fontSize)) pt")
-                    }
-                    .accessibilityIdentifier("settings.fontSize")
                     Stepper(value: $app.reader.lineSpacing, in: 1.1...2.2, step: 0.05) {
                         LabeledContent("Line spacing", value: String(format: "%.2f", app.reader.lineSpacing))
                     }
@@ -359,6 +356,36 @@ struct ReaderSettingsForm: View {
                 }
             }
             .readerCards()
+    }
+
+    /// A small A and a large one, as in Apple Books: the setting changed most, so it comes first.
+    private var sizeButtons: some View {
+        HStack(spacing: 0) {
+            sizeButton(-1, letter: 17, label: "Smaller Text", id: "settings.smaller")
+            Divider().padding(.vertical, 8)
+            Text("\(Int(app.reader.fontSize)) pt").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(width: 72)
+                .accessibilityLabel("Text size \(Int(app.reader.fontSize))")
+                .accessibilityIdentifier("settings.fontSize")
+            Divider().padding(.vertical, 8)
+            sizeButton(1, letter: 26, label: "Larger Text", id: "settings.larger")
+        }
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func sizeButton(_ step: Double, letter: CGFloat, label: String, id: String) -> some View {
+        let next = app.reader.fontSize(stepped: step)
+        return Button { app.reader.fontSize = next } label: {
+            Text("A").font(.system(size: letter, weight: .medium, design: .serif))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .contentShape(Rectangle())
+        }
+        // Two buttons in one row: each takes its own taps.
+        .buttonStyle(.borderless)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(next == app.reader.fontSize)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 
     private func colorBinding(theme: ReaderSettings.Theme, text: Bool, fallback: UIColor) -> Binding<Color> {

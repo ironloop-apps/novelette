@@ -200,4 +200,19 @@ final class ReaderPreferenceTests: XCTestCase {
         s.tapZones = .disabled
         XCTAssertEqual(TapZones.action(at: CGPoint(x: 0.95, y: 0.5), s), .chrome)
     }
+
+    func testWhatASettingChangesOnABooksPage() {
+        func change(_ edit: (inout ReaderSettings) -> Void) -> ReaderSettings.BookChange {
+            var new = ReaderSettings(); edit(&new)
+            return ReaderSettings().bookChange(to: new)
+        }
+        XCTAssertEqual(change { $0.fontSize = 24 }, .init(text: true))
+        XCTAssertEqual(change { $0.margin = 40; $0.font = .atkinson }, .init(text: true))
+        XCTAssertEqual(change { $0.theme = .sepia }, .init(colours: true))
+        XCTAssertEqual(change { $0.turn = .curl }, .init(page: true))
+        XCTAssertEqual(change { $0.keepAwake = false; $0.autoHide = 0; $0.tapZones = .kindle; $0.readout = .percent }, .init(), "nothing on the page")
+        var large = ReaderSettings(); large.fontSize = 34
+        XCTAssertEqual(large.fontSize(stepped: 1), 34)
+        XCTAssertEqual(large.fontSize(stepped: -1), 33)
+    }
 }

@@ -1748,6 +1748,12 @@ final class BookReaderModel {
         run("document.getElementById('nv-colours').textContent = \(css);")
     }
 
+    /// Another size, font or margin: set anew on the open page, which stays in sight.
+    func restyle() { run("restyle(\(BookHTML.js(BookHTML.textStyle(app.reader, tablet: app.isPad))))") }
+
+    /// The page's process has died: the document again, as things are set now.
+    func renderAgain() { if let lastPalette { render(palette: lastPalette) } }
+
     func render(palette: ReaderPalette) {
         lastPalette = palette
         isShown = false
@@ -2036,9 +2042,14 @@ enum BookHTML {
             .joined(separator: "\n")
     }()
 
-    static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
-                         publisherCSS: String, language: String? = nil, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = [], token: Int = 0,
-                         tablet: Bool = false) -> String {
+    /// The least room for the status bar.
+    /// On iPad the top inset goes with the status bar, and that goes with the reader's controls:
+    /// at least its height, always, or the text would move and its pages change with them.
+    private static func topInset(_ tablet: Bool) -> Int { tablet ? 32 : 20 }
+
+    /// What the reader sets about the text, in a style element of its own: another size, font or
+    /// margin is swapped in on the open page, which keeps its place by its words.
+    static func textStyle(_ settings: ReaderSettings, tablet: Bool) -> String {
         let family: String = {
             switch settings.font {
             case .literata: return "Literata, Georgia, serif"
@@ -2047,16 +2058,8 @@ enum BookHTML {
             case .system: return "-apple-system, system-ui, sans-serif"
             }
         }()
-        let paged = settings.mode == .paged
         let m = Int(settings.margin)
-        // On iPad the top inset goes with the status bar, and that goes with the reader's controls:
-        // at least its height, always, or the text would move and its pages change with them.
-        let least = tablet ? 32 : 20
-        let sections = items.map { item in
-            "<section class=\"nv-section\" data-resource=\"\(escapeAttr(item.resource.id))\">\(item.resource.contentHtml ?? "")</section>"
-        }.joined(separator: "\n")
-        // Publisher CSS is kept but placed under ours for colour and size, so themes still apply.
-        let safePublisher = publisherCSS.replacingOccurrences(of: "</style", with: "")
+        let least = topInset(tablet)
         // --w is the text column: a fraction of the screen per orientation, minus margins,
         // and never wider than the readable width (an iPad line would otherwise run past 110 characters).
         let readable = Int(settings.readableWidth)
@@ -2065,11 +2068,31 @@ enum BookHTML {
         @media (orientation: landscape) { :root { --w: min(calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px), \(readable)px); } }
         """
         // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
-        let spread = settings.twoPages ? """
+        let spread = settings.mode == .paged && settings.twoPages ? """
         @media (orientation: landscape) and (min-width: 900px) {
           body { padding: calc(max(env(safe-area-inset-top), \(least)px) + 56px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
         }
         """ : ""
+        return """
+        body { font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
+               line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
+               letter-spacing: \(settings.letterSpacing)px; }
+        p { margin: 0 0 \(settings.paragraphSpacing)em; }
+        \(widths)
+        \(spread)
+        """
+    }
+
+    static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
+                         publisherCSS: String, language: String? = nil, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = [], token: Int = 0,
+                         tablet: Bool = false) -> String {
+        let paged = settings.mode == .paged
+        let least = topInset(tablet)
+        let sections = items.map { item in
+            "<section class=\"nv-section\" data-resource=\"\(escapeAttr(item.resource.id))\">\(item.resource.contentHtml ?? "")</section>"
+        }.joined(separator: "\n")
+        // Publisher CSS is kept but placed under ours for colour and size, so themes still apply.
+        let safePublisher = publisherCSS.replacingOccurrences(of: "</style", with: "")
         let layout = paged ? """
         html { height: 100%; overflow: hidden; }
         body { will-change: transform; }
@@ -2078,7 +2101,6 @@ enum BookHTML {
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
         .nv-section + .nv-section { break-before: column; }
         img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
-        \(spread)
         """ : """
         body { margin: 0 auto; width: var(--w); padding: calc(max(env(safe-area-inset-top), \(least)px) + 64px) 0 calc(env(safe-area-inset-bottom) + 96px); }
         .nv-section + .nv-section { border-top: 1px solid; margin-top: 2em; padding-top: 2em; }
@@ -2102,17 +2124,13 @@ enum BookHTML {
         \(fontFaces)
         :root { --inset-top: env(safe-area-inset-top, 0px); --inset-bottom: env(safe-area-inset-bottom, 0px); }
         html { -webkit-text-size-adjust: 100%; }
-        body { font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
-               line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
-               \(hyphens) }
+        body { \(hyphens) }
         body * { color: inherit !important; background-color: transparent !important; }
-        \(widths)
         \(layout)
-        body { letter-spacing: \(settings.letterSpacing)px; }
-        p { margin: 0 0 \(settings.paragraphSpacing)em; }
         img, svg { max-width: 100% !important; height: auto !important; }
         a { color: inherit !important; text-decoration: none; -webkit-tap-highlight-color: transparent; }
         </style>
+        <style id="nv-text">\(textStyle(settings, tablet: tablet))</style>
         <style id="nv-colours">\(colours(palette))</style>
         <style>
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
@@ -2643,6 +2661,18 @@ enum BookHTML {
           }
           locate();
         }
+        // The reader's text settings changed. However many steps that takes, the page is found by the
+        // words that were at its top before the first one.
+        function restyle(css) {
+          if (paged && placed && lastQuote) {
+            const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(lastResource) + '"]');
+            const range = s && !held ? nearestQuote(s, lastQuote, page, 0, lastFraction) : null;
+            if (range) held = { resource: lastResource, quote: lastQuote, fraction: lastFraction, range };
+            if (held) { held.until = performance.now() + 4000; requestAnimationFrame(holdTick); }
+          }
+          document.getElementById('nv-text').textContent = css;
+          keepPlace();
+        }
         let reflowTimer = null;
         let reflows = 0;
         function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
@@ -3047,12 +3077,11 @@ struct BookReaderView: View {
 
     /// The footer readout is not layout; everything else re-renders the page.
     private func settingsChanged(_ old: ReaderSettings, _ new: ReaderSettings) {
-        var before = old
-        before.readout = new.readout
-        guard before != new else { return }
-        before.theme = new.theme
-        before.themeColors = new.themeColors
-        if before == new, let model, model.html != nil { model.recolour(palette: palette) } else { rerender() }
+        guard let model, model.html != nil else { return }
+        let change = old.bookChange(to: new)
+        if change.page { return rerender() }
+        if change.colours { model.recolour(palette: palette) }
+        if change.text { model.restyle() }
     }
 
     private func sheets(_ content: some View) -> some View {
@@ -3910,12 +3939,13 @@ struct BookWebView: UIViewRepresentable {
             if navigation === loading { recover(web) }
         }
 
-        /// The web content process was killed (usually memory): load the book again; didFinish
-        /// then returns to the saved place.
+        /// The web content process was killed (usually memory): load the book again, with the text
+        /// and colours as they are by now; it then returns to the saved place.
         func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
             model.switching = false
             guard !html.isEmpty else { recover(web); return }
-            start(web)
+            coverPage(web)
+            model.renderAgain()
         }
 
         /// Normally the page has said it is ready long before: this waits for every picture.

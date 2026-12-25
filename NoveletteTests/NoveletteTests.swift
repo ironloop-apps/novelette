@@ -206,6 +206,7 @@ final class BookPackageTests: XCTestCase {
         let html = BookHTML.document(items: [item], revision: "r1", settings: ReaderSettings(),
                                      palette: .resolve(.light, systemDark: false), publisherCSS: "", token: 7)
         XCTAssertTrue(html.contains("const docToken = 7;"))
+        XCTAssertTrue(html.contains("<style id=\"nv-text\">" + BookHTML.textStyle(ReaderSettings(), tablet: false) + "</style>"), "swapped in place later")
         XCTAssertTrue(html.contains("let placed = false;"))
         XCTAssertTrue(html.contains("if (!placed) return;"))
         XCTAssertTrue(html.contains("post({ type: 'ready', token: docToken, resource: firstResource() });"))

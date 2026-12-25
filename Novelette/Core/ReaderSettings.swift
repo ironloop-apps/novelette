@@ -144,6 +144,22 @@ struct ReaderSettings: Codable, Equatable {
         if !tapToTurn, (try? c.decodeIfPresent(TapZonePreset.self, forKey: .tapZones)) == nil { tapZones = .disabled }
     }
 
+    /// What a change of settings means for a book's page: laid out afresh as another document, its
+    /// text set anew in place, its colours swapped, or nothing at all.
+    struct BookChange: Equatable { var page = false, text = false, colours = false }
+
+    func bookChange(to new: ReaderSettings) -> BookChange {
+        BookChange(page: mode != new.mode || turn != new.turn || swipe != new.swipe || rightToLeft != new.rightToLeft || wholeBook != new.wholeBook,
+                   text: font != new.font || fontSize != new.fontSize || lineSpacing != new.lineSpacing || justify != new.justify
+                       || paragraphSpacing != new.paragraphSpacing || letterSpacing != new.letterSpacing || margin != new.margin
+                       || widthPortrait != new.widthPortrait || widthLandscape != new.widthLandscape || twoPages != new.twoPages,
+                   colours: theme != new.theme || themeColors != new.themeColors)
+    }
+
+    /// The text sizes the A buttons go through.
+    static let fontSizes: ClosedRange<Double> = 13...34
+    func fontSize(stepped by: Double) -> Double { min(max(fontSize + by, Self.fontSizes.lowerBound), Self.fontSizes.upperBound) }
+
     /// The column width fraction for a view of this size.
     func widthFraction(for size: CGSize) -> CGFloat { CGFloat(size.width > size.height ? widthLandscape : widthPortrait) }
 
