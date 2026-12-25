@@ -67,6 +67,12 @@ struct BookWebGate: Equatable {
         return true
     }
 
+    /// Whether the page lays itself out with the screen's insets yet. A page that can't be asked is not waited for.
+    static func knows(_ insets: [Double]?, top: Double, bottom: Double) -> Bool {
+        guard let insets, insets.count == 2 else { return true }
+        return abs(insets[0] - top) < 1 && abs(insets[1] - bottom) < 1
+    }
+
     /// Drops any in-flight work for the current round when the web view is dismantled.
     mutating func invalidate() {
         round += 1

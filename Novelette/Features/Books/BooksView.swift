@@ -1657,6 +1657,8 @@ final class BookReaderModel {
         let shown = availableReadouts.contains(readout) ? readout : (availableReadouts.first ?? .percent)
         switch shown {
         case .page:
+            // Until the page is in its place the numbers are the last section's, or not final.
+            guard isShown else { return "Page …" }
             if windowed, let chapterPlace {
                 return PlaceLogic.pageReadout(page: chapterPlace.page, count: chapterPlace.count, chapter: chapterIndex != nil)
             }
@@ -1722,7 +1724,7 @@ final class BookReaderModel {
         return BookHTML.document(items: shown, revision: revision, settings: app.reader, palette: palette, publisherCSS: styles, language: book.language,
                                  previous: windowed && section > 0 ? "Go Back" : nil,
                                  next: windowed && section < items.count - 1 ? boundaryTitle(section + 1, otherwise: "Read On") : nil,
-                                 chapters: chapters.marks, token: token)
+                                 chapters: chapters.marks, token: token, tablet: app.isPad)
     }
 
     func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil, screen: Double = 0,
@@ -1972,7 +1974,8 @@ enum BookHTML {
     }()
 
     static func document(items: [PublicationReadingOrderItem], revision: String, settings: ReaderSettings, palette: ReaderPalette,
-                         publisherCSS: String, language: String? = nil, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = [], token: Int = 0) -> String {
+                         publisherCSS: String, language: String? = nil, previous: String? = nil, next: String? = nil, chapters: [BookChapters.Mark] = [], token: Int = 0,
+                         tablet: Bool = false) -> String {
         let family: String = {
             switch settings.font {
             case .literata: return "Literata, Georgia, serif"
@@ -1983,6 +1986,9 @@ enum BookHTML {
         }()
         let paged = settings.mode == .paged
         let m = Int(settings.margin)
+        // On iPad the top inset goes with the status bar, and that goes with the reader's controls:
+        // at least its height, always, or the text would move and its pages change with them.
+        let least = tablet ? 32 : 20
         let sections = items.map { item in
             "<section class=\"nv-section\" data-resource=\"\(escapeAttr(item.resource.id))\">\(item.resource.contentHtml ?? "")</section>"
         }.joined(separator: "\n")
@@ -1998,20 +2004,20 @@ enum BookHTML {
         // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
         let spread = settings.twoPages ? """
         @media (orientation: landscape) and (min-width: 900px) {
-          body { padding: calc(max(env(safe-area-inset-top), 20px) + 56px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
+          body { padding: calc(max(env(safe-area-inset-top), \(least)px) + 56px) \(m)px calc(env(safe-area-inset-bottom) + 28px) !important; column-width: calc((100vw - \(4 * m)px) / 2) !important; column-gap: \(2 * m)px !important; }
         }
         """ : ""
         let layout = paged ? """
         html { height: 100%; overflow: hidden; }
         body { will-change: transform; }
         body { margin: 0; height: 100vh; box-sizing: border-box;
-               padding: calc(max(env(safe-area-inset-top), 20px) + 56px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
+               padding: calc(max(env(safe-area-inset-top), \(least)px) + 56px) calc((100vw - var(--w)) / 2) calc(env(safe-area-inset-bottom) + 36px);
                column-width: var(--w); column-gap: calc(100vw - var(--w)); column-fill: auto; }
         .nv-section + .nv-section { break-before: column; }
         img, svg { max-height: calc(100vh - 140px) !important; object-fit: contain; }
         \(spread)
         """ : """
-        body { margin: 0 auto; width: var(--w); padding: calc(max(env(safe-area-inset-top), 20px) + 64px) 0 calc(env(safe-area-inset-bottom) + 96px); }
+        body { margin: 0 auto; width: var(--w); padding: calc(max(env(safe-area-inset-top), \(least)px) + 64px) 0 calc(env(safe-area-inset-bottom) + 96px); }
         .nv-section + .nv-section { border-top: 1px solid; margin-top: 2em; padding-top: 2em; }
         .nv-nav { display: block; width: 100%; margin: 2.5em 0; padding: 0.9em; border-radius: 12px; border: 1px solid;
                   font: inherit; font-size: 0.85em; color: inherit; background: transparent; }
@@ -2031,6 +2037,7 @@ enum BookHTML {
         <style>\(safePublisher)</style>
         <style>
         \(fontFaces)
+        :root { --inset-top: env(safe-area-inset-top, 0px); --inset-bottom: env(safe-area-inset-bottom, 0px); }
         html { -webkit-text-size-adjust: 100%; }
         body { font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
                line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
@@ -2156,6 +2163,12 @@ enum BookHTML {
         }
         function sectionStartPage(s) { return Math.floor((docX(s.getBoundingClientRect()) + 1) / W()); }
         function sectionEndPage(secs, i) { return i + 1 < secs.length ? sectionStartPage(secs[i + 1]) : pageCount(); }
+        // The screen's insets as the page knows them. They reach it on their own, after the document
+        // does, and until then its columns are taller and its pages fewer.
+        function insets() {
+          const root = getComputedStyle(document.documentElement);
+          return ['--inset-top', '--inset-bottom'].map(n => parseFloat(root.getPropertyValue(n)) || 0);
+        }
         function post(m) { window.webkit.messageHandlers.reader.postMessage(m); }
         // The words at the top of the reading area: switching between paged and scroll,
         // or reopening, lands on this text rather than on an estimate from a fraction.
@@ -2235,6 +2248,8 @@ enum BookHTML {
             lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
             post({ type: 'position', token: docToken, resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q, chapter: chapterIn(secs[i], p, start, end),
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
+                          + ' h=' + window.innerHeight + ' insets=' + insets().join(',') + ' text=' + Math.round(secs[i].offsetHeight)
+                          + ' fonts=' + Array.from(document.fonts || []).filter(f => f.status === 'loaded').length + ' reflows=' + reflows
                           + ' ' + goTrace + ' moves=' + moves.join('>') + ' held=' + (held ? 1 : 0) + ' top=' + topQuote().slice(0, 24) });
           } else {
             const y = window.scrollY + 80; let current = secs[0];
@@ -2529,8 +2544,15 @@ enum BookHTML {
           locate();
         }
         let reflowTimer = null;
+        let reflows = 0;
         function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
         window.addEventListener('resize', reflowed);
+        // Insets have no event of their own, and nor has every other settling of the text: whenever
+        // the columns or the text in them change size, the pages are counted again.
+        if (paged && window.ResizeObserver) {
+          const sizes = new ResizeObserver(() => { reflows++; reflowed(); });
+          sizes.observe(document.body); sections().forEach(s => sizes.observe(s));
+        }
         // A finger moving the page (a drag turn, a scroll) lets go of the held place.
         document.addEventListener('touchmove', () => { held = null; }, { passive: true, capture: true });
         // So does a trackpad or a keyboard.
@@ -2593,8 +2615,15 @@ enum BookHTML {
           await frames();
           await Promise.all([within(fonts(), 2000), within(pictures, pictureWait ?? 600)]);
         }
-        // Found; if the screen's insets came in meanwhile, found again before anyone sees it.
-        async function inPlace() { await frames(); keepPlace(); await frames(); }
+        // Found; if the text moved meanwhile, found again before anyone sees it.
+        async function inPlace() {
+          for (let i = 0; i < 5; i++) {
+            await frames(); keepPlace();
+            const n = reflows, pages = paged ? pageCount() : 0;
+            await frames();
+            if (n === reflows && (!paged || pages === pageCount())) return;
+          }
+        }
         post({ type: 'ready', token: docToken, resource: firstResource() });
         """
     }
@@ -3812,6 +3841,13 @@ struct BookWebView: UIViewRepresentable {
                 }
                 let pictureWait = self.cover is UIImageView ? 2000 : 600
                 _ = try? await web.callAsyncJavaScript("await settled(wait); return true;", arguments: ["wait": pictureWait], in: nil, contentWorld: .page)
+                // Nor before it knows the screen's insets, which are sent to it apart from the document.
+                for _ in 0..<100 {
+                    guard !Task.isCancelled, round == self.gate.round else { return }
+                    let known = (try? await web.callAsyncJavaScript("return insets();", arguments: [:], in: nil, contentWorld: .page)) as? [Double]
+                    if BookWebGate.knows(known, top: web.safeAreaInsets.top, bottom: web.safeAreaInsets.bottom) { break }
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
                 guard !Task.isCancelled, round == self.gate.round else { return }
                 self.gate.markLoaded()
                 self.model.switching = false

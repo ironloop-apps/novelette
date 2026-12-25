@@ -73,4 +73,15 @@ final class BookWebGateTests: XCTestCase {
         XCTAssertFalse(gate.needsRetry)
         XCTAssertFalse(gate.beginRetryPlacement())
     }
+
+    func testPagesAreCountedOnlyWithTheScreensInsets() {
+        // iPhone Air: laid out before its insets came, the page had 5 pages instead of 6.
+        XCTAssertFalse(BookWebGate.knows([0, 0], top: 68, bottom: 34))
+        XCTAssertFalse(BookWebGate.knows([68, 0], top: 68, bottom: 34))
+        XCTAssertTrue(BookWebGate.knows([68, 34], top: 68, bottom: 34))
+        XCTAssertTrue(BookWebGate.knows([67.67, 34], top: 68, bottom: 34))
+        // A screen without any, and a page that can't answer, are not waited for.
+        XCTAssertTrue(BookWebGate.knows([0, 0], top: 0, bottom: 0))
+        XCTAssertTrue(BookWebGate.knows(nil, top: 68, bottom: 34))
+    }
 }
