@@ -238,6 +238,27 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-22-curl-two-taps")
     }
 
+    // MARK: Dropping a novel
+
+    func testRemoveOffersTheDownloadsToo() {
+        launch()
+        openFirstNovel()
+        wait("novel.library").tap()
+        XCTAssertTrue(app.buttons["Remove from Library"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Remove and Delete Downloads"].exists, "nothing is downloaded")
+        tapAt(0.5, 0.95)
+        scrollTo("novel.select").tap()
+        app.swipeUp()
+        wait("chapter.n-ember-c18").tap()
+        wait("novel.selection.download").tap()
+        app.buttons["Download"].firstMatch.tap()
+        sleep(3)
+        for _ in 0..<6 where !(element("novel.library").exists && element("novel.library").isHittable) { app.swipeDown() }
+        wait("novel.library").tap()
+        XCTAssertTrue(app.buttons["Remove and Delete Downloads"].waitForExistence(timeout: 3))
+        snap("day-23-remove-with-downloads")
+    }
+
     // MARK: New to the server
 
     /// Its chapter list comes by itself, without pulling.

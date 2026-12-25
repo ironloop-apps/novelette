@@ -1287,6 +1287,11 @@ final class LibraryViewController: UIViewController {
         let alert = UIAlertController(title: "Remove \(ids.count) \(ids.count == 1 ? "novel" : "novels") from your Library?",
                                       message: "Reading history and device downloads are kept.", preferredStyle: .actionSheet)
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in self?.bulk(.init(action: "remove", novelIds: ids)) })
+        if ids.contains(where: { app.downloadCount(novel: $0) > 0 }) {
+            alert.addAction(UIAlertAction(title: "Remove and Delete Downloads", style: .destructive) { [weak self] _ in
+                self?.bulk(.init(action: "remove", novelIds: ids), deletingDownloads: true)
+            })
+        }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.popoverPresentationController?.sourceItem = item
         presenter.present(alert, animated: true)
@@ -1300,12 +1305,16 @@ final class LibraryViewController: UIViewController {
         if isEditing { setEditing(false, animated: true) }
     }
 
-    private func bulk(_ request: LibraryBulkRequest) {
+    private func bulk(_ request: LibraryBulkRequest, deletingDownloads: Bool = false) {
         Task {
             do {
                 let result = try await app.api.bulk(request)
-                await app.loadLibrary()
                 let failed = result.failed ?? []
+                if request.action == "remove" {
+                    let refused = Set(failed.map(\.novelId))
+                    app.dropped(request.novelIds.filter { !refused.contains($0) }, deletingDownloads: deletingDownloads)
+                }
+                await app.loadLibrary()
                 if failed.isEmpty {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     if isEditing { setEditing(false, animated: true) }
@@ -1473,6 +1482,12 @@ final class LibraryViewController: UIViewController {
             guard let self else { return }
             self.app.attempt { try await self.app.removeFromLibrary(novel.id) }
         })
+        if app.downloadCount(novel: novel.id) > 0 {
+            alert.addAction(UIAlertAction(title: "Remove and Delete Downloads", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.app.attempt { try await self.app.removeFromLibrary(novel.id, deletingDownloads: true) }
+            })
+        }
         presenter.present(alert, animated: true)
     }
 

@@ -170,7 +170,7 @@ struct NovelDetailPage: View {
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
-                                 linked: linked, related: related, similar: similar, wide: wide),
+                                 linked: linked, related: related, similar: similar, wide: wide, downloads: hasDownloads),
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
                      AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
@@ -270,6 +270,9 @@ struct NovelDetailPage: View {
             if libraryEntry != nil {
                 Menu {
                     Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) { Task { await toggleLibrary() } }
+                    if hasDownloads {
+                        Button("Remove and Delete Downloads", systemImage: "trash", role: .destructive) { Task { await toggleLibrary(deletingDownloads: true) } }
+                    }
                 } label: { label }
             } else {
                 Button { Task { await toggleLibrary() } } label: { label }
@@ -290,7 +293,7 @@ struct NovelDetailPage: View {
         var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
         var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
         var busy: Bool; var expanded: Bool; var error: String?
-        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool
+        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool; var downloads: Bool
     }
     private struct FooterKey: Hashable {
         var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool
@@ -866,12 +869,14 @@ struct NovelDetailPage: View {
     }
     @State private var marked: ShownNotice?
 
-    private func toggleLibrary() async {
+    private var hasDownloads: Bool { chapters.contains { app.downloads.isDownloaded($0.id) } }
+
+    private func toggleLibrary(deletingDownloads: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
             if libraryEntry != nil {
-                try await app.removeFromLibrary(novelId)
+                try await app.removeFromLibrary(novelId, deletingDownloads: deletingDownloads)
             } else {
                 try await app.api.addToLibrary(novelId)
                 await app.loadLibrary()

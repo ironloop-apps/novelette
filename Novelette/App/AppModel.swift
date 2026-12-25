@@ -980,13 +980,23 @@ final class AppModel {
         try await change(id, \.categoryIds, to: ids) { try await api.setCategories(id, ids) }
     }
 
-    func removeFromLibrary(_ id: String) async throws {
+    func removeFromLibrary(_ id: String, deletingDownloads: Bool = false) async throws {
         guard let i = library.firstIndex(where: { $0.id == id }) else { return }
         let novel = library.remove(at: i)
         do { try await api.removeFromLibrary(id) } catch {
             if inLibrary(id) == nil { library.insert(novel, at: min(i, library.count)) }
             throw error
         }
+        dropped([id], deletingDownloads: deletingDownloads)
+    }
+
+    /// Novels no longer in the Library: nothing more of them is downloaded. What is here stays,
+    /// unless it was to go too.
+    func dropped(_ ids: [String], deletingDownloads: Bool = false) {
+        for id in ids {
+            if deletingDownloads { downloads.deleteNovel(id) } else { downloads.cancel(novel: id) }
+        }
+        if ids.contains(where: isKept) { setKept(ids, false) }
     }
 
     // MARK: Read marks
