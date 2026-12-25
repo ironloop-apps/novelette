@@ -39,6 +39,8 @@ struct SampleTransport: Transport {
             case path.hasPrefix("/api/v1/admin/mark-read/"):
                 SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
                 return empty
+            case path.hasPrefix("/api/v1/admin/refresh/chapter/"):
+                return ok(Sample.chapterJSON(String(path.split(separator: "/").last ?? "")))
             case path.hasPrefix("/api/v1/admin/refresh/novel/"):
                 SampleReads.checked(String(path.split(separator: "/").last ?? ""))
                 return ok(["status": "queued"])
@@ -289,6 +291,10 @@ struct SampleTransport: Transport {
             let id = String(path.split(separator: "/")[3])
             // `-lostChapter`: a chapter its source no longer has.
             if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
+            // `-brokenChapter 4`: the source won't give that one.
+            if Sample.argument("-brokenChapter") == id.components(separatedBy: "-c").last {
+                return json(502, ["error": "chapter upstream fetch: lanternhall sent an empty chapter"])
+            }
             // `-slowChapter 4`: that chapter takes its source 25 seconds.
             if Sample.argument("-slowChapter") == id.components(separatedBy: "-c").last { try? await Task.sleep(nanoseconds: 25_000_000_000) }
             // For the tours: a slow source, to prove the reader can be closed while loading.
@@ -530,7 +536,7 @@ enum Sample {
         }
         var json: [String: Any] = [
             "id": id, "novelId": novel, "source": "lanternhall", "title": number == 1 ? "Chapter 1: The Cold City" : "Chapter \(number)",
-            "number": number, "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
+            "number": number, "url": "https://lanternhall.example.invalid/\(id)", "contentParagraphs": paragraphs, "contentBlocks": blocks, "wordCount": 1900, "estimatedMinutes": 8,
         ]
         if number > 1 { json["previousChapter"] = ["id": "\(novel)-c\(number - 1)", "title": "Chapter \(number - 1)", "number": number - 1] as J }
         if number < chapters(in: novel) { json["nextChapter"] = ["id": "\(novel)-c\(number + 1)", "title": "Chapter \(number + 1)", "number": number + 1] as J }

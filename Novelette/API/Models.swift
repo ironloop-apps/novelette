@@ -133,6 +133,8 @@ struct ChapterDetail: Codable, Hashable {
     var wordCount: Int?
     var estimatedMinutes: Int?
     var lastReadAt: String?
+    /// Its page at the source.
+    var url: String?
     /// The server's mark for this text, kept with it (it comes as a header).
     var etag: String?
 }

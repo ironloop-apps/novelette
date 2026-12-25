@@ -56,6 +56,7 @@ final class ReaderModel {
     private(set) var waiting: Waiting?
     /// What the page says while it waits; nil once the reader has gone elsewhere.
     var waitingText: String? {
+        if fetchingAgain { return slow ? Self.stillTrying : "Fetching this chapter again…" }
         guard let waiting, waiting.from == currentId else { return nil }
         if slow { return Self.stillTrying }
         return waiting.forward ? "Loading the next chapter…" : "Loading the previous chapter…"
@@ -66,7 +67,7 @@ final class ReaderModel {
     private(set) var slow = false
     private var waits = 0
     private var slowTimer: Task<Void, Never>?
-    private func watched<T>(_ work: () async -> T) async -> T {
+    private func watched<T>(_ work: () async throws -> T) async rethrows -> T {
         waits += 1
         if waits == 1 {
             slowTimer = Task { [weak self] in
@@ -78,7 +79,23 @@ final class ReaderModel {
             waits -= 1
             if waits == 0 { slowTimer?.cancel(); slow = false }
         }
-        return await work()
+        return try await work()
+    }
+
+    /// A chapter gone on to that didn't come, over the one still on show.
+    struct Trouble: Equatable {
+        var chapter: String
+        var title: String
+        var reason: String
+        /// Reading forward: where Skip leads.
+        var forward: Bool
+    }
+    private(set) var trouble: Trouble?
+    func forgetTrouble() { withAnimation(.snappy) { trouble = nil } }
+
+    private func couldNot(_ id: String, forward: Bool) {
+        let title = chapters.first { $0.id == id }?.title ?? (forward ? "The next chapter" : "The previous chapter")
+        withAnimation(.snappy) { trouble = Trouble(chapter: id, title: title, reason: failures[id] ?? "It couldn't be loaded.", forward: forward) }
     }
 
     /// The scrubber is held: the controls stay until it is let go.
@@ -164,6 +181,8 @@ final class ReaderModel {
         guard let detail = await watched({ await load(currentId, record: true) }) else {
             isLoading = false
             if loadError == nil { loadError = "This chapter could not be loaded." }
+            // The way past it goes by the list.
+            await loadChapters()
             return
         }
         let saved = position(of: detail.id)
@@ -240,9 +259,48 @@ final class ReaderModel {
     func loadForTurn(_ id: String, forward: Bool) async -> Bool {
         let mine = Waiting(from: currentId, forward: forward)
         waiting = mine
+        trouble = nil
         defer { if waiting == mine { waiting = nil } }
-        return await watched { await load(id, record: false) } != nil
+        if await watched({ await load(id, record: false) }) != nil { return true }
+        if mine.from == currentId, !closed { couldNot(id, forward: forward) }
+        return false
     }
+
+    /// The chapter's page at the source, to read it there or see what is wrong with it.
+    func original(of id: String) -> URL? {
+        (details[id]?.url ?? chapters.first { $0.id == id }?.url).flatMap { $0.hasPrefix("http") ? URL(string: $0) : nil }
+    }
+
+    /// The chapter's text again from its source: a garbled or half one the server keeps for good.
+    func fetchAgain() async {
+        let id = currentId
+        guard !fetchingAgain else { return }
+        fetchingAgain = true
+        defer { fetchingAgain = false }
+        do {
+            var fresh = try await watched { try await app.api.refreshChapter(id) }
+            fresh.nextChapter = fresh.nextChapter ?? details[id]?.nextChapter
+            if let kept = app.store.chapter(id) { app.store.take(fresh, over: kept) }
+            let same = details[id].map(fresh.hasTextOf) ?? false
+            details[id] = fresh
+            loadImages(for: fresh)
+            guard id == currentId, !closed else { return }
+            loadError = nil
+            jump = ReaderJump(chapterId: id, offset: position(of: id)?.offset ?? 0, hidesControls: false)
+            notice = same ? "The source has the same text" : "Fetched again"
+        } catch {
+            if id == currentId, !closed { notice = ChapterTrouble.reason(error) }
+        }
+    }
+    private(set) var fetchingAgain = false
+
+    /// On past a chapter that won't come.
+    func skip(_ id: String, forward: Bool = true) async {
+        trouble = nil
+        guard let other = ReadMarks.neighbour(of: id, forward: forward, in: chapters)?.id else { notice = forward ? Self.atLatest : nil; return }
+        await open(other, startIfFinished: true)
+    }
+    func canSkip(_ id: String, forward: Bool = true) -> Bool { ReadMarks.neighbour(of: id, forward: forward, in: chapters) != nil }
 
     private func recordOpen(_ id: String) {
         guard !recorded.contains(id) else { return }
@@ -302,6 +360,7 @@ final class ReaderModel {
     func crossed(into id: String) {
         guard id != currentId else { return }
         left(currentId, for: id)
+        trouble = nil
         currentId = id
         offlineCopy = app.store.hasChapter(id)
         recordOpen(id)
@@ -354,6 +413,8 @@ final class ReaderModel {
 
     /// Leaving a chapter for another marks it if it was read to its end, or by going on to the next.
     private func left(_ id: String, for other: String) {
+        // One that never came hasn't been read, whatever is gone on to.
+        guard details[id] != nil else { return }
         if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
         if pendingEnd == id { pendingEnd = nil }
     }
@@ -385,12 +446,15 @@ final class ReaderModel {
         showChapters = false
         openGeneration += 1
         let generation = openGeneration
-        if details[id] == nil { isLoading = true }
+        trouble = nil
+        if details[id] == nil { isLoading = true; loadError = nil }
         let loaded = await watched { await load(id, record: true) }
         guard generation == openGeneration, !closed else { return }
         guard let detail = loaded else {
             isLoading = false
-            notice = failures[id] ?? "That chapter could not be loaded."
+            // With nothing on show the page itself says it; the arrows go on from there.
+            if current == nil { currentId = id; loadError = failures[id] ?? "It couldn't be loaded." }
+            else { couldNot(id, forward: ReadMarks.neighbour(of: id, forward: true, in: chapters)?.id != currentId) }
             return
         }
         if id != currentId { left(currentId, for: id) }

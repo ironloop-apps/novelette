@@ -320,7 +320,11 @@ final class APIClient: @unchecked Sendable {
     func setCategoryOrder(_ ids: [Int]) async throws { try await raw("PUT", "/api/v1/admin/categories/order", body: ["ids": ids]) }
 
     // Server-side chapter cache and migration
-    func refreshChapter(_ id: String) async throws { try await raw("POST", "/api/v1/admin/refresh/chapter/\(esc(id))") }
+    /// The chapter fetched from its source again, whatever the server has of it.
+    @discardableResult
+    func refreshChapter(_ id: String) async throws -> ChapterDetail {
+        try decode(try await answer("POST", "/api/v1/admin/refresh/chapter/\(esc(id))", patient: true, explain: true).data)
+    }
     func cacheChaptersOnServer(novel: String, chapters: [String]) async throws {
         try await raw("POST", "/api/v1/admin/download/novel/\(esc(novel))", body: ServerDownload(mode: "chapters", chapterIds: chapters))
     }

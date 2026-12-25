@@ -497,11 +497,9 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     }
 
     /// The id of the adjacent chapter when it exists but its text hasn't arrived yet.
-    /// Loads the chapter a turn is waiting for; a failure says so rather than leaving the tap dead.
+    /// Loads the chapter a turn is waiting for; the model says that it waits, and why it failed.
     private func loadNeighbour(_ id: String, forward: Bool) async {
-        if await !model.loadForTurn(id, forward: forward) {
-            model.notice = "The \(forward ? "next" : "previous") chapter couldn't be loaded."
-        }
+        _ = await model.loadForTurn(id, forward: forward)
     }
 
     private func unloadedNeighbour(of current: ReaderPageController, forward: Bool) -> String? {

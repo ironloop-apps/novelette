@@ -55,6 +55,49 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertFalse(element("reader.waiting").exists)
     }
 
+    /// A chapter the source won't give: why is said, and there is a way past it, from the page before
+    /// and from the chapter itself.
+    func testABrokenChapter() {
+        launch(["-brokenChapter", "4"])
+        openChapter()
+        for _ in 0..<30 where !onLastPage { tapAt(0.95, 0.5); usleep(500_000) }
+        tapAt(0.95, 0.5)
+        XCTAssertTrue(wait("reader.trouble.reason", 8).label.contains("empty chapter"), "the server's reason, in plain words")
+        XCTAssertTrue(element("reader.trouble.original").exists || element("reader.trouble.retry").exists)
+        snap("day-05-trouble")
+        wait("reader.trouble.skip").tap()
+        waitForState(containing: "n-ember-c5 page 1 ", timeout: 8)
+        XCTAssertFalse(element("reader.trouble").exists)
+        // Back to it: the same, said over the page still on show.
+        showControls()
+        wait("reader.prev").tap()
+        XCTAssertTrue(wait("reader.trouble.reason", 8).exists)
+        wait("reader.trouble.close").tap()
+        wait("reader.close").tap()
+        // Opened by itself.
+        scrollTo("chapter.n-ember-c4").tap()
+        XCTAssertTrue(wait("reader.retry", 8).exists)
+        XCTAssertTrue(element("reader.skip").exists)
+        snap("day-06-broken-chapter")
+        wait("reader.next").tap()
+        waitForState(containing: "n-ember-c5", timeout: 8)
+    }
+
+    func testFetchAgain() {
+        launch()
+        openChapter()
+        let before = readerState
+        showControls()
+        wait("reader.more").tap()
+        let again = menuItem("reader.fetchAgain", "Fetch Chapter Again")
+        XCTAssertTrue(again.waitForExistence(timeout: 4))
+        XCTAssertTrue(menuItem("reader.original", "Open Original Page").exists)
+        snap("day-07-reader-menu")
+        again.tap()
+        XCTAssertTrue(app.staticTexts["The source has the same text"].waitForExistence(timeout: 6))
+        XCTAssertEqual(readerState, before, "the place is kept")
+    }
+
     private var onLastPage: Bool {
         let n = readerState.split(separator: " ").compactMap { Int($0) }
         return n.count == 2 && n[0] == n[1]
