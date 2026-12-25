@@ -1,6 +1,6 @@
 import XCTest
 
-/// Who Is This?, I'm Lost, After the Last Page, What to Read Next, New Recommendations and the
+/// I'm Lost, After the Last Page, What to Read Next, New Recommendations and the
 /// Book AI switches. Runs on iPhone and iPad: the reader's bar and its sheets differ there.
 final class BookAIFeatureTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -20,12 +20,6 @@ final class BookAIFeatureTours: ScreenshotTests {
     private func openReader() {
         wait("bookdetail.read").tap()
         waitForBookPage("Part 2")
-    }
-
-    /// With `-whoDemo` the card comes over the page as soon as it has settled.
-    private func openReaderToTheCard() {
-        wait("bookdetail.read").tap()
-        wait("whois.done", 60)
     }
 
     private func showBookControls() {
@@ -105,46 +99,10 @@ final class BookAIFeatureTours: ScreenshotTests {
         snap("five-02-lost-offline")
     }
 
-    func testWhoIsThis() {
-        launch(["-whoDemo", "Halloway"])
-        openBookPage()
-        openReaderToTheCard()
-        XCTAssertTrue(wait("whois.person.Wren Halloway", 15).label.contains("mapmaker"), "a part of a name finds the person")
-        sleep(1)
-        snap("five-03-who-is-this")
-        let ties = element("whois.connections.Wren Halloway")
-        XCTAssertTrue(ties.waitForExistence(timeout: 5), "with their connections")
-        ties.tap()
-        // The rows are under the graph.
-        wait("connections.graph")
-        sleep(1)
-        scrollTo("connections.row.The clerk")
-        snap("five-04-who-connections")
-    }
-
-    /// Someone who only appears in the part being read isn't told about.
-    func testWhoIsThisSomeoneNotMetYet() {
-        launch(["-whoDemo", "The harbour master"])
-        openBookPage()
-        openReaderToTheCard()
-        XCTAssertTrue(wait("whois.unknown", 15).label.contains("chapters you've finished"))
-        XCTAssertFalse(element("whois.person.The harbour master").exists)
-        XCTAssertTrue(element("whois.explain").exists, "the words can be explained instead")
-        sleep(1)
-        snap("five-05-who-unknown")
-        wait("whois.ask").tap()
-        XCTAssertEqual(wait("ask.field", 8).value as? String, "Who is The harbour master?", "the question is ready to send")
-        snap("five-05b-who-asked")
-        element("ask.send").tap()
-        XCTAssertTrue(wait("ask.pending").exists)
-    }
-
     func testNewSheetsStaySepia() {
-        launch(["-readerTheme", "sepia", "-whoDemo", "Wren"])
+        launch(["-readerTheme", "sepia"])
         openBookPage()
-        openReaderToTheCard()
-        wait("whois.person.Wren Halloway", 15)
-        checkSepia("Who Is This?", done: "whois.done")
+        openReader()
         openLost()
         wait("brief.part.0", 20)
         checkSepia("I'm Lost", done: "brief.done")
@@ -153,9 +111,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         app.navigationBars.buttons.firstMatch.tap()
         openBookPage("b-2")
-        openReaderToTheCard()
-        wait("whois.done", 15).tap() // the launch argument opens it in every book
-        XCTAssertTrue(element("whois.done").waitForNonExistence(timeout: 5))
+        openReader()
         showBookControls()
         wait("book.more").tap()
         menuItem("After the Last Page").tap()

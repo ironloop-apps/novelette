@@ -281,8 +281,11 @@ enum FindLogic {
     }
 
     /// Extracts plain text from an EPUB XHTML section, preserving word boundaries across block tags.
-    static func plainText(from html: String) -> String {
-        guard !html.isEmpty else { return "" }
+    static func plainText(from html: String) -> String { paragraphs(from: html).joined(separator: " ") }
+
+    /// The same, paragraph by paragraph; empty ones are left out.
+    static func paragraphs(from html: String) -> [String] {
+        guard !html.isEmpty else { return [] }
         var stripped = html
         for tag in ["style", "script"] {
             if let regex = try? NSRegularExpression(pattern: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)>", options: [.caseInsensitive]) {
@@ -293,23 +296,27 @@ enum FindLogic {
             "p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
             "tr", "td", "th", "dt", "dd", "section", "article", "header", "footer", "aside", "pre", "br", "hr",
         ]
-        var out = ""
-        out.reserveCapacity(stripped.count / 2)
+        var found: [String] = [], out = ""
+        func flush() {
+            guard !out.isEmpty else { return }
+            let text = InlineHTML.collapse(InlineHTML.decodeEntities(out)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { found.append(text) }
+            out = ""
+        }
         var i = stripped.startIndex
         while i < stripped.endIndex {
             if stripped[i] == "<", let close = stripped[i...].firstIndex(of: ">") {
                 let inner = stripped[stripped.index(after: i)..<close].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let name = String(inner.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
-                if blockTags.contains(name), out.last != " " {
-                    out.append(" ")
-                }
+                if blockTags.contains(name) { flush() }
                 i = stripped.index(after: close)
             } else {
                 out.append(stripped[i])
                 i = stripped.index(after: i)
             }
         }
-        return InlineHTML.collapse(InlineHTML.decodeEntities(out)).trimmingCharacters(in: .whitespacesAndNewlines)
+        flush()
+        return found
     }
 
     /// `limit`: how far has been read; the words after a match may already be further on.
@@ -480,6 +487,20 @@ struct PublicationRelations: Codable, Hashable {
         var label: String?
         var directed: Bool?
         var since: PublicationWho.Appearance?
+        /// How two relatives stand besides being family, where that is worth a word.
+        var now: Change? = nil
+        /// What they were to each other before, oldest first; the edge itself is how it stands now.
+        var history: [Change]? = nil
+        /// The words it was told in.
+        var quote: PlacedText? = nil
+    }
+
+    struct Change: Codable, Hashable {
+        var kind: String
+        var label: String?
+        var position: Int?
+        /// It ran from b to a.
+        var reversed: Bool? = nil
     }
 
     var publicationId: String?
@@ -487,6 +508,22 @@ struct PublicationRelations: Codable, Hashable {
     var requestedUpto: Int?
     var nodes: [Node]?
     var edges: [Edge]?
+}
+
+extension PublicationRelations.Edge {
+    private enum More: String, CodingKey { case quotes }
+
+    /// The newest fields may come in another shape than this app knows; the tie itself still shows.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(a: try c.decode(String.self, forKey: .a), b: try c.decode(String.self, forKey: .b), kind: try c.decode(String.self, forKey: .kind),
+                  label: try c.decodeIfPresent(String.self, forKey: .label), directed: try c.decodeIfPresent(Bool.self, forKey: .directed),
+                  since: try c.decodeIfPresent(PublicationWho.Appearance.self, forKey: .since),
+                  now: try? c.decodeIfPresent(PublicationRelations.Change.self, forKey: .now),
+                  history: try? c.decodeIfPresent([PublicationRelations.Change].self, forKey: .history),
+                  quote: (try? c.decodeIfPresent(PlacedText.self, forKey: .quote))
+                      ?? (try? decoder.container(keyedBy: More.self).decodeIfPresent([PlacedText].self, forKey: .quotes))?.last)
+    }
 }
 
 enum RelationKind: String, CaseIterable, Hashable, Codable {

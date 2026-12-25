@@ -16,7 +16,6 @@ final class BookAIFeaturesTests: XCTestCase {
 
     func testSomeoneNewIsSaidPlainlyAndCanBeAskedAbout() {
         XCTAssertEqual(WhoLogic.find("Harrow", in: people), .unknown)
-        XCTAssertTrue(WhoLogic.notMet(" Harrow ").hasPrefix("“Harrow” isn't among the people of the chapters you've finished."))
         XCTAssertEqual(WhoLogic.question(" Harrow\n"), "Who is Harrow?")
     }
 

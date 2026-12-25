@@ -100,9 +100,12 @@ struct BookDetailView: View {
     @State private var ask: BookAskSession?
     @State private var lost: BriefSession?
     @State private var find: BookFindSession?
+    @State private var people: BookPeople?
     @State private var place: PublicationLocator?
     /// The place I'm Lost was last asked about: another place starts it afresh.
     @State private var lostAskedAt: String?
+    /// The question a person's card opened Ask the Book with.
+    @State private var askDraft: String?
     @State private var showPreviously = false
     @State private var showWho = false
     @State private var showAsk = false
@@ -259,7 +262,7 @@ struct BookDetailView: View {
                               openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
         .modifier(DetailAISheets(showPreviously: $showPreviously, showWho: $showWho, showAsk: $showAsk, showLost: $showLost,
                                  showFind: $showFind, ai: ai, ask: ask, lost: lost, find: find, label: sectionLabel, look: lookAt,
-                                 askLost: askLost))
+                                 askLost: askLost, people: people, doors: doors, askDraft: $askDraft))
         .onAppear {
             makeSessions()
             talk?.reopen()
@@ -368,6 +371,35 @@ struct BookDetailView: View {
         lost.start { try await api.lost(publicationId: id, resourceId: place.resourceId, progression: place.progression ?? 0) }
     }
 
+    /// The book's text, where it is on this device, as far as the saved place.
+    private func textAndSpot() async -> BookPeople.Source? {
+        guard let package = await app.books.open(book.id), let items = package.content.items else { return nil }
+        let text = BookText(items: items, revision: package.revisionId)
+        return BookPeople.Source(text: text, spot: FindLogic.spot(book: book, locator: place, sectionPosition: app.store.read(Int.self, key: "book-section:\(book.id)"),
+                                                                 in: items, revisionId: package.revisionId))
+    }
+
+    /// Where a person's card leads from this page: the sheet it is in goes first.
+    private var doors: PersonDoors {
+        func close() { showWho = false; showLost = false; showCastMap = false }
+        /// Nothing opens while the sheet before it is still going.
+        func after(_ work: @escaping @MainActor () -> Void) {
+            close()
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 650_000_000); work() }
+        }
+        return PersonDoors(jump: { place, position in close(); lookAt(place, position) },
+                           map: castMap == nil ? nil : { name in after { castMap?.start = name; showCastMap = true } },
+                           mentions: { card in after { findMentions(of: card) } },
+                           ask: app.ai.on(.ask) && ask?.featureDisabled != true ? { question in after { askDraft = question; showAsk = true } } : nil)
+    }
+
+    private func findMentions(of card: PersonCard) {
+        guard let people, let find else { return }
+        find.look(for: card.name)
+        showFind = true
+        Task { await find.show(people.mentions(of: card), of: card.name) }
+    }
+
     private func makeSessions() {
         if afterword == nil { afterword = .afterword(book.id, app: app) }
         if ai == nil {
@@ -375,6 +407,7 @@ struct BookDetailView: View {
             ask = BookAskSession(bookId: book.id, service: app.ai, api: app.api, store: app.store)
             lost = BriefSession(kind: .lost, key: nil, api: app.api, store: app.store)
             find = BookFindSession(publicationId: book.id, api: app.api)
+            people = ai.map { ai in BookPeople(ai: ai, label: { sectionLabel($0) }, source: { await textAndSpot() }) }
         }
         guard talk == nil else { return }
         let id = book.id, app = self.app
@@ -709,6 +742,8 @@ struct BookSelection: Equatable, Identifiable {
     var after: String
     var resource: String
     var progression: Double
+    /// Where the words are on the screen, so a card about them can stand beside them.
+    var rect: CGRect? = nil
     var id: String { resource + "|" + text + "|" + before }
 }
 
@@ -750,20 +785,20 @@ final class BookReaderModel {
         if panelOpen { pendingHighlight = entry; closePanels += 1 } else { tappedHighlight = entry }
     }
 
-    /// From Who Is This?, for someone it doesn't know: the same words explained, or a question about
-    /// them ready to send. Each once that sheet has gone.
-    func explainInstead(_ selection: BookSelection) {
-        pendingExplain = selection
-        whoSelection = nil
-    }
-    func askInstead(_ selection: BookSelection) {
+    /// From a person's card: the same words explained, a question about them ready to send, the map.
+    /// Each once the card has gone.
+    func explainInstead(_ selection: BookSelection) { afterCard { [weak self] in self?.explainSelection = selection } }
+    func ask(_ question: String) {
         // It answers from the saved place: this page belongs to it.
         save()
-        askDraft = WhoLogic.question(selection.text)
-        pendingAsk = true
+        askDraft = question
+        askRequests += 1
+    }
+    func afterCard(_ work: @escaping () -> Void) {
+        afterwards = work
         whoSelection = nil
     }
-    private var pendingAsk = false
+    @ObservationIgnored private var afterwards: (() -> Void)?
     /// What Ask the Book opens with.
     var askDraft: String?
     var askRequests = 0
@@ -783,7 +818,7 @@ final class BookReaderModel {
 
     /// Called when a panel finished dismissing.
     func presentPending() {
-        if pendingAsk { pendingAsk = false; askRequests += 1 }
+        if let work = afterwards { afterwards = nil; work() }
         if let s = pendingSelection { pendingSelection = nil; selection = s }
         if let h = pendingHighlight { pendingHighlight = nil; tappedHighlight = h }
         if let e = pendingExplain { pendingExplain = nil; explainSelection = e }
@@ -941,6 +976,56 @@ final class BookReaderModel {
         // Chosen: another device's place arriving now is offered, not jumped to.
         userNavigated = true
         save()
+    }
+
+    // MARK: People
+
+    /// Asks the page what is on it, set by the web view; and, for the tours, holds words on it.
+    @ObservationIgnored var askPage: (() async -> PageSpan?)?
+    @ObservationIgnored var holdWords: ((String) async -> Bool)?
+    @ObservationIgnored private var bookText: BookText?
+
+    /// Who is who around the page on screen.
+    var people: BookPeople? {
+        if let madePeople { return madePeople }
+        guard let ai else { return nil }
+        let made = BookPeople(ai: ai, label: { [weak self] in self?.sectionLabel(position: $0) }) { [weak self] in await self?.textAndSpot() }
+        madePeople = made
+        return made
+    }
+    @ObservationIgnored private var madePeople: BookPeople?
+
+    private func textAndSpot() async -> BookPeople.Source? {
+        guard !items.isEmpty else { return nil }
+        let text = bookText ?? BookText(items: items, revision: revision)
+        bookText = text
+        let span = await askPage?()
+        return BookPeople.Source(text: text, spot: spot(span))
+    }
+
+    /// How far the book has been read, and the page on screen. On a page only looked at, reading has
+    /// come as far as the place left behind, and the chapter being read is that one's.
+    private func spot(_ span: PageSpan?) -> ReadingSpot? {
+        var page: ReadingSpot.Page?
+        if let span, let on = items.first(where: { $0.resource.id == span.resource }) {
+            page = ReadingSpot.Page(position: on.position, start: span.start, end: span.end)
+        } else if let locator, let on = items.first(where: { $0.resource.id == locator.resourceId }) {
+            // The page hasn't said: from its top, and no further than that.
+            let top = PagePoint(fraction: locator.progression ?? 0, quote: locator.highlight)
+            page = ReadingSpot.Page(position: on.position, start: top, end: top)
+        }
+        let read: (position: Int, end: PagePoint)
+        if visit != nil {
+            guard let home = visit?.home, let place = FindLogic.spot(book: nil, locator: home, in: items, revisionId: revision) else { return nil }
+            read = (place.position, place.end)
+        } else {
+            guard let page else { return nil }
+            read = (page.position, page.end)
+        }
+        guard let section = items.firstIndex(where: { $0.position == read.position }) else { return nil }
+        let chapter = (visit == nil && section == currentIndex ? chapterIndex : chapters.chapter(section: section)).map { chapters.marks[$0] }
+        return ReadingSpot(position: read.position, end: read.end, page: page,
+                           chapter: chapter.map { items[$0.section].position } ?? read.position, chapterFragment: chapter?.fragment)
     }
 
     // MARK: Reading on two devices
@@ -2186,7 +2271,7 @@ enum BookHTML {
         <style id="nv-colours">\(colours(palette))</style>
         <style>
         mark.nv-hl { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))55 !important; border-radius: 2px; }
-        ::highlight(nv-cited) { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))40; }
+        ::highlight(nv-cited), ::highlight(nv-held) { background-color: \(hex(UIColor(named: "AccentColor") ?? .systemPurple))40; }
         </style></head><body>
         \(nav.0)
         \(sections)
@@ -2648,7 +2733,69 @@ enum BookHTML {
           } else {
             progression = Math.min(Math.max((range.getBoundingClientRect().top + window.scrollY - section.offsetTop) / Math.max(section.offsetHeight, 1), 0), 1);
           }
-          return { text, sentence, before, after, resource: section.dataset.resource, progression };
+          return { text, sentence, before, after, resource: section.dataset.resource, progression, rect: boxOf(range) };
+        }
+        // The words' box on the screen, line by line: one box around them all is off by a page in
+        // paged columns.
+        function boxOf(range) {
+          const seen = r => r.width > 0 && r.right > 0 && r.left < W() && r.bottom > 0 && r.top < window.innerHeight;
+          let lines = Array.from(range.getClientRects()).filter(seen);
+          if (!lines.length) lines = [startRect(range)].filter(seen);
+          if (!lines.length) return null;
+          const x = Math.min(...lines.map(r => r.left)), y = Math.min(...lines.map(r => r.top));
+          return [x, y, Math.max(...lines.map(r => r.right)) - x, Math.max(...lines.map(r => r.bottom)) - y];
+        }
+        // The words a card is about stay marked while it is open. Painted, as in flash.
+        function markSelection() {
+          const sel = window.getSelection(); if (!window.Highlight || !CSS.highlights || !sel || !sel.rangeCount) return;
+          CSS.highlights.set('nv-held', new Highlight(sel.getRangeAt(0).cloneRange()));
+        }
+        function unmarkSelection() { if (window.Highlight && CSS.highlights) CSS.highlights.delete('nv-held'); }
+        // The page on screen: how far through its section's text it begins and ends, and the words
+        // there. What is looked up on the device goes by it, and stops where it ends.
+        function pageSpan() {
+          const secs = sections(), s = secs.find(x => x.dataset.resource === lastResource) || secs[0];
+          if (!s) return null;
+          const whole = textOf(s), total = whole.text.length;
+          if (!total) return null;
+          const probe = document.createRange(), space = /[\\s\\u00ad\\u200b]/;
+          const part = i => {
+            let lo = 0, hi = whole.parts.length - 1;
+            while (lo < hi) { const m = (lo + hi + 1) >> 1; if (whole.parts[m].at <= i) lo = m; else hi = m - 1; }
+            return whole.parts[lo];
+          };
+          // Before the screen (-1), on it, or after it, going by the next letter there is.
+          const side = i => {
+            for (; i < total; i++) {
+              if (space.test(whole.text[i])) continue;
+              const p = part(i); probe.setStart(p.node, i - p.at); probe.setEnd(p.node, i - p.at + 1);
+              const b = probe.getClientRects()[0];
+              if (!b || !b.height) continue;
+              if (paged) { const at = Math.floor((docX(b) + 1) / W()); return at < page ? -1 : at > page ? 1 : 0; }
+              return b.bottom < 0 ? -1 : b.top >= window.innerHeight ? 1 : 0;
+            }
+            return 1;
+          };
+          const first = least => {
+            let lo = 0, hi = total;
+            while (lo < hi) { const m = (lo + hi) >> 1; if (side(m) >= least) hi = m; else lo = m + 1; }
+            return lo;
+          };
+          let from = first(0); const to = first(1);
+          while (from < to && space.test(whole.text[from])) from++;
+          if (to <= from) return null;
+          const a = part(from), z = part(to - 1);
+          return { resource: s.dataset.resource, from: from / total, to: to / total,
+                   start: a.node.data.slice(from - a.at, from - a.at + 48), end: z.node.data.slice(Math.max(0, to - z.at - 48), to - z.at) };
+        }
+        // For the tours, which can't hold a word reliably: selects the words where they stand on the page.
+        function selectWords(words) {
+          for (const s of sections()) for (const m of quoteRanges(s, words)) {
+            if (!(paged ? pageOfRange(m.range) === page : boxOf(m.range))) continue;
+            const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(m.range);
+            return true;
+          }
+          return false;
         }
         function paintHighlights(list) {
           for (const h of list) {
@@ -2904,6 +3051,8 @@ struct BookReaderView: View {
     @State private var timelineSection: Int?
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
+    @State private var pageHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: contents and settings are popovers from their buttons.
     private var wide: Bool { sizeClass == .regular }
@@ -3016,11 +3165,74 @@ struct BookReaderView: View {
     @ViewBuilder private var page: some View {
         if let model, let html = model.html {
             BookWebView(html: html, model: model, api: app.api, packageRoot: app.books.assetRoot, offerExplain: model.offerExplain, offerWho: model.offerWho)
+                .popover(item: Binding(get: { wide ? model.whoSelection : nil }, set: { model.whoSelection = $0 }),
+                         attachmentAnchor: heldAnchor(model.whoSelection)) { selection in
+                    personCard(selection, model)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+                // The low sheet on iPhone comes up over the foot of the page: words there move clear of it.
+                .offset(y: -lift(model.whoSelection))
                 .ignoresSafeArea()
+                .animation(reduceMotion ? nil : .snappy, value: model.whoSelection)
                 .id(model.viewID)
         } else {
             waiting
         }
+    }
+
+    // MARK: The card of a name held in the text
+
+    private func personCard(_ selection: BookSelection, _ model: BookReaderModel) -> some View {
+        Group {
+            if let people = model.people {
+                WhoIsThisCard(words: selection.text, people: people, doors: heldDoors(selection, model), popover: wide)
+            }
+        }
+        .readerPanelScheme(palette)
+        .readerSheetSurface(palette)
+    }
+
+    private func heldDoors(_ selection: BookSelection, _ model: BookReaderModel) -> PersonDoors {
+        PersonDoors(jump: { place, position in model.whoSelection = nil; jumpTo(locator: place, position: position) },
+                    map: app.ai.on(.connections) ? { name in model.afterCard { openCastMap(on: name) } } : nil,
+                    mentions: { card in model.afterCard { findMentions(of: card) } },
+                    ask: model.offerAsk ? { question in model.afterCard { model.ask(question) } } : nil,
+                    explain: model.offerExplain ? { model.explainInstead(selection) } : nil)
+    }
+
+    /// The same from a panel of the reader: that goes first.
+    private func panelDoors(_ model: BookReaderModel, close: @escaping () -> Void) -> PersonDoors {
+        /// Nothing opens while the panel before it is still going.
+        func after(_ work: @escaping @MainActor () -> Void) {
+            close()
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 650_000_000); work() }
+        }
+        return PersonDoors(jump: { place, position in close(); jumpTo(locator: place, position: position) },
+                           map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
+                           mentions: { card in after { findMentions(of: card) } },
+                           ask: model.offerAsk ? { question in after { model.ask(question) } } : nil)
+    }
+
+    private func findMentions(of card: PersonCard) {
+        guard let model, let people = model.people, let find = model.find else { return }
+        find.look(for: card.name)
+        showFind = true
+        Task { await find.show(people.mentions(of: card), of: card.name) }
+    }
+
+    /// Beside the words, on whichever side the system finds room: never over them.
+    private func heldAnchor(_ selection: BookSelection?) -> PopoverAttachmentAnchor {
+        guard let words = selection?.rect else { return .point(.center) }
+        return .rect(.rect(words.insetBy(dx: 0, dy: -2)))
+    }
+
+    private static let cardHeight: CGFloat = 340
+    private func lift(_ selection: BookSelection?) -> CGFloat {
+        guard !wide, let words = selection?.rect, pageHeight > 0 else { return 0 }
+        // The sheet's own height, and the strip under it by the home indicator.
+        let top = pageHeight - Self.cardHeight - 40
+        // Never so far that the words go off the top.
+        return min(max(0, words.maxY + 20 - top), max(0, words.minY - 70))
     }
 
     @ViewBuilder private var waiting: some View {
@@ -3209,7 +3421,8 @@ struct BookReaderView: View {
                 }
             }
             .modifier(BriefSheets(model: model, palette: palette, showLost: $showLost, showAfterword: $showAfterword, showNext: $showNext,
-                                  jump: { jumpTo(locator: $0, position: $1) }))
+                                  jump: { jumpTo(locator: $0, position: $1) }, doors: model.map { panelDoors($0) { showLost = false } }))
+            .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
             .castMap(isPresented: $showCastMap, source: castMap)
             .modifier(BookPictureCover(model: model, palette: palette))
@@ -3264,7 +3477,10 @@ struct BookReaderView: View {
         if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-whoDemo"), i + 1 < ProcessInfo.processInfo.arguments.count {
             let name = ProcessInfo.processInfo.arguments[i + 1]
             while !Task.isCancelled, ai.whoState == .loading || !m.isShown { try? await Task.sleep(nanoseconds: 200_000_000) }
-            m.whoIs(BookSelection(text: name, sentence: name, before: "", after: "", resource: m.currentResource ?? "res-1", progression: 0.3))
+            // The words on the page, as if held; a name that isn't there opens by itself.
+            if await m.holdWords?(name) != true {
+                m.whoIs(BookSelection(text: name, sentence: name, before: "", after: "", resource: m.currentResource ?? "res-1", progression: 0.3))
+            }
         }
         if ProcessInfo.processInfo.arguments.contains("-explainDemo") {
             await app.ai.refreshStatus()
@@ -3384,12 +3600,12 @@ struct BookReaderView: View {
         }
     }
 
-    private func openCastMap() {
+    private func openCastMap(on person: String? = nil) {
         guard let model, let ai = model.ai else { return }
         Task {
             await ai.loadRelations()
             guard let who = ai.who, !panelOpen else { return }
-            castMap = CastMapSource.make(relations: ai.relations, who: who, label: { model.sectionLabel(position: $0) })
+            castMap = CastMapSource.make(relations: ai.relations, who: who, start: person, label: { model.sectionLabel(position: $0) })
             if castMap == nil { model.say("No connections to map so far") } else { showCastMap = true }
         }
     }
@@ -3412,7 +3628,7 @@ struct BookReaderView: View {
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let who = ai.who {
             WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: { model.sectionLabel(position: $0) }, ai: ai,
-                         surface: Color(palette.background))
+                         people: model.people, doors: panelDoors(model) { showWho = false })
         }
     }
 
@@ -3432,6 +3648,32 @@ struct BookReaderView: View {
     }
 }
 
+/// The card of a name held in the text, on iPhone: a low sheet, pulled up for more. (On iPad it is a
+/// popover beside the words, which hangs from the page itself.)
+private struct HeldNameSheet<Card: View>: ViewModifier {
+    let model: BookReaderModel?
+    let wide: Bool
+    let height: CGFloat
+    let card: (BookSelection, BookReaderModel) -> Card
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model?.whoSelection == nil) { _, gone in
+                guard gone, let model else { return }
+                model.run("unmarkSelection()")
+                // A popover doesn't say when it has gone.
+                if wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model.presentPending() } }
+            }
+            .sheet(item: Binding(get: { wide ? nil : model?.whoSelection }, set: { model?.whoSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
+                if let model {
+                    card(selection, model)
+                        .presentationDetents([.height(height), .large])
+                        .presentationDragIndicator(.visible)
+                }
+            }
+    }
+}
+
 /// The reader's newer AI sheets, apart from the others so the type checker can keep up.
 private struct BriefSheets: ViewModifier {
     @Environment(AppModel.self) private var app
@@ -3441,12 +3683,13 @@ private struct BriefSheets: ViewModifier {
     @Binding var showAfterword: Bool
     @Binding var showNext: Bool
     let jump: (PublicationLocator?, Int?) -> Void
+    let doors: PersonDoors?
 
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showLost, onDismiss: { model?.presentPending() }) {
                 if let model, let lost = model.lost {
-                    BriefSheet(session: lost) { model.askWhereAmI() }
+                    BriefSheet(session: lost, start: { model.askWhereAmI() }, people: model.people, doors: doors)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -3467,15 +3710,6 @@ private struct BriefSheets: ViewModifier {
                                theories: model.offerTheories ? model.theories.map { session in
                                    AfterwordTheories(session: session, label: { model.sectionLabel(position: $0) }, jump: jump)
                                } : nil)
-                        .readerPanelScheme(palette)
-                        .readerSheetSurface(palette)
-                }
-            }
-            .sheet(item: Binding(get: { model?.whoSelection }, set: { model?.whoSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
-                if let model, let ai = model.ai {
-                    WhoIsThisSheet(selection: selection, ai: ai, label: { model.sectionLabel(position: $0) }, surface: Color(palette.background),
-                                   explainThis: model.offerExplain ? { model.explainInstead(selection) } : nil,
-                                   ask: model.offerAsk ? { model.askInstead(selection) } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -3574,6 +3808,9 @@ private struct DetailAISheets: ViewModifier {
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
     let askLost: () -> Void
+    let people: BookPeople?
+    let doors: PersonDoors
+    @Binding var askDraft: String?
 
     func body(content: Content) -> some View {
         content
@@ -3583,22 +3820,22 @@ private struct DetailAISheets: ViewModifier {
             .sheet(isPresented: $showWho) {
                 if let ai {
                     if let who = ai.who {
-                        WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: label, ai: ai)
+                        WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: label, ai: ai, people: people, doors: doors)
                     } else {
                         WhoWaitingSheet(session: ai)
                     }
                 }
             }
-            .sheet(isPresented: $showAsk) {
+            .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil }) {
                 if let ask {
                     AskBookView(session: ask, sectionLabel: label, onJump: { citation in
                         showAsk = false
                         look(citation.locator, citation.position)
-                    })
+                    }, suggested: askDraft)
                 }
             }
             .sheet(isPresented: $showLost) {
-                if let lost { BriefSheet(session: lost, start: askLost) }
+                if let lost { BriefSheet(session: lost, start: askLost, people: people, doors: doors) }
             }
             .sheet(isPresented: $showFind) {
                 if let find {
@@ -3826,6 +4063,8 @@ struct BookWebView: UIViewRepresentable {
             coordinator.bookCurl?.invalidate()
             if coordinator.loaded { web.evaluateJavaScript(script) } else { coordinator.queued.append(script) }
         }
+        model.askPage = { [weak coordinator] in await coordinator?.pageSpan() }
+        model.holdWords = { [weak coordinator] in await coordinator?.hold($0) ?? false }
         coordinator.show(html, in: web)
         return web
     }
@@ -4182,7 +4421,9 @@ struct BookWebView: UIViewRepresentable {
                       let text = info["text"] as? String, let resource = info["resource"] as? String else { return }
                 let selection = BookSelection(text: text, sentence: info["sentence"] as? String ?? text,
                                               before: info["before"] as? String ?? "", after: info["after"] as? String ?? "",
-                                              resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0)
+                                              resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0,
+                                              rect: Self.rect(info["rect"]))
+                if action == "who" { _ = try? await web.evaluateJavaScript("markSelection(); true") }
                 switch action {
                 case "highlight": model.saveHighlight(selection)
                 case "explain": model.explain(selection)
@@ -4191,6 +4432,26 @@ struct BookWebView: UIViewRepresentable {
                 }
                 _ = try? await web.evaluateJavaScript("window.getSelection().removeAllRanges()")
             }
+        }
+
+        private static func rect(_ value: Any?) -> CGRect? {
+            guard let n = value as? [Double], n.count == 4 else { return nil }
+            return CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+        }
+
+        /// The page on screen, in its section's text (see pageSpan in the page's script).
+        func pageSpan() async -> PageSpan? {
+            guard loaded, let web, let body = (try? await web.evaluateJavaScript("pageSpan()")) as? [String: Any],
+                  let resource = body["resource"] as? String, let from = body["from"] as? Double, let to = body["to"] as? Double else { return nil }
+            return PageSpan(resource: resource, start: PagePoint(fraction: from, quote: body["start"] as? String),
+                            end: PagePoint(fraction: to, quote: body["end"] as? String))
+        }
+
+        /// For the tours: Who Is This? on words of the page, as if they were held.
+        func hold(_ words: String) async -> Bool {
+            guard let web, (try? await web.evaluateJavaScript("selectWords(\(BookHTML.js(words)))")) as? Bool == true else { return false }
+            selectionAction("who", web: web)
+            return true
         }
 
         /// A leftward swipe reads forward, or backward when reading right to left.

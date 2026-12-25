@@ -248,8 +248,8 @@ struct SampleTransport: Transport {
             let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
-                             "textLength": Sample.prose.joined().count * 3,
-                             "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.plate + (Sample.prose + Sample.prose + Sample.prose).enumerated()
+                             "textLength": Sample.paragraphs(i).joined().count,
+                             "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.plate + Sample.paragraphs(i).enumerated()
                                 .map { "<p\($0 == Sample.prose.count * 2 ? " id=\"wall\"" : "")>\($1)</p>" }.joined()] as J,
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
@@ -495,6 +495,9 @@ enum Sample {
         "They walked the length of the harbour wall without speaking. Gulls wheeled overhead, complaining about everything, which seemed fair.",
         "By the time the lamplighters came out, the plan had become something with edges. Not a good plan, but one that could be held.",
     ]
+
+    /// The sample books' text: the same in every part, or one that names a cast (SampleCast).
+    static func paragraphs(_ part: Int) -> [String] { SampleCast.enabled ? SampleCast.paragraphs(part: part) : prose + prose + prose }
 
     static func chapterJSON(_ id: String) -> [String: Any] {
         let parts = id.components(separatedBy: "-c")

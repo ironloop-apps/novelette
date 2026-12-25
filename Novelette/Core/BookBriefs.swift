@@ -90,6 +90,11 @@ enum BriefLogic {
         }
     }
 
+    /// Whether a line's lead is somebody in the scene: the part says so ("Who is here"), or it is a name.
+    static func namesPeople(_ part: String, _ lead: String) -> Bool {
+        part.lowercased().split(separator: " ").contains { $0 == "who" || $0 == "people" } || WhoLogic.looksLikeName(lead)
+    }
+
     static func attribution(_ brief: BookBrief) -> String {
         RecapLogic.modelName(brief.model).map { "Written by AI · \($0)" } ?? "Written by AI"
     }
@@ -124,11 +129,6 @@ enum BriefLogic {
 // MARK: Who is this?
 
 enum WhoLogic {
-    /// For a name that isn't in the list: names are gathered from finished chapters only.
-    static func notMet(_ selection: String) -> String {
-        "“\(selection.trimmingCharacters(in: .whitespacesAndNewlines))” isn't among the people of the chapters you've finished. Someone new in the chapter you're reading is added overnight, once you've finished it."
-    }
-
     /// The same question for Ask the Book, which knows the chapter being read up to this page.
     static func question(_ selection: String) -> String {
         "Who is \(selection.trimmingCharacters(in: .whitespacesAndNewlines))?"
@@ -182,13 +182,13 @@ enum WhoLogic {
         case notAName
     }
 
-    private static let titles: Set<String> = [
+    static let titles: Set<String> = [
         "mr", "mister", "mrs", "ms", "miss", "dr", "doctor", "professor", "prof", "sir", "lady", "lord", "captain", "capt", "commander",
         "colonel", "general", "major", "sergeant", "lieutenant", "admiral", "king", "queen", "prince", "princess",
         "monsieur", "madame", "mademoiselle", "m", "mme", "mlle", "uncle", "aunt", "the", "a", "an", "and", "of",
     ]
 
-    private static let shortTitles = ["dr": "doctor", "prof": "professor", "capt": "captain", "mister": "mr"]
+    static let shortTitles = ["dr": "doctor", "prof": "professor", "capt": "captain", "mister": "mr"]
 
     /// Words compared without case, accents, punctuation or a possessive, and titles in one spelling.
     static func words(_ text: String) -> [String] {
@@ -299,14 +299,14 @@ enum WhoLogic {
     }
 
     /// Words with a capital only because a sentence starts there, or that go before any name.
-    private static let openers: Set<String> = [
+    static let openers: Set<String> = [
         "then", "but", "when", "said", "asked", "if", "as", "so", "now", "yet", "while", "after", "before", "where", "why", "how",
         "what", "who", "it", "he", "she", "they", "his", "her", "their", "this", "that", "there", "here", "not", "no", "yes", "oh",
         "with", "for", "from", "to", "in", "on", "at", "by", "or", "nor", "like", "only", "even", "still", "perhaps", "poor", "old",
         "young", "dear", "little", "good", "is", "was", "did", "had", "has", "does", "will", "would", "could", "once", "until",
     ]
 
-    private static let articles: Set<String> = ["the", "a", "an", "and", "of"]
+    static let articles: Set<String> = ["the", "a", "an", "and", "of"]
     private static let men: Set<String> = ["mr", "sir", "lord", "king", "prince", "monsieur", "m", "uncle"]
     private static let women: Set<String> = ["mrs", "ms", "miss", "lady", "queen", "princess", "madame", "mademoiselle", "mme", "mlle", "aunt"]
     private static let royals: Set<String> = ["king", "queen", "prince", "princess"]

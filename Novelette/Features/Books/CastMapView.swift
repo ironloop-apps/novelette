@@ -9,15 +9,17 @@ import UIKit
 struct CastMapSource {
     var relations: PublicationRelations
     var who: PublicationWho?
+    /// Who it opens on.
+    var start: String? = nil
     /// The contents' name for a spine position.
     var label: (Int) -> String?
 
     var cast: Cast { CastMapLogic.cast(relations: relations, who: who) }
 
     /// nil when there are too few connections for a map to say more than a list.
-    static func make(relations: PublicationRelations?, who: PublicationWho?, label: @escaping (Int) -> String?) -> CastMapSource? {
+    static func make(relations: PublicationRelations?, who: PublicationWho?, start: String? = nil, label: @escaping (Int) -> String?) -> CastMapSource? {
         guard let relations = relations.map({ RelationsLogic.canonical($0, who: who) }) else { return nil }
-        let source = CastMapSource(relations: relations, who: who, label: label)
+        let source = CastMapSource(relations: relations, who: who, start: start, label: label)
         return CastMapLogic.worthAMap(source.cast) ? source : nil
     }
 }
@@ -168,6 +170,7 @@ struct CastMapView: View {
         if self.wide == nil {
             self.wide = wide
             everyone = source.cast
+            selected = source.start
             count = CastMapLogic.firstCount(wide: wide)
             return // the new count starts this again
         }

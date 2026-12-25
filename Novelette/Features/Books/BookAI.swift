@@ -477,14 +477,14 @@ struct WhoIsWhoView: View {
     /// The contents' name for a spine position.
     let label: (Int) -> String?
     var ai: BookAISession? = nil
-    var surface: Color? = nil
+    var people: BookPeople? = nil
+    var doors: PersonDoors? = nil
     @State private var query = ""
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
 
     var body: some View {
         let shown = RecapLogic.filter(who.items ?? [], query: query)
-        let relations = ai?.relations
         NavigationStack {
             List {
                 Group {
@@ -493,7 +493,7 @@ struct WhoIsWhoView: View {
                     }
                     if !shown.isEmpty {
                     Section {
-                        ForEach(shown, id: \.name) { item in row(item, relations: relations) }
+                        ForEach(shown, id: \.name) { item in row(item) }
                     } header: {
                         Text(attribution).font(.footnote).textCase(nil)
                     } footer: {
@@ -519,6 +519,7 @@ struct WhoIsWhoView: View {
                     Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
                 }
             }
+            .task { await people?.look() }
             .task {
                 await ai?.loadRelations()
                 castMap = CastMapSource.make(relations: ai?.relations, who: who, label: label)
@@ -529,18 +530,21 @@ struct WhoIsWhoView: View {
     }
 
     @ViewBuilder
-    private func row(_ item: PublicationWho.Item, relations: PublicationRelations?) -> some View {
-        if let relations, RelationsLogic.hasConnections(for: item.name, in: relations) {
-            NavigationLink {
-                CharacterConnectionsView(person: item.name, relations: relations, label: label, surface: surface)
-            } label: {
-                rowContent(item)
-            }
-            .accessibilityIdentifier("who.item.\(item.name)")
+    private func row(_ item: PublicationWho.Item) -> some View {
+        if let people, let doors {
+            NavigationLink { PersonPage(name: item.name, people: people, doors: opening(doors)) } label: { rowContent(item) }
+                .accessibilityIdentifier("who.item.\(item.name)")
         } else {
             rowContent(item)
                 .accessibilityIdentifier("who.item.\(item.name)")
         }
+    }
+
+    /// The map comes up over this list, so the list is there again after it.
+    private func opening(_ doors: PersonDoors) -> PersonDoors {
+        var doors = doors
+        doors.map = castMap == nil ? nil : { name in castMap?.start = name; showCastMap = true }
+        return doors
     }
 
     private func rowContent(_ item: PublicationWho.Item) -> some View {

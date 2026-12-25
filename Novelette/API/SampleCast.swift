@@ -1,8 +1,15 @@
 import Foundation
 
-/// `-castDemo`: a big cast for the first sample book, for the Cast Map. All names are made up.
+/// `-castDemo`: a big cast for the first sample book, for the person card and the Cast Map, and a
+/// text that names them. `-cast 8`, `-cast 25` and `-cast 80` are casts of that size. All names
+/// are made up.
 enum SampleCast {
-    static let enabled = ProcessInfo.processInfo.arguments.contains("-castDemo")
+    private static let size: Int? = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-cast"), i + 1 < args.count { return Int(args[i + 1]) }
+        return args.contains("-castDemo") ? base.count : nil
+    }()
+    static var enabled: Bool { size != nil }
 
     /// The book was started over: there is nobody to show until it is read again.
     nonisolated(unsafe) private static var startedOver = false
@@ -11,7 +18,7 @@ enum SampleCast {
     private static var nobody: Bool { lock.lock(); defer { lock.unlock() }; return startedOver }
 
     /// name, kind, description, sections that name them.
-    private static let people: [(String, String, String, Int)] = [
+    private static let base: [(String, String, String, Int)] = [
         ("Wren Halloway", "person", "A mapmaker at Lantern Hall whose maps show places shortly before they burn.", 14),
         ("The clerk", "person", "Brings Wren her commissions and asks her to chart the cold city.", 11),
         ("Isolde Halloway", "person", "Wren's mother, who gave up maps after the harbour fire.", 7),
@@ -52,7 +59,7 @@ enum SampleCast {
         ("The cold city", "place", "A city that has never burned and that no surviving map records.", 9),
     ]
 
-    private static let ties: [(String, String, String, String)] = [
+    private static let baseTies: [(String, String, String, String)] = [
         ("Wren Halloway", "The clerk", "ally", "chart the cold city together"),
         ("Wren Halloway", "Isolde Halloway", "family", "daughter and mother"),
         ("Wren Halloway", "Corin Halloway", "family", "brother and sister"),
@@ -114,11 +121,85 @@ enum SampleCast {
         ("Wren Halloway", "The cold city", "other", "charted from smoke"),
     ]
 
+    /// The main people of the small cast, two of whom come late in the list above.
+    private static let few = ["Wren Halloway", "The clerk", "Isolde Halloway", "Corin Halloway", "Odalys Venn", "Lantern Hall", "The harbour master", "Magister Orrin Thule"]
+
+    /// Eleven more households, for the cast of eighty. Each knows somebody of the cast above.
+    private static let houses: [(String, [String], String)] = [
+        ("Marsh", ["Agnes", "Tobias", "Lettice", "Rowan"], "Sister Maren"), ("Pell", ["Osric", "Hanne", "Ivo", "Clemence"], "The harbour master"),
+        ("Rook", ["Severin", "Dorothea", "Kit", "Alba"], "Mr. Sallow"), ("Sable", ["Minna", "Gregor", "Elke", "Jonas"], "Lady Perpetua Ashdown"),
+        ("Thorn", ["Ambrose", "Philippa", "Wilf", "Nerys"], "Magister Orrin Thule"), ("Vale", ["Cassia", "Edmund", "Tilda", "Bertil"], "Captain Ysolde Crake"),
+        ("Orme", ["Ulric", "Sunniva", "Piers", "Maud"], "Professor Anselm Wick"), ("Finch", ["Barnaby", "Odette", "Silas", "Wilhelmina"], "Balthazar Pike"),
+        ("Hale", ["Thea", "Marius", "Joan", "Linus"], "Odalys Venn"), ("Dray", ["Ebenezer", "Cosima", "Roland", "Petra"], "The Fire Office"),
+        ("Locke", ["Ottilie", "Casper", "Vera", "Magnus"], "Dean Hargrave"),
+    ]
+
+    private static let people: [(String, String, String, Int)] = {
+        guard let size else { return [] }
+        if size <= few.count { return base.filter { few.contains($0.0) } }
+        let more = houses.flatMap { house, names, friend in
+            names.enumerated().map { i, name in ("\(name) \(house)", "person", i == 0 ? "Head of the \(house) household, and known to \(friend)." : "Of the \(house) household.", 3 - min(i, 2)) }
+        }
+        return Array((base + more).prefix(size))
+    }()
+
+    private static let ties: [(String, String, String, String)] = {
+        let names = Set(people.map(\.0))
+        let more = houses.enumerated().flatMap { n, house -> [(String, String, String, String)] in
+            let own = house.1.map { "\($0) \(house.0)" }
+            let next = houses[(n + 1) % houses.count]
+            return [(own[0], house.2, ["ally", "works-for", "rival"][n % 3], ["old friends", "does their books", "never forgave them"][n % 3]),
+                    (own[0], own[1], "romance", "married"), (own[0], own[2], "family", "parent and child"), (own[1], own[2], "family", "parent and child"),
+                    (own[2], own[3], "family", "siblings"), (own[3], "\(next.1[3]) \(next.0)", n % 2 == 0 ? "ally" : "enemy", n % 2 == 0 ? "school friends" : "a duel")]
+        }
+        return (baseTies + more).filter { names.contains($0.0) && names.contains($0.1) }
+    }()
+
+    // MARK: The text
+
+    /// Somebody met in the part being read, whom the finished parts don't have.
+    static let newcomer = "Maren Oakes"
+
+    /// A part of the book that names its people: all of them in the first, a scene of a few in the second.
+    static func paragraphs(part: Int) -> [String] {
+        switch part {
+        case 0:
+            let told = people.enumerated().map { i, person -> String in
+                let name = inText(person.0)
+                switch i % 3 {
+                case 0: return "The ledger had a line for \(name), as it had for everybody."
+                case 1: return "Wren had once drawn a street for \(name), and it had burned on a Tuesday."
+                default: return "Nobody asked \(name) about the smoke, and \(name) did not offer."
+                }
+            }
+            return Sample.prose + told + ["“You will chart it for me,” said the clerk, and Wren Halloway, who had never refused a map, held out her hand for the money."]
+        case 1:
+            let met = ["Corin Halloway came down to the harbour wall with soot on both sleeves.",
+                       "A woman called \(newcomer) wheeled a barrow of eels along the harbour wall, and nobody could have said where she came from."]
+            let scene = ["“You came back,” said the clerk, and looked past Wren at the water.", "Maren set the barrow down beside them without being asked to.",
+                         "Corin was late again. The lamps on the bridge stood dark, and Wren counted them twice.", "“Eels?” asked Maren. Nobody wanted eels.",
+                         "The harbour master counted his ships and pretended not to know them.", "“He'll come,” Wren said. “Corin always does, once there's nothing left to carry.”"]
+            var text: [String] = met
+            for round in 0..<10 {
+                text += scene
+                for i in [round * 3 + 3, round * 3 + 4] { text.append(Sample.prose[i % Sample.prose.count]) }
+            }
+            return text
+        default:
+            return Sample.prose + ["Corin Halloway drowned that winter, and Wren burned every map she had."] + Sample.prose
+        }
+    }
+
+    private static func inText(_ name: String) -> String { name.hasPrefix("The ") ? "the" + name.dropFirst(3) : name }
+
     private static let part1: [String: Any] = ["position": 0, "label": "Part 1"]
 
     static func who(book: String, upto: Int) -> [String: Any] {
         let items = upto < 0 || nobody ? [] : people.map { name, kind, description, mentions -> J in
-            ["name": name, "kind": kind, "description": description, "firstAppearance": part1, "mentions": mentions]
+            var item: J = ["name": name, "kind": kind, "description": description, "firstAppearance": part1, "mentions": mentions]
+            if name == "The clerk" { item["aliases"] = ["Mr. Hob"] }
+            if name == "Old Bram Halloway" { item["status"] = "dead" }
+            return item
         }
         return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items, "model": "claude"]
     }
@@ -127,7 +208,9 @@ enum SampleCast {
         if nobody { return ["publicationId": book, "upto": -1, "requestedUpto": -1, "nodes": [J](), "edges": [J]()] }
         let nodes = people.map { name, _, description, _ -> J in ["name": name, "description": description, "firstAppearance": part1] }
         let edges = ties.map { a, b, kind, label -> J in
-            ["a": a, "b": b, "kind": kind, "label": label, "directed": kind == "works-for" || kind == "mentor", "since": part1]
+            var edge: J = ["a": a, "b": b, "kind": kind, "label": label, "directed": kind == "works-for" || kind == "mentor", "since": part1]
+            if a == "Magister Orrin Thule", b == "Wren Halloway" { edge["history"] = [["kind": "mentor", "label": "once her teacher", "position": 0] as J] }
+            return edge
         }
         return ["publicationId": book, "upto": 0, "requestedUpto": 0, "nodes": nodes, "edges": edges]
     }

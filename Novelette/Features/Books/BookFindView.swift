@@ -17,6 +17,8 @@ final class BookFindSession {
     private(set) var hasSearched = false
     private(set) var usedLocalFallback = false
     private(set) var error: String? = nil
+    /// Every mention of somebody, found on this device from their card, and how many there are.
+    private(set) var mentions: (name: String, count: Int)? = nil
     /// Asking again can help: not when the key is wrong.
     private(set) var canRetry = true
 
@@ -40,8 +42,27 @@ final class BookFindSession {
         await task.value
     }
 
+    /// Somebody's card asks for all of it: their name is the query, and `show` follows.
+    func look(for name: String) {
+        clear()
+        query = name
+        searching = true
+        hasSearched = true
+    }
+
+    /// nil: the text isn't on this device, so the server is asked for the name.
+    func show(_ found: (results: [BookFindResult], count: Int)?, of name: String) async {
+        guard query == name, searching else { return }
+        guard let found else { return await submit() }
+        lastQuery = name
+        results = found.results
+        mentions = found.count > 0 ? (name, found.count) : nil
+        searching = false
+    }
+
     func clear() {
         currentTask?.cancel()
+        mentions = nil
         query = ""
         lastQuery = ""
         results = []
@@ -55,6 +76,7 @@ final class BookFindSession {
     private func runSearch(_ valid: String) async {
         searching = true
         error = nil
+        mentions = nil
         defer { if !Task.isCancelled { searching = false } }
         do {
             let response: BookFindResponse
@@ -153,6 +175,12 @@ struct BookFindView: View {
                             Section {
                                 ForEach(Array(session.results.enumerated()), id: \.offset) { idx, result in
                                     resultRow(result, index: idx)
+                                }
+                            } header: {
+                                if let mentions = session.mentions {
+                                    Text(mentions.count == 1 ? "Named once so far" : "Named \(mentions.count) times so far, the latest first")
+                                        .textCase(nil)
+                                        .accessibilityIdentifier("find.mentions")
                                 }
                             }
                         }

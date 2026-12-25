@@ -92,6 +92,9 @@ struct BriefSheet: View {
     var markFinished: (() -> Void)? = nil
     /// The reader's own theories, under the ending.
     var theories: AfterwordTheories? = nil
+    /// I'm Lost: who is in the scene opens their card.
+    var people: BookPeople? = nil
+    var doors: PersonDoors? = nil
 
     var body: some View {
         NavigationStack {
@@ -101,7 +104,12 @@ struct BriefSheet: View {
                         ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                             Section {
                                 ForEach(Array(BriefLogic.lines(part.text).enumerated()), id: \.offset) { _, line in
-                                    BriefLineView(line: line)
+                                    if case .item(let lead?, _) = line, let people, let doors, BriefLogic.namesPeople(part.title, lead) {
+                                        NavigationLink { PersonPage(name: lead, people: people, doors: doors) } label: { BriefLineView(line: line) }
+                                            .accessibilityIdentifier("brief.person.\(lead)")
+                                    } else {
+                                        BriefLineView(line: line)
+                                    }
                                 }
                             } header: {
                                 Text(part.title).textCase(nil).accessibilityIdentifier("brief.part.\(index)")
@@ -117,6 +125,11 @@ struct BriefSheet: View {
             // The ending has been told: how the theories turned out may be too.
             .task(id: session.brief != nil) {
                 if session.brief != nil { await theories?.session.openedAfterTheEnd() }
+            }
+            // Who is around, for their cards.
+            .task(id: people?.items.count) {
+                await people?.look()
+                await people?.ai.loadRelations()
             }
             .accessibilityIdentifier("brief.list")
             .overlay { if session.brief == nil { BriefStatus(session: session, start: start, markFinished: markFinished) } }
@@ -527,124 +540,6 @@ struct RecommendationsRefreshRow: View {
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.borderless)
             .accessibilityIdentifier("discover.refresh")
-        }
-    }
-}
-
-// MARK: Who is this?
-
-/// The card for a name selected in the book: who that is, from the parts already read. Works
-/// from what the book loaded when it opened, so it needs no connection.
-struct WhoIsThisSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let selection: BookSelection
-    let ai: BookAISession
-    /// The contents' name for a spine position.
-    let label: (Int) -> String?
-    var surface: Color? = nil
-    /// For someone the list doesn't have yet; nil where these aren't offered.
-    var explainThis: (() -> Void)? = nil
-    var ask: (() -> Void)? = nil
-    /// Room for someone new: a few lines and the two buttons under them.
-    private static let low = PresentationDetent.height(380)
-    @State private var detent = low
-
-    var body: some View {
-        let match = WhoLogic.find(selection.text, in: ai.who?.items ?? [])
-        NavigationStack {
-            List {
-                Group {
-                    if ai.whoState == .ready, case .found(let people) = match {
-                        Section {
-                            ForEach(people, id: \.name) { person in card(person) }
-                        } header: {
-                            if people.count > 1 { Text("It could be any of these").textCase(nil) }
-                        } footer: {
-                            Text("Only from the chapters you've finished. \(RecapLogic.attribution(ai.who?.model)); it can make mistakes.")
-                        }
-                    }
-                }
-                .readerCards()
-            }
-            .accessibilityIdentifier("whois.list")
-            .overlay {
-                if ai.whoState != .ready || !isFound(match) {
-                    let words = explain(match)
-                    ContentUnavailableView {
-                        Label(words.title, systemImage: "person.crop.circle.badge.questionmark")
-                    } description: {
-                        Text(words.text).accessibilityIdentifier("whois.unknown")
-                    } actions: {
-                        if canAskInstead(match) {
-                            HStack(spacing: 10) {
-                                if let explainThis {
-                                    Button("Explain This", action: explainThis).glassButton().accessibilityIdentifier("whois.explain")
-                                }
-                                if let ask {
-                                    Button("Ask the Book", action: ask).glassButton().accessibilityIdentifier("whois.ask")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .readerSurfaceInside()
-            .navigationTitle("Who Is This?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("whois.done")
-                }
-            }
-            .task { await ai.loadRelations() }
-        }
-        .presentationDetents([Self.low, .large], selection: $detent)
-    }
-
-    private func isFound(_ match: WhoLogic.Match) -> Bool {
-        if case .found = match { return true }
-        return false
-    }
-
-    /// Someone new in this chapter, or a book whose first one isn't finished.
-    private func canAskInstead(_ match: WhoLogic.Match) -> Bool {
-        match == .unknown && (ai.whoState == .ready || ai.whoState == .nothingRead || ai.whoState == .notYet)
-    }
-
-    private func explain(_ match: WhoLogic.Match) -> (title: String, text: String) {
-        switch ai.whoState {
-        case .loading: return ("Looking…", "The names in this book are loading.")
-        case .offline: return ("Can't Look This Up", "The names haven't been saved on this device yet, and you can't connect right now.")
-        case .failed: return ("Can't Look This Up", "The names couldn't be loaded right now.")
-        case .nothingRead: return ("Too Early to Say", "Names are gathered from the chapters you've finished, and you're still in the first.")
-        case .notYet: return ("Not Written Yet", "The names in this book are still being gathered.")
-        case .ready:
-            if match == .notAName { return ("No Name Selected", "Select just a name and try again.") }
-            return ("Someone New", WhoLogic.notMet(selection.text))
-        }
-    }
-
-    private func card(_ person: PublicationWho.Item) -> some View {
-        Group {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(person.name).font(.title3.weight(.semibold))
-                if let description = person.description, !description.isEmpty { Text(description).font(.body) }
-                if let line = RecapLogic.appearanceLine(person, label: label) {
-                    Text(line).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 4)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("whois.person.\(person.name)")
-            if let relations = ai.relations, RelationsLogic.hasConnections(for: person.name, in: relations) {
-                NavigationLink {
-                    CharacterConnectionsView(person: person.name, relations: relations, label: label, surface: surface)
-                        .onAppear { detent = .large }
-                } label: {
-                    Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                .accessibilityIdentifier("whois.connections.\(person.name)")
-            }
         }
     }
 }

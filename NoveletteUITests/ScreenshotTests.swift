@@ -124,7 +124,8 @@ class ScreenshotTests: XCTestCase {
 
     /// The sheet's own surface, read off the screen in its left margin, is warm (red well over
     /// blue), as sepia is; white and glass are not.
-    func assertSepia(under bar: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// `inset`, `below`: where to look, for something smaller than a sheet.
+    func assertSepia(under bar: XCUIElement, _ what: String, inset: CGFloat = 11, below: CGFloat = 160, file: StaticString = #filePath, line: UInt = #line) {
         guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
         // The keyboard's own keys are white and not ours.
         let keys = app.keyboards.firstMatch
@@ -132,8 +133,8 @@ class ScreenshotTests: XCTestCase {
         let white = whiteShare(of: image, from: bar.frame.minY / app.frame.height, to: end / app.frame.height)
         XCTAssertLessThan(white, 0.05, "\(what): \(Int(white * 100))% of it is white, not the page's colour", file: file, line: line)
         let scale = CGFloat(image.width) / app.frame.width
-        for y in [bar.frame.midY, min(bar.frame.maxY + 160, end - 60)] {
-            let spot = CGRect(x: (bar.frame.minX + 11) * scale, y: y * scale, width: 2, height: 2)
+        for y in [bar.frame.midY, min(bar.frame.maxY + below, end - 60)] {
+            let spot = CGRect(x: (bar.frame.minX + inset) * scale, y: y * scale, width: 2, height: 2)
             var rgba = [UInt8](repeating: 0, count: 4)
             guard let cut = image.cropping(to: spot) else { return XCTFail("no pixel", file: file, line: line) }
             rgba.withUnsafeMutableBytes { buffer in

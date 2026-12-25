@@ -62,7 +62,8 @@ enum SampleBriefs {
     static func lost(book: String) -> (Int, J) {
         add("lost", ["publicationId": book, "parts": [
             ["title": "Where you are", "text": "On the harbour wall below the lower town, just after dusk. Wren and the clerk are waiting for the bells."],
-            ["title": "Who is here", "text": "- Wren Halloway: the mapmaker, holding the unfinished chart\n- The clerk: hired her, and is hiding how little he knows"],
+            ["title": "Who is here", "text": "- Wren Halloway: the mapmaker, holding the unfinished chart\n- The clerk: hired her, and is hiding how little he knows"
+                + (SampleCast.enabled ? "\n- \(SampleCast.newcomer): sells eels, and listens" : "")],
             ["title": "What led here", "text": "Wren's map of the northern quarter foretold a fire. The clerk asked her to chart the cold city, and the harbour is the first place on the way."],
         ] as [J]])
     }
