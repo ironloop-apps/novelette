@@ -89,7 +89,7 @@ struct HistoryView: View {
             .onChange(of: app.readerClosed) { _, _ in Task { await load(page: 1, merge: true) } }
             // Tapped again at the top: straight back into the last chapter read.
             .onChange(of: app.historyReselected) { _, _ in
-                guard let last = groups.first, let chapter = last.lastChapterId else { return }
+                guard let last = groups.first, let chapter = resume(last) else { return }
                 app.read(novel: last.novelId, title: last.novelTitle, chapter: chapter, from: zoomSource(last))
             }
             .onChange(of: app.historyRefreshed) { _, _ in if loaded, let first = app.historyFeed { apply(first, page: 1, merge: true) } }
@@ -102,6 +102,13 @@ struct HistoryView: View {
                 Button("OK", role: .cancel) {}
             } message: { Text(actionError ?? "") }
         }
+    }
+
+    /// Where a row's play button leads. On the novel's latest day, on from where it was left, half-way
+    /// through a chapter or at the next one: the last chapter read there is finished. On an earlier
+    /// day, that day's last chapter.
+    private func resume(_ g: HistoryGroup) -> String? {
+        HistoryLogic.resume(g, in: groups, place: app.progress[g.novelId]?.resumeChapterId)
     }
 
     private func row(_ g: HistoryGroup) -> some View {
@@ -134,7 +141,7 @@ struct HistoryView: View {
                 .accessibilityLabel(expanded.contains(g.id) ? "Hide chapters" : "Show chapters")
                 .accessibilityIdentifier("history.expand.\(g.novelId)")
             }
-            if let chapter = g.lastChapterId {
+            if let chapter = resume(g) {
                 Button {
                     app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
                 } label: {
