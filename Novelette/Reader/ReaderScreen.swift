@@ -113,6 +113,11 @@ struct ReaderScreen: View {
             if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ChapterProgressLine(model: model, palette: palette)
             }
+            if let look = model.look, model.trouble == nil, model.waitingText == nil, !model.isLoading {
+                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.lookMoved, title: "Back to \(look.label)")
+                    .readerPanelScheme(palette)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let trouble = model.trouble { ReaderTrouble(model: model, trouble: trouble).readerPanelScheme(palette) }
             if let text = model.waitingText { ReaderWaiting(text: text).readerPanelScheme(palette) }
         }

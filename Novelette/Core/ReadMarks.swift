@@ -106,6 +106,14 @@ enum ReadMarks {
         return list.filter { order($0) > order(last) }.min { order($0) < order($1) } ?? last
     }
 
+    /// How many chapters on from one to another, back when negative; nil when either isn't listed.
+    static func distance(from: String, to: String, in list: [ChapterSummary]) -> Int? {
+        let order = serverOrder(list)
+        let sorted = list.sorted { order($0) < order($1) }
+        guard let a = sorted.firstIndex(where: { $0.id == from }), let b = sorted.firstIndex(where: { $0.id == to }) else { return nil }
+        return b - a
+    }
+
     /// The chapter after this one, or before it.
     static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)

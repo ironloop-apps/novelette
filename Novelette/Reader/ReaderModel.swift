@@ -30,11 +30,52 @@ final class ReaderModel {
 
     private(set) var currentId: String {
         didSet {
-            let id = currentId
-            app.readingChapter = id
-            app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id }
-                ?? details[id].map { ChapterSummary(id: id, novelId: novelId, title: $0.title, number: $0.number) })
+            app.readingChapter = currentId
+            if look == nil { noteResume() }
         }
+    }
+
+    private func noteResume() {
+        let id = currentId
+        app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id }
+            ?? details[id].map { ChapterSummary(id: id, novelId: novelId, title: $0.title, number: $0.number) })
+    }
+
+    // MARK: Looking at another chapter
+
+    /// Gone to a chapter more than one away: a look, until it is read on from. Nothing is marked and
+    /// the place stays where it was, or fifty chapters in between would count as read.
+    struct Look: Equatable { var home: String; var label: String }
+    private(set) var look: Look?
+    /// Pages have been turned since: what says so moves out of the text's way.
+    private(set) var lookMoved = false
+    private var lookOffset: Int?
+
+    private func beginLook(from home: String, to id: String) {
+        guard look == nil, let far = ReadMarks.distance(from: home, to: id, in: chapters), abs(far) > 1,
+              let place = chapters.first(where: { $0.id == home }) else { return }
+        lookMoved = false
+        withAnimation(.snappy) { look = Look(home: home, label: "Ch. \(place.number.chapterLabel)") }
+    }
+
+    private func endLook() {
+        guard look != nil else { return }
+        withAnimation(.snappy) { look = nil }
+    }
+
+    /// Read On From Here.
+    func stayHere() {
+        guard look != nil else { return }
+        endLook()
+        noteResume()
+        recordOpen(currentId)
+    }
+
+    func backToPlace() async {
+        guard let home = look?.home else { return }
+        pendingEnd = nil
+        endLook()
+        await open(home, reading: true)
     }
     private(set) var details: [String: ChapterDetail] = [:]
     private(set) var images: [String: UIImage] = [:]
@@ -180,7 +221,9 @@ final class ReaderModel {
         // The copy saved here, for a reader opened without the novel's page (from the Library, or
         // offline after a relaunch).
         app.prepareNovel(novelId)
-        guard let detail = await watched({ await load(currentId, record: true) }) else {
+        // Picked in the list, far from where the novel is being read.
+        if let home = app.progress[novelId]?.resumeChapterId { beginLook(from: home, to: currentId) }
+        guard let detail = await watched({ await load(currentId, record: look == nil) }) else {
             isLoading = false
             if loadError == nil { loadError = "This chapter could not be loaded." }
             // The way past it goes by the list.
@@ -308,7 +351,7 @@ final class ReaderModel {
     func skip(_ id: String, forward: Bool = true) async {
         trouble = nil
         guard let other = ReadMarks.neighbour(of: id, forward: forward, in: chapters)?.id else { notice = forward ? Self.atLatest : nil; return }
-        await open(other, startIfFinished: true)
+        await open(other, startIfFinished: true, reading: true)
     }
     func canSkip(_ id: String, forward: Bool = true) -> Bool { ReadMarks.neighbour(of: id, forward: forward, in: chapters) != nil }
 
@@ -391,7 +434,8 @@ final class ReaderModel {
         trouble = nil
         currentId = id
         offlineCopy = app.store.hasChapter(id)
-        recordOpen(id)
+        if look?.home == id { endLook() }
+        if look == nil { recordOpen(id) }
         preloadNeighbours()
     }
 
@@ -416,6 +460,9 @@ final class ReaderModel {
         // Observers re-render on every write, so only a visible change is written.
         if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
         let p = OfflineStore.Position(offset: offset, fraction: fraction, title: details[id]?.title, etag: details[id]?.etag)
+        if look != nil, id == currentId {
+            if lookOffset == nil { lookOffset = offset } else if lookOffset != offset, !lookMoved { lookMoved = true }
+        }
         guard positions[id] != p else { return }
         if !closed { ScreenAwake.touched(on: app.reader.keepAwake) }
         positions[id] = p
@@ -443,6 +490,11 @@ final class ReaderModel {
     private func left(_ id: String, for other: String) {
         // One that never came hasn't been read, whatever is gone on to.
         guard details[id] != nil else { return }
+        if look != nil {
+            // Read to its end and on into the next one: this is where the novel is being read now.
+            guard pendingEnd == id, next(after: id) == other else { pendingEnd = nil; return }
+            endLook()
+        }
         if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
         if pendingEnd == id { pendingEnd = nil }
     }
@@ -462,7 +514,7 @@ final class ReaderModel {
 
     private func flushPending() {
         savePositions()
-        if let id = pendingEnd, id == currentId { markRead(id) }
+        if let id = pendingEnd, id == currentId, look == nil { markRead(id) }
         app.store.flush()
     }
 
@@ -470,13 +522,16 @@ final class ReaderModel {
 
     /// `startIfFinished`: a chapter already read to its end opens at the top (chrome Next/Previous),
     /// not on its last page where the saved position would put it.
-    func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false) async {
+    /// `reading`: it is where reading goes on, however far that is.
+    func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false, reading: Bool = false) async {
         showChapters = false
         openGeneration += 1
         let generation = openGeneration
         trouble = nil
         if details[id] == nil { isLoading = true; loadError = nil }
-        let loaded = await watched { await load(id, record: true) }
+        // Told to the server once it is known to be reading.
+        let far = !reading && look == nil && current != nil && abs(ReadMarks.distance(from: currentId, to: id, in: chapters) ?? 0) > 1
+        let loaded = await watched { await load(id, record: look == nil && !far) }
         guard generation == openGeneration, !closed else { return }
         guard let detail = loaded else {
             isLoading = false
@@ -486,7 +541,10 @@ final class ReaderModel {
             return
         }
         if id != currentId { left(currentId, for: id) }
+        if look?.home == id { endLook() } else if far { beginLook(from: currentId, to: id) }
+        lookOffset = nil
         currentId = id
+        if look == nil { recordOpen(id) }
         offlineCopy = app.store.hasChapter(id)
         isLoading = false
         loadError = nil

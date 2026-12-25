@@ -179,6 +179,31 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(wait("library.more", 5)))
     }
 
+    // MARK: Looking at another chapter
+
+    /// A later chapter is a look: the way back stays, and nothing in between counts as read.
+    func testLookingAtALaterChapter() {
+        launch()
+        openChapter()
+        showControls()
+        wait("reader.chapters").tap()
+        scrollTo("reader.chapter.n-ember-c9").tap()
+        waitForState(containing: "n-ember-c9", timeout: 8)
+        XCTAssertTrue(wait("ask.back", 5).label.contains("Ch. 3"), element("ask.back").label)
+        snap("day-16-look")
+        // On by the button: still a look.
+        showControls()
+        wait("reader.next").tap()
+        waitForState(containing: "n-ember-c10", timeout: 8)
+        wait("ask.back").tap()
+        waitForState(containing: "n-ember-c3", timeout: 8)
+        XCTAssertTrue(element("ask.back").waitForNonExistence(timeout: 4))
+        showControls()
+        wait("reader.close").tap()
+        wait("novel.title")
+        XCTAssertTrue(wait("novel.read").label.contains("3"), "Continue is where it was: \(element("novel.read").label)")
+    }
+
     // MARK: Updates
 
     /// From Updates straight into the next chapter; or read elsewhere, marked with a swipe and taken back.

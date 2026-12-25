@@ -963,6 +963,7 @@ struct AskReturnPill: View {
     let stay: () -> Void
     /// Reading here by now: only the buttons, down in the page's margin.
     var compact = false
+    var title = "Back to Your Page"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -977,7 +978,7 @@ struct AskReturnPill: View {
             }
             HStack(spacing: 8) {
                 if let back {
-                    pill(back, id: "ask.back") { Label("Back to Your Page", systemImage: "arrow.uturn.backward") }
+                    pill(back, id: "ask.back") { Label(title, systemImage: "arrow.uturn.backward") }
                 }
                 pill(stay, id: "ask.stay") { Text("Read On From Here") }
             }
