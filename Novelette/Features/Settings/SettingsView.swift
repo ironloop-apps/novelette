@@ -344,7 +344,7 @@ struct StorageSettingsView: View {
                 Button("Clear Reading Cache") { app.store.clearReadingCache(); measure() }
                     .accessibilityIdentifier("storage.clearReadingCache")
             } header: { Text("Cache") } footer: {
-                Text("Saved novel pages and chapter lists. They are fetched again when needed; downloads and reading positions are kept.")
+                Text("Saved novel pages, chapter lists and the chapters read lately. They are fetched again when needed; downloads and reading positions are kept.")
             }
             Section("Books") {
                 LabeledContent("Offline books", value: "\(app.books.installed.count)")

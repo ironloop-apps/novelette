@@ -122,6 +122,28 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-09-kept")
     }
 
+    /// Read yesterday, and in a tunnel now: the chapter opens, and so do the next few.
+    func testReadLatelyOpensOffline() {
+        let suite = "recent-\(UUID().uuidString.prefix(8))"
+        launch(["-storeSuite", suite])
+        openChapter()
+        sleep(4) // the ones after it are fetched meanwhile
+        app.terminate()
+        launch(["-storeSuite", suite, "-chaptersOffline"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3", timeout: 8)
+        for next in ["c4", "c5", "c6"] {
+            showControls()
+            wait("reader.next").tap()
+            waitForState(containing: "n-ember-\(next)", timeout: 6)
+        }
+        showControls()
+        wait("reader.next").tap()
+        XCTAssertTrue(wait("reader.trouble.reason", 8).label.contains("offline"), "beyond those, why not is said")
+        snap("day-10-offline-end")
+    }
+
     func testDefineWhileScrolling() {
         launch(["-readerMode", "scroll"])
         openFirstNovel()

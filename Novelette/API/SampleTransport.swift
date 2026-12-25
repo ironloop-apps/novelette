@@ -291,6 +291,8 @@ struct SampleTransport: Transport {
             let id = String(path.split(separator: "/")[3])
             // `-lostChapter`: a chapter its source no longer has.
             if id.hasSuffix("-c17"), ProcessInfo.processInfo.arguments.contains("-lostChapter") { break }
+            // `-chaptersOffline`: read lately or downloaded, or not at all.
+            if ProcessInfo.processInfo.arguments.contains("-chaptersOffline") { throw URLError(.notConnectedToInternet) }
             // `-brokenChapter 4`: the source won't give that one.
             if Sample.argument("-brokenChapter") == id.components(separatedBy: "-c").last {
                 return json(502, ["error": "chapter upstream fetch: lanternhall sent an empty chapter"])

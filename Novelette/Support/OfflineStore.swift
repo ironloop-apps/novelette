@@ -19,7 +19,7 @@ final class OfflineStore: @unchecked Sendable {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Novelette", isDirectory: true)
         self.root = base
-        for dir in ["cache", "chapters", "positions", "books"] {
+        for dir in ["cache", "chapters", "positions", "books", "recent"] {
             try? FileManager.default.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
     }
@@ -120,12 +120,42 @@ final class OfflineStore: @unchecked Sendable {
     func hasChapter(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: url("chapters", id).path)
     }
-    /// Cached novel pages and chapter lists (what the reader re-fetches anyway), never
-    /// downloads, positions, the wordbank or the saved Library.
+
+    // MARK: Read lately
+
+    /// Chapters opened lately and the next few, kept without being asked for: enough to go on
+    /// reading in a tunnel, or after iOS closed the app. Not downloads; the oldest give way.
+    static let recentLimit = 80
+    func keepRecent(_ chapter: ChapterDetail) {
+        write(chapter, folder: "recent", key: chapter.id)
+        let dir = root.appendingPathComponent("recent")
+        queue.async {
+            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            guard files.count > Self.recentLimit else { return }
+            func age(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+            for old in files.map({ ($0, age($0)) }).sorted(by: { $0.1 > $1.1 }).dropFirst(Self.recentLimit) {
+                try? FileManager.default.removeItem(at: old.0)
+            }
+        }
+    }
+
+    /// `listed`: the title the list has for it. Under another one the id is another chapter's by now.
+    func recent(_ id: String, listed: String?) -> ChapterDetail? {
+        guard let kept = read(ChapterDetail.self, folder: "recent", key: id) else { return nil }
+        return listed == nil || listed == kept.title ? kept : nil
+    }
+    func hasRecent(_ id: String) -> Bool { FileManager.default.fileExists(atPath: url("recent", id).path) }
+
+    /// Cached novel pages, chapter lists and chapters read lately (what the reader re-fetches anyway),
+    /// never downloads, positions, the wordbank or the saved Library.
     private func readingCacheFiles() -> [URL] {
         let dir = root.appendingPathComponent("cache")
         return keys(in: "cache").filter { $0.key.hasPrefix("novel:") || $0.key.hasPrefix("chapters:") }
-            .map { dir.appendingPathComponent($0.file) }
+            .map { dir.appendingPathComponent($0.file) } + recentFiles()
+    }
+
+    private func recentFiles() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("recent"), includingPropertiesForKeys: nil)) ?? []
     }
 
     func readingCacheSize() -> Int64 {
@@ -199,7 +229,7 @@ final class OfflineStore: @unchecked Sendable {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where name != keep {
                 try? FileManager.default.removeItem(at: cache.appendingPathComponent(name))
             }
-            for dir in ["chapters", "positions", "books"] {
+            for dir in ["chapters", "positions", "books", "recent"] {
                 let d = root.appendingPathComponent(dir)
                 try? FileManager.default.removeItem(at: d)
                 try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

@@ -222,8 +222,13 @@ final class ReaderModel {
         }
         let api = app.api
         let store = app.store
+        let listed = chapters.first { $0.id == id }?.title
+        let again = old != nil
         let task = Task<ChapterDetail?, Never> {
             if store.hasChapter(id), let local = await app.copy(id, novel: novelId) { return local }
+            // Read lately, or fetched ahead: at once, also without a connection. The server is told of
+            // the opening as for a download, and says if it has another text by now.
+            if !again, let recent = store.recent(id, listed: listed) { self.fromRecent.insert(id); return recent }
             do {
                 // Ahead of where one reads the server may fetch further from the source; behind, no.
                 return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record, patient: true, explain: true)
@@ -243,8 +248,11 @@ final class ReaderModel {
         if app.store.hasChapter(id) {
             if id == currentId { offlineCopy = true }
             if record { recordOpen(id) }
-        } else if record {
-            recorded.insert(id)
+        } else {
+            // Kept again when it is opened: it is the newest then.
+            let kept = fromRecent.remove(id) != nil
+            if !kept || record { app.store.keepRecent(detail) }
+            if record { if kept { recordOpen(id) } else { recorded.insert(id) } }
         }
         // The list here is older than the chapter.
         if old == nil, !app.store.hasChapter(id), let listed = chapters.first(where: { $0.id == id })?.title, listed != detail.title,
@@ -280,7 +288,7 @@ final class ReaderModel {
         do {
             var fresh = try await watched { try await app.api.refreshChapter(id) }
             fresh.nextChapter = fresh.nextChapter ?? details[id]?.nextChapter
-            if let kept = app.store.chapter(id) { app.store.take(fresh, over: kept) }
+            if let kept = app.store.chapter(id) { app.store.take(fresh, over: kept) } else { app.store.keepRecent(fresh) }
             let same = details[id].map(fresh.hasTextOf) ?? false
             details[id] = fresh
             loadImages(for: fresh)
@@ -320,6 +328,8 @@ final class ReaderModel {
             // says that it is another chapter's by now; the page on show stays either way.
             if let kept = app.store.chapter(id), kept.hasTextOf(fresh) || kept.title != fresh.title {
                 app.store.take(fresh, over: kept)
+            } else if !app.store.hasChapter(id) {
+                app.store.keepRecent(fresh)
             }
         }
     }
@@ -327,7 +337,7 @@ final class ReaderModel {
     func preloadNeighbours() {
         guard settings.preloadNext, let detail = current else { return }
         let next = self.next(after: detail.id)
-        if let next { Task { await load(next, record: false) } }
+        if let next { Task { await load(next, record: false); await keepAhead(after: next) } }
         if let previous = self.previous(before: detail.id) { Task { await load(previous, record: false, ahead: false) } }
         // The last one known here. Asked once whether something came out since, so reading goes on.
         if next == nil, askedAfter.insert(detail.id).inserted {
@@ -337,6 +347,22 @@ final class ReaderModel {
             }
         }
     }
+
+    /// Two more after the next one, on disk only: a train goes through more than one tunnel.
+    private static let keptAhead = 2
+    private func keepAhead(after next: String) async {
+        var id = next
+        for _ in 0..<Self.keptAhead {
+            guard !closed, let after = self.next(after: id) else { return }
+            id = after
+            guard details[id] == nil, !app.store.hasChapter(id), !app.store.hasRecent(id), !app.downloads.isQueued(id), keptAsked.insert(id).inserted else { continue }
+            guard let chapter = try? await app.api.chapter(id, prefetch: 0, record: false, patient: true) else { return }
+            app.store.keepRecent(chapter)
+        }
+    }
+    private var keptAsked: Set<String> = []
+    /// Being loaded from the copies kept of chapters read lately.
+    private var fromRecent: Set<String> = []
 
     private func loadImages(for detail: ChapterDetail) {
         let sources = ChapterContent.blocks(for: detail).compactMap { block -> String? in
