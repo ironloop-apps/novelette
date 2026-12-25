@@ -164,6 +164,28 @@ final class DownloadQueue {
         start()
         if pictureless.isEmpty { pictureless = store.read([String].self, key: "download-pictures") ?? [] }
         fetchPictures()
+        // Pictures that came while the chapter was read, or the app was stopped in between.
+        for id in store.awaitedCopies().keys where downloaded.contains(id) { replaceOld(with: id) }
+    }
+
+    /// The copy from the source a novel was moved away from goes once this one is whole.
+    private func replaceOld(with id: String) {
+        guard let old = store.replaceCopy(arrived: id) else { return }
+        downloaded.remove(old.chapterId)
+        revision += 1
+        // Looks through all that is left of the novel, so only after the last one.
+        let index = store.downloadIndex()
+        if !store.awaitedCopies().values.contains(where: { index[$0]?.novelId == old.novelId }) { store.prunePictures(novel: old.novelId) }
+    }
+
+    /// Fetches chapters from the source a novel was moved to. `pairs`: which downloaded one each of
+    /// them takes the place of, once it has arrived.
+    func replace(_ pairs: [String: String], with chapters: [ChapterSummary], novelTitle: String) -> Int {
+        store.awaitCopies(pairs)
+        let queued = enqueue(chapters.filter { pairs[$0.id] != nil }, novelTitle: novelTitle)
+        // Those that were here already.
+        if queued == 0 { resume() }
+        return queued
     }
 
     /// A bounded slice for a background task: at most `limit` chapters, then stop.
@@ -200,7 +222,7 @@ final class DownloadQueue {
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
         revision += 1
-        guard !ChapterPictures.sources(of: chapter).isEmpty else { return }
+        guard !ChapterPictures.sources(of: chapter).isEmpty else { return replaceOld(with: chapter.id) }
         pictureless.append(chapter.id)
         store.write(pictureless, key: "download-pictures")
         fetchPictures()
@@ -237,6 +259,7 @@ final class DownloadQueue {
                     }
                 }
             }
+            replaceOld(with: id)
             pictureless.removeAll { $0 == id }
             store.write(pictureless, key: "download-pictures")
         }

@@ -26,7 +26,7 @@ struct MigrateSheet: View {
         var downloads: Int
         var id: String { target }
         var text: String {
-            [loss, downloads > 0 ? "\(downloads) downloaded \(downloads == 1 ? "chapter is" : "chapters are") still the old source's." : nil]
+            [loss, downloads > 0 ? "\(downloads) downloaded \(downloads == 1 ? "chapter is" : "chapters are") still the old source's. If you download them again, each old copy stays readable until its new one has arrived." : nil]
                 .compactMap { $0 }.joined(separator: "\n\n")
         }
     }
