@@ -26,19 +26,19 @@ final class ChapterPicturesTests: XCTestCase {
 
     func testPicturesGoWithTheLastChapterThatShowsThem() {
         let store = store()
-        keep(chapter("a", "banner", "one"), in: store)
-        keep(chapter("b", "banner", "two"), in: store)
+        keep(chapter("a", "https://x.example/banner", "https://x.example/one"), in: store)
+        keep(chapter("b", "https://x.example/banner", "https://x.example/two"), in: store)
         store.flush()
-        XCTAssertEqual(store.picture("two", novel: "n"), Data("two".utf8))
+        XCTAssertEqual(store.picture("https://x.example/two", novel: "n"), Data("https://x.example/two".utf8))
         XCTAssertGreaterThan(store.downloadsSize(), 0)
         store.deleteChapter("a")
         store.prunePictures(novel: "n")
         store.flush()
-        XCTAssertFalse(store.hasPicture("one", novel: "n"))
-        XCTAssertTrue(store.hasPicture("banner", novel: "n"), "the other chapter shows it")
+        XCTAssertFalse(store.hasPicture("https://x.example/one", novel: "n"))
+        XCTAssertTrue(store.hasPicture("https://x.example/banner", novel: "n"), "the other chapter shows it")
         store.deleteDownloads(novel: "n")
         store.flush()
-        XCTAssertFalse(store.hasPicture("banner", novel: "n"))
+        XCTAssertFalse(store.hasPicture("https://x.example/banner", novel: "n"))
         XCTAssertEqual(store.downloadsSize(), 0)
     }
 }
