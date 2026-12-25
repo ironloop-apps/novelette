@@ -259,13 +259,15 @@ struct BookTalkView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { field }
                 .onAppear {
                     session.setOpen(true)
-                    // Where they were, if they left to look at a passage; else the last words.
-                    proxy.scrollTo(session.left ?? "talk.end", anchor: session.left == nil ? .bottom : .top)
+                    // Where they were, if they left to look at a passage; else the latest turn from its question.
+                    if let target = session.left ?? session.turns.last?.id {
+                        proxy.scrollTo(target, anchor: .top)
+                    }
                 }
                 .onDisappear { session.setOpen(false) }
-                .onChange(of: session.turns.last) { _, _ in
-                    guard session.left == nil else { return }
-                    withAnimation(.snappy) { proxy.scrollTo("talk.end", anchor: .bottom) }
+                .onChange(of: session.turns.last) { _, last in
+                    guard session.left == nil, let id = last?.id else { return }
+                    withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
                 }
                 .onChange(of: typing) { _, now in
                     guard now else { return }

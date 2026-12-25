@@ -255,4 +255,18 @@ final class BookExtrasTests: XCTestCase {
         XCTAssertEqual(GetLogic.formatWarning(copy("pdf"))?.hasPrefix("This copy is PDF."), true)
         XCTAssertEqual(GetLogic.formatWarning(copy("azw3 mobi"))?.hasPrefix("This copy is AZW3/MOBI."), true)
     }
+
+    func testSelectionLooksLikeName() {
+        for name in ["Wren", "Wren Halloway", "Dr. Brandt", "M. Poirot", "Catherine of Aragon", "“Wren”"] {
+            XCTAssertTrue(WhoLogic.looksLikeName(name), name)
+        }
+        for notName in [
+            "", "   ", "wren", "the map", "The", "She", "When", "I",
+            "The map was still warm", "She walked away", "Outside, the bells began",
+            "Wren walked to the harbour", "First line\nSecond line",
+            "One Two Three Four Five Six Seven",
+        ] {
+            XCTAssertFalse(WhoLogic.looksLikeName(notName), notName)
+        }
+    }
 }

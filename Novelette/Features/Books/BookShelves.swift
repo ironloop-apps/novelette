@@ -286,27 +286,47 @@ final class BookShelves {
 
 // MARK: Layout
 
-/// Fixed sizes, so the Library's header row (UIKit) can make room before SwiftUI lays the shelves out.
+/// Fixed base sizes, scaled with Dynamic Type up to `.xxxLarge` so the Library's header row
+/// (UIKit) can make room before SwiftUI lays the shelves out without clipping.
 enum ShelfLayout {
     static func coverWidth(pad: Bool) -> CGFloat { pad ? 120 : 96 }
-    static let titleRow: CGFloat = 46
+    static let titleRow: CGFloat = 50
     static let textBlock: CGFloat = 62
     static let gap: CGFloat = 22
     static let activeRow: CGFloat = 76
     static let toolsRow: CGFloat = 44
+    static let maxDynamicType: DynamicTypeSize = .xxxLarge
 
-    static func shelfHeight(pad: Bool) -> CGFloat { titleRow + coverWidth(pad: pad) * 1.5 + 8 + textBlock }
+    private static func cappedTraits(_ traits: UITraitCollection) -> UITraitCollection {
+        traits.preferredContentSizeCategory.isAccessibilityCategory
+            ? UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+            : traits
+    }
+
+    static func scaled(_ value: CGFloat, style: UIFont.TextStyle, traits: UITraitCollection) -> CGFloat {
+        UIFontMetrics(forTextStyle: style).scaledValue(for: value, compatibleWith: cappedTraits(traits))
+    }
+
+    static func shelfHeight(pad: Bool, traits: UITraitCollection = .current) -> CGFloat {
+        scaled(titleRow, style: .title3, traits: traits)
+            + coverWidth(pad: pad) * 1.5
+            + 8
+            + scaled(textBlock, style: .caption2, traits: traits)
+    }
 
     /// The whole block's height: Continue, the Get row, the discovery tools row (when there are
     /// books), and each AI shelf that has books (none while they are switched off), or 0 for none.
     @MainActor
-    static func height(_ shelves: BookShelves, pad: Bool) -> CGFloat {
+    static func height(_ shelves: BookShelves, pad: Bool, traits: UITraitCollection = .current) -> CGFloat {
+        let shelf = shelfHeight(pad: pad, traits: traits)
+        let active = scaled(activeRow, style: .subheadline, traits: traits)
+        let tools = scaled(toolsRow, style: .subheadline, traits: traits)
         var parts: [CGFloat] = []
-        if !shelves.continueShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
-        if !shelves.gets.isEmpty { parts.append(activeRow) }
-        if shelves.hasBooks { parts.append(toolsRow) }
-        if !shelves.nextShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
-        if !shelves.discoverShown.isEmpty { parts.append(shelfHeight(pad: pad)) }
+        if !shelves.continueShown.isEmpty { parts.append(shelf) }
+        if !shelves.gets.isEmpty { parts.append(active) }
+        if shelves.hasBooks { parts.append(tools) }
+        if !shelves.nextShown.isEmpty { parts.append(shelf) }
+        if !shelves.discoverShown.isEmpty { parts.append(shelf) }
         guard !parts.isEmpty else { return 0 }
         return parts.reduce(0, +) + gap * CGFloat(parts.count - 1) + 12 + 14
     }
@@ -315,7 +335,6 @@ enum ShelfLayout {
 // MARK: Views
 
 struct BookShelvesView: View {
-    @Environment(AppModel.self) private var app
     let openBook: (Publication) -> Void
     /// The book's sheet and the request's status are presented by the Library screen, not from
     /// these shelves: their hosting view moves between header rows whenever the header changes
@@ -325,11 +344,39 @@ struct BookShelvesView: View {
     /// You Might Like in full, with its filters (See All).
     let openDiscoverAll: () -> Void
 
+    var body: some View {
+        BookShelvesBody(
+            openBook: openBook,
+            openDiscover: openDiscover,
+            openActive: openActive,
+            openDiscoverAll: openDiscoverAll
+        )
+        // The Library header gives the shelves a fixed height and clips: cap above xxxLarge so
+        // narrow cover columns and one-line shelf headers never wrap or clip.
+        .dynamicTypeSize(...ShelfLayout.maxDynamicType)
+    }
+}
+
+private struct BookShelvesBody: View {
+    @Environment(AppModel.self) private var app
+    @ScaledMetric(relativeTo: .title3) private var titleRowHeight = ShelfLayout.titleRow
+    @ScaledMetric(relativeTo: .caption2) private var textBlockHeight = ShelfLayout.textBlock
+    @ScaledMetric(relativeTo: .subheadline) private var activeRowHeight = ShelfLayout.activeRow
+    @ScaledMetric(relativeTo: .subheadline) private var toolsRowHeight = ShelfLayout.toolsRow
+    let openBook: (Publication) -> Void
+    let openDiscover: (DiscoverBook) -> Void
+    let openActive: () -> Void
+    let openDiscoverAll: () -> Void
+
     private enum Tool: String, Identifiable {
         case next, mood, ask, search, year
         var id: String { rawValue }
     }
     @State private var fallbackTool: Tool?
+
+    private var shelfHeight: CGFloat {
+        titleRowHeight + ShelfLayout.coverWidth(pad: app.isPad) * 1.5 + 8 + textBlockHeight
+    }
 
     var body: some View {
         let shelves = app.shelves
@@ -353,7 +400,7 @@ struct BookShelvesView: View {
             }
             if !shelves.gets.isEmpty {
                 ActiveGetRow(requests: shelves.gets) { openActive() }
-                    .frame(height: ShelfLayout.activeRow)
+                    .frame(height: activeRowHeight)
                     .padding(.horizontal, ShelfMetrics.margin)
             }
             if shelves.hasBooks {
@@ -444,9 +491,7 @@ struct BookShelvesView: View {
             .padding(.horizontal, ShelfMetrics.margin)
         }
         .scrollIndicators(.hidden)
-        // The Library header gives the shelves a fixed height and clips: text may not outgrow it.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .frame(height: ShelfLayout.toolsRow)
+        .frame(height: toolsRowHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shelf.tools")
     }
@@ -542,7 +587,7 @@ struct BookShelvesView: View {
                 if let seeAll {
                     Button(action: seeAll) {
                         HStack(spacing: 4) {
-                            Text(title).font(.title3.weight(.bold))
+                            Text(title).font(.title3.weight(.bold)).lineLimit(1)
                             Image(systemName: "chevron.forward").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
@@ -551,18 +596,18 @@ struct BookShelvesView: View {
                     .accessibilityLabel("\(title), See All")
                     .accessibilityIdentifier("\(id).all")
                 } else {
-                    Text(title).font(.title3.weight(.bold))
+                    Text(title).font(.title3.weight(.bold)).lineLimit(1)
                 }
                 if byAI {
                     Text(app.shelves.refresher.working ? "Choosing new books…"
                          : RecapLogic.modelName(model).map { "Picked by AI · \($0)" } ?? "Picked by AI")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityIdentifier("\(id).by")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottomTrailing) { if byAI { refreshMenu(id: id).padding(.vertical, -7).padding(.horizontal, -4) } }
-            .frame(height: ShelfLayout.titleRow - 8, alignment: .bottomLeading)
+            .frame(height: titleRowHeight - 8, alignment: .bottomLeading)
             .padding(.horizontal, ShelfMetrics.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) { content() }
@@ -570,7 +615,7 @@ struct BookShelvesView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(height: ShelfLayout.shelfHeight(pad: app.isPad), alignment: .top)
+        .frame(height: shelfHeight, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(id)
     }
@@ -881,7 +926,7 @@ struct GetProgressSection: View {
 extension GetProgressSection {
     fileprivate func confirmRow(_ candidate: GetCandidate) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Goes to your seedbox, then into Books.").font(.footnote).foregroundStyle(.secondary)
+            Text("Downloads to your library.").font(.footnote).foregroundStyle(.secondary)
             if let warning = GetLogic.formatWarning(candidate) {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.footnote).foregroundStyle(.orange)

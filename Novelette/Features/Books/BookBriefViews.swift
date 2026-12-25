@@ -241,7 +241,7 @@ struct EndCard: View {
     let close: () -> Void
 
     var body: some View {
-        let volume = model.nextVolume
+        let nextPick = SeriesLogic.nextVolume(after: model.book, in: model.app.publications)
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 10) {
@@ -261,8 +261,14 @@ struct EndCard: View {
                         Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.error")
                     }
                 }
-                if let volume {
-                    wide("Read Next: \(volume.title)", id: "end.next") { next(volume) }.glassButton()
+                if let nextPick {
+                    if let missing = nextPick.missingNotice {
+                        Text(missing)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("end.next.missing")
+                    }
+                    wide(nextPick.buttonTitle, id: "end.next") { next(nextPick.book) }.glassButton()
                 } else if let choose {
                     wide(BriefKind.nextRead.title, id: "end.choose", action: choose).glassButton()
                 }

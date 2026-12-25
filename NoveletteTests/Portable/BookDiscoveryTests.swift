@@ -97,6 +97,58 @@ final class BookDiscoveryTests: XCTestCase {
         XCTAssertEqual(groups[1].results.map(\.snippet), ["s2"])
     }
 
+    func testPlainTextExtractionAndLocalSearchLimit() {
+        let html = "<style>p { color: red; }</style><h2>Part 1</h2><p>The lantern flickered in the <em>harbour</em> fog.</p><p>Coffee &amp; warm bread waited.</p>"
+        let plain = FindLogic.plainText(from: html)
+        XCTAssertEqual(plain, "Part 1 The lantern flickered in the harbour fog. Coffee & warm bread waited.")
+
+        func section(_ pos: Int, _ id: String, _ title: String, _ body: String) -> PublicationReadingOrderItem {
+            PublicationReadingOrderItem(
+                position: pos,
+                resource: PublicationResource(id: id, href: "\(id).xhtml", contentHtml: body, textLength: body.count),
+                navigationTitle: title
+            )
+        }
+        let items = [
+            section(0, "res-0", "Part 1", "<p>Wren carried the lantern along the quay.</p>"),
+            section(1, "res-1", "Part 2", "<p>The lantern went out early. Later the lantern was relit near the secret vault.</p>"),
+            section(2, "res-2", "Part 3", "<p>In the final chapter the lantern reveals the treasure.</p>"),
+        ]
+        let midBook = Publication(id: "b-1", title: "Lighthouse", activeRevisionId: "r1", totalProgression: 0.4, finished: false)
+        let loc = PublicationLocator(revisionId: "r1", resourceId: "res-1", href: "res-1.xhtml", progression: 0.35)
+        let localBook = FindLogic.LocalBook(
+            publicationId: "b-1",
+            title: "Lighthouse",
+            revisionId: "r1",
+            items: items,
+            book: midBook,
+            locator: loc,
+            sectionPosition: 1
+        )
+
+        let hits = FindLogic.searchLocal(query: "lantern", books: [localBook], singleBook: true)
+        XCTAssertEqual(hits?.booksSearched, 1)
+        // Matches Part 1 and early Part 2, never the unread end of Part 2 or Part 3.
+        XCTAssertEqual(hits?.results.map(\.position), [0, 1])
+        XCTAssertEqual(hits?.results.first?.match, "plain")
+        XCTAssertEqual(hits?.results.first?.locator?.highlight, "lantern")
+        XCTAssertFalse(hits?.results.contains(where: { $0.snippet.contains("treasure") || $0.snippet.contains("vault") }) ?? true)
+
+        // Finished book searches all sections.
+        var finished = localBook
+        finished.book?.finished = true
+        let allHits = FindLogic.searchLocal(query: "lantern", books: [finished], singleBook: true)
+        XCTAssertEqual(allHits?.results.map(\.position), [0, 1, 1, 2])
+
+        // Unstarted book returns no matches.
+        var unread = localBook
+        unread.book = Publication(id: "b-1", title: "Lighthouse", activeRevisionId: "r1", totalProgression: nil, finished: false)
+        unread.locator = nil
+        unread.sectionPosition = nil
+        let none = FindLogic.searchLocal(query: "lantern", books: [unread], singleBook: true)
+        XCTAssertEqual(none?.results.isEmpty, true)
+    }
+
     // MARK: - Character Connections (Relations)
 
     func testDecodesRelationsAndHandlesMissingFields() throws {

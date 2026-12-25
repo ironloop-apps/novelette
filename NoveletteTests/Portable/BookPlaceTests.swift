@@ -201,5 +201,34 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(SeriesLogic.next(after: all[2], in: all)?.id, "b")
         XCTAssertNil(SeriesLogic.next(after: all[0], in: all), "the last one")
         XCTAssertNil(SeriesLogic.next(after: all[4], in: all), "not in a series")
+
+        let contiguous = SeriesLogic.nextVolume(after: all[2], in: all)
+        XCTAssertEqual(contiguous?.book.id, "b")
+        XCTAssertNil(contiguous?.missing)
+        XCTAssertNil(contiguous?.missingNotice)
+        XCTAssertEqual(contiguous?.buttonTitle, "Read Next: b")
+
+        let skippedOne = [book("b2", "Tides", 2), book("b4", "Tides", 4)]
+        let gap = SeriesLogic.nextVolume(after: skippedOne[0], in: skippedOne)
+        XCTAssertEqual(gap?.book.id, "b4")
+        XCTAssertEqual(gap?.missing, 3...3)
+        XCTAssertEqual(gap?.missingNotice, "Book 3 isn't in your library")
+        XCTAssertEqual(gap?.buttonTitle, "Read Book 4 Anyway")
+
+        let skippedMany = [book("b1", "Tides", 1), book("b4", "Tides", 4)]
+        let multi = SeriesLogic.nextVolume(after: skippedMany[0], in: skippedMany)
+        XCTAssertEqual(multi?.missing, 2...3)
+        XCTAssertEqual(multi?.missingNotice, "Books 2–3 aren't in your library")
+        XCTAssertEqual(multi?.buttonTitle, "Read Book 4 Anyway")
+
+        let novella = [book("b1", "Tides", 1), book("b15", "Tides", 1.5), book("b2", "Tides", 2)]
+        XCTAssertNil(SeriesLogic.nextVolume(after: novella[0], in: novella)?.missing)
+        XCTAssertNil(SeriesLogic.nextVolume(after: novella[1], in: novella)?.missing)
+
+        let gapBeforeHalf = [book("b1", "Tides", 1), book("b25", "Tides", 2.5)]
+        let halfGap = SeriesLogic.nextVolume(after: gapBeforeHalf[0], in: gapBeforeHalf)
+        XCTAssertEqual(halfGap?.missing, 2...2)
+        XCTAssertEqual(halfGap?.missingNotice, "Book 2 isn't in your library")
+        XCTAssertEqual(halfGap?.buttonTitle, "Read Book 2.5 Anyway")
     }
 }

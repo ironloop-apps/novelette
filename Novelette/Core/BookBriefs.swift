@@ -134,6 +134,46 @@ enum WhoLogic {
         "Who is \(selection.trimmingCharacters(in: .whitespacesAndNewlines))?"
     }
 
+    /// True when the selected words look like a name (start with a capital and are not simply
+    /// the start of a sentence followed by small words), so "Who Is This?" can lead the menu.
+    static func looksLikeName(_ selection: String) -> Bool {
+        let trimmed = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return false }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace)
+        guard (1...6).contains(tokens.count) else { return false }
+        func startsWithCapital(_ token: Substring) -> Bool {
+            token.first(where: \.isLetter)?.isUppercase == true
+        }
+        guard startsWithCapital(tokens[0]) else { return false }
+        let firstLower = words(String(tokens[0]))
+        if tokens.count == 1 {
+            guard let word = firstLower.first, word.count > 1 || tokens[0].count > 1 else { return false }
+            return !nonNameSingleWords.contains(word)
+        }
+        // Multi-word: reject sentence starts followed only by small words, or clauses with non-connector small words.
+        var hasSecondCapital = false
+        for token in tokens.dropFirst() {
+            if startsWithCapital(token) {
+                hasSecondCapital = true
+            } else {
+                let lowered = words(String(token))
+                guard lowered.count == 1, nameConnectors.contains(lowered[0]) else { return false }
+            }
+        }
+        return hasSecondCapital
+    }
+
+    private static let nonNameSingleWords: Set<String> = [
+        "the", "a", "an", "and", "or", "but", "nor", "so", "yet", "for", "of", "in", "on", "at", "to", "by",
+        "if", "as", "when", "then", "while", "where", "why", "how", "what", "who", "whom", "whose", "which",
+        "i", "he", "she", "it", "we", "you", "they", "his", "her", "its", "our", "your", "their",
+        "this", "that", "these", "those", "there", "here", "not", "no", "yes",
+    ]
+
+    private static let nameConnectors: Set<String> = [
+        "the", "of", "and", "de", "da", "di", "du", "del", "la", "le", "van", "von", "der", "den",
+    ]
+
     enum Match: Equatable {
         case found([PublicationWho.Item])
         /// Nobody by that name in the parts the reader has finished.

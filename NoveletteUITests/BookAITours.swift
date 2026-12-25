@@ -534,7 +534,7 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(download.exists, "picking a copy asks first")
         snap("x-15-get-confirm")
         download.tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         sleep(1)
         snap("x-16-get-sent")
         closePanel("getsheet.done", title: "The Glass Lantern")
@@ -557,7 +557,7 @@ final class BookAITours: ScreenshotTests {
         wait("getsheet.get").tap()
         wait("get.candidate.c3", 10).tap()
         wait("get.download", 3).tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         wait("getsheet.done").tap()
         XCTAssertTrue(element("getsheet.done").waitForNonExistence(timeout: 5))
 
@@ -581,7 +581,7 @@ final class BookAITours: ScreenshotTests {
         second.tap()
         wait("get.candidate.c3").tap()
         wait("get.download", 3).tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         sleep(1)
         snap("x-32-several-page")
         app.navigationBars["The Cartographer's Daughter"].buttons.firstMatch.tap() // back to the list, where Done is

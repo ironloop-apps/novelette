@@ -2492,10 +2492,11 @@ enum BookHTML {
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
         // and about a finger on a highlight (its tap must not also turn the page).
-        let lastSel = false;
+        let lastSel = false, lastSelText = '';
         document.addEventListener('selectionchange', () => {
           const s = window.getSelection(), on = !!(s && !s.isCollapsed);
-          if (on !== lastSel) { lastSel = on; post({ type: 'selection', active: on }); }
+          const text = on ? s.toString().slice(0, 120) : '';
+          if (on !== lastSel || text !== lastSelText) { lastSel = on; lastSelText = text; post({ type: 'selection', active: on, text }); }
         });
         let hlDown = false;
         document.addEventListener('touchstart', (e) => {
@@ -3394,6 +3395,7 @@ final class BookWKWebView: WKWebView {
     var onMenu: ((String) -> Void)?
     var offerExplain = false
     var offerWho = false
+    var selectedText = ""
 
     // MARK: Keyboard
 
@@ -3463,7 +3465,11 @@ final class BookWKWebView: WKWebView {
         }
         if offerWho {
             let who = UIAction(title: "Who Is This?", image: UIImage(systemName: "person.crop.circle.badge.questionmark")) { [weak self] _ in self?.onMenu?("who") }
-            children.append(who)
+            if WhoLogic.looksLikeName(selectedText) {
+                children.insert(who, at: 0)
+            } else {
+                children.append(who)
+            }
         }
         let menu = UIMenu(title: "", options: .displayInline, children: children)
         if builder.menu(for: .standardEdit) != nil {
@@ -3679,6 +3685,7 @@ struct BookWebView: UIViewRepresentable {
                 guard placed else { return }
                 model.notePageTurn()
             case "selection":
+                (web as? BookWKWebView)?.selectedText = (body["text"] as? String) ?? ""
                 setSelection((body["active"] as? Bool) ?? false)
             case "highlightTouch":
                 highlightDown = (body["down"] as? Bool) ?? false

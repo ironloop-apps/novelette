@@ -469,8 +469,8 @@ enum GetLogic {
         case .searching: return "Searching…"
         case .choose: return "Choose a copy"
         case .notFound: return "No copies found"
-        case .adding: return "Sending to your seedbox…"
-        case .sent: return "Downloading on your seedbox"
+        case .adding: return "Starting download…"
+        case .sent: return "Downloading to your library"
         case .ingesting: return "Adding to your library"
         case .available: return "In your library"
         case .failed: return "Couldn't get it"
@@ -486,7 +486,7 @@ enum GetLogic {
         case .sent: return "This can take a while. You can leave this screen; the book appears in Books when it's ready."
         case .ingesting: return "The download finished; it's being added to Books."
         case .notFound: return "Nothing matched this title. Search again later, or add the book on the server."
-        case .timeout: return "The download didn't reach the library within six hours. Check the seedbox."
+        case .timeout: return "The download didn't reach the library within six hours. Check the server."
         case .failed: return r.error.map(cleanError) ?? r.detail
         default: return nil
         }

@@ -183,6 +183,9 @@ final class LibraryViewController: UIViewController {
         }
         // Larger text makes the header row taller.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: LibraryViewController, _: UITraitCollection) in
+            controller.sizingHeader.invalidateTextSizes()
+            controller.header?.invalidateTextSizes()
+            controller.header?.configure(controller.headerContent())
             controller.updateHeaderHeight(force: true)
         }
         refresh(animated: false)
@@ -238,7 +241,7 @@ final class LibraryViewController: UIViewController {
     /// The shelves' height in the header row: only on the Books shelf, and not while searching or filtering.
     private func shelvesHeight() -> CGFloat {
         guard shelf == .books, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
-        return ShelfLayout.height(app.shelves, pad: app.isPad)
+        return ShelfLayout.height(app.shelves, pad: app.isPad, traits: traitCollection)
     }
 
     private func openDiscoverAll() {
@@ -452,7 +455,7 @@ final class LibraryViewController: UIViewController {
             _ = app.shelves.revision
             // Everything the shelves' height depends on. `revision` alone came a server call after new
             // shelves were drawn, and the header stayed too short for them until then.
-            _ = ShelfLayout.height(app.shelves, pad: app.isPad)
+            _ = ShelfLayout.height(app.shelves, pad: app.isPad, traits: traitCollection)
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

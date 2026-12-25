@@ -170,14 +170,45 @@ extension ShelfLogic {
 }
 
 extension SeriesLogic {
-    /// The volume after this one among the books on the server.
-    static func next(after book: Publication, in all: [Publication]) -> Publication? {
+    struct NextVolume: Equatable {
+        var book: Publication
+        /// Whole-number volumes strictly between the current book and `book`, if any are missing.
+        var missing: ClosedRange<Int>?
+
+        var missingNotice: String? {
+            guard let missing else { return nil }
+            if missing.lowerBound == missing.upperBound {
+                return "Book \(missing.lowerBound) isn't in your library"
+            }
+            return "Books \(missing.lowerBound)–\(missing.upperBound) aren't in your library"
+        }
+
+        var buttonTitle: String {
+            guard missing != nil, let label = SeriesLogic.volumeLabel(book.seriesIndex) else {
+                return "Read Next: \(book.title)"
+            }
+            return "Read Book \(label) Anyway"
+        }
+    }
+
+    /// The volume after this one among the books on the server, with any missing volumes in between.
+    static func nextVolume(after book: Publication, in all: [Publication]) -> NextVolume? {
         func name(_ b: Publication) -> String? {
             let title = b.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             return title.isEmpty ? nil : title
         }
         guard let index = book.seriesIndex, let series = name(book) else { return nil }
-        return all.filter { $0.id != book.id && name($0) == series && ($0.seriesIndex ?? -1) > index }
-            .min { ($0.seriesIndex ?? 0) < ($1.seriesIndex ?? 0) }
+        guard let next = all.filter({ $0.id != book.id && name($0) == series && ($0.seriesIndex ?? -1) > index })
+            .min(by: { ($0.seriesIndex ?? 0) < ($1.seriesIndex ?? 0) }),
+            let nextIndex = next.seriesIndex else { return nil }
+        let firstMissing = Int(floor(index)) + 1
+        let lastMissing = Int(ceil(nextIndex)) - 1
+        let missing = (index >= 0 && firstMissing <= lastMissing) ? firstMissing...lastMissing : nil
+        return NextVolume(book: next, missing: missing)
+    }
+
+    /// The volume after this one among the books on the server.
+    static func next(after book: Publication, in all: [Publication]) -> Publication? {
+        nextVolume(after: book, in: all)?.book
     }
 }

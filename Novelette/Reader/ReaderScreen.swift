@@ -262,8 +262,8 @@ struct ReaderSettingsForm: View {
                     Stepper(value: $app.reader.widthPortrait, in: 0.5...1, step: 0.05) {
                         LabeledContent("Text width, portrait", value: "\(Int(app.reader.widthPortrait * 100))%")
                     }
-                    // The iPhone app is portrait only.
-                    if UIDevice.current.userInterfaceIdiom == .pad {
+                    // The iPhone app is portrait only; two pages in landscape overrides landscape text width.
+                    if UIDevice.current.userInterfaceIdiom == .pad, !(app.reader.mode == .paged && app.reader.twoPages) {
                         Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
                             LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
                         }

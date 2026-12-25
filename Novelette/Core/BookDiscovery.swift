@@ -117,6 +117,239 @@ enum FindLogic {
         return []
     }
 
+    // MARK: Local plain-text fallback
+
+    struct LocalBook {
+        var publicationId: String
+        var title: String
+        var revisionId: String
+        var items: [PublicationReadingOrderItem]
+        var navigation: [PublicationNavigationItem] = []
+        var book: Publication? = nil
+        var locator: PublicationLocator? = nil
+        var sectionPosition: Int? = nil
+    }
+
+    enum LocalReach: Equatable {
+        case none
+        case upTo(position: Int, maxProgression: Double?)
+        case all
+    }
+
+    struct LocalSearchOutput: Equatable {
+        var results: [BookFindResult]
+        var booksSearched: Int
+    }
+
+    /// How far a book may be searched on this device without spoiling unread text.
+    static func localReach(
+        book: Publication?,
+        locator: PublicationLocator?,
+        sectionPosition: Int?,
+        in items: [PublicationReadingOrderItem],
+        revisionId: String
+    ) -> LocalReach {
+        if book?.finished == true { return .all }
+        if let locator {
+            if let pos = BookActions.position(of: locator, in: items),
+               let idx = items.firstIndex(where: { $0.position == pos }) {
+                let sameResource = items[idx].resource.id == locator.resourceId
+                    || (locator.href != nil && items[idx].resource.href == locator.href)
+                let maxProg = sameResource ? locator.progression.map { min(1.0, max(0.0, $0) + 0.05) } : nil
+                return .upTo(position: pos, maxProgression: maxProg)
+            }
+            if let total = locator.totalProgression, total > 0 {
+                let lengths = items.map { max(1, $0.resource.textLength ?? 1) }
+                if let found = PlaceLogic.section(at: total, lengths: lengths) {
+                    return .upTo(position: items[found.index].position, maxProgression: min(1.0, found.progression + 0.05))
+                }
+            }
+        }
+        if let sectionPosition {
+            return .upTo(position: sectionPosition, maxProgression: nil)
+        }
+        if let total = book?.totalProgression, total > 0 {
+            let lengths = items.map { max(1, $0.resource.textLength ?? 1) }
+            if let found = PlaceLogic.section(at: total, lengths: lengths) {
+                return .upTo(position: items[found.index].position, maxProgression: min(1.0, found.progression + 0.05))
+            }
+        }
+        return .none
+    }
+
+    /// Searches downloaded book content up to each book's read place using plain case/diacritic-insensitive matching.
+    static func searchLocal(
+        query: String,
+        books: [LocalBook],
+        singleBook: Bool,
+        limit: Int = 20,
+        perBookLimit: Int = 5
+    ) -> LocalSearchOutput? {
+        guard !books.isEmpty, let valid = validate(query) else { return nil }
+        let cap = max(1, limit)
+        let bookCap = singleBook ? cap : max(1, perBookLimit)
+        var allResults: [BookFindResult] = []
+        for entry in books {
+            guard allResults.count < cap else { break }
+            let reach = localReach(
+                book: entry.book,
+                locator: entry.locator,
+                sectionPosition: entry.sectionPosition,
+                in: entry.items,
+                revisionId: entry.revisionId
+            )
+            guard reach != .none else { continue }
+            let remaining = cap - allResults.count
+            let hits = searchBook(
+                query: valid,
+                book: entry,
+                reach: reach,
+                limit: min(bookCap, remaining)
+            )
+            allResults.append(contentsOf: hits)
+        }
+        return LocalSearchOutput(results: allResults, booksSearched: books.count)
+    }
+
+    private static func searchBook(
+        query: String,
+        book: LocalBook,
+        reach: LocalReach,
+        limit: Int
+    ) -> [BookFindResult] {
+        var results: [BookFindResult] = []
+        let labels = sectionLabels(navigation: book.navigation, order: book.items)
+        for (index, item) in book.items.enumerated() {
+            guard results.count < limit else { break }
+            let limitProg: Double?
+            switch reach {
+            case .none:
+                return []
+            case .all:
+                limitProg = nil
+            case .upTo(let maxPos, let maxProg):
+                if item.position > maxPos { continue }
+                limitProg = (item.position == maxPos) ? maxProg : nil
+            }
+            guard let html = item.resource.contentHtml, !html.isEmpty else { continue }
+            let plain = plainText(from: html)
+            guard !plain.isEmpty else { continue }
+
+            let totalCount = plain.count
+            let searchEnd: String.Index
+            if let limitProg, limitProg < 1.0 {
+                let offset = min(totalCount, max(0, Int((Double(totalCount) * limitProg).rounded(.up))))
+                searchEnd = plain.index(plain.startIndex, offsetBy: offset)
+            } else {
+                searchEnd = plain.endIndex
+            }
+            guard plain.startIndex < searchEnd else { continue }
+
+            let label = item.navigationTitle ?? labels[index]
+            var cursor = plain.startIndex
+            while results.count < limit,
+                  let found = plain.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: cursor..<searchEnd) {
+                let charOffset = plain.distance(from: plain.startIndex, to: found.lowerBound)
+                let progression = totalCount > 0 ? Double(charOffset) / Double(totalCount) : 0
+                let matched = String(plain[found])
+                let snippet = makeSnippet(in: plain, around: found)
+                let locator = PublicationLocator(
+                    revisionId: book.revisionId,
+                    resourceId: item.resource.id,
+                    href: item.resource.href,
+                    progression: progression,
+                    highlight: matched
+                )
+                results.append(BookFindResult(
+                    publicationId: book.publicationId,
+                    title: book.title,
+                    position: item.position,
+                    sectionLabel: label,
+                    snippet: snippet,
+                    sentence: nil,
+                    score: nil,
+                    match: "plain",
+                    locator: locator
+                ))
+                cursor = found.upperBound
+            }
+        }
+        return results
+    }
+
+    /// Extracts plain text from an EPUB XHTML section, preserving word boundaries across block tags.
+    static func plainText(from html: String) -> String {
+        guard !html.isEmpty else { return "" }
+        var stripped = html
+        for tag in ["style", "script"] {
+            if let regex = try? NSRegularExpression(pattern: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)>", options: [.caseInsensitive]) {
+                stripped = regex.stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: " ")
+            }
+        }
+        let blockTags: Set<String> = [
+            "p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+            "tr", "td", "th", "dt", "dd", "section", "article", "header", "footer", "aside", "pre", "br", "hr",
+        ]
+        var out = ""
+        out.reserveCapacity(stripped.count / 2)
+        var i = stripped.startIndex
+        while i < stripped.endIndex {
+            if stripped[i] == "<", let close = stripped[i...].firstIndex(of: ">") {
+                let inner = stripped[stripped.index(after: i)..<close].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let name = String(inner.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
+                if blockTags.contains(name), out.last != " " {
+                    out.append(" ")
+                }
+                i = stripped.index(after: close)
+            } else {
+                out.append(stripped[i])
+                i = stripped.index(after: i)
+            }
+        }
+        return InlineHTML.collapse(InlineHTML.decodeEntities(out)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func makeSnippet(in text: String, around range: Range<String.Index>) -> String {
+        let beforeLimit = 60
+        let afterLimit = 80
+        let distBefore = text.distance(from: text.startIndex, to: range.lowerBound)
+        let distAfter = text.distance(from: range.upperBound, to: text.endIndex)
+        var start = distBefore > beforeLimit ? text.index(range.lowerBound, offsetBy: -beforeLimit) : text.startIndex
+        var end = distAfter > afterLimit ? text.index(range.upperBound, offsetBy: afterLimit) : text.endIndex
+
+        if start > text.startIndex, let space = text[start..<range.lowerBound].firstIndex(of: " "),
+           text.distance(from: start, to: space) <= 16 {
+            start = text.index(after: space)
+        }
+        if end < text.endIndex, let space = text[range.upperBound..<end].lastIndex(of: " "),
+           text.distance(from: space, to: end) <= 16 {
+            end = space
+        }
+        let prefix = start > text.startIndex ? "…" : ""
+        let suffix = end < text.endIndex ? "…" : ""
+        return prefix + String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines) + suffix
+    }
+
+    private static func sectionLabels(navigation: [PublicationNavigationItem], order: [PublicationReadingOrderItem]) -> [Int: String] {
+        var titlesByResource: [String: String] = [:]
+        func collect(_ list: [PublicationNavigationItem]) {
+            for item in list {
+                if let resource = item.resourceId, titlesByResource[resource] == nil {
+                    titlesByResource[resource] = item.title
+                }
+                collect(item.children ?? [])
+            }
+        }
+        collect(navigation)
+        var result: [Int: String] = [:]
+        var current: String?
+        for (index, item) in order.enumerated() {
+            if let title = titlesByResource[item.resource.id] { current = title }
+            if let current { result[index] = current }
+        }
+        return result
+    }
+
     private struct NormalizedMap {
         var text: String
         var starts: [String.Index]
