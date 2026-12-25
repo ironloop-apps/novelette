@@ -55,6 +55,17 @@ final class ReaderModel {
     var isScrubbing = false
     /// Moves the page on show to a fraction of the chapter, set by the reader view of the mode on show.
     @ObservationIgnored var scrub: ((Double) -> Void)?
+    /// The words held or selected, for their definition.
+    var lookup: BookSelection?
+    /// The definition has been put away: set by the page, which marks the words meanwhile.
+    @ObservationIgnored var lookupClosed: (() -> Void)?
+
+    func lookUp(_ range: NSRange, in text: NSString, chapter: String) {
+        let words = WordPick.words(in: text, range)
+        guard !words.isEmpty else { lookupClosed?(); return }
+        lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0)
+    }
+
     /// Closes the reader as its close button does, for the keyboard's Escape.
     @ObservationIgnored var leave: (() -> Void)?
 

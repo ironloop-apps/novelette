@@ -327,6 +327,16 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         view.bringSubviewToFront(anchorProbe)
     }
 
+    /// Define leads the system's own menu for selected words, as on a book's page.
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard range.length > 0, let id = chapterId else { return nil }
+        let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
+            guard let self else { return }
+            self.model.lookUp(range, in: self.textView.textStorage.string as NSString, chapter: id)
+        }
+        return UIMenu(children: [define] + suggestedActions)
+    }
+
     /// A tap that stops a fling only stops it; it doesn't also show or hide the controls.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard g === tap else { return true }

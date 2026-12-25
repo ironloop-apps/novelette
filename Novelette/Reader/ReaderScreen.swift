@@ -79,6 +79,9 @@ struct ReaderScreen: View {
         .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
             ChapterListSheet(model: model).readerPanelScheme(palette).readerSheetSurface(palette)
         }
+        .sheet(item: $model.lookup, onDismiss: { model.lookupClosed?() }) { words in
+            WordLookupSheet(selection: words, novel: model.novelTitle).readerPanelScheme(palette).readerSheetSurface(palette)
+        }
     }
 
     private var page: some View {

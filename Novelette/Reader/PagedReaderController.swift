@@ -166,6 +166,10 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        hold.addTarget(self, action: #selector(handleHold(_:)))
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
+        model.lookupClosed = { [weak self] in self?.letGoOfWords() }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -559,7 +563,44 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     // MARK: Taps
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Once a word is held, dragging goes on over the words: it turns no page.
+        g !== hold && other !== hold
+    }
+
+    // MARK: Looking a word up
+
+    private let hold = UILongPressGestureRecognizer()
+    /// The word first held, and what is marked by now.
+    private var picked: (view: PageTextView, held: NSRange, range: NSRange)?
+
+    /// Hold a word for its definition, as in Apple Books; drag on for the words after it.
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            letGoOfWords()
+            guard !model.showSettings, !model.showChapters, !isTurning, stack?.isBusy != true,
+                  let page = visible?.view.subviews.compactMap({ $0 as? PageTextView }).first(where: { $0.bounds.contains(g.location(in: $0)) }),
+                  let layout = page.layout, let at = layout.character(at: g.location(in: page), page: page.page),
+                  let word = WordPick.range(in: layout.storage.string as NSString, at: at) else { return }
+            picked = (page, word, word)
+            page.marked = word
+        case .changed:
+            guard let picked, let layout = picked.view.layout,
+                  let at = layout.character(at: g.location(in: picked.view), page: picked.view.page) else { return }
+            let range = WordPick.range(in: layout.storage.string as NSString, from: picked.held, to: at)
+            self.picked?.range = range
+            picked.view.marked = range
+        case .ended:
+            guard let picked, let layout = picked.view.layout else { return }
+            model.lookUp(picked.range, in: layout.storage.string as NSString, chapter: layout.chapterId)
+        default:
+            letGoOfWords()
+        }
+    }
+
+    private func letGoOfWords() {
+        picked?.view.marked = nil
+        picked = nil
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
