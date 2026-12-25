@@ -47,6 +47,8 @@ final class NovelDailyTours: ScreenshotTests {
         for _ in 0..<4 { tapAt(0.95, 0.5) }
         XCTAssertTrue(wait("reader.waiting", 3).label.contains("next chapter"), "it says what it waits for")
         snap("day-04-waiting")
+        let slow = expectation(for: NSPredicate(format: "label CONTAINS 'still trying'"), evaluatedWith: element("reader.waiting"))
+        XCTAssertEqual(XCTWaiter.wait(for: [slow], timeout: 10), .completed, "and after a while that the source is slow")
         waitForState(containing: "n-ember-c4 page 1 ", timeout: 40)
         sleep(2)
         XCTAssertTrue(readerState.contains("n-ember-c4 page 1 "), "one page, not five: \(readerState)")

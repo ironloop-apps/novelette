@@ -57,7 +57,28 @@ final class ReaderModel {
     /// What the page says while it waits; nil once the reader has gone elsewhere.
     var waitingText: String? {
         guard let waiting, waiting.from == currentId else { return nil }
+        if slow { return Self.stillTrying }
         return waiting.forward ? "Loading the next chapter…" : "Loading the previous chapter…"
+    }
+    static let stillTrying = "The source is slow, still trying…"
+
+    /// Somebody has been looking at a spinner for five seconds.
+    private(set) var slow = false
+    private var waits = 0
+    private var slowTimer: Task<Void, Never>?
+    private func watched<T>(_ work: () async -> T) async -> T {
+        waits += 1
+        if waits == 1 {
+            slowTimer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if !Task.isCancelled { self?.slow = true }
+            }
+        }
+        defer {
+            waits -= 1
+            if waits == 0 { slowTimer?.cancel(); slow = false }
+        }
+        return await work()
     }
 
     /// The scrubber is held: the controls stay until it is let go.
@@ -140,7 +161,7 @@ final class ReaderModel {
         // The copy saved here, for a reader opened without the novel's page (from the Library, or
         // offline after a relaunch).
         app.prepareNovel(novelId)
-        guard let detail = await load(currentId, record: true) else {
+        guard let detail = await watched({ await load(currentId, record: true) }) else {
             isLoading = false
             if loadError == nil { loadError = "This chapter could not be loaded." }
             return
@@ -186,10 +207,9 @@ final class ReaderModel {
             if store.hasChapter(id), let local = await app.copy(id, novel: novelId) { return local }
             do {
                 // Ahead of where one reads the server may fetch further from the source; behind, no.
-                return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record)
+                return try await api.chapter(id, prefetch: ahead ? nil : 0, record: record, patient: true, explain: true)
             } catch {
-                self.failures[id] = error.localizedDescription
-                self.outOfReach = (error as? APIError)?.isOffline == true
+                self.failures[id] = ChapterTrouble.reason(error)
                 return nil
             }
         }
@@ -221,7 +241,7 @@ final class ReaderModel {
         let mine = Waiting(from: currentId, forward: forward)
         waiting = mine
         defer { if waiting == mine { waiting = nil } }
-        return await load(id, record: false) != nil
+        return await watched { await load(id, record: false) } != nil
     }
 
     private func recordOpen(_ id: String) {
@@ -348,8 +368,6 @@ final class ReaderModel {
 
     /// Set once the reader closes: a chapter still loading then doesn't open behind it.
     private var closed = false
-    /// Whether the last failed load was for want of a connection.
-    private var outOfReach = false
     /// Bumped by each open: only the latest choice opens when slow loads finish out of order.
     private var openGeneration = 0
 
@@ -368,12 +386,11 @@ final class ReaderModel {
         openGeneration += 1
         let generation = openGeneration
         if details[id] == nil { isLoading = true }
-        let loaded = await load(id, record: true)
+        let loaded = await watched { await load(id, record: true) }
         guard generation == openGeneration, !closed else { return }
         guard let detail = loaded else {
             isLoading = false
-            notice = app.store.hasChapter(id) ? nil
-                : outOfReach ? "That chapter isn't available offline." : failures[id] ?? "That chapter could not be loaded."
+            notice = failures[id] ?? "That chapter could not be loaded."
             return
         }
         if id != currentId { left(currentId, for: id) }

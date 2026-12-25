@@ -101,7 +101,12 @@ struct ReaderScreen: View {
                 .ignoresSafeArea()
             }
             if model.isLoading {
-                ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
+                VStack(spacing: 14) {
+                    ProgressView().tint(Color(palette.secondary)).accessibilityIdentifier("reader.loading")
+                    if model.slow {
+                        Text(ReaderModel.stillTrying).font(.footnote).foregroundStyle(Color(palette.secondary)).accessibilityIdentifier("reader.slow")
+                    }
+                }
             } else if model.current == nil, let error = model.loadError {
                 errorView(error)
             }

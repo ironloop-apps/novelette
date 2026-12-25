@@ -7,6 +7,8 @@ enum APIError: LocalizedError, Equatable {
     case notConfigured
     case unauthorized
     case status(Int)
+    /// A chapter the server couldn't get, with what it says of the source (see ChapterTrouble).
+    case explained(Int, String)
     case network(String)
     case decode(String)
 
@@ -14,13 +16,15 @@ enum APIError: LocalizedError, Equatable {
         switch self {
         case .notConfigured: return "Add the server address and API key in Settings."
         case .unauthorized: return "Unauthorized — check the API key in Settings."
-        case .status(let code): return "The server returned \(code)."
+        case .status(let code), .explained(let code, _): return "The server returned \(code)."
         case .network(let message): return "Network request failed. \(message)"
         case .decode(let message): return "Could not read the server response. \(message)"
         }
     }
 
     var isOffline: Bool { if case .network = self { return true }; return false }
+    /// No connection, or no server at the end of it: not merely slow to answer.
+    var isUnreachable: Bool { isOffline && self != .timedOut }
 
     /// No answer in time. It counts as offline, but may be about this one request: a chapter its
     /// source is slow to give keeps the server that long too.
@@ -129,7 +133,7 @@ final class APIClient: @unchecked Sendable {
     /// `etag`: the copy held here. A server that has the same answers without sending it again
     /// (304), which is no failure: `data` is then empty.
     private func answer(_ method: String, _ path: String, query: [String: String?] = [:], body: Encodable? = nil,
-                        etag: String? = nil, patient: Bool = false) async throws -> (data: Data, etag: String?, same: Bool) {
+                        etag: String? = nil, patient: Bool = false, explain: Bool = false) async throws -> (data: Data, etag: String?, same: Bool) {
         var request = authorizedRequest(try makeURL(path, query: query), method: method)
         if patient { request.timeoutInterval = Self.patience }
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
@@ -157,6 +161,9 @@ final class APIClient: @unchecked Sendable {
             DiagnosticLog.shared.record("\(method) \(path) → \(response.statusCode)", level: "warn")
             // A wrong key is a 401; a 403 is a tool the reader has switched off.
             if response.statusCode == 401 { throw APIError.unauthorized }
+            if explain, let said = (try? decoder.decode([String: String].self, from: data))?["error"], !said.isEmpty {
+                throw APIError.explained(response.statusCode, said)
+            }
             throw APIError.status(response.statusCode)
         }
         return (data, response.value(forHTTPHeaderField: "ETag"), false)
@@ -209,11 +216,12 @@ final class APIClient: @unchecked Sendable {
     func chapters(_ novelId: String) async throws -> [ChapterSummary] { try await get("/api/v1/novels/\(esc(novelId))/chapters", as: Items<ChapterSummary>.self).items ?? [] }
     /// `prefetch`: how many chapters after it the server fetches from the source too; nil is its own
     /// setting, right for reading on, and 0 for a chapter fetched for any other reason.
-    /// `patient`: for a download, which nobody is looking at.
-    func chapter(_ id: String, prefetch: Int? = nil, record: Bool = true, patient: Bool = false) async throws -> ChapterDetail {
+    /// `patient`: waits as long as the server may take with the source; hung up on, it gives up too,
+    /// and the next try would start over. `explain`: for a reader, with the server's reason.
+    func chapter(_ id: String, prefetch: Int? = nil, record: Bool = true, patient: Bool = false, explain: Bool = false) async throws -> ChapterDetail {
         let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: [
             "prefetch": prefetch.map { String($0) }, "record": record ? nil : "0",
-        ], patient: patient)
+        ], patient: patient, explain: explain)
         var chapter: ChapterDetail = try decode(reply.data)
         chapter.etag = reply.etag
         return chapter
