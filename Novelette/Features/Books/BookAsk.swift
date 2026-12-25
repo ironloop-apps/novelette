@@ -761,6 +761,9 @@ struct ExplainSheet: View {
     let session: BookAskSession
     var who: PublicationWho? = nil
     var readerUpto: Int? = nil
+    /// The people named in the passage open their cards.
+    var people: BookPeople? = nil
+    var doors: PersonDoors? = nil
     var askMore: ((String) -> Void)? = nil
 
     var body: some View {
@@ -799,6 +802,11 @@ struct ExplainSheet: View {
         .onAppear {
             session.setExplainOpen(selection, open: true)
             session.explain(selection)
+        }
+        // For the cards of the people in the passage.
+        .task {
+            await people?.look()
+            await people?.ai.loadRelations()
         }
         .onDisappear { session.setExplainOpen(selection, open: false) }
         .answersOnScreen("explain")
@@ -872,6 +880,38 @@ struct ExplainSheet: View {
         return WhoLogic.mentioned(in: passage, from: items, upto: limit, includeGroups: false)
     }
 
+    @ViewBuilder private func knownPerson(_ person: PublicationWho.Item) -> some View {
+        if let people, let doors {
+            NavigationLink { PersonPage(name: person.name, people: people, doors: doors) } label: { knownRow(person, leads: true) }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("explain.known.\(person.name)")
+        } else {
+            knownRow(person, leads: false).accessibilityIdentifier("explain.known.\(person.name)")
+        }
+    }
+
+    private func knownRow(_ person: PublicationWho.Item, leads: Bool) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(person.name)
+                    .font(.subheadline.weight(.semibold))
+                if let description = person.description, !description.isEmpty {
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if leads { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+        }
+        .foregroundStyle(Color.primary)
+        .padding(12)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
     private func pendingView(passage: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
@@ -887,22 +927,7 @@ struct ExplainSheet: View {
                     Text("People in This Passage")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(people, id: \.name) { person in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(person.name)
-                                .font(.subheadline.weight(.semibold))
-                            if let description = person.description, !description.isEmpty {
-                                Text(description)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("explain.known.\(person.name)")
-                    }
+                    ForEach(people, id: \.name) { person in knownPerson(person) }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("explain.known")

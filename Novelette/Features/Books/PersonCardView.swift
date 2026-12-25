@@ -1,6 +1,6 @@
 import SwiftUI
 
-// One card for a person, wherever one is tapped: a name held in the text, Who's Who, the map, Catch
+// One card for a person, wherever one is tapped: a name held in the text, People, the map, Catch
 // Up. What it says is decided in Core/PersonCard.swift; the places come from the book's text on
 // this device (Core/PersonMentions.swift), so it needs no connection and never goes past the page.
 
@@ -33,6 +33,10 @@ final class BookPeople {
     }
 
     var items: [PublicationWho.Item] { ai.who?.items ?? [] }
+    /// People of the volumes before who haven't come back yet.
+    var earlier: [EarlierPerson] { PeopleListLogic.returning(ai.earlier, beside: items) }
+    /// Everybody a name here can mean.
+    var known: [PublicationWho.Item] { items + earlier.map(\.item) }
     /// Nothing the server told of a later section counts.
     var upto: Int { ai.who?.upto ?? .max }
 
@@ -43,7 +47,7 @@ final class BookPeople {
         guard !Task.isCancelled else { return }
         text = found?.text
         spot = found?.spot
-        if let text, let spot { here = await text.here(PersonCardLogic.cast(ai.who), spot) } else { here = PeopleHere() }
+        if let text, let spot { here = await text.here(PersonCardLogic.cast(known), spot) } else { here = PeopleHere() }
         guard !Task.isCancelled else { return }
         looks += 1
     }
@@ -51,6 +55,7 @@ final class BookPeople {
     /// Who the words may name: somebody of the finished chapters, or else a name from the text.
     func cards(for words: String) -> [PersonCard] {
         // By every way the book writes them, where the server knows those.
+        let items = known
         let written = items.map { item in
             var item = item
             item.aliases = (item.aliases ?? []) + (item.names ?? [])
@@ -66,12 +71,14 @@ final class BookPeople {
     }
 
     func card(_ item: PublicationWho.Item) -> PersonCard {
-        PersonCardLogic.card(item, relations: ai.relations, here: here, upto: upto, label: label)
+        var card = PersonCardLogic.card(item, relations: ai.relations, here: here, upto: upto, label: label)
+        if !items.contains(where: { $0.name == item.name }) { card.book = ai.earlier.first { $0.item.name == item.name }?.book }
+        return card
     }
 
     /// The cast with this person in it, and which one they are.
     func cast(with card: PersonCard) -> (people: [NamedPerson], at: Int)? {
-        let people = PersonCardLogic.cast(ai.who, adding: card.isNew ? card.name : nil)
+        let people = PersonCardLogic.cast(known, adding: card.isNew ? card.name : nil)
         return people.lastIndex { TieLogic.key($0.name) == TieLogic.key(card.name) }.map { (people, $0) }
     }
 
@@ -171,6 +178,7 @@ struct PersonCardView: View {
                 Text(card.name).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("person.name")
                     .padding(.trailing, clear)
             }
+            if let book = card.book { Text("From \(book)").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("person.book") }
             if let also = card.also { Text(also).font(.footnote).foregroundStyle(.secondary) }
             if let status = card.status {
                 Button { if let place = card.statusPlace { doors.jump(place.locator, place.position) } } label: {
@@ -418,7 +426,7 @@ struct WhoIsThisCard: View {
         .overlay(alignment: .topTrailing) {
             if !popover { CardCloseButton(id: "person.close") { dismiss() }.padding(.top, 10).padding(.trailing, 10) }
         }
-        .task(id: people.items.count) { await people.look() }
+        .task(id: people.known.count) { await people.look() }
         .task { await people.ai.loadRelations() }
     }
 
@@ -460,7 +468,7 @@ struct WhoIsThisCard: View {
     }
 }
 
-/// A person's card as a page of a sheet: from Who's Who and from Catch Up.
+/// A person's card as a page of a sheet: from People and from Catch Up.
 struct PersonPage: View {
     @Environment(\.readerSurface) private var surface
     let name: String

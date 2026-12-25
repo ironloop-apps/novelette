@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The server's AI book tools in the app: the recap when returning to a book, "Who's Who" from the
+// The server's AI book tools in the app: the recap when returning to a book, "People" from the
 // reader's menu, a line and a recap under finished sections in the contents and tags on the book's
 // page. The rules (what to show when, spoiler safety) live in Core/BookRecaps.swift.
 
@@ -144,6 +144,8 @@ final class BookAISession {
     private(set) var back = CatchUpLogic.Return.none
     /// The earlier volumes' recaps when this book continues a series; nil for none or not yet known.
     private(set) var series: SeriesRecap? = nil
+    /// Everybody the earlier volumes name, each as far as that one was read.
+    private(set) var earlier: [EarlierPerson] = []
     /// The offer of the story so far over the page (a later volume with nothing of its own to recap).
     private(set) var seriesOffer: SeriesRecap? = nil
     /// Opened for the first time: the offer speaks of starting, not of returning.
@@ -159,6 +161,7 @@ final class BookAISession {
     @ObservationIgnored private var offerOnReturn = CatchUpLogic.Return.none
     @ObservationIgnored private var offerSeries = false
     @ObservationIgnored private var seriesFetched = false
+    @ObservationIgnored private var earlierAsked = false
     @ObservationIgnored private var stillAtStart: () -> Bool = { false }
     /// Where the page was when the end was offered; moving on closes it.
     @ObservationIgnored private var cardPlace: String?
@@ -226,7 +229,8 @@ final class BookAISession {
         let (previouslyResult, whoResult) = await (p, w)
         // Once per opening: the earlier volumes don't change with the place in this one.
         var seriesResult: Result<SeriesRecap, APIError>? = nil
-        if !seriesFetched, service.on(.series) { seriesResult = await Self.attempt { try await api.seriesRecap(id) } }
+        // Their people come back in this one, so its People need the volumes as well.
+        if !seriesFetched, service.on(.series) || wantsWho { seriesResult = await Self.attempt { try await api.seriesRecap(id) } }
         guard !Task.isCancelled, self.position == position else { return }
 
         switch seriesResult {
@@ -279,6 +283,11 @@ final class BookAISession {
             break
         }
 
+        if wantsWho, let series, !earlierAsked {
+            earlierAsked = true
+            Task { [weak self] in await self?.loadEarlier(series) }
+        }
+
         if offerOnReturn != .none {
             let away = offerOnReturn
             offerOnReturn = .none
@@ -289,12 +298,30 @@ final class BookAISession {
         }
         if offerSeries {
             offerSeries = false
-            if stillAtStart(), card == nil,
+            if stillAtStart(), card == nil, service.on(.series),
                SeriesLogic.shouldOffer(series, neverRead: neverRead, returning: !neverRead, previouslyHasContent: RecapLogic.hasContent(previously)) {
                 cardPlace = nil
                 withAnimation(.snappy) { seriesOffer = series }
             }
         }
+    }
+
+    /// The people of the volumes before this one. The server goes by the reader's place in each, and
+    /// what is kept for offline came the same way.
+    private func loadEarlier(_ series: SeriesRecap) async {
+        var found: [EarlierPerson] = []
+        for volume in (series.items ?? []).reversed() {
+            guard let id = volume.publicationId, id != bookId else { continue }
+            let key = "who-earlier:\(id)"
+            var who: PublicationWho?
+            if let fresh = try? await api.publicationWho(id, upto: nil) {
+                who = fresh
+                store.write(fresh, key: key)
+            } else { who = store.read(PublicationWho.self, key: key) }
+            let book = [SeriesLogic.volumeLabel(volume.volume).map { "Book \($0)" }, volume.title].compactMap { $0 }.joined(separator: ", ")
+            found += (who?.items ?? []).map { EarlierPerson($0, book: book) }
+        }
+        if !found.isEmpty { earlier = found }
     }
 
     /// The reader's menu entry for the story so far, or nil when this book has no earlier volume.
@@ -307,7 +334,7 @@ final class BookAISession {
         catch { return nil }
     }
 
-    /// The people and their ties as far as the reader has finished; kept for offline as Who's Who is.
+    /// The people and their ties as far as the reader has finished; kept for offline as People is.
     func loadRelations() async {
         guard service.on(.connections) else { relations = nil; return }
         if let existing = relations, let who, existing.upto == who.upto { return }
@@ -507,126 +534,6 @@ struct PreviouslyCard: View {
                     .accessibilityHint("Opens who they are")
                     .accessibilityIdentifier("previously.person.\(item.name)")
                 }
-            }
-        }
-    }
-}
-
-// MARK: Who's Who
-
-/// Everyone and everything named so far, searchable, as far as the reader has finished.
-struct WhoIsWhoView: View {
-    @Environment(\.dismiss) private var dismiss
-    let who: PublicationWho
-    let attribution: String
-    /// The contents' name for a spine position.
-    let label: (Int) -> String?
-    var ai: BookAISession? = nil
-    var people: BookPeople? = nil
-    var doors: PersonDoors? = nil
-    @State private var query = ""
-    @State private var castMap: CastMapSource?
-    @State private var showCastMap = false
-
-    var body: some View {
-        let shown = RecapLogic.filter(who.items ?? [], query: query)
-        NavigationStack {
-            List {
-                Group {
-                    if castMap != nil, people != nil, query.isEmpty {
-                        Section { CastMapRow { castMap?.start = nil; showCastMap = true } }
-                    }
-                    if !shown.isEmpty {
-                    Section {
-                        ForEach(shown, id: \.name) { item in row(item) }
-                    } header: {
-                        Text(attribution).font(.footnote).textCase(nil)
-                    } footer: {
-                        if query.isEmpty {
-                            Text("Only from the chapters you've finished. AI can make mistakes.")
-                        }
-                    }
-                    }
-                }
-                .readerCards()
-            }
-            .accessibilityIdentifier("who.list")
-            .readerSurfaceInside()
-            .overlay {
-                if shown.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
-            }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Names")
-            .navigationTitle("Who's Who")
-            .modifier(Subtitle(text: label(who.upto).map { "Up to \($0)" }))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
-                }
-            }
-            .task { await people?.look() }
-            .task {
-                await ai?.loadRelations()
-                castMap = CastMapSource.make(relations: ai?.relations, who: who, label: label)
-            }
-            .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors.map(leaving))
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    @ViewBuilder
-    private func row(_ item: PublicationWho.Item) -> some View {
-        if let people, let doors {
-            NavigationLink { PersonPage(name: item.name, people: people, doors: opening(doors)) } label: { rowContent(item) }
-                .accessibilityIdentifier("who.item.\(item.name)")
-        } else {
-            rowContent(item)
-                .accessibilityIdentifier("who.item.\(item.name)")
-        }
-    }
-
-    /// The map comes up over this list, so the list is there again after it.
-    private func opening(_ doors: PersonDoors) -> PersonDoors {
-        var doors = doors
-        doors.map = castMap == nil ? nil : { name in castMap?.start = name; showCastMap = true }
-        return doors
-    }
-
-    /// From the map over this list: that goes first, then the list with whatever it leads to.
-    private func leaving(_ doors: PersonDoors) -> PersonDoors {
-        func after(_ work: @escaping @MainActor () -> Void) {
-            showCastMap = false
-            Task { @MainActor in try? await Task.sleep(nanoseconds: 500_000_000); work() }
-        }
-        var out = doors
-        out.jump = { place, position in after { doors.jump(place, position) } }
-        out.mentions = doors.mentions.map { go in { card in after { go(card) } } }
-        out.ask = doors.ask.map { go in { question in after { go(question) } } }
-        return out
-    }
-
-    private func rowContent(_ item: PublicationWho.Item) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(item.name).font(.headline)
-            if let description = item.description, !description.isEmpty {
-                Text(description).font(.subheadline)
-            }
-            if let line = RecapLogic.appearanceLine(item, label: label) {
-                Text(line).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    /// The system subtitle under the title on iOS 26; nothing before it.
-    private struct Subtitle: ViewModifier {
-        let text: String?
-        func body(content: Content) -> some View {
-            if let text {
-                if #available(iOS 26, *) { content.navigationSubtitle(text) } else { content }
-            } else {
-                content
             }
         }
     }

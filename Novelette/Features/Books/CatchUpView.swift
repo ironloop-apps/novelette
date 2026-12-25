@@ -60,7 +60,7 @@ struct CatchUpView: View {
         .answersOnScreen(BriefKind.lost.serverName)
         .onAppear { if parts.contains(.scene) { ask() } }
         // Who is around, for the cards of the names here.
-        .task(id: people?.items.count) {
+        .task(id: people?.known.count) {
             await people?.look()
             await people?.ai.loadRelations()
         }

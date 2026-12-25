@@ -473,21 +473,14 @@ enum EveryoneLogic {
         return named + (single.isEmpty ? [] : [PeopleSection(title: "Others", people: single)])
     }
 
-    /// Who a few letters mean: by name first, then by another name of theirs, then by what is said of them.
+    /// Who a few letters mean, by the rule of the People list.
     static func search(_ query: String, _ cast: Cast, who: PublicationWho?) -> [Int] {
-        let wanted = fold(query)
-        guard !wanted.isEmpty else { return Array(cast.people.indices) }
-        let aliases = Dictionary((who?.items ?? []).map { (TieLogic.key($0.name), $0.aliases ?? []) }, uniquingKeysWith: +)
-        func has(_ text: String?) -> Bool { text.map { fold($0).contains(wanted) } ?? false }
-        var found = cast.people.indices.filter { fold(cast.people[$0].name).hasPrefix(wanted) }
-        for test in [{ has(cast.people[$0].name) }, { (aliases[TieLogic.key(cast.people[$0].name)] ?? []).contains(where: has) }, { has(cast.people[$0].description) }] as [(Int) -> Bool] {
-            found += cast.people.indices.filter { !found.contains($0) && test($0) }
+        let known = Dictionary((who?.items ?? []).map { (TieLogic.key($0.name), $0) }, uniquingKeysWith: { a, _ in a })
+        let items = cast.people.map { person -> PublicationWho.Item in
+            known[TieLogic.key(person.name)].map { var item = $0; item.name = person.name; return item } ?? PublicationWho.Item(name: person.name, description: person.description)
         }
-        return found
-    }
-
-    private static func fold(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let place = Dictionary(cast.people.enumerated().map { ($1.name, $0) }, uniquingKeysWith: { a, _ in a })
+        return PeopleListLogic.search(query, in: items).compactMap { place[$0.name] }
     }
 
     /// Some of the cast as a cast of its own: one group's people, with the ties among them.

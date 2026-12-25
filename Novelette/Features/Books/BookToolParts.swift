@@ -59,11 +59,9 @@ struct BookActionsMenu: View {
     var started = true
     /// Over the Understand group: who wrote the texts in it, where there are any.
     var credit: String? = nil
-    /// A short line under an entry: why it has nothing yet, or that something new waits.
+    /// A short line under an entry: that something new waits. None is ever greyed: it opens, and
+    /// what it opens says why it is empty.
     var detail: (BookAction) -> String? = { _ in nil }
-    /// Greyed, with its line saying why: only an answer shown over the page, with no sheet to
-    /// wait in.
-    var disabled: (BookAction) -> Bool = { _ in false }
     let perform: (BookAction) -> Void
 
     var body: some View {
@@ -84,7 +82,6 @@ struct BookActionsMenu: View {
                 Label(action.title(started: started), systemImage: action.icon)
                 if let line = detail(action) { Text(line) }
             }
-            .disabled(disabled(action))
             .accessibilityIdentifier("book.\(action.rawValue)")
         }
     }
@@ -97,55 +94,6 @@ extension BookOfflineState {
         if let job = packages.jobs[book.id] { return job.failed != nil ? .failed : .downloading }
         guard let installed = packages.installed[book.id] else { return .none }
         return installed.revisionId == book.activeRevisionId ? .current : .outdated
-    }
-}
-
-/// Who's Who from the book's page before there are names to list: the same short reason the
-/// menu gives, so the sheet is never empty.
-struct WhoWaitingSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let session: BookAISession
-
-    var body: some View {
-        NavigationStack {
-            AIEntryWaiting(title: "Who's Who", icon: "person.2", state: session.whoState, names: true,
-                           retry: { session.retryIfFailed() })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .readerSurfaceInside()
-                .navigationTitle("Who's Who")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
-                    }
-                }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
-/// Recaps or names not there yet: being fetched, not written, or out of reach.
-struct AIEntryWaiting: View {
-    let title: String
-    let icon: String
-    let state: AIEntryState
-    let names: Bool
-    let retry: () -> Void
-
-    var body: some View {
-        if state == .loading {
-            ProgressView().accessibilityIdentifier("ai.waiting")
-        } else {
-            ContentUnavailableView {
-                Label(title, systemImage: state == .offline ? "wifi.exclamationmark" : icon)
-            } description: {
-                Text(state.subtitle(names: names) ?? "Not written yet").accessibilityIdentifier("ai.waiting")
-            } actions: {
-                if state == .offline || state == .failed {
-                    Button("Try Again", action: retry).glassButton().accessibilityIdentifier("ai.retry")
-                }
-            }
-        }
     }
 }
 

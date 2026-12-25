@@ -338,7 +338,7 @@ extension View {
 
     /// A reader sheet's surface in the page's colour at every height. Left to the system, a
     /// half-height sheet is glass tinted by the page and a full-height one opaque white, so
-    /// pulling Who's Who up over sepia swapped one for the other mid-drag (seen on a phone).
+    /// pulling People up over sepia swapped one for the other mid-drag (seen on a phone).
     /// The sheet's own content paints it too (`readerSurfaceInside`): a navigation stack can
     /// put its opaque white over whatever is behind it once the sheet is full height.
     func readerSheetSurface(_ palette: ReaderPalette) -> some View {

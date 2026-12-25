@@ -4,7 +4,7 @@ import UIKit
 // The Cast Map: who somebody is to the others. It opens on one person, the one asked about or the
 // one this page is about, with the people around them and words on the lines; a tap puts somebody
 // else in the middle. Everyone is its second side (CastMapEveryone.swift). Drawn from the saved
-// connections and Who's Who, up to where the reader is, so it works offline and asks nobody
+// connections and People, up to where the reader is, so it works offline and asks nobody
 // anything. Full screen: moving the map must not pull a sheet down.
 
 /// What the map is drawn from.
@@ -26,7 +26,7 @@ struct CastMapSource {
     }
 }
 
-/// The way in, from Who's Who and the book's page.
+/// The way in, from People and the book's page.
 struct CastMapRow: View {
     let open: () -> Void
 

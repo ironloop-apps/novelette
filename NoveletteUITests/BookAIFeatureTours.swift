@@ -133,7 +133,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         launch()
         openBookPage()
         XCTAssertTrue(wait("bookdetail.catchUp").exists, "Catch Up is on the page of a book begun")
-        XCTAssertTrue(element("bookdetail.who").exists, "and Who's Who")
+        XCTAssertTrue(element("bookdetail.who").exists, "and People")
         XCTAssertTrue(element("bookdetail.ask").exists, "and Ask the Book")
         XCTAssertTrue(element("bookdetail.talk").exists, "in one strip with the tools that were there")
         sleep(1)
@@ -160,12 +160,12 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertTrue(element("catchup.done").waitForNonExistence(timeout: 5))
     }
 
-    /// Who's Who from the book's page goes no further than the saved place.
-    func testWhosWhoFromTheBookPage() {
+    /// People from the book's page go no further than the saved place.
+    func testPeopleFromTheBookPage() {
         launch()
         openBookPage()
         wait("bookdetail.who").tap()
-        XCTAssertTrue(wait("who.item.Wren Halloway", 15).exists, "Who's Who opens from the book's page")
+        XCTAssertTrue(wait("who.item.Wren Halloway", 15).exists, "People opens from the book's page")
         XCTAssertFalse(element("who.item.The lamplighters").exists, "a name first met in the section being read stays hidden")
         sleep(1)
         snap("five-30-book-page-who")
@@ -283,7 +283,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         sleep(1)
         snap("five-17-book-ai-settings")
         for name in ["who", "lost", "ask"] { flip("ai.switch.\(name)", to: false) }
-        XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "Connections go with Who's Who")
+        XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "Connections go with People")
         snap("five-18-settings-some-off")
         for name in ["nextRead", "mood", "recommendations", "tags"] { flip("ai.switch.\(name)", to: false) }
         snap("five-19-settings-choosing-off")
@@ -302,7 +302,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Catch Up").waitForExistence(timeout: 3), "it still has the recaps, which are on")
         XCTAssertTrue(menuItem("Find in Book").exists)
-        for gone in ["Ask the Book", "Who's Who"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
+        for gone in ["Ask the Book", "People"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone from the menu") }
         snap("five-21-reader-menu-some-off")
         tapAt(0.5, 0.8)
         sleep(1)
@@ -339,7 +339,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Find in Book").waitForExistence(timeout: 3), "Find in Book isn't AI")
         XCTAssertFalse(element("book.catchup").exists)
-        for gone in ["Ask the Book", "Who's Who", "Catch Up"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
+        for gone in ["Ask the Book", "People", "Catch Up"] { XCTAssertFalse(menuItem(gone).exists, "\(gone) is gone") }
         snap("five-24-menu-only-find")
 
         // The end of the book is not AI: it can still be marked finished there.

@@ -628,7 +628,8 @@ enum SampleAI {
         if state == "full", book != "b-3" {
             for (name, description, position, mentions) in names where position <= upto {
                 let first: J = ["position": position, "label": "Part \(position + 1)"]
-                items.append(["name": name, "description": description, "firstAppearance": first, "mentions": mentions])
+                let kind = ["Lantern Hall": "group", "The lamplighters": "group", "The cold city": "place", "The lower-town bells": "term"][name] ?? "person"
+                items.append(["name": name, "kind": kind, "description": description, "firstAppearance": first, "mentions": mentions])
             }
         }
         return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items]

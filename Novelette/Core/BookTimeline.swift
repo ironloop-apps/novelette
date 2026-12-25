@@ -81,8 +81,9 @@ enum TimelineLogic {
         var counts: [String: Int] = [:]
         var firstSeen: [String: Int] = [:]
         var itemByKey: [String: PublicationWho.Item] = [:]
+        let named = WhoLogic.Mentioned(items, upto: upto)
         for (idx, event) in events.enumerated() {
-            let hits = WhoLogic.mentioned(in: event.text, from: items, upto: upto, includeGroups: false)
+            let hits = named.find(in: event.text)
             var seenInEvent: Set<String> = []
             for item in hits {
                 let key = item.name.lowercased()
@@ -105,11 +106,12 @@ enum TimelineLogic {
     static func rows(_ timeline: BookTimeline, person: PublicationWho.Item?) -> [Row] {
         let all = rows(timeline)
         guard let person else { return all }
+        let named = WhoLogic.Mentioned([person])
         return all.filter { row in
             switch row {
             case .here: return true
             case .event(let event):
-                return !WhoLogic.mentioned(in: event.text, from: [person], includeGroups: false).isEmpty
+                return !named.find(in: event.text).isEmpty
             }
         }
     }

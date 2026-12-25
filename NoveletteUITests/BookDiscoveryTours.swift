@@ -1,6 +1,6 @@
 import XCTest
 
-/// UI tours for Find in Book, Search Inside Books, Character Connections in Who's Who,
+/// UI tours for Find in Book, Search Inside Books, the people,
 /// the Books shelf discovery tools row, Pick by Mood, and Year in Books.
 final class BookDiscoveryTours: ScreenshotTests {
     private func showBooksShelf() {

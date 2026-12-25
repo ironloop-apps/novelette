@@ -588,7 +588,7 @@ enum RelationsLogic {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// The same people under one name each: a tie told of "Holt" is Edwin Holt's, when Who's Who
+    /// The same people under one name each: a tie told of "Holt" is Edwin Holt's, when People
     /// says so. Without this somebody stands on the map twice, each time with half their ties.
     static func canonical(_ relations: PublicationRelations, who: PublicationWho?) -> PublicationRelations {
         var names: [String: String] = [:]

@@ -143,16 +143,16 @@ final class PeopleTours: ScreenshotTests {
 
     // MARK: From the other places
 
-    func testTheCardFromWhosWhoAndCatchUp() {
+    func testTheCardFromPeopleAndCatchUp() {
         launch(["-castDemo", "-readerTheme", "sepia"])
         openBookPage()
         openReader()
-        pick("book.who", "Who's Who")
+        pick("book.who", "People")
         wait("who.item.The clerk", 10).tap()
         XCTAssertTrue(wait("person.card", 8).exists, "a row opens the same card")
         XCTAssertTrue(wait("person.last", 15).exists)
         sleep(1)
-        snap("people-12-card-from-whos-who")
+        snap("people-12-card-from-people")
         assertSepia(under: app.navigationBars["The clerk"], "the card as a page")
         wait("person.last").tap()
         XCTAssertTrue(wait("ask.back", 20).exists, "and leads to the page")
@@ -183,6 +183,67 @@ final class PeopleTours: ScreenshotTests {
         wait("person.first").tap()
         waitForBookPage(timeout: 60)
         XCTAssertTrue(wait("ask.back", 20).exists, "opened to look: the book's own page is kept")
+    }
+
+    // MARK: People
+
+    /// Who is on this page first, then in this chapter; places on their own side; the map one tap away.
+    func testPeopleOnThisPageFirst() {
+        launch(["-castDemo", "-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        pick("book.who", "People")
+        XCTAssertTrue(wait("people.part.page", 10).label.contains("On This Page"))
+        XCTAssertTrue(element("who.item.Wren Halloway").exists, "somebody on the page is at the top")
+        sleep(1)
+        snap("people-20-list")
+        assertSepia(under: app.navigationBars["People"], "People")
+        XCTAssertTrue(scrollTo("people.part.others").exists, "the others after the chapter's")
+        scrollTo("who.item.Wren Halloway", up: true)
+        app.segmentedControls.buttons["Places and Things"].firstMatch.tap()
+        XCTAssertTrue(wait("who.item.The cold city").exists)
+        XCTAssertFalse(element("who.item.Wren Halloway").exists, "places have their own side")
+        sleep(1)
+        snap("people-21-places")
+        app.segmentedControls.buttons["People"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("hob")
+        XCTAssertTrue(wait("who.item.The clerk").exists, "found by another name")
+        snap("people-22-search")
+    }
+
+    /// Eighty people: the ones here are still the first.
+    func testPeopleOfEighty() {
+        launch(["-cast", "80", "-readerTheme", "dark"])
+        openBookPage()
+        openReader()
+        pick("book.who", "People")
+        wait("people.part.page", 10)
+        sleep(1)
+        snap("people-23-eighty-dark")
+        wait("people.map").tap()
+        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20), "the map, on whoever this page is about")
+        wait("castmap.done").tap()
+        XCTAssertTrue(wait("who.list", 6).exists, "over the list, which is still there")
+    }
+
+    /// Book two, before a chapter of it is finished: the people of the book before are known.
+    func testPeopleFromTheBookBefore() {
+        launch(["-aiBooks"])
+        openBookPage("b-3")
+        wait("bookdetail.read").tap()
+        waitForBookPage()
+        if element("seriesoffer.close").waitForExistence(timeout: 8) { element("seriesoffer.close").tap(); sleep(1) }
+        pick("book.who", "People")
+        XCTAssertTrue(wait("who.item.Wren Halloway", 12).exists, "somebody from book one")
+        XCTAssertTrue(first("people.part.").exists)
+        sleep(1)
+        snap("people-24-from-the-book-before")
+        element("who.item.Wren Halloway").tap()
+        XCTAssertTrue(wait("person.book", 8).label.contains("Notes from a Lighthouse"), "and the card says from where")
+        sleep(1)
+        snap("people-25-card-from-the-book-before")
     }
 
     // MARK: Catch Up
@@ -370,8 +431,8 @@ final class PeopleTours: ScreenshotTests {
         wait("castmap.done").tap()
         XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
         XCTAssertTrue(wait("book.web").exists, "back on the page")
-        // And from their page in Who's Who, over it.
-        pick("book.who", "Who's Who")
+        // And from their page in People, over it.
+        pick("book.who", "People")
         wait("who.item.The clerk", 10).tap()
         wait("person.map", 10).tap()
         XCTAssertTrue(wait("castmap.centre.The clerk", 20).exists)

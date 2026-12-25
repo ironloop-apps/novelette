@@ -142,6 +142,8 @@ struct PersonCard: Equatable {
     /// To the people on the page first; to somebody else only when none of those is tied to them.
     var ties: [PersonTie]
     var isGroup = false
+    /// The earlier volume they are known from, where this book hasn't told of them yet.
+    var book: String?
     /// As the server knows it; the text may know an earlier one.
     var first: PublicationWho.Appearance?
     /// Not in the chapters finished: all there is to say comes from the text.
@@ -238,8 +240,8 @@ enum PersonCardLogic {
     }
 
     /// The cast as the text is searched for it, and with somebody the list doesn't have.
-    static func cast(_ who: PublicationWho?, adding name: String? = nil) -> [NamedPerson] {
-        let known = (who?.items ?? []).map(named)
+    static func cast(_ items: [PublicationWho.Item], adding name: String? = nil) -> [NamedPerson] {
+        let known = items.map(named)
         guard let name else { return known }
         return known + [NamedPerson(name: name)]
     }

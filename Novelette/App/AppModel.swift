@@ -12,7 +12,7 @@ final class AppModel {
     let books: BookPackages
     let dictionaries: DictionaryStore
     let wordbank: Wordbank
-    /// The server's AI book tools (recaps, Previously On, Who's Who) and their switches.
+    /// The server's AI book tools (recaps, Previously On, People) and their switches.
     let ai: BookAIService
     /// Saved words go to the server for AI explanations, which are kept here.
     let wordbankSync: WordbankSync

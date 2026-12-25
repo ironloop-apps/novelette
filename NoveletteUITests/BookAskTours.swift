@@ -191,7 +191,7 @@ final class BookAskTours: ScreenshotTests {
         wait("book.more").tap()
         XCTAssertTrue(menuItem("book.finish", "Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
         XCTAssertFalse(menuItem("book.ask", "Ask the Book").exists, "AI off hides Ask the Book")
-        XCTAssertFalse(menuItem("book.who", "Who's Who").exists, "and the other AI tools")
+        XCTAssertFalse(menuItem("book.who", "People").exists, "and the other AI tools")
         snap("ask-12-ai-off")
     }
 

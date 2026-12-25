@@ -1,7 +1,7 @@
 import XCTest
 
 /// The server's AI book tools against the sample server: tags on the book page, recaps in the
-/// contents, "previously on" after a break, Who's Who from the reader's menu, and every state
+/// contents, "previously on" after a break, People from the reader's menu, and every state
 /// where there is nothing to show (nothing written yet, server unreachable, feature off).
 final class BookAITours: ScreenshotTests {
     private func openBookPage() {
@@ -59,7 +59,7 @@ final class BookAITours: ScreenshotTests {
     }
 
     /// Back after five days: tags on the page, recaps in Go To, the card on opening, and
-    /// Who's Who from the menu, searchable and only as far as the reader has got.
+    /// People from the menu, searchable and only as far as the reader has got.
     func testPreviouslyOnAndWhosWho() {
         launch(["-aiGap"])
         openBookPage()
@@ -99,11 +99,11 @@ final class BookAITours: ScreenshotTests {
 
         showBookControls()
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3), "the reader's menu offers Who's Who")
+        XCTAssertTrue(menuItem("People").waitForExistence(timeout: 3), "the reader's menu offers People")
         XCTAssertTrue(menuItem("Catch Up").exists, "and Catch Up")
         sleep(1)
         snap("ai-04-reader-menu")
-        menuItem("Who's Who").tap()
+        menuItem("People").tap()
         XCTAssertTrue(wait("who.item.Wren Halloway").exists, "names from finished sections are listed")
         XCTAssertFalse(element("who.item.The lamplighters").exists, "a name first met in the section being read stays hidden")
         sleep(1)
@@ -119,10 +119,10 @@ final class BookAITours: ScreenshotTests {
         let none = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
         XCTAssertTrue(none.waitForExistence(timeout: 3), "a search with no matches says so")
         snap("ai-07-whos-who-no-results")
-        closePanel("who.list", title: "Who's Who")
+        closePanel("who.list", title: "People")
     }
 
-    /// Who's Who over a sepia page in a dark app, pulled from half to full height: recorded to
+    /// People over a sepia page in a dark app, pulled from half to full height: recorded to
     /// see the move (a phone showed it jumping and changing colour at full height).
     func testWhosWhoFullHeightInSepia() {
         launch(["-readerTheme", "sepia"])
@@ -131,12 +131,12 @@ final class BookAITours: ScreenshotTests {
         if element("previously.card").waitForExistence(timeout: 5) { tapAt(0.5, 0.3); sleep(1) }
         showBookControls()
         wait("book.more").tap()
-        menuItem("Who's Who").tap()
+        menuItem("People").tap()
         let list = wait("who.list")
         sleep(2)
         print("who: half \(list.frame)")
         snap("ai-08-whos-who-half")
-        let grabber = app.navigationBars["Who's Who"]
+        let grabber = app.navigationBars["People"]
         grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
         sleep(2)
         print("who: full \(list.frame)")
@@ -159,7 +159,7 @@ final class BookAITours: ScreenshotTests {
             ("Contents", { self.wait("book.contents").tap() }),
             ("Ask the Book", { self.wait("book.more").tap(); self.menuItem("Ask the Book").tap() }),
             ("Find in Book", { self.wait("book.more").tap(); self.menuItem("Find in Book").tap() }),
-            ("Who's Who", { self.wait("book.more").tap(); self.menuItem("Who's Who").tap() }),
+            ("People", { self.wait("book.more").tap(); self.menuItem("People").tap() }),
         ]
         for (i, sheet) in sheets.enumerated() {
             showBookControls()
@@ -214,12 +214,12 @@ final class BookAITours: ScreenshotTests {
         sleep(5)
         if !element("book.more").exists { tapAt(0.5, 0.3) }
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3))
+        XCTAssertTrue(menuItem("People").waitForExistence(timeout: 3))
         sleep(6)
         snap("ai-16-menu-held-open")
-        XCTAssertTrue(menuItem("Who's Who").exists, "the menu is still open")
+        XCTAssertTrue(menuItem("People").exists, "the menu is still open")
         tapAt(0.5, 0.75) // closes the menu
-        XCTAssertTrue(menuItem("Who's Who").waitForNonExistence(timeout: 3), "the menu closes")
+        XCTAssertTrue(menuItem("People").waitForNonExistence(timeout: 3), "the menu closes")
         // An open menu hides everything else from the test, so this is seen once it has closed.
         XCTAssertTrue(element("book.more").waitForExistence(timeout: 1), "the controls it hung from are still there")
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 9), "the controls then hide by themselves")
@@ -298,12 +298,13 @@ final class BookAITours: ScreenshotTests {
         XCTAssertFalse(element("previously.card").exists, "no card when there is nothing to recap")
         showBookControls()
         wait("book.more").tap()
-        let who = menuItem("Who's Who")
+        let who = menuItem("People")
         XCTAssertTrue(who.waitForExistence(timeout: 3))
-        XCTAssertFalse(who.isEnabled, "Who's Who waits for names")
-        XCTAssertTrue(anyText(containing: "Not written yet").exists, "the menu says why")
+        XCTAssertTrue(who.isEnabled, "nothing in the menu is greyed")
+        who.tap()
+        XCTAssertTrue(wait("ai.waiting", 6).label.contains("haven't been written down yet"), "People opens, and says why it is empty")
         sleep(1)
-        snap("ai-11-menu-nothing-yet")
+        snap("ai-11-people-nothing-yet")
     }
 
     /// The AI requests fail to connect: the tools say so instead of showing nothing or spinning.
@@ -314,11 +315,12 @@ final class BookAITours: ScreenshotTests {
         sleep(2)
         showBookControls()
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("Who's Who").waitForExistence(timeout: 3))
-        XCTAssertFalse(menuItem("Who's Who").isEnabled)
-        XCTAssertTrue(anyText(containing: "Can't connect").exists, "the menu says it is offline")
+        XCTAssertTrue(menuItem("People").waitForExistence(timeout: 3))
+        menuItem("People").tap()
+        XCTAssertTrue(wait("ai.waiting", 6).label.contains("Can't connect"), "it says it is offline")
+        XCTAssertTrue(element("ai.retry").exists, "with a way to try again")
         sleep(1)
-        snap("ai-12-menu-unreachable")
+        snap("ai-12-people-unreachable")
     }
 
     /// The feature is off on the server: no AI anywhere, and Settings says why.
@@ -333,7 +335,7 @@ final class BookAITours: ScreenshotTests {
         // The ••• menu stays for the book's own actions, with no AI tool in it.
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
-        for gone in ["Catch Up", "Who's Who", "Ask the Book"] {
+        for gone in ["Catch Up", "People", "Ask the Book"] {
             XCTAssertFalse(menuItem(gone).exists, "no \(gone) when the server has the feature off")
         }
         XCTAssertTrue(menuItem("Find in Book").exists, "Find in Book isn't AI")

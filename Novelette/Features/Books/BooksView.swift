@@ -94,7 +94,7 @@ struct BookDetailView: View {
     @State private var theories: TheorySession?
     @State private var timeline: TimelineSession?
     @State private var before: BeforeSession?
-    /// Catch Up, Who's Who, Ask the Book and Find in Book from this page, as far
+    /// Catch Up, People, Ask the Book and Find in Book from this page, as far
     /// as the saved place (`place`) and no further.
     @State private var ai: BookAISession?
     @State private var ask: BookAskSession?
@@ -316,7 +316,6 @@ struct BookDetailView: View {
     /// Under a menu entry: why it has nothing yet, or that something new waits.
     private func detail(_ action: BookAction) -> String? {
         switch action {
-        case .who: return ai?.whoState.subtitle(names: true)
         case .ask: return ask?.hasNewAnswer == true ? "New answer" : nil
         case .talk: return talk?.unseen != nil ? "New reply" : nil
         default: return nil
@@ -351,7 +350,7 @@ struct BookDetailView: View {
     }
 
     /// The place the reader opens the book at: this device's, else the server's. The recap and
-    /// Who's Who are asked for as the reader asks for them there (`opened`), so they go no further.
+    /// People are asked for as the reader asks for them there (`opened`), so they go no further.
     private func loadPlace() async {
         // This can run before the page's onAppear has made them.
         makeSessions()
@@ -1201,7 +1200,7 @@ final class BookReaderModel {
 
     var currentResource: String? { locator?.resourceId }
 
-    /// The book's AI tools (the recap, Who's Who), set when the reader opens.
+    /// The book's AI tools (the recap, People), set when the reader opens.
     var ai: BookAISession?
     /// The book's Ask & Explain session, set when the reader opens.
     var ask: BookAskSession?
@@ -3363,7 +3362,12 @@ struct BookReaderView: View {
                 }
             }
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
-            .onChange(of: model?.chrome ?? false) { _, shown in if shown { model?.ai?.retryIfFailed() } }
+            .onChange(of: model?.chrome ?? false) { _, shown in
+                guard shown, let model else { return }
+                model.ai?.retryIfFailed()
+                // Who is on this page, so that People opens with them in place.
+                if model.offerWho { Task { await model.people?.look() } }
+            }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
             .onAppear {
                 ScreenAwake.touched(on: app.reader.keepAwake)
@@ -3492,7 +3496,8 @@ struct BookReaderView: View {
             }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
-                    ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition,
+                    ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition, people: model?.people,
+                                 doors: model.map { model in panelDoors(model) { model.explainSelection = nil } },
                                  askMore: model?.offerAsk == true ? { draft in model?.askMore(draft) } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
@@ -3615,8 +3620,6 @@ struct BookReaderView: View {
             items: {
                 AnyView(BookActionsMenu(sections: BookActions.sections(readerFacts(model)), credit: ai?.menuCredit,
                                         detail: { readerDetail($0, model) },
-                                        // Who's Who hangs from this menu on iPad.
-                                        disabled: { readerDisabled($0, ai) },
                                         perform: { performInReader($0, model) }))
             },
             popoverShown: wide ? $showWho : nil,
@@ -3639,17 +3642,9 @@ struct BookReaderView: View {
 
     private func readerDetail(_ action: BookAction, _ model: BookReaderModel) -> String? {
         switch action {
-        case .who: return model.ai?.whoState.subtitle(names: true)
         case .ask: return model.ask?.hasNewAnswer == true ? "New answer" : nil
         case .talk: return model.talk?.unseen != nil ? "New reply" : nil
         default: return nil
-        }
-    }
-
-    private func readerDisabled(_ action: BookAction, _ ai: BookAISession?) -> Bool {
-        switch action {
-        case .who: return ai?.whoState != .ready
-        default: return false
         }
     }
 
@@ -3698,9 +3693,8 @@ struct BookReaderView: View {
     }
 
     @ViewBuilder private var whoPanel: some View {
-        if let model, let ai = model.ai, let who = ai.who {
-            WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: { model.sectionLabel(position: $0) }, ai: ai,
-                         people: model.people, doors: panelDoors(model) { showWho = false })
+        if let model, let ai = model.ai, let people = model.people {
+            PeopleView(ai: ai, people: people, doors: panelDoors(model) { showWho = false }, mapped: app.ai.on(.connections))
         }
     }
 
@@ -3889,7 +3883,7 @@ private struct DetailTools: ViewModifier {
     }
 }
 
-/// The reader's AI sheets from the book's page, for its saved place: Catch Up, Who's Who, Ask the
+/// The reader's AI sheets from the book's page, for its saved place: Catch Up, People, Ask the
 /// Book and Find in Book. A passage they point at opens the book there as a
 /// look-up, so the saved place stays.
 private struct DetailAISheets: ViewModifier {
@@ -3924,13 +3918,7 @@ private struct DetailAISheets: ViewModifier {
                 }
             }
             .sheet(isPresented: $showWho) {
-                if let ai {
-                    if let who = ai.who {
-                        WhoIsWhoView(who: who, attribution: RecapLogic.attribution(who.model), label: label, ai: ai, people: people, doors: doors)
-                    } else {
-                        WhoWaitingSheet(session: ai)
-                    }
-                }
+                if let ai, let people { PeopleView(ai: ai, people: people, doors: doors, mapped: app.ai.on(.connections)) }
             }
             .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil; onAskDismiss() }) {
                 if let ask {

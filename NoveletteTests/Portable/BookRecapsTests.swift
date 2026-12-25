@@ -54,10 +54,10 @@ final class BookRecapsTests: XCTestCase {
         XCTAssertEqual(items.count, 3)
         XCTAssertEqual(RecapLogic.whoState(who, error: nil, loading: false), .ready)
         // Name matches come before description matches; case and accents don't matter.
-        XCTAssertEqual(RecapLogic.filter(items, query: "maren").map(\.name), ["Maren Holt", "Gull Rock"])
-        XCTAssertEqual(RecapLogic.filter(items, query: "eloise").map(\.name), ["Éloise"])
-        XCTAssertEqual(RecapLogic.filter(items, query: "  ").count, 3)
-        XCTAssertTrue(RecapLogic.filter(items, query: "zzz").isEmpty)
+        XCTAssertEqual(PeopleListLogic.search("maren", in: items).map(\.name), ["Maren Holt", "Gull Rock"])
+        XCTAssertEqual(PeopleListLogic.search("eloise", in: items).map(\.name), ["Éloise"])
+        XCTAssertEqual(PeopleListLogic.search("  ", in: items).count, 3)
+        XCTAssertTrue(PeopleListLogic.search("zzz", in: items).isEmpty)
 
         XCTAssertEqual(RecapLogic.appearanceLine(items[0]) { _ in nil }, "First in Part 1")
         // No label from the server: the app's own name for the section; one mention says nothing extra.
@@ -75,12 +75,9 @@ final class BookRecapsTests: XCTestCase {
         // Data already in hand stays usable while a refresh runs.
         let ready = try decode(PublicationWho.self, #"{"upto":1,"items":[{"name":"A","description":"b"}]}"#)
         XCTAssertEqual(RecapLogic.whoState(ready, error: nil, loading: true), .ready)
-        XCTAssertNil(AIEntryState.ready.subtitle(names: true))
-        XCTAssertEqual(AIEntryState.notYet.subtitle(names: true), "Not written yet")
-        // Every line fits a narrow menu on one line.
-        for state in [AIEntryState.loading, .notYet, .nothingRead, .offline, .failed] {
-            XCTAssertLessThanOrEqual(state.subtitle(names: true)?.count ?? 0, 24, "\(state)")
-        }
+        // Said where the list or the recap would be, so each says which.
+        for state in [AIEntryState.loading, .notYet, .nothingRead] { XCTAssertNotEqual(state.reason(.recap), state.reason(.names)) }
+        XCTAssertEqual(AIEntryState.offline.reason(.names), "Can't connect right now.")
     }
 
     func testDecodesStatusAndPublicationFields() throws {

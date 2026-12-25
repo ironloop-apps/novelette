@@ -50,7 +50,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .find: return "Find in Book"
         case .before: return "Before You Start"
         case .catchUp: return "Catch Up"
-        case .who: return "Who's Who"
+        case .who: return "People"
         case .cast: return "Cast Map"
         case .timeline: return "Timeline"
         case .ask: return "Ask the Book"

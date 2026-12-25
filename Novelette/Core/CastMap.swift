@@ -34,8 +34,8 @@ struct Cast: Hashable {
 enum CastMapLogic {
     private static func key(_ name: String) -> String { TieLogic.key(name) }
 
-    /// People and groups with at least one tie. Places and things stay off the map; Who's Who
-    /// has them.
+    /// People and groups with at least one tie. Places and things stay off the map; People
+    /// has them on its other side.
     static func cast(relations: PublicationRelations?, who: PublicationWho?) -> Cast {
         guard let relations else { return Cast(people: [], ties: []) }
         var known: [String: PublicationWho.Item] = [:]

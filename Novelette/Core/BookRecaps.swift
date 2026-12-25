@@ -126,7 +126,7 @@ struct SectionRecap: Hashable {
     var line: String? = nil
 }
 
-/// What a reader-menu entry for an AI tool can do right now, and the short line that says why not.
+/// What a tool of the server's can show right now, and why not.
 enum AIEntryState: Equatable {
     case ready
     case loading
@@ -150,19 +150,6 @@ enum AIEntryState: Equatable {
         case (.nothingRead, .names): return "The people are gathered once you've finished a chapter."
         case (.offline, _): return "Can't connect right now."
         case (.failed, _): return "Couldn't load right now."
-        }
-    }
-
-    func subtitle(names: Bool) -> String? {
-        switch self {
-        case .ready: return nil
-        case .loading: return "Loading…"
-        // One short line each: a menu is narrow, and a second line pushes the entries apart.
-        case .notYet: return "Not written yet"
-        case .nothingRead: return "Finish a chapter first"
-        // A failed request can be this device offline or the server down; either way it's out of reach.
-        case .offline: return "Can't connect"
-        case .failed: return "Couldn't load right now"
         }
     }
 }
@@ -257,20 +244,7 @@ enum RecapLogic {
         return out
     }
 
-    /// Names whose name (first) or description matches, ignoring case and accents.
-    static func filter(_ items: [PublicationWho.Item], query: String) -> [PublicationWho.Item] {
-        let q = fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !q.isEmpty else { return items }
-        let byName = items.filter { fold($0.name).contains(q) }
-        let byText = items.filter { !fold($0.name).contains(q) && fold($0.description ?? "").contains(q) }
-        return byName + byText
-    }
-
-    private static func fold(_ s: String) -> String {
-        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-    }
-
-    /// The state of the "Previously On" entry from the last fetch.
+    /// The state of the recap from the last fetch.
     static func previouslyState(_ p: PublicationPreviously?, error: APIError?, loading: Bool) -> AIEntryState {
         if hasContent(p) { return .ready }
         if loading { return .loading }
@@ -279,7 +253,7 @@ enum RecapLogic {
         return p.before <= 0 ? .nothingRead : .notYet
     }
 
-    /// The state of the "Who's Who" entry from the last fetch.
+    /// The state of the people from the last fetch.
     static func whoState(_ w: PublicationWho?, error: APIError?, loading: Bool) -> AIEntryState {
         if let w, !(w.items ?? []).isEmpty { return .ready }
         if loading { return .loading }
