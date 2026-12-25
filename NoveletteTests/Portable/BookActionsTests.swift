@@ -23,7 +23,7 @@ final class BookActionsTests: XCTestCase {
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo, .find])
         XCTAssertEqual(actions(facts, .understand),
                        [.catchUp, .who, .timeline, .ask, .theories],
-                       "no Before You Start once begun, no ending before the end")
+                       "no ending before the end")
         XCTAssertEqual(actions(facts, .book), [.finish, .startOver, .download])
     }
 
@@ -32,13 +32,11 @@ final class BookActionsTests: XCTestCase {
         facts.inSeries = true
         facts.timelineReady = true
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo], "nothing to find before the first page")
-        XCTAssertEqual(actions(facts, .understand), [.catchUp, .before], "the earlier volumes, and Before You Start")
+        XCTAssertEqual(actions(facts, .understand), [.catchUp], "the earlier volumes")
         XCTAssertEqual(actions(facts, .book), [.finish, .download], "nothing to start over")
         XCTAssertEqual(BookAction.read.title(started: false), "Read")
         XCTAssertEqual(BookAction.read.title(started: true), "Continue Reading")
 
-        facts.beforeAvailable = false
-        XCTAssertEqual(actions(facts, .understand), [.catchUp], "a server without it has none")
         facts.inSeries = false
         XCTAssertEqual(actions(facts, .understand), [], "nothing to catch up on before the first page")
     }
@@ -99,7 +97,7 @@ final class BookActionsTests: XCTestCase {
 
     func testEveryActionHasWordsAndAnIcon() {
         XCTAssertEqual(BookActions.understanding.map { $0.title(started: true) },
-                       ["Catch Up", "Before You Start", "People", "Timeline", "Ask", "My Theories", "After the Last Page"])
+                       ["Catch Up", "People", "Timeline", "Ask", "My Theories", "After the Last Page"])
         for action in BookAction.allCases {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)

@@ -1,7 +1,7 @@
 import Foundation
 
-/// The tours' Ask (its conversation), My Theories, Timeline, Before You Start, Word Practice and Ask
-/// Your Library. Answers take two polls. A question with "again" in it fails the first time.
+/// The tours' Ask (its conversation), My Theories, Timeline, an unopened book's page, Word Practice
+/// and written answers over the library. Answers take two polls. A question with "again" in it fails the first time.
 /// `-aiState offline` breaks every connection; `-talkHidden` holds two messages back.
 /// `-practiceOffline`: the answers to words can't be sent. Every book and word of it is invented.
 enum SampleBookTools {
@@ -166,7 +166,7 @@ enum SampleBookTools {
         ]]
     }
 
-    // MARK: Before You Start
+    // MARK: An unopened book
 
     private static func before(_ method: String, _ book: String) -> J {
         var facts: J = ["contentNotes": [String](), "earlier": [J](), "missingEarlier": false, "hours": book == "b-5" ? 2.1 : 6.5]
@@ -224,7 +224,7 @@ enum SampleBookTools {
         return (200, card)
     }
 
-    // MARK: Ask Your Library
+    // MARK: Written answers over the library
 
     private static var asks: [J] = []
 

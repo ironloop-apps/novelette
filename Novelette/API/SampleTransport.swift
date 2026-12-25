@@ -1177,7 +1177,7 @@ enum SampleAsk {
 }
 
 /// Fakes for the four AI discovery endpoints: Find in Book / Search Inside Books,
-/// the people's ties, Pick by Mood, and Year in Books.
+/// the people's ties, books for a mood, and Year in Books.
 enum SampleDiscovery {
     private static func arg(_ flag: String, default value: String) -> String {
         let args = ProcessInfo.processInfo.arguments
@@ -1323,7 +1323,7 @@ enum SampleDiscovery {
         ]
     }
 
-    // MARK: Pick by Mood
+    // MARK: Books for a mood
 
     static func pick(mood: String) -> J {
         lock.lock()

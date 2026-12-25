@@ -229,4 +229,63 @@ final class MomentTours: ScreenshotTests {
         sleep(1)
         snap("ask-22-large-text")
     }
+
+    // MARK: What to read, and where it was
+
+    private func showBooks() {
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+    }
+
+    /// The shelf's title and its button open one sheet: the comparison, a mood, the shelf's picks.
+    func testWhatToReadNextIsOneSheet() {
+        for look in ["light", "dark"] {
+            launch(["-aiBooks"] + (look == "light" ? ["-lightApp"] : []))
+            showBooks()
+            wait("shelf.next.all", 10).tap()
+            wait("next.verdict", 20)
+            sleep(1)
+            snap("next-20-\(look)")
+            wait("mood.chip.1").tap()
+            wait("mood.pick.0", 10)
+            sleep(1)
+            snap("next-21-mood-\(look)")
+            wait("mood.chip.1").tap()
+            wait("next.verdict", 10)
+            wait("next.done").tap()
+            openBookPage("b-3")
+            wait("before.kind", 30)
+            sleep(1)
+            snap("next-22-unopened-book-\(look)")
+            app.terminate()
+        }
+    }
+
+    func testAnEarlierVolumeIsOneTapAway() {
+        launch(["-aiBooks"])
+        openBookPage("b-3")
+        scrollTo("bookdetail.story").tap()
+        wait("story.volume.b-1", 10)
+        sleep(1)
+        snap("next-23-earlier-books")
+    }
+
+    func testOneSearchOverTheLibrary() {
+        launch(["-aiBooks"])
+        showBooks()
+        wait("shelf.tools.search", 10).tap()
+        let field = wait("find.field")
+        field.tap()
+        field.typeText("map")
+        XCTAssertTrue(wait("find.ask").label.contains("map"), "the words can be asked")
+        field.typeText("\n")
+        wait("find.result.0", 10)
+        XCTAssertTrue(element("find.ask").exists, "over the passages found")
+        sleep(1)
+        snap("search-20-passages")
+        element("find.ask").tap()
+        wait("library.ask.answer", 30)
+        sleep(1)
+        snap("search-21-answer")
+    }
 }

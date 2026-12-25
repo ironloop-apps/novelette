@@ -1,7 +1,7 @@
 import SwiftUI
 
-// Catch Up's scene, "After the Last Page" and "What to Read Next": one tap asks the server for a
-// text, which arrives in its sheet.
+// Catch Up's scene, "After the Last Page" and the comparison in What to Read Next: one tap asks the
+// server for a text, which arrives in its sheet.
 
 /// One of the three texts: asked for, waited on, and kept while its book (or the shelf) is open.
 @MainActor
@@ -169,63 +169,6 @@ struct CardCloseButton: View {
 }
 
 // MARK: What to read next
-
-struct NextReadSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(AppModel.self) private var app
-    var openBook: ((Publication) -> Void)? = nil
-
-    var body: some View {
-        let session = app.shelves.nextRead
-        NavigationStack {
-            List {
-                Group {
-                if let brief = session.brief {
-                    if session.working {
-                        Section {
-                            HStack(spacing: 10) {
-                                ProgressView().controlSize(.small)
-                                Text("Finding other suggestions…").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("next.working")
-                        }
-                    } else if let message = session.message {
-                        Section { Text(message).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("next.error") }
-                    }
-                    if let verdict = brief.parts?.first {
-                        Section(verdict.title) { Text(verdict.text).accessibilityIdentifier("next.verdict") }
-                    }
-                    Section {
-                        ForEach(brief.books ?? []) { pick in NextPickRow(pick: pick) { dismiss(); openBook?($0) } }
-                    } footer: {
-                        BriefFooter(brief: brief, kind: .nextRead)
-                    }
-                }
-                }
-                .readerCards()
-            }
-            .accessibilityIdentifier("next.list")
-            .overlay { if session.brief == nil { BriefStatus(session: session, start: { app.shelves.compareNext() }) } }
-            .answersOnScreen(BriefKind.nextRead.serverName)
-            .navigationTitle(BriefKind.nextRead.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .themedBackground()
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
-                        .disabled(session.working || session.brief == nil)
-                        .accessibilityIdentifier("next.again")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("next.done")
-                }
-            }
-        }
-        .presentationDetents([.large])
-        .onAppear { app.shelves.compareNext() }
-    }
-}
 
 /// A book of one's own the comparison speaks for, and why.
 struct NextPickRow: View {

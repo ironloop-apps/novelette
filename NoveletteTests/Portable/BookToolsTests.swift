@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 @testable import Novelette
 
-/// Ask, My Theories, Timeline, Before You Start, Word Practice, Ask Your Library.
+/// Ask, My Theories, Timeline, what an unopened book's page says, Word Practice, written answers.
 final class BookToolsTests: XCTestCase {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -127,19 +127,79 @@ final class BookToolsTests: XCTestCase {
         XCTAssertFalse(try decode(BookTimeline.self, #"{"status":"in_order","events":[]}"#).isReady)
     }
 
-    // MARK: Before You Start
+    // MARK: An unopened book
 
-    func testBeforeYouStart() throws {
+    func testWhatAnUnopenedBookSays() throws {
         let before = try decode(BookBefore.self, """
         {"status":"ready","kind":"k","demand":"demanding","why":"w","contentNotes":["grief"],"hours":6.5,"seriesTitle":"The Lighthouse Years","seriesPosition":2,
          "earlier":[{"publicationId":"b-1","title":"Notes","position":1,"finished":false}],"missingEarlier":false,"model":"claude"}
         """)
         XCTAssertTrue(before.isReady)
-        XCTAssertEqual(BeforeLogic.place(before), "Book 2 of The Lighthouse Years")
         XCTAssertEqual(BeforeLogic.order(before), "You haven't finished every book before it.")
-        XCTAssertTrue(BeforeLogic.subtitle(before).hasPrefix("Demanding · "))
+        XCTAssertEqual(BeforeLogic.facts(before).map(\.icon), ["clock", "gauge.with.needle", "books.vertical"], "how long, how hard, and what comes before it")
+        XCTAssertEqual(BeforeLogic.facts(before)[1].text, "Demanding")
+        XCTAssertFalse(before.isMissing)
         XCTAssertNil(BeforeLogic.demand("heavy"), "a word the server may add later isn't shown raw")
-        XCTAssertNil(BeforeLogic.place(try decode(BookBefore.self, #"{"status":"none","contentNotes":[],"hours":0,"earlier":[]}"#)))
+        let none = try decode(BookBefore.self, #"{"status":"none","contentNotes":[],"hours":0,"earlier":[]}"#)
+        XCTAssertEqual(BeforeLogic.facts(none), [])
+        XCTAssertTrue(none.isMissing)
+        XCTAssertFalse(try decode(BookBefore.self, #"{"status":"writing"}"#).isMissing)
+        var read = before
+        read.earlier?[0].finished = true
+        XCTAssertNil(BeforeLogic.order(read), "all read: nothing to mind")
+        read.missingEarlier = true
+        XCTAssertEqual(BeforeLogic.order(read), "An earlier book isn't in your library.")
+    }
+
+    func testContentNotesStandOnce() throws {
+        let before = try decode(BookBefore.self, #"{"status":"ready","contentNotes":["Grief","a storm at sea"," "]}"#)
+        XCTAssertEqual(BeforeLogic.notes(["grief"], before), ["grief", "a storm at sea"])
+        XCTAssertEqual(BeforeLogic.notes(nil, before), ["Grief", "a storm at sea"])
+        XCTAssertEqual(BeforeLogic.notes(["grief"], nil), ["grief"])
+        XCTAssertEqual(BeforeLogic.notes(nil, try decode(BookBefore.self, #"{"status":"writing","contentNotes":["x"]}"#)), [])
+    }
+
+    func testTheVolumesBeforeAreOneList() throws {
+        let before = try decode(BookBefore.self, """
+        {"status":"none","seriesTitle":"The Lighthouse Years","seriesPosition":4,"earlier":[{"publicationId":"b-1","title":"One","position":1,"finished":true},
+         {"publicationId":"b-2","title":"Two","position":2,"finished":false},{"publicationId":"b-3","title":"Three","position":3}]}
+        """)
+        let bare = try XCTUnwrap(SeriesLogic.joined(nil, before))
+        XCTAssertEqual(SeriesLogic.state(bare), .listed)
+        XCTAssertEqual(SeriesLogic.placement(bare), "Book 4 of The Lighthouse Years")
+        XCTAssertEqual(SeriesLogic.covered(bare), "Books 1–3")
+        XCTAssertFalse(SeriesLogic.shouldOffer(bare, neverRead: true, returning: false, previouslyHasContent: false), "nothing is told of them")
+        let told = try decode(SeriesRecap.self, #"{"available":true,"items":[{"publicationId":"b-2","title":"Two","volume":2,"status":"ready","recap":"r"}]}"#)
+        let both = try XCTUnwrap(SeriesLogic.joined(told, before))
+        XCTAssertEqual(both.items?.map(\.publicationId), ["b-1", "b-2", "b-3"])
+        XCTAssertEqual(both.items?.map(\.isReady), [false, true, false])
+        XCTAssertEqual(both.items?.first?.coverage, "full")
+        XCTAssertEqual(SeriesLogic.state(both), .ready)
+        XCTAssertEqual(SeriesLogic.joined(told, nil), told)
+        XCTAssertNil(SeriesLogic.joined(nil, nil))
+        XCTAssertEqual(CatchUpLogic.parts(on: [.series, .previously, .lost], hasRecap: false, series: .listed, begun: false), [.earlier])
+    }
+
+    // MARK: What to Read Next
+
+    func testOneSheetForWhatToReadNext() {
+        XCTAssertEqual(NextReadLogic.content(compares: true, moods: true, mood: ""), .compared)
+        XCTAssertEqual(NextReadLogic.content(compares: true, moods: true, mood: "Dark and tense"), .mood)
+        XCTAssertEqual(NextReadLogic.content(compares: true, moods: false, mood: "Dark and tense"), .compared, "switched off, a mood kept is not used")
+        XCTAssertEqual(NextReadLogic.content(compares: false, moods: true, mood: ""), .choose)
+        XCTAssertNil(MoodLogic.own(MoodLogic.presets[0]))
+        XCTAssertNil(MoodLogic.own(""))
+        XCTAssertEqual(MoodLogic.own("Rainy"), "Rainy")
+        let shelf = ["a", "b", "c"].map { BookRecommendation(publicationId: $0) }
+        let compared = [BookBrief.Pick(publicationId: "b", title: "B", why: "w")]
+        XCTAssertEqual(NextReadLogic.others(shelf, compared: compared).map(\.publicationId), ["a", "c"], "no book twice")
+    }
+
+    func testTheWordsSearchedCanBeAsked() {
+        XCTAssertEqual(LibraryAskLogic.offer(" grief ", on: true), "grief")
+        XCTAssertNil(LibraryAskLogic.offer("  ", on: true))
+        XCTAssertNil(LibraryAskLogic.offer("grief", on: false))
+        XCTAssertNil(LibraryAskLogic.offer(String(repeating: "x", count: 600), on: true))
     }
 
     // MARK: Words

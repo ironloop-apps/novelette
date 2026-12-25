@@ -21,7 +21,7 @@ struct SeriesRecap: Codable, Hashable {
         var volume: Double?
         /// "full" or "read-so-far" (the reader stopped partway, so only that much is told).
         var coverage: String?
-        /// "ready" or "pending".
+        /// "ready" or "pending"; "listed" for one only known to be there (SeriesLogic.joined).
         var status: String?
         var recap: String?
         var model: String?
@@ -29,6 +29,7 @@ struct SeriesRecap: Codable, Hashable {
 
         var isReady: Bool { status == "ready" && !(recap ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         var partial: Bool { coverage == "read-so-far" }
+        var isListed: Bool { status == "listed" }
     }
 
     struct StorySoFar: Codable, Hashable {
@@ -47,6 +48,8 @@ struct SeriesRecap: Codable, Hashable {
 enum SeriesState: Equatable {
     /// Not a later volume, or no earlier volume in the library: show nothing.
     case none
+    /// Earlier volumes are in the library, with nothing to tell of them.
+    case listed
     /// Earlier volumes exist but nothing has been written yet.
     case pending
     case ready
@@ -56,7 +59,27 @@ enum SeriesLogic {
     static func state(_ r: SeriesRecap?) -> SeriesState {
         guard let r, r.available, !(r.items ?? []).isEmpty else { return .none }
         if hasStory(r) || (r.items ?? []).contains(where: \.isReady) { return .ready }
-        return .pending
+        return (r.items ?? []).allSatisfy(\.isListed) ? .listed : .pending
+    }
+
+    /// The recaps with the volumes nothing is told of, as the page of an unopened book knows them:
+    /// one list of what came before.
+    static func joined(_ r: SeriesRecap?, _ before: BookBefore?) -> SeriesRecap? {
+        guard let before, let earlier = before.earlier, !earlier.isEmpty else { return r }
+        let told = r.flatMap { $0.available ? $0.items : nil } ?? []
+        let known = Set(told.compactMap(\.publicationId))
+        let rest = earlier.filter { !known.contains($0.publicationId) }
+        guard !rest.isEmpty else { return r }
+        var out = r ?? SeriesRecap(available: true)
+        out.available = true
+        if out.series == nil, let title = before.seriesTitle { out.series = .init(title: title, volume: before.seriesPosition) }
+        let all = told + rest.map { SeriesRecap.Volume(publicationId: $0.publicationId, title: $0.title, volume: $0.position,
+                                                       coverage: $0.finished == true ? "full" : nil, status: "listed") }
+        out.items = all.enumerated().sorted { a, b in
+            let (x, y) = (a.element.volume ?? .infinity, b.element.volume ?? .infinity)
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
+        return out
     }
 
     static func hasStory(_ r: SeriesRecap) -> Bool {

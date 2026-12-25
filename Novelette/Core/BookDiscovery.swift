@@ -1,7 +1,7 @@
 import Foundation
 
 // Portable Foundation-only models and pure rules for the four AI discovery features:
-// Find in Book / Search Inside Books, the people's ties, Pick by Mood, and Year in Books.
+// Find in Book / Search Inside Books, the people's ties, What to Read Next, and Year in Books.
 
 // MARK: - Find in Book / Search Inside Books
 
@@ -659,7 +659,7 @@ enum MapShape {
     }
 }
 
-// MARK: - Pick by Mood
+// MARK: - What to Read Next
 
 /// GET /api/v1/pick?mood=&limit=8.
 struct MoodPickItem: Codable, Hashable, Identifiable {
@@ -756,7 +756,33 @@ struct MoodState: Equatable {
     }
 }
 
+/// What to Read Next, in one sheet: the comparison, the same for a mood, and the shelf's picks.
+enum NextReadLogic {
+    enum Content: Equatable {
+        /// The verdict and the books compared.
+        case compared
+        /// The books for the mood chosen.
+        case mood
+        /// Only moods are on: one has to be chosen first.
+        case choose
+    }
+
+    static func content(compares: Bool, moods: Bool, mood: String) -> Content {
+        if moods, !mood.isEmpty { return .mood }
+        return compares ? .compared : .choose
+    }
+
+    /// The shelf's picks the comparison hasn't already.
+    static func others(_ shelf: [BookRecommendation], compared: [BookBrief.Pick]) -> [BookRecommendation] {
+        let shown = Set(compared.map(\.publicationId))
+        return shelf.filter { !shown.contains($0.publicationId) }
+    }
+}
+
 enum MoodLogic {
+    /// The mood in the reader's own words, where one is chosen that isn't on a chip.
+    static func own(_ mood: String) -> String? { mood.isEmpty || presets.contains(mood) ? nil : mood }
+
     static let presets: [String] = [
         "Something short for the weekend",
         "Dark and tense",

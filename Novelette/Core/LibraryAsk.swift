@@ -1,6 +1,7 @@
 import Foundation
 
-// "Ask Your Library": one question answered from everything the reader has read, in every book.
+// The written answers of Search Inside Books: one question answered from everything the reader has
+// read, in every book.
 
 /// A question over the whole library, and its answer with passages from several books.
 struct LibraryAnswer: Codable, Hashable, Identifiable {
@@ -70,6 +71,9 @@ enum LibraryAskLogic {
         }
     }
 
+    /// The row over the passages found: the same words, asked. nil where they can't be.
+    static func offer(_ query: String, on: Bool) -> String? { on ? AskLogic.validate(query) : nil }
+
     /// The marks in the text, as Ask reads them.
     static func segments(_ answer: LibraryAnswer) -> [AskLogic.Segment] {
         AskLogic.segments(answer: answer.answer ?? "", citations: (answer.citations ?? []).map { BookAnswer.Citation(number: $0.number) })
@@ -89,7 +93,7 @@ enum LibraryAskLogic {
         case .unauthorized: return "Unauthorized — check the API key in Settings."
         case .status(400): return "That question is empty or too long."
         case .status(403): return "This is turned off in Settings, under Book AI."
-        case .status(404): return "Ask Your Library isn't available yet."
+        case .status(404): return "Written answers aren't available yet."
         case .status(409): return "You haven't read any of your books yet. Read a little first."
         case .status(429): return "Too many questions this hour, those asked in a book included. Try again later."
         case .status(501): return "Book AI isn't set up yet."

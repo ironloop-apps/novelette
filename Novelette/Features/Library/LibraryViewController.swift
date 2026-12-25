@@ -512,7 +512,9 @@ final class LibraryViewController: UIViewController {
             comeForward()
             // Once the tab is on screen: a sheet can't open from one that isn't.
             DispatchQueue.main.async {
-                navigation.presentSheet(LibraryAskView { BookShelvesView.look(in: $0, app: app) })
+                navigation.presentSheet(BookFindView(session: app.shelves.find, openPassage: { BookShelvesView.look(in: $0, app: app) }, answers: true) { result in
+                    BookShelvesView.look(at: result, app: app)
+                })
             }
         case "next_read" where app.shelves.shows(.nextRead):
             guard !AnswersOnScreen.shows(event.type) else { return }

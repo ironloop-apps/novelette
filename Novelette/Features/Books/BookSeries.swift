@@ -17,7 +17,7 @@ struct EarlierBooksRow: View {
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Catch Up").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text(SeriesLogic.state(recap) == .listed ? CatchUpLogic.Part.earlier.title : "Catch Up").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
                     Text(subtitle).font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
@@ -31,7 +31,12 @@ struct EarlierBooksRow: View {
 
     private var subtitle: String {
         let what = [SeriesLogic.covered(recap), recap.series.map { "of \($0.title)" }].compactMap { $0 }.joined(separator: " ")
-        return [what, SeriesLogic.state(recap) == .ready ? "Summarized by AI" : "Being written…"].filter { !$0.isEmpty }.joined(separator: " · ")
+        let how: String = switch SeriesLogic.state(recap) {
+        case .ready: "Summarized by AI"
+        case .listed: "In your library"
+        case .pending, .none: "Being written…"
+        }
+        return [what, how].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -39,6 +44,8 @@ struct EarlierBooksRow: View {
 struct EarlierBooks: View {
     @Environment(AppModel.self) private var app
     let recap: SeriesRecap
+    /// The page of one nothing is told of.
+    var open: ((String) -> Void)? = nil
 
     var body: some View {
         Section {
@@ -52,6 +59,10 @@ struct EarlierBooks: View {
             ForEach(Array((recap.items ?? []).enumerated()), id: \.offset) { _, volume in
                 if volume.isReady {
                     NavigationLink { VolumeRecapView(volume: volume) } label: { row(volume) }
+                } else if volume.isListed, let open, let id = volume.publicationId {
+                    Button { open(id) } label: { row(volume).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the book's page")
                 } else {
                     row(volume)
                 }
@@ -64,7 +75,8 @@ struct EarlierBooks: View {
     }
 
     private var footnote: String {
-        let waiting = (recap.items ?? []).contains { !$0.isReady }
+        if SeriesLogic.state(recap) == .listed { return "What happens in a book is told here once you've read in it." }
+        let waiting = (recap.items ?? []).contains { !$0.isReady && !$0.isListed }
         return RecapLogic.attribution(recap.storySoFar?.model ?? recap.items?.first { $0.isReady }?.model) + ", as far as you read them."
             + (waiting ? " The others are still being written." : "")
     }
@@ -86,6 +98,7 @@ struct EarlierBooks: View {
 
     private func volumeLine(_ v: SeriesRecap.Volume) -> String {
         let book = SeriesLogic.volumeLabel(v.volume).map { "Book \($0)" }
+        if v.isListed { return [book, v.coverage == "full" ? "Finished" : "Not finished"].compactMap { $0 }.joined(separator: " · ") }
         let coverage = v.partial ? "Up to where you stopped" : "Whole book"
         return [book, v.isReady ? coverage : "Being written…"].compactMap { $0 }.joined(separator: " · ")
     }

@@ -19,6 +19,8 @@ struct CatchUpView: View {
     let doors: PersonDoors
     /// Read in at all.
     let begun: Bool
+    /// From a book's page: the page of an earlier volume.
+    var openVolume: ((String) -> Void)? = nil
 
     private var parts: [CatchUpLogic.Part] {
         CatchUpLogic.parts(on: Set(CatchUpLogic.features.filter(session.service.on)), hasRecap: RecapLogic.hasContent(session.previously),
@@ -34,7 +36,7 @@ struct CatchUpView: View {
                         switch part {
                         case .chapters: chapters
                         case .scene: if let lost { SceneSection(session: lost, ask: ask, people: people, doors: doors) }
-                        case .earlier: if let series { EarlierBooks(recap: series) }
+                        case .earlier: if let series { EarlierBooks(recap: series, open: openVolume) }
                         }
                     }
                 }

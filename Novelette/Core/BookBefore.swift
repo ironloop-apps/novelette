@@ -1,7 +1,7 @@
 import Foundation
 
-// "Before You Start": what kind of read an unopened book is. Written from its description, tags
-// and opening alone, so it has nothing to give away; content notes stay behind a tap.
+// What kind of read an unopened book is, on its page. Written from its description, tags and
+// opening alone, so it has nothing to give away; content notes stay behind a tap.
 
 /// GET and POST /publications/{id}/before.
 struct BookBefore: Codable, Hashable {
@@ -32,6 +32,8 @@ struct BookBefore: Codable, Hashable {
 
     var isReady: Bool { status == "ready" }
     var isWriting: Bool { status == "writing" }
+    /// Nothing yet, and nobody asked for it.
+    var isMissing: Bool { !isReady && !isWriting }
 }
 
 enum BeforeLogic {
@@ -47,17 +49,36 @@ enum BeforeLogic {
         }
     }
 
-    /// Under the row on the book's page.
-    static func subtitle(_ before: BookBefore?) -> String {
-        let facts = [demand(before?.demand), BriefLogic.readingTime(before?.hours)].compactMap { $0 }
-        return facts.isEmpty ? "What kind of read it is, with nothing given away" : facts.joined(separator: " · ")
+    /// What the page says at once: how long, how hard, and whether a volume before it is missing.
+    enum Fact: Hashable {
+        case time(String), demand(String), order(String)
+
+        var text: String {
+            switch self {
+            case .time(let text), .demand(let text), .order(let text): return text
+            }
+        }
+        var icon: String {
+            switch self {
+            case .time: return "clock"
+            case .demand: return "gauge.with.needle"
+            case .order: return "books.vertical"
+            }
+        }
     }
 
-    /// "Book 3 of The Lighthouse Years".
-    static func place(_ before: BookBefore) -> String? {
-        guard let series = before.seriesTitle, !series.isEmpty else { return nil }
-        guard let number = before.seriesPosition, number > 0 else { return "Part of \(series)" }
-        return "Book \(number.chapterLabel) of \(series)"
+    static func facts(_ before: BookBefore) -> [Fact] {
+        [BriefLogic.readingTime(before.hours).map(Fact.time), demand(before.demand).map(Fact.demand), order(before).map(Fact.order)].compactMap { $0 }
+    }
+
+    /// The content notes known of a book, each once, behind their one button: from its tags, and
+    /// from its opening while it is unopened.
+    static func notes(_ tagged: [String]?, _ before: BookBefore?) -> [String] {
+        var seen: Set<String> = []
+        return ((tagged ?? []) + (before?.isReady == true ? before?.contentNotes ?? [] : [])).filter {
+            let key = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !key.isEmpty && seen.insert(key).inserted
+        }
     }
 
     /// What to know about the volumes before it; nil for a first one.
@@ -67,19 +88,7 @@ enum BeforeLogic {
         let unread = earlier.filter { $0.finished != true }
         if before.missingEarlier == true { return "An earlier book isn't in your library." }
         if earlier.isEmpty { return nil }
-        return unread.isEmpty ? "You've finished the books before it." : "You haven't finished every book before it."
+        // Finished: nothing to mind.
+        return unread.isEmpty ? nil : "You haven't finished every book before it."
     }
-
-    static func message(for error: APIError) -> String {
-        switch error {
-        case .network: return "Can't connect right now. This needs a connection the first time."
-        case .unauthorized: return "Unauthorized — check the API key in Settings."
-        case .status(403): return "This is turned off in Settings, under Book AI."
-        case .status(404): return "Before You Start isn't available yet."
-        case .status(501): return "Book AI isn't set up yet."
-        default: return failed
-        }
-    }
-
-    static let failed = "Couldn't write this right now."
 }

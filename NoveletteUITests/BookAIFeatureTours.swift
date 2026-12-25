@@ -142,7 +142,6 @@ final class BookAIFeatureTours: ScreenshotTests {
             XCTAssertTrue(menuItem(id, title).waitForExistence(timeout: 3), "the menu has \(title)")
         }
         XCTAssertFalse(menuItem("book.afterword", "After the Last Page").exists, "nothing about the ending before it")
-        XCTAssertFalse(menuItem("book.before", "Before You Start").exists, "nor Before You Start in a book begun")
         sleep(1)
         snap("five-28-book-page-menu")
 
@@ -281,12 +280,12 @@ final class BookAIFeatureTours: ScreenshotTests {
         for name in ["who", "lost", "ask"] { flip("ai.switch.\(name)", to: false) }
         XCTAssertFalse(scrollTo("ai.switch.connections", up: true).isEnabled, "the Cast Map goes with People")
         snap("five-18-settings-some-off")
-        for name in ["nextRead", "mood", "recommendations", "tags"] { flip("ai.switch.\(name)", to: false) }
+        for name in ["nextRead", "recommendations", "tags"] { flip("ai.switch.\(name)", to: false) }
         snap("five-19-settings-choosing-off")
 
         tab("Library").tap()
         XCTAssertTrue(wait("shelf.tools.search").exists, "searching inside books isn't AI and stays")
-        for gone in ["shelf.tools.next", "shelf.tools.mood", "shelf.next", "shelf.discover"] {
+        for gone in ["shelf.tools.next", "shelf.next", "shelf.discover"] {
             XCTAssertTrue(element(gone).waitForNonExistence(timeout: 4), "\(gone) is gone")
         }
         sleep(1)
@@ -312,11 +311,11 @@ final class BookAIFeatureTours: ScreenshotTests {
         flip("ai.enabled", to: false)
         flip("ai.enabled", to: true)
         flip("ai.switch.recommendations", to: true)
-        XCTAssertEqual(scrollTo("ai.switch.mood", up: true).value as? String, "0", "Pick by Mood is still off")
+        XCTAssertEqual(scrollTo("ai.switch.nextRead", up: true).value as? String, "0", "What to Read Next is still off")
         tab("Library").tap()
         if !element("shelf.tools.search").exists { app.navigationBars.buttons.firstMatch.tap() }
         XCTAssertTrue(wait("shelf.discover", 10).exists, "the recommendations are back at once")
-        XCTAssertFalse(element("shelf.tools.mood").exists)
+        XCTAssertFalse(element("shelf.tools.next").exists)
         snap("five-22-back-on")
     }
 

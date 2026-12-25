@@ -16,7 +16,7 @@ final class BookShelves {
     /// Every "Get it" request still open (waiting for a pick, or on its way), and those that
     /// finished since they were last looked at.
     private(set) var gets: [GetRequest] = []
-    /// Pick by Mood state, kept here so closing and reopening the sheet preserves the mood and polling.
+    /// The mood in What to Read Next, kept here so closing and reopening the sheet keeps it and goes on waiting.
     let mood: MoodPickSession
     /// What to Read Next, kept the same way.
     let nextRead: BriefSession
@@ -24,7 +24,7 @@ final class BookShelves {
     let refresher: RecommendationsRefresher
     /// Search Inside Books state across the library.
     let find: BookFindSession
-    /// Ask Your Library, kept the same way.
+    /// The written answers of Search Inside Books, kept the same way.
     let libraryAsk: LibraryAskSession
     /// Bumped whenever what the shelves show changes, for the Library header to resize.
     private(set) var revision = 0
@@ -90,6 +90,8 @@ final class BookShelves {
     var discoverShown: [DiscoverBook] {
         shows(.recommendations) ? ShelfLogic.discover(discover, dismissed: dismissedDiscover) : []
     }
+    /// What to Read Next: comparing, or only for a mood.
+    var offersNext: Bool { shows(.nextRead) || shows(.mood) }
     var hasBooks: Bool { !(app?.publications.isEmpty ?? true) }
     var isEmpty: Bool { nextShown.isEmpty && discoverShown.isEmpty && gets.isEmpty && !hasBooks }
     /// The books being read, the last one read first: the shelf's first row, as Apple Books'
@@ -402,6 +404,10 @@ extension BookShelvesView {
         if let id = cite.publicationId, let locator = cite.locator { look(in: id, at: locator, app: app) }
     }
 
+    static func look(at result: BookFindResult, app: AppModel) {
+        if let id = result.publicationId { look(in: id, at: result.locator, app: app) }
+    }
+
     /// Opens a book at a passage as a look-up: its own place stays.
     fileprivate static func look(in id: String, at locator: PublicationLocator?, app: AppModel) {
         if let book = app.publications.first(where: { $0.id == id }) {
@@ -427,7 +433,7 @@ private struct BookShelvesBody: View {
     let openDiscoverAll: () -> Void
 
     private enum Tool: String, Identifiable {
-        case next, mood, ask, search, year
+        case next, search, year
         var id: String { rawValue }
     }
     @State private var fallbackTool: Tool?
@@ -465,7 +471,8 @@ private struct BookShelvesBody: View {
                 toolsRow
             }
             if !shelves.nextShown.isEmpty {
-                shelf("Next from Your Library", byAI: true, model: shelves.nextShown.first?.model, id: "shelf.next") {
+                shelf("Next from Your Library", byAI: true, model: shelves.nextShown.first?.model, id: "shelf.next",
+                      seeAll: shelves.offersNext ? { presentTool(.next) } : nil) {
                     ForEach(shelves.nextShown, id: \.publicationId) { rec in
                         let book = shelves.book(rec.publicationId)
                         ShelfCover(title: book?.title ?? rec.title ?? "", author: book?.author ?? rec.author,
@@ -507,12 +514,8 @@ private struct BookShelvesBody: View {
             switch tool {
             case .next:
                 NextReadSheet(openBook: openBook)
-            case .mood:
-                MoodPickSheet(openBook: openBook)
-            case .ask:
-                LibraryAskView(openPassage: openPassage)
             case .search:
-                BookFindView(session: app.shelves.find) { result in
+                BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
                 }
             case .year:
@@ -524,19 +527,9 @@ private struct BookShelvesBody: View {
     private var toolsRow: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                if app.shelves.shows(.nextRead) {
+                if app.shelves.offersNext {
                     toolButton("What to Read Next", icon: "books.vertical", id: "shelf.tools.next") {
                         presentTool(.next)
-                    }
-                }
-                if app.shelves.shows(.mood) {
-                    toolButton("Pick by Mood", icon: "wand.and.stars", id: "shelf.tools.mood") {
-                        presentTool(.mood)
-                    }
-                }
-                if app.shelves.shows(.libraryAsk) {
-                    toolButton("Ask Your Library", icon: "text.bubble", id: "shelf.tools.ask") {
-                        presentTool(.ask)
                     }
                 }
                 toolButton("Search Inside Books", icon: "text.magnifyingglass", id: "shelf.tools.search") {
@@ -575,12 +568,8 @@ private struct BookShelvesBody: View {
             switch tool {
             case .next:
                 nav.presentSheet(NextReadSheet(openBook: openBook), detents: [.large()])
-            case .mood:
-                nav.presentSheet(MoodPickSheet(openBook: openBook), detents: [.large()])
-            case .ask:
-                nav.presentSheet(LibraryAskView(openPassage: openPassage), detents: [.large()])
             case .search:
-                nav.presentSheet(BookFindView(session: app.shelves.find) { result in
+                nav.presentSheet(BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
                 }, detents: [.large()])
             case .year:
@@ -592,7 +581,7 @@ private struct BookShelvesBody: View {
     }
 
     private func openFindResult(_ result: BookFindResult) {
-        if let id = result.publicationId { BookShelvesView.look(in: id, at: result.locator, app: app) }
+        BookShelvesView.look(at: result, app: app)
     }
 
     private func openPassage(_ cite: LibraryAnswer.Citation) {

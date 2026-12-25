@@ -40,10 +40,9 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .series: return "Catch Up: Earlier Books"
         case .clues: return "The Clues You Missed"
         case .year: return "Year in Books Summary"
-        case .libraryAsk: return "Ask Your Library"
-        case .before: return "Before You Start"
-        case .nextRead: return "What to Read Next"
-        case .mood: return "Pick by Mood"
+        case .libraryAsk: return "Answers in Search"
+        case .before: return "What Kind of Read"
+        case .nextRead, .mood: return "What to Read Next"
         case .recommendations: return "Recommendations"
         case .tags: return "Tags and Content Notes"
         }
@@ -68,19 +67,24 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .clues: return "What a mystery had told you all along, once you've finished."
         case .year: return "A few written lines about your reading year."
         case .libraryAsk: return "Answers from everything you've read, in all your books."
-        case .before: return "What kind of read an unopened book is."
-        case .nextRead: return "Compares the unread books you own."
-        case .mood: return "Finds a book in your library for a mood."
+        case .before: return "How long, how hard and what to expect, on an unopened book's page."
+        case .nextRead, .mood: return "Compares the unread books you own, for a mood if you like."
         case .recommendations: return "Picks from your library, and new books you might like."
         case .tags: return "What a book is like, on its page."
         }
     }
 
-    /// The server's switches this one stands for: Ask is one tool here, a conversation and single
-    /// questions there.
-    var together: Set<AIFeature> { self == .ask ? [.ask, .talk] : [self] }
+    /// The server's switches this one stands for: Ask is a conversation and single questions
+    /// there, What to Read Next has its moods apart.
+    var together: Set<AIFeature> {
+        switch self {
+        case .ask: return [.ask, .talk]
+        case .nextRead: return [.nextRead, .mood]
+        default: return [self]
+        }
+    }
     /// Has no switch of its own.
-    var isPart: Bool { self == .talk }
+    var isPart: Bool { self == .talk || self == .mood }
 
     /// The tool this one is opened from: off without it.
     var parent: AIFeature? {

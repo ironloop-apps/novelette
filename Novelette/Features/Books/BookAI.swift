@@ -655,6 +655,8 @@ struct BookTagsRow: View {
                 } else {
                     Button { withAnimation(.snappy) { showNotes = true } } label: {
                         Label("Show Content Notes", systemImage: "eye.slash").font(.footnote.weight(.medium))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("bookdetail.notes.show")

@@ -1,7 +1,8 @@
 import SwiftUI
 
 // "Find in Book" (inside the reader) and "Search Inside Books" (across the library from the
-// Books shelf): semantic/keyword search bounded strictly to what the reader has already read.
+// Books shelf): semantic/keyword search bounded strictly to what the reader has already read. Across
+// the library the same words can be asked too, for a written answer that takes its time.
 
 @MainActor
 @Observable
@@ -140,16 +141,27 @@ struct BookFindView: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: BookFindSession
     var sectionLabel: (Int) -> String? = { _ in nil }
+    /// Across the library: opens a passage a written answer names.
+    var openPassage: ((LibraryAnswer.Citation) -> Void)? = nil
+    /// Opens at the answers, from the notification of one.
+    var answers = false
     let onSelect: (BookFindResult) -> Void
 
     @FocusState private var fieldFocused: Bool
+    @State private var path: [Page] = []
+    @State private var opened = false
+    private enum Page: Hashable { case answers }
 
     private var isCrossBook: Bool { session.publicationId == nil }
+    /// The written answers, where they are offered.
+    private var asks: LibraryAskSession? { isCrossBook && openPassage != nil && app.shelves.shows(.libraryAsk) ? app.shelves.libraryAsk : nil }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Group {
+                    if let asks { askRow(asks) }
+                    if isCrossBook, session.results.isEmpty { crossBookStatus }
                     if session.searching, !session.results.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
@@ -188,7 +200,8 @@ struct BookFindView: View {
                 }
                 .readerCards()
             }
-            .overlay { emptyOrStatusOverlay }
+            .scrollDismissesKeyboard(.interactively)
+            .overlay { if !isCrossBook { emptyOrStatusOverlay } }
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
             .readerSurfaceInside()
             .navigationTitle(isCrossBook ? "Search Inside Books" : "Find in Book")
@@ -199,14 +212,104 @@ struct BookFindView: View {
                         .accessibilityIdentifier("find.done")
                 }
             }
-            .onAppear {
-                configureFallback()
-                if session.results.isEmpty && !session.hasSearched {
-                    fieldFocused = true
+            .navigationDestination(for: Page.self) { _ in
+                LibraryAnswersView(done: { dismiss() }) { cite in
+                    dismiss()
+                    openPassage?(cite)
                 }
             }
+            .onAppear {
+                configureFallback()
+                if answers, path.isEmpty, !opened {
+                    path = [.answers]
+                } else if !opened, session.results.isEmpty && !session.hasSearched {
+                    fieldFocused = true
+                }
+                opened = true
+            }
         }
+        .modifier(AnswersKept(session: asks))
+        // The notification of an answer, tapped with the search open.
+        .onChange(of: asks?.focus) { _, id in if id != nil { path = [.answers] } }
         .presentationDetents(isCrossBook ? [.large] : [.medium, .large])
+    }
+
+    // MARK: Written answers
+
+    /// First in the list: the words in the field, asked; under them the last question asked, or how many.
+    @ViewBuilder private func askRow(_ asks: LibraryAskSession) -> some View {
+        let offer = LibraryAskLogic.offer(session.query, on: true)
+        if offer != nil || !asks.items.isEmpty {
+            Section {
+                if let offer {
+                    Button { ask(offer, asks) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: BookAction.ask.icon).foregroundStyle(Color.accentColor).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ask: “\(offer)”").font(.body.weight(.medium)).foregroundStyle(Color.primary).lineLimit(3)
+                                Text("A written answer from everything you've read").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if asks.sending { ProgressView().controlSize(.small) }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(asks.sending)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("find.ask")
+                    if let error = asks.error {
+                        Text(error).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("find.ask.error")
+                    }
+                }
+                if !asks.items.isEmpty {
+                    NavigationLink(value: Page.answers) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "clock").foregroundStyle(.secondary).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(asks.items.contains(where: \.isPending) ? "An answer is being written" : "Your answers")
+                                    .font(.body)
+                                Text(asks.items[0].question).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("find.answers")
+                }
+            }
+            .onChange(of: session.query) { _, _ in asks.clearError() }
+        }
+    }
+
+    private func ask(_ question: String, _ asks: LibraryAskSession) {
+        fieldFocused = false
+        Task { if await asks.send(question) { path = [.answers] } }
+    }
+
+    /// In the list, under the way to ask, not over it.
+    private var crossBookStatus: some View {
+        Section {
+            VStack(spacing: 12) {
+                emptyOrStatusOverlay
+                if asks != nil, !session.hasSearched, !session.searching, session.query.isEmpty {
+                    ForEach(Array(LibraryAskLogic.examples.enumerated()), id: \.offset) { index, example in
+                        Button(example) {
+                            session.query = example
+                            fieldFocused = true
+                        }
+                        .multilineTextAlignment(.center)
+                        .glassButton()
+                        .accessibilityIdentifier("find.example.\(index)")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     /// One book at a time and off the main thread: each is megabytes to read and strip of its tags.
@@ -243,7 +346,7 @@ struct BookFindView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField(isCrossBook ? "Search across your books" : "Find in book", text: $session.query)
+            TextField(asks != nil ? "Search or ask" : isCrossBook ? "Search across your books" : "Find in book", text: $session.query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(false)
                 .submitLabel(.search)
@@ -438,6 +541,22 @@ struct BookFindView: View {
             } description: {
                 Text("Describe a scene, a person or an idea. Only searches what you've read.")
             }
+        }
+    }
+}
+
+/// The written answers are followed while the sheet is open, whichever of its pages shows.
+private struct AnswersKept: ViewModifier {
+    let session: LibraryAskSession?
+
+    func body(content: Content) -> some View {
+        if let session {
+            content
+                .answersOnScreen("ask_library")
+                .task { await session.load() }
+                .onDisappear { session.close() }
+        } else {
+            content
         }
     }
 }

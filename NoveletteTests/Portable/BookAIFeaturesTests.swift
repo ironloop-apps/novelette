@@ -208,7 +208,7 @@ final class BookAIFeaturesTests: XCTestCase {
 
     func testEverySwitchHasAGroupAndALine() {
         XCTAssertEqual(Set(AIFeature.Group.allCases.flatMap(\.features).flatMap(\.together)), Set(AIFeature.allCases), "every switch is in one row")
-        XCTAssertFalse(AIFeature.Group.reading.features.contains(.talk), "Ask is one tool")
+        XCTAssertFalse(AIFeature.allCases.filter(\.isPart).contains { part in AIFeature.Group.allCases.flatMap(\.features).contains(part) }, "Ask and What to Read Next are one tool each")
         XCTAssertTrue(AIFeature.allCases.allSatisfy { !$0.title.isEmpty && $0.line.count < 70 })
     }
 

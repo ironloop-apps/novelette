@@ -12,7 +12,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case catchUp, before, who, timeline, ask, theories, afterword
+    case catchUp, who, timeline, ask, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -23,7 +23,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     var features: Set<AIFeature> {
         switch self {
         case .catchUp: return CatchUpLogic.features
-        case .before: return [.before]
         case .who: return [.who]
         case .timeline: return [.timeline]
         case .ask: return AIFeature.ask.together
@@ -47,7 +46,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .read: return started ? "Continue Reading" : "Read"
         case .goTo: return "Go To"
         case .find: return "Find in Book"
-        case .before: return "Before You Start"
         case .catchUp: return "Catch Up"
         case .who: return "People"
         case .timeline: return "Timeline"
@@ -71,7 +69,6 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .read: return "book"
         case .goTo: return "list.bullet"
         case .find: return "text.magnifyingglass"
-        case .before: return "sparkles.rectangle.stack"
         case .catchUp: return "signpost.right"
         case .who: return "person.2"
         case .timeline: return "calendar.day.timeline.left"
@@ -141,8 +138,6 @@ struct BookActionFacts: Equatable {
     /// A later volume with earlier ones to catch up on.
     var inSeries = false
     var hasContents = false
-    /// The server answers Before You Start.
-    var beforeAvailable = true
     /// The book jumps in time and has a Timeline; a book told in order has none.
     var timelineReady = false
     var offline: BookOfflineState = .none
@@ -150,7 +145,7 @@ struct BookActionFacts: Equatable {
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.catchUp, .before, .who, .timeline, .ask, .theories, .afterword]
+    static let understanding: [BookAction] = [.catchUp, .who, .timeline, .ask, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -203,7 +198,6 @@ enum BookActions {
         guard !action.features.isDisjoint(with: facts.ai) else { return false }
         if action.needsPlace, !isBegun(facts) { return false }
         switch action {
-        case .before: return facts.context == .bookPage && !isBegun(facts) && facts.beforeAvailable
         // An unopened later volume has the ones before it to catch up on.
         case .catchUp: return isBegun(facts) ? facts.inSeries || !facts.ai.isDisjoint(with: [.previously, .lost]) : facts.inSeries && facts.ai.contains(.series)
         case .timeline: return facts.timelineReady

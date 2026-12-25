@@ -114,7 +114,6 @@ struct BookDetailView: View {
     @State private var showFind = false
     @State private var tool: BookTool?
     @State private var pendingTool: BookTool?
-    @State private var showBefore = false
     @State private var showContents = false
     @State private var expanded = false
     @State private var showCover = false
@@ -164,8 +163,14 @@ struct BookDetailView: View {
                     .accessibilityIdentifier("bookdetail.goto")
                 }
                 .listRowSeparator(.hidden)
-                if app.ai.on(.tags), !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
-                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel,
+                // What kind of read it is, while it is unopened.
+                if offersBefore, let before, before.hasLines {
+                    BookBeforeLines(session: before).listRowSeparator(.hidden)
+                }
+                let tagged = app.ai.on(.tags), tags = tagged ? book.tags ?? [] : []
+                let notes = BeforeLogic.notes(tagged ? book.contentNotes : nil, offersBefore ? before?.before : nil)
+                if !tags.isEmpty || !notes.isEmpty {
+                    BookTagsRow(tags: tags, notes: notes, model: tagged ? book.tagsModel : before?.before?.model,
                                 bookId: book.id, books: app.publications) { tag in
                         router?.push(.bookTag(tag))
                     }
@@ -175,17 +180,11 @@ struct BookDetailView: View {
             if !strip.isEmpty {
                 Section { BookToolStrip(actions: strip, open: perform) }
             }
-            if offersBefore {
-                Section {
-                    BookToolRow(title: "Before You Start", detail: BeforeLogic.subtitle(before?.before), icon: "sparkles.rectangle.stack",
-                                id: "bookdetail.before") { showBefore = true }
-                }
-            }
             // Before the description: on a later volume, catching up comes before reading about it.
             // Once begun, Catch Up is in the strip above.
-            if !started, app.ai.on(.series), let series, SeriesLogic.state(series) != .none {
+            if !started, app.ai.on(.series), let earlier = earlierBooks, SeriesLogic.state(earlier) != .none {
                 Section {
-                    EarlierBooksRow(recap: series) { showCatchUp = true }
+                    EarlierBooksRow(recap: earlier) { showCatchUp = true }
                 }
             }
             if book.finished == true, app.ai.on(.afterword) || app.ai.on(.clues) {
@@ -255,14 +254,12 @@ struct BookDetailView: View {
                        theories: app.ai.on(.theories) ? theories : nil, label: sectionLabel, doors: endingDoors)
                 .environment(app)
         }
-        .modifier(DetailTools(tool: $tool, showBefore: $showBefore, theories: theories, timeline: timeline, before: before,
-                              title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
-                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) },
+        .modifier(DetailTools(tool: $tool, theories: theories, timeline: timeline, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
                               who: ai?.who, upto: timelineUpto,
                               onDismiss: openPendingTool))
         .modifier(DetailAISheets(showCatchUp: $showCatchUp, showWho: $showWho, showAsk: $showAsk,
                                  showFind: $showFind, ai: ai, asking: asking, lost: lost, find: find, label: sectionLabel, look: lookAt,
-                                 askLost: askLost, series: series, order: readingOrder, begun: started, people: people, doors: doors, askDraft: $askDraft,
+                                 askLost: askLost, series: earlierBooks, openVolume: openEarlier, order: readingOrder, begun: started, people: people, doors: doors, askDraft: $askDraft,
                                  isTheorySaved: detailTheorySaved,
                                  saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
                                  loadTheories: loadDetailTheories,
@@ -280,9 +277,18 @@ struct BookDetailView: View {
         .task(id: "\(started) \(book.finished == true) \(book.totalProgression ?? -1) \(readingOrder.count) \(app.readerClosed)") {
             await loadPlace()
         }
-        .task(id: "\(book.finished == true) \(offersBefore) \(app.ai.on(.timeline)) \(readingOrder.count)") {
-            if offersBefore { await before?.look() }
+        .task(id: "\(book.finished == true) \(app.ai.on(.timeline)) \(readingOrder.count)") {
             await loadTimeline()
+        }
+        .task(id: offersBefore) {
+            // This can run before the page's onAppear has made them.
+            makeSessions()
+            guard offersBefore, let before else { return }
+            await before.look()
+            // Not for a page only passed through.
+            guard before.before?.isMissing == true || before.before?.isWriting == true else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if !Task.isCancelled { await before.write() }
         }
         .onChange(of: app.readerClosed) { _, _ in
             guard endingWaits else { return }
@@ -298,13 +304,15 @@ struct BookDetailView: View {
     private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
     private var offersBefore: Bool { app.ai.on(.before) && BeforeLogic.offered(book) && before?.unsupported != true }
 
+    /// The volumes before this one: what is told of them, and for an unopened book the others here.
+    private var earlierBooks: SeriesRecap? { SeriesLogic.joined(series, offersBefore ? before?.before : nil) }
+
     /// What the ••• menu and the strip go by: the saved place, and what is switched on.
     private var facts: BookActionFacts {
         var features = Set(AIFeature.allCases.filter { app.ai.on($0) })
         if asking?.offered != true { features.subtract(AIFeature.ask.together) }
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
-                               inSeries: SeriesLogic.state(series) != .none, hasContents: !navigation.isEmpty,
-                               beforeAvailable: before?.unsupported != true,
+                               inSeries: SeriesLogic.state(earlierBooks) != .none, hasContents: !navigation.isEmpty,
                                timelineReady: timeline?.isReady == true,
                                offline: BookOfflineState.of(book, in: app.books))
     }
@@ -328,7 +336,6 @@ struct BookDetailView: View {
         case .read: app.open(book: book, from: zoomSource)
         case .goTo: showContents = true
         case .find: showFind = true
-        case .before: showBefore = true
         case .catchUp: showCatchUp = true
         case .who: showWho = true
         case .ask: showAsk = true
@@ -530,8 +537,11 @@ struct BookDetailView: View {
         app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, progression: 0), visit: true)
     }
 
+    /// An earlier volume's page, once the sheet it was tapped in has gone.
     private func openEarlier(_ id: String) {
-        if let earlier = app.publications.first(where: { $0.id == id }) { app.open(book: earlier) }
+        guard let earlier = app.publications.first(where: { $0.id == id }) else { return }
+        showCatchUp = false
+        Task { try? await Task.sleep(nanoseconds: 500_000_000); router?.push(.book(earlier)) }
     }
 
     @ViewBuilder private var offlineStatus: some View {
@@ -3785,7 +3795,7 @@ struct BookReaderView: View {
         case .cancelOffline: app.books.cancel(model.book.id)
         case .removeOffline: app.books.remove(model.book.id)
         // The book's page has these (BookActions leaves them out here).
-        case .read, .before, .unfinish, .startOver: break
+        case .read, .unfinish, .startOver: break
         }
     }
 
@@ -3934,19 +3944,14 @@ private struct ToolSheets: ViewModifier {
     }
 }
 
-/// The same from the book's page, and Before You Start.
+/// The same from the book's page.
 private struct DetailTools: ViewModifier {
     @Binding var tool: BookTool?
-    @Binding var showBefore: Bool
     let theories: TheorySession?
     let timeline: TimelineSession?
-    let before: BeforeSession?
-    let title: String
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
     let loadTimeline: () async -> Void
-    let openBook: (String) -> Void
-    let read: () -> Void
     let who: PublicationWho?
     let upto: Int?
     let onDismiss: () -> Void
@@ -3964,9 +3969,6 @@ private struct DetailTools: ViewModifier {
                         }, who: who, upto: upto)
                     }
                 }
-            }
-            .sheet(isPresented: $showBefore) {
-                if let before { BookBeforeView(title: title, session: before, openBook: openBook, read: read) }
             }
     }
 }
@@ -3988,6 +3990,7 @@ private struct DetailAISheets: ViewModifier {
     let look: (PublicationLocator?, Int?) -> Void
     let askLost: () -> Void
     let series: SeriesRecap?
+    let openVolume: (String) -> Void
     let order: [PublicationReadingOrderItem]
     let begun: Bool
     let people: BookPeople?
@@ -4002,7 +4005,7 @@ private struct DetailAISheets: ViewModifier {
         content
             .sheet(isPresented: $showCatchUp) {
                 if let ai {
-                    CatchUpView(session: ai, series: series, lost: lost, ask: askLost, order: order, label: label, people: people, doors: doors, begun: begun).environment(app)
+                    CatchUpView(session: ai, series: series, lost: lost, ask: askLost, order: order, label: label, people: people, doors: doors, begun: begun, openVolume: openVolume).environment(app)
                 }
             }
             .sheet(isPresented: $showWho) {

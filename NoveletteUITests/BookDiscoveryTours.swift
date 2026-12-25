@@ -1,7 +1,7 @@
 import XCTest
 
 /// UI tours for Find in Book, Search Inside Books, the people,
-/// the Books shelf discovery tools row, Pick by Mood, and Year in Books.
+/// the Books shelf discovery tools row, books for a mood, and Year in Books.
 final class BookDiscoveryTours: ScreenshotTests {
     private func showBooksShelf() {
         wait("library.shelf", 10)
@@ -140,7 +140,8 @@ final class BookDiscoveryTours: ScreenshotTests {
         launch(["-aiBooks"])
         showBooksShelf()
         XCTAssertTrue(wait("shelf.tools", 10).exists)
-        XCTAssertTrue(wait("shelf.tools.mood").exists)
+        XCTAssertTrue(wait("shelf.tools.next").exists)
+        for gone in ["mood", "ask"] { XCTAssertFalse(element("shelf.tools.\(gone)").exists, "\(gone) is part of another") }
         XCTAssertTrue(wait("shelf.tools.search").exists)
         XCTAssertTrue(wait("shelf.tools.year").exists)
         snap("tools-01-shelf")
@@ -172,40 +173,44 @@ final class BookDiscoveryTours: ScreenshotTests {
         snap("tools-02-no-shelves")
     }
 
-    // MARK: - Pick by Mood
+    // MARK: - What to Read Next for a mood
 
-    func testPickByMoodAndPolling() {
+    func testAMoodAndPolling() {
         launch()
         showBooksShelf()
-        wait("shelf.tools.mood", 10).tap()
+        wait("shelf.tools.next", 10).tap()
 
-        XCTAssertTrue(wait("mood.field").exists)
+        XCTAssertTrue(wait("next.verdict", 20).exists, "the comparison first")
         let chip = wait("mood.chip.0")
         snap("mood-01-empty")
 
         chip.tap()
         XCTAssertTrue(wait("mood.pending", 10).exists)
         XCTAssertTrue(wait("mood.pick.0").exists)
+        XCTAssertFalse(element("next.verdict").exists, "a mood stands in its place")
         snap("mood-02-pending")
 
         // Closing and reopening preserves the mood and picks up polling.
-        wait("mood.done").tap()
-        XCTAssertTrue(element("mood.field").waitForNonExistence(timeout: 4))
-        wait("shelf.tools.mood").tap()
+        wait("next.done").tap()
+        XCTAssertTrue(element("mood.pick.0").waitForNonExistence(timeout: 4))
+        wait("shelf.tools.next").tap()
         XCTAssertTrue(wait("mood.pick.0", 5).exists)
         XCTAssertTrue(element("mood.pending").waitForNonExistence(timeout: 20), "real picks replace quick ideas")
         XCTAssertTrue(anyText(containing: "Picked for this mood").exists)
         snap("mood-03-ready")
+        wait("mood.chip.0").tap()
+        XCTAssertTrue(wait("next.verdict", 10).exists, "the same chip again brings every book back")
+        wait("mood.chip.0").tap()
 
         wait("mood.pick.0").tap()
         XCTAssertTrue(wait("bookdetail.title", 8).exists)
         snap("mood-04-opened-book")
     }
 
-    func testPickByMoodStates() {
+    func testMoodStates() {
         launch(["-pickState", "slow"])
         showBooksShelf()
-        wait("shelf.tools.mood", 10).tap()
+        wait("shelf.tools.next", 10).tap()
         wait("mood.chip.1").tap()
         XCTAssertTrue(wait("mood.pending", 10).exists)
         snap("mood-05-slow")
@@ -213,7 +218,8 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         launch(["-pickState", "limited"])
         showBooksShelf()
-        wait("shelf.tools.mood", 10).tap()
+        wait("shelf.tools.next", 10).tap()
+        wait("mood.own").tap()
         let field = wait("mood.field")
         field.tap()
         field.typeText("Cosy mystery\n")
@@ -223,7 +229,7 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         launch(["-pickState", "fallback"])
         showBooksShelf()
-        wait("shelf.tools.mood", 10).tap()
+        wait("shelf.tools.next", 10).tap()
         wait("mood.chip.2").tap()
         XCTAssertTrue(wait("mood.pick.0", 10).exists)
         XCTAssertFalse(element("mood.pending").exists)

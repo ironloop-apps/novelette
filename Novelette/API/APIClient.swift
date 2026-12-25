@@ -464,7 +464,7 @@ final class APIClient: @unchecked Sendable {
     }
     func brief(id: String) async throws -> BookBrief { try await get("/api/v1/briefs/\(esc(id))") }
 
-    // Before You Start and Timeline
+    // What an unopened book is like, and Timeline
     /// `write`: have it written now if it isn't yet.
     func before(publicationId: String, write: Bool) async throws -> BookBefore {
         let path = "/api/v1/publications/\(esc(publicationId))/before"
@@ -501,7 +501,7 @@ final class APIClient: @unchecked Sendable {
     }
     func undoWordAnswer() async throws -> PracticeCard { try await send("POST", "/api/v1/wordbank/practice/undo", body: [String: String]()) }
 
-    // Ask Your Library
+    // Written answers over the library
     func askLibrary(question: String) async throws -> LibraryAnswer { try await send("POST", "/api/v1/ask", body: ["question": question]) }
     func libraryAnswer(id: String) async throws -> LibraryAnswer { try await get("/api/v1/asks/\(esc(id))") }
     func libraryAnswers() async throws -> [LibraryAnswer] { try await get("/api/v1/ask", query: ["limit": "30"], as: Items<LibraryAnswer>.self).items ?? [] }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-// "Ask Your Library": a question answered from every book, as far as each has been read.
+// The written answers in Search Inside Books: a question answered from every book, as far as each has
+// been read.
 
 /// The questions and their answers, kept on the shelves so closing the sheet loses nothing.
 @MainActor
@@ -14,7 +15,6 @@ final class LibraryAskSession {
     private(set) var sending = false
     private(set) var error: String?
     private(set) var loadError: String?
-    var draft = "" { didSet { if draft != oldValue { error = nil } } }
     /// An answer opened from its notification: brought into view.
     var focus: String?
     /// How far each book has been read, for the kept copy.
@@ -50,23 +50,28 @@ final class LibraryAskSession {
         poll()
     }
 
-    func send(_ question: String? = nil) async {
-        guard let valid = AskLogic.validate(question ?? draft), !sending else { return }
+    /// True once it is asked: the answers are where it is written.
+    @discardableResult
+    func send(_ question: String) async -> Bool {
+        guard let valid = AskLogic.validate(question), !sending else { return false }
         sending = true
         error = nil
         defer { sending = false }
         do {
             let answer = try await api.askLibrary(question: valid)
             sent.insert(answer.id)
-            if question == nil { draft = "" }
             // Asked again, the one that failed has had its day.
             set([answer] + (open ? items : kept).filter { $0.id != answer.id && !($0.question == valid && !$0.isDone) })
             poll()
+            return true
         } catch is CancellationError {
         } catch {
             self.error = LibraryAskLogic.message(for: (error as? APIError) ?? .status(500))
         }
+        return false
     }
+
+    func clearError() { if error != nil { error = nil } }
 
     private var kept: [LibraryAnswer] { store.read([LibraryAnswer].self, key: "library-asks") ?? [] }
 
@@ -86,7 +91,6 @@ final class LibraryAskSession {
         loading = false
         loaded = false
         sent = []
-        draft = ""
         error = nil
         loadError = nil
     }
@@ -132,89 +136,57 @@ final class LibraryAskSession {
     }
 }
 
-struct LibraryAskView: View {
-    @Environment(\.dismiss) private var dismiss
+/// Every question asked of the library and its answer, the newest first: a page of Search Inside Books.
+struct LibraryAnswersView: View {
     @Environment(AppModel.self) private var app
+    let done: () -> Void
+    /// Leaves the sheet for a passage.
     let openPassage: (LibraryAnswer.Citation) -> Void
-    @FocusState private var typing: Bool
 
     var body: some View {
-        @Bindable var session = app.shelves.libraryAsk
-        NavigationStack {
-            ScrollViewReader { proxy in
-                List {
-                    ForEach(session.items) { item in
-                        Section { row(item) }.id(item.id)
-                    }
-                    if !session.items.isEmpty {
-                        Section {} footer: { Text(footer(session)).accessibilityIdentifier("library.ask.model") }
-                    }
+        let session = app.shelves.libraryAsk
+        ScrollViewReader { proxy in
+            List {
+                ForEach(session.items) { item in
+                    Section { row(item) }.id(item.id)
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .accessibilityIdentifier("library.ask.list")
-                .overlay { if session.items.isEmpty { empty(session) } }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    ToolField(prompt: "Ask about anything you've read", text: $session.draft, limit: AskLogic.maxQuestionLength,
-                              busy: session.sending, error: session.error, id: "library.ask", focus: $typing) {
-                        typing = false
-                        Task { await session.send() }
-                    }
-                }
-                .task(id: "\(session.focus ?? "") \(session.items.contains { $0.id == session.focus })") {
-                    guard let id = session.focus, session.items.contains(where: { $0.id == id }) else { return }
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
-                    session.focus = nil
+                if !session.items.isEmpty {
+                    Section {} footer: { Text(footer(session)).accessibilityIdentifier("library.ask.model") }
                 }
             }
-            .answersOnScreen("ask_library")
-            .themedBackground()
-            .navigationTitle("Ask Your Library")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("library.ask.done")
-                }
+            .accessibilityIdentifier("library.ask.list")
+            .overlay { if session.items.isEmpty { empty(session) } }
+            .task(id: "\(session.focus ?? "") \(session.items.contains { $0.id == session.focus })") {
+                guard let id = session.focus, session.items.contains(where: { $0.id == id }) else { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
+                session.focus = nil
             }
-            .task { await session.load() }
-            .onDisappear { session.close() }
         }
-        .presentationDetents([.large])
+        .themedBackground()
+        .navigationTitle("Answers")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done", action: done).accessibilityIdentifier("library.ask.done")
+            }
+        }
     }
 
     @ViewBuilder private func empty(_ session: LibraryAskSession) -> some View {
-        if !session.loaded && session.loading && session.loadError == nil {
+        if let error = session.loadError {
+            ContentUnavailableView {
+                Label("Can't Show the Answers", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(error).accessibilityIdentifier("library.ask.empty")
+            } actions: {
+                Button("Try Again") { Task { await session.load() } }.glassButton().accessibilityIdentifier("library.ask.reload")
+            }
+        } else if !session.loaded {
             ProgressView()
         } else {
-            GeometryReader { proxy in
-                ScrollView {
-                    ContentUnavailableView {
-                        Label("Ask Your Library", systemImage: "books.vertical.circle")
-                    } description: {
-                        Text(session.loadError ?? "Answers come from every book you've read, each only as far as you got.")
-                            .accessibilityIdentifier("library.ask.empty")
-                    } actions: {
-                        VStack(spacing: 8) {
-                            if session.loadError != nil {
-                                Button("Try Again") { Task { await session.load() } }
-                                    .glassButton()
-                                    .accessibilityIdentifier("library.ask.reload")
-                            }
-                            ForEach(Array(LibraryAskLogic.examples.enumerated()), id: \.offset) { index, example in
-                                Button(example) {
-                                    session.draft = example
-                                    typing = true
-                                }
-                                .multilineTextAlignment(.center)
-                                .glassButton()
-                                .accessibilityIdentifier("library.ask.example.\(index)")
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                }
-                .scrollDismissesKeyboard(.interactively)
-            }
+            ContentUnavailableView("No Answers Yet", systemImage: BookAction.ask.icon,
+                                   description: Text("Ask something in the search field. Answers come from every book you've read, each only as far as you got."))
         }
     }
 
@@ -271,8 +243,5 @@ struct LibraryAskView: View {
         }
     }
 
-    private func open(_ cite: LibraryAnswer.Citation) {
-        dismiss()
-        openPassage(cite)
-    }
+    private func open(_ cite: LibraryAnswer.Citation) { openPassage(cite) }
 }

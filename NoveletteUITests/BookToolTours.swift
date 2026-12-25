@@ -1,6 +1,6 @@
 import XCTest
 
-/// Ask, My Theories, Timeline, Before You Start, Word Practice and Ask Your
+/// Ask, My Theories, Timeline, an unopened book, Word Practice and Ask Your
 /// Library, on iPhone and iPad.
 final class BookToolTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -193,33 +193,26 @@ final class BookToolTours: ScreenshotTests {
         snap("six-12-finished-book-page")
     }
 
-    // MARK: Before You Start
+    // MARK: An unopened book
 
-    func testBeforeYouStart() {
+    /// What kind of read it is stands on the page itself, and the content notes are there once.
+    func testAnUnopenedBookSaysWhatItIs() {
         launch(["-aiBooks"])
         openBookPage("b-3")
         XCTAssertFalse(element("bookdetail.ask").exists, "nothing to ask about before the first page")
+        XCTAssertTrue(wait("before.fact.clock", 10).exists, "how long it takes is known at once")
         snap("six-13-unread-book-page")
-        scrollTo("bookdetail.before").tap()
-        XCTAssertTrue(wait("before.working", 5).exists, "it says it is being written")
-        XCTAssertTrue(wait("before.kind", 25).exists)
-        scrollTo("before.series")
+        XCTAssertTrue(wait("before.kind", 30).exists, "and what kind of read, once it is written")
+        XCTAssertTrue(element("before.fact.gauge.with.needle").exists)
+        XCTAssertTrue(element("before.fact.books.vertical").label.contains("haven't finished"), "a book before it isn't read")
+        XCTAssertFalse(element("bookdetail.notes").exists, "content notes wait for a tap")
+        scrollTo("bookdetail.notes.show").tap()
+        XCTAssertTrue(wait("bookdetail.notes").label.contains("storm"))
         sleep(1)
-        snap("six-14-before")
-        let show = scrollTo("before.notes.show")
-        XCTAssertFalse(element("before.note").exists, "content notes wait for a tap")
-        show.tap()
-        XCTAssertTrue(wait("before.note").exists)
-        snap("six-15-before-notes")
-        wait("before.done").tap()
-        XCTAssertTrue(element("before.kind").waitForNonExistence(timeout: 5))
-        // From its content, which is at the top, a drag down closes a sheet.
-        scrollTo("bookdetail.before").tap()
-        let kind = wait("before.kind", 10)
+        snap("six-14-unread-book-notes")
+        wait("bookdetail.more").tap()
         sleep(1)
-        kind.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-        XCTAssertTrue(kind.waitForNonExistence(timeout: 5), "a drag down on the content closes the sheet")
+        XCTAssertFalse(menuItem("book.before", "Before You Start").exists)
     }
 
     // MARK: Word Practice
@@ -273,24 +266,30 @@ final class BookToolTours: ScreenshotTests {
         snap("six-20-practice-offline")
     }
 
-    // MARK: Ask Your Library
+    // MARK: One search
 
-    func testAskYourLibrary() {
+    /// The words searched for can be asked instead, and the answers stay a tap away.
+    func testTheLibraryIsAskedFromTheSearch() {
         launch(["-aiBooks"])
         wait("library.shelf", 10)
         app.segmentedControls.buttons["Books"].tap()
-        let tool = wait("shelf.tools.ask", 10)
-        if !tool.isHittable { element("shelf.tools.next").swipeLeft() }
-        tool.tap()
-        XCTAssertTrue(wait("library.ask.empty").exists)
-        snap("six-21-library-empty")
-        wait("library.ask.example.0").tap()
-        wait("library.ask.send").tap()
+        wait("shelf.tools.search", 10).tap()
+        XCTAssertTrue(wait("find.example.0").exists)
+        XCTAssertFalse(element("find.answers").exists)
+        snap("six-21-search-empty")
+        element("find.example.0").tap()
+        let ask = wait("find.ask")
+        XCTAssertTrue(ask.label.contains("unreliable narrator"), "the words in the field: \(ask.label)")
+        ask.tap()
         XCTAssertTrue(wait("library.ask.pending").exists)
         XCTAssertTrue(wait("library.ask.answer", 20).exists)
         sleep(1)
         XCTAssertFalse(element("library.ask.cite.3").exists, "a description has no page to open")
         snap("six-22-library-answer")
+        wait("library.ask.done").tap()
+        XCTAssertTrue(element("library.ask.answer").waitForNonExistence(timeout: 5))
+        wait("shelf.tools.search").tap()
+        wait("find.answers", 10).tap()
         wait("library.ask.cite.1").tap()
         wait("book.page", 30)
         XCTAssertTrue(element("ask.stay").waitForExistence(timeout: 10), "a passage is a look-up")
@@ -568,7 +567,12 @@ final class BookToolTours: ScreenshotTests {
         sleep(1)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(wait("shelf.tools.search", 10).exists)
-        XCTAssertFalse(element("shelf.tools.ask").exists)
+        wait("shelf.tools.search").tap()
+        wait("find.field").typeText("map")
+        sleep(1)
+        XCTAssertFalse(element("find.ask").exists, "only the passages")
+        wait("find.done").tap()
+        XCTAssertTrue(element("find.field").waitForNonExistence(timeout: 5))
         tab("Settings").tap()
         scrollTo("settings.wordbank").tap()
         wait("wordbank.kind")
