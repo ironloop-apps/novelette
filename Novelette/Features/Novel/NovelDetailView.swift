@@ -159,6 +159,7 @@ struct NovelDetailPage: View {
             resumeId: resume?.resumeChapterId,
             selecting: selecting,
             selected: selected,
+            searching: searching,
             numberTitles: titleMode == .number,
             download: { id in
                 let downloads = app.downloads
@@ -174,7 +175,7 @@ struct NovelDetailPage: View {
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
                      AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch),
+                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch, term: noMatch ? term : ""),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
                        AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
             jump: jump,
@@ -296,7 +297,7 @@ struct NovelDetailPage: View {
         var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool; var downloads: Bool
     }
     private struct FooterKey: Hashable {
-        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool
+        var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool; var term: String
     }
 
     private var pageHeader: some View {

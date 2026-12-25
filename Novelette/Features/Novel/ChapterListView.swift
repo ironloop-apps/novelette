@@ -14,6 +14,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     var resumeId: String?
     var selecting: Bool
     var selected: Set<String>
+    /// The bar above the chapters is a search field: it stays at the top while it is.
+    var searching: Bool
     var numberTitles: Bool
     var download: (String) -> Download
     /// The values each hosted part shows: it is rebuilt only when its key changes.
@@ -188,6 +190,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             drag.delegate = self
             view.addGestureRecognizer(drag)
             view.panGestureRecognizer.require(toFail: drag)
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardShown), name: UIResponder.keyboardDidShowNotification, object: nil)
             let host = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
                 guard let self else { return }
                 cell.backgroundConfiguration = .clear()
@@ -287,6 +290,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
             states = next
             let ids = list.map(\.id)
+            defer { holdSearch(newRows: ids != rowsHeld); rowsHeld = ids }
             let orderChanged = lastOrderKey != nil && p.orderKey != lastOrderKey
             if orderChanged { revealPending = true }
             lastOrderKey = p.orderKey
@@ -341,6 +345,41 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                   path.section < view.numberOfSections, path.item < view.numberOfItems(inSection: path.section) else { return }
             view.layoutIfNeeded()
             view.scrollToItem(at: path, at: .centeredVertically, animated: false)
+        }
+
+        // MARK: Searching
+
+        private var holdsSearch = false
+        private var rowsHeld: [String] = []
+
+        /// The field goes to the top as the search starts, and back there with each new set of
+        /// results. Left where the row was, on an iPhone the keyboard covered every one of them.
+        private func holdSearch(newRows: Bool) {
+            if parent.searching {
+                guard !holdsSearch || newRows else { return }
+                let starts = !holdsSearch
+                holdsSearch = true
+                raiseSearch(animated: starts)
+            } else if holdsSearch, !revealPending {
+                // Only once the whole list is back: before that the page would drop to its top.
+                holdsSearch = false
+                collectionView?.contentInset.bottom = 0
+            }
+        }
+
+        private func raiseSearch(animated: Bool) {
+            guard let view = collectionView, view.window != nil, let bar = dataSource?.indexPath(for: Self.barId) else { return }
+            view.layoutIfNeeded()
+            guard let frame = view.layoutAttributesForItem(at: bar)?.frame else { return }
+            let top = frame.minY - view.adjustedContentInset.top
+            // Few results, or none, don't fill the page: room below lets the field stay up.
+            view.contentInset.bottom = max(0, top + view.bounds.height - view.contentSize.height)
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: top), animated: animated)
+        }
+
+        /// The page may have been laid out anew for the keyboard, or scrolled by the field itself.
+        @objc private func keyboardShown() {
+            if parent.searching { raiseSearch(animated: false) }
         }
 
         /// If the list was scrolled past the "Chapters" row, put that row back at the top.

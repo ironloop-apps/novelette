@@ -112,12 +112,20 @@ final class NovelEveningTours: ScreenshotTests {
         wait("novel.search").tap()
         element("novel.search").typeText("zzz")
         XCTAssertTrue(app.staticTexts["No chapters found for “zzz”."].waitForExistence(timeout: 4), "nothing found is said")
+        XCTAssertTrue(waitHittable(app.staticTexts["No chapters found for “zzz”."], 3), "in sight, not behind the keyboard")
+        snap("86b-find-nothing")
     }
 
     /// The next ten come at a tap and say so; thousands ask first.
     func testDownloadAheadAndAll() {
         launch(["-largeLibrary"])
-        openFirstNovel()
+        tab("Browse").tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("quill\n")
+        wait("result.n-quill").tap()
+        XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))
         func choose(_ item: String) {
             wait("novel.more").tap()
             let menu = app.buttons["Download"].firstMatch
@@ -130,14 +138,6 @@ final class NovelEveningTours: ScreenshotTests {
         choose("Next 10 Chapters")
         XCTAssertTrue(app.staticTexts["10 chapters queued"].waitForExistence(timeout: 3), "the bar says how many")
         snap("87-queued")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        tab("Browse").tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        search.typeText("quill\n")
-        wait("result.n-quill").tap()
-        XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))
         choose("All Chapters")
         XCTAssertTrue(app.alerts.buttons["Download"].waitForExistence(timeout: 4), "a large download asks first")
         snap("88-large-download")
