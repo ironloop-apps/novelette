@@ -13,12 +13,12 @@ enum LineFill {
     }
 }
 
-/// A language as HTML's `lang` takes it, which hyphens need. English where a book doesn't say.
+/// A language as HTML's `lang` takes it, which hyphens need. Nil when the book doesn't say.
 enum HTMLLanguage {
-    static func tag(_ stated: String?) -> String {
+    static func tag(_ stated: String?) -> String? {
         let tag = (stated ?? "").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
-        guard tag.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil else { return "en" }
+        guard tag.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil else { return nil }
         let known = Locale.canonicalLanguageIdentifier(from: tag)
-        return ["und", "mul", "zxx", "mis", ""].contains(known.lowercased()) ? "en" : known
+        return ["und", "mul", "zxx", "mis", ""].contains(known.lowercased()) ? nil : known
     }
 }

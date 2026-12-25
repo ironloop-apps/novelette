@@ -249,16 +249,28 @@ final class ReadMarksTests: XCTestCase {
         let (box, _) = outbox()
         let transport = HeldTransport()
         let one = ReadMark.chapter("c1", novel: "n", read: true, title: "C++ & \u{201C}One\u{201D}")
-        let through = ReadMark.novel("n", through: "c3", read: true, title: "Chapter 3")
+        let oldStamp = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -120))
+        let through = ReadMark(read: true, novelId: "n", throughId: "c3", at: oldStamp, id: UUID().uuidString, title: "Chapter 3")
         // Stored by earlier versions.
         let old = ReadMark(chapterId: "c9", read: false)
         box.enqueue([one, through, old])
         await box.drain(using: client(transport))
-        XCTAssertEqual(transport.asked.map(query), [["at": one.at!, "title": "C++ & \u{201C}One\u{201D}"],
-                                                    ["at": through.at!, "title": "Chapter 3", "chapter": "c3"], [:]])
+        XCTAssertEqual(transport.asked.map(query), [["title": "C++ & \u{201C}One\u{201D}"],
+                                                    ["at": oldStamp, "title": "Chapter 3", "chapter": "c3"], [:]])
         XCTAssertFalse(transport.asked[0].absoluteString.contains("+"), "a server reads it as a space")
         XCTAssertEqual(ReadMarks.marks(for: list(3), of: list(5), novel: "n", read: true).map(\.title), ["Chapter 3"])
         XCTAssertEqual(ReadMarks.marks(for: [list(3)[1]], of: list(5), novel: "n", read: false).map(\.title), ["Chapter 2"])
+
+        // A mark that failed while offline keeps its clock time even if sent within a minute.
+        let delayed = ReadMark.chapter("c4", novel: "n", read: true, title: "Chapter 4")
+        box.enqueue([delayed])
+        transport.status = 503
+        await box.drain(using: client(transport))
+        XCTAssertEqual(box.pending.first?.delayed, true)
+        transport.asked = []
+        transport.status = 204
+        await box.drain(using: client(transport))
+        XCTAssertEqual(transport.asked.map(query), [["at": delayed.at!, "title": "Chapter 4"]])
     }
 
     func testAMarkNobodyCanPlaceIsDoneAndTold() async {
@@ -325,5 +337,62 @@ final class ReadMarksTests: XCTestCase {
     func testOneOutboxForAFolder() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(ReadOutbox.shared(for: OfflineStore(root: root)) === ReadOutbox.shared(for: OfflineStore(root: root)))
+    }
+
+    func testUnplacedMarkRefreshesListAndRetriesOnce() async {
+        final class ShiftServer: Transport, @unchecked Sendable {
+            var calls: [String] = []
+            var retryApplies = true
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let path = request.url?.path ?? ""
+                calls.append("\(request.httpMethod ?? "") \(path)")
+                let body: Data
+                if path.hasSuffix("/chapters") {
+                    body = Data(#"{"items":[{"id":"c1","novelId":"n","title":"Prologue","number":0},{"id":"c3","novelId":"n","title":"Chapter 2","number":2}]}"#.utf8)
+                } else if path.hasSuffix("/c3") {
+                    body = Data((retryApplies ? #"{"applied":true}"# : #"{"applied":false}"#).utf8)
+                } else {
+                    body = Data(#"{"applied":false}"#.utf8)
+                }
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+
+        let (box, _) = outbox()
+        let server = ShiftServer()
+        var unplaced: [[String]] = []
+        box.onUnplaced = { unplaced.append($0) }
+        box.enqueue([.chapter("c2", novel: "n", read: true, title: "Chapter 2")])
+        let sent = await box.drain(using: client(server))
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.calls, [
+            "POST /api/v1/admin/mark-read/chapter/c2",
+            "GET /api/v1/novels/n/chapters",
+            "POST /api/v1/admin/mark-read/chapter/c3",
+        ])
+        XCTAssertEqual(unplaced, [])
+        XCTAssertTrue(box.pending.isEmpty)
+
+        // When the retried mark still cannot be placed, it stops after one retry and reports unplaced.
+        server.calls = []
+        server.retryApplies = false
+        box.enqueue([.chapter("c2", novel: "n", read: true, title: "Chapter 2")])
+        let retried = await box.drain(using: client(server))
+        XCTAssertFalse(retried)
+        XCTAssertEqual(server.calls.count, 3)
+        XCTAssertEqual(unplaced, [["n"]])
+        XCTAssertTrue(box.pending.isEmpty)
+    }
+
+    func testChaptersOpenedOfflineSendTitleAndTime() async {
+        let (box, _) = outbox()
+        let transport = HeldTransport()
+        box.opened("c2", novel: "n", etag: "\"2\"", title: "Chapter 2")
+        let stamp = box.opened.first?.at
+        XCTAssertEqual(box.opened.first?.title, "Chapter 2")
+        XCTAssertNotNil(stamp)
+        await box.drain(using: client(transport))
+        XCTAssertEqual(transport.asked.map(query), [["at": stamp!, "prefetch": "0", "title": "Chapter 2"]])
+        XCTAssertTrue(box.opened.isEmpty)
     }
 }

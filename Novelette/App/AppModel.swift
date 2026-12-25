@@ -202,6 +202,7 @@ final class AppModel {
             // As it is now, not as it was before the wait; and a slower, older answer changes nothing.
             entry = novelEntry(id)
             guard request > entry.request else { return }
+            let previous = entry.chapters
             entry.request = request
             entry.detail = d
             entry.chapters = l.sorted { $0.number < $1.number }
@@ -216,6 +217,8 @@ final class AppModel {
             entry.error = nil
             store.write(d, key: "novel:\(id)")
             store.write(entry.chapters, key: "chapters:\(id)")
+            let moved = store.followChapters(of: id, in: l, previously: previous)
+            downloads.chaptersMoved(removed: moved.removed, added: moved.added)
             settleCopies(of: id, in: l)
         } catch is CancellationError {
             return
@@ -490,9 +493,13 @@ final class AppModel {
                 + " The server didn't take \(count == 1 ? "it" : "them")."
         }
         outbox.onUnplaced = { [weak self] novels in
+            guard let self else { return }
+            let count = novels.count
+            self.notice = (count == 1 ? "A read mark couldn't be placed." : "Read marks on \(count) novels couldn't be placed.")
+                + " The chapter list changed on the server."
             Task {
-                for id in novels { await self?.loadNovel(id, force: true) }
-                await self?.loadLibrary()
+                for id in novels { await self.loadNovel(id, force: true) }
+                await self.loadLibrary()
             }
         }
         outbox.onSent = { [weak self] in
@@ -526,8 +533,7 @@ final class AppModel {
             Keychain.set(old.baseURL, for: "baseURL")
             Keychain.set(old.apiKey, for: "apiKey")
             defaults.set(true, forKey: "push.carryOver")
-            let step = defaults.string(forKey: LegacySettings.stepKey).flatMap(LegacySettings.Step.init)
-            if step == nil || step == .later { defaults.set(LegacySettings.Step.first.rawValue, forKey: LegacySettings.stepKey) }
+            defaults.set(LegacySettings.Step.first.rawValue, forKey: LegacySettings.stepKey)
             if Keychain.get("baseURL") == old.baseURL, Keychain.get("apiKey") == old.apiKey {
                 defaults.set(true, forKey: LegacyApp.signInDone)
             }
@@ -537,12 +543,13 @@ final class AppModel {
 
     /// Takes over the old app's lock and reader settings, once, into the defaults. Before the lock
     /// is first looked at, so an update in place opens locked.
-    private static func savedSettings(_ defaults: UserDefaults) -> LegacySettings.Plan? {
+    private static func savedSettings(_ defaults: UserDefaults, treatUnreadableAsMissing: Bool = false) -> LegacySettings.Plan? {
         let step = defaults.string(forKey: LegacySettings.stepKey).flatMap(LegacySettings.Step.init)
         guard step != .done, step != .ask else { return nil }
         let files = FileManager.default
-        let store = LegacySettings.store(applicationSupport: files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+        var store = LegacySettings.store(applicationSupport: files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
                                          documents: files.urls(for: .documentDirectory, in: .userDomainMask).first)
+        if treatUnreadableAsMissing, store == .unreadable { store = .missing }
         let plan = LegacySettings.plan(store, step: step, lockChosen: defaults.object(forKey: "lock.enabled") != nil,
                                        readerChosen: defaults.object(forKey: ReaderSettings.storageKey) != nil)
         if let grace = plan.lock {
@@ -557,7 +564,7 @@ final class AppModel {
     /// The same when the app comes on screen, for a start with the device still locked. True when
     /// that turned the lock on.
     func retrySettings() -> Bool {
-        guard !isUITesting, let plan = Self.savedSettings(defaults) else { return false }
+        guard !isUITesting, let plan = Self.savedSettings(defaults, treatUnreadableAsMissing: UIApplication.shared.isProtectedDataAvailable) else { return false }
         if let old = plan.reader { reader = old }
         guard let grace = plan.lock else { return false }
         lockGrace = grace
@@ -860,6 +867,18 @@ final class AppModel {
         let before = novelPages[novel]?.chapters ?? []
         var after = before
         let placed = ReadMarks.apply(marks, to: &after)
+        if !placed {
+            // A mark made from an unsettled downloaded copy carries the copy's old title; keep it
+            // visible on that chapter locally while offline until the server settles it.
+            let index = store.downloadIndex()
+            for mark in marks {
+                guard let id = mark.chapterId, let title = mark.title,
+                      index[id]?.chapterTitle == title,
+                      !after.contains(where: { $0.title == title }),
+                      let i = after.firstIndex(where: { $0.id == id }) else { continue }
+                after[i].lastReadAt = mark.read ? after[i].lastReadAt ?? mark.at ?? ReadMark.stamp() : nil
+            }
+        }
         if !after.isEmpty {
             updateChapters(novel) { $0 = after }
             progress[novel] = Self.resume(progress[novel], novel: novel, in: after)

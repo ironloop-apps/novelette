@@ -53,4 +53,24 @@ final class BookWebGateTests: XCTestCase {
         XCTAssertFalse(gate.loaded)
         XCTAssertFalse(gate.placed)
     }
+
+    func testDeferredPlacementRetriesOnceWindowAndSizeArrive() {
+        var gate = BookWebGate()
+        gate.start(resource: "res-0", token: 1)
+        gate.commit()
+        XCTAssertTrue(gate.beginPlacing(fromReady: true, resource: "res-0", token: 1))
+        XCTAssertFalse(gate.beginRetryPlacement())
+
+        gate.markNeedsRetry()
+        XCTAssertTrue(gate.needsRetry)
+        XCTAssertTrue(gate.beginRetryPlacement())
+        XCTAssertFalse(gate.needsRetry)
+        XCTAssertFalse(gate.beginRetryPlacement())
+
+        // Starting a new round drops any pending retry from the old round.
+        gate.markNeedsRetry()
+        gate.start(resource: "res-1", token: 2)
+        XCTAssertFalse(gate.needsRetry)
+        XCTAssertFalse(gate.beginRetryPlacement())
+    }
 }

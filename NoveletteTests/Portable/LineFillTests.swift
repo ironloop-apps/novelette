@@ -12,6 +12,6 @@ final class LineFillTests: XCTestCase {
     func testABookSaysItsLanguage() {
         XCTAssertEqual(HTMLLanguage.tag("de"), "de")
         XCTAssertEqual(HTMLLanguage.tag(" en_GB "), "en-GB")
-        for odd in [nil, "", "und", "English", "en\" onload=\"x"] { XCTAssertEqual(HTMLLanguage.tag(odd), "en", odd ?? "none") }
+        for odd in [nil, "", "und", "English", "en\" onload=\"x"] { XCTAssertNil(HTMLLanguage.tag(odd), odd ?? "none") }
     }
 }

@@ -1966,8 +1966,11 @@ enum BookHTML {
         let shown = Set(items.map(\.resource.id))
         let marks = chapters.enumerated().filter { shown.contains($0.element.resource) }
             .map { "{i:\($0.offset),r:\(js($0.element.resource)),f:\(js($0.element.fragment ?? ""))}" }.joined(separator: ",")
+        let lang = HTMLLanguage.tag(language)
+        let langAttr = lang.map { " lang=\"\(escapeAttr($0))\"" } ?? ""
+        let hyphens = lang != nil ? "hyphens: auto; -webkit-hyphens: auto;" : "hyphens: none; -webkit-hyphens: none;"
         return """
-        <!DOCTYPE html><html lang="\(escapeAttr(HTMLLanguage.tag(language)))" class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
+        <!DOCTYPE html><html\(langAttr) class="\(paged ? "paged" : "scroll")"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
         <style>\(safePublisher)</style>
         <style>
@@ -1975,7 +1978,7 @@ enum BookHTML {
         html { -webkit-text-size-adjust: 100%; }
         body { font-family: \(family) !important; font-size: \(Int(settings.fontSize))px !important;
                line-height: \(settings.lineSpacing) !important; text-align: \(settings.justify ? "justify" : "start");
-               hyphens: auto; -webkit-hyphens: auto; }
+               \(hyphens) }
         body * { color: inherit !important; background-color: transparent !important; }
         \(widths)
         \(layout)
@@ -2506,13 +2509,20 @@ enum BookHTML {
           });
           if (whole.size <= 3) whole.forEach(links => links.forEach(l => l.removeAttribute('href')));
         });
-        document.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', reflowed); });
+        // Keep the reader's words in place immediately when a late picture arrives so a shown
+        // page never visibly shifts while waiting for a reflow timer.
+        document.querySelectorAll('img').forEach(img => {
+          if (!img.complete) img.addEventListener('load', () => {
+            if (placed && peeked === 0) { clearTimeout(reflowTimer); reflowTimer = null; keepPlace(); }
+            else reflowed();
+          });
+        });
         const frames = () => Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise(r => setTimeout(r, 400))]);
         // What the page has to have before its place can be found: the fonts it is set in, or its
         // pages would be counted in another font. Laying the text out is what asks for them, so
         // that comes first. (document.fonts.ready also waits for every picture.) Pictures get a
-        // moment; one still on its way from the server then moves nothing, as the place is kept by its words.
-        async function settled() {
+        // moment; one still on its way from the server keeps the shown words in place.
+        async function settled(pictureWait) {
           const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
           const fonts = async () => {
             for (let i = 0; i < 3 && document.fonts; i++) {
@@ -2525,7 +2535,7 @@ enum BookHTML {
           const late = Array.from(document.images).filter(i => !i.complete);
           const pictures = Promise.all(late.map(i => new Promise(r => { i.addEventListener('load', r); i.addEventListener('error', r); })));
           await frames();
-          await Promise.all([within(fonts(), 2000), within(pictures, 600)]);
+          await Promise.all([within(fonts(), 2000), within(pictures, pictureWait ?? 600)]);
         }
         // Found; if the screen's insets came in meanwhile, found again before anyone sees it.
         async function inPlace() { await frames(); keepPlace(); await frames(); }
@@ -3229,6 +3239,17 @@ final class BookWKWebView: WKWebView {
     var onKey: ((Key) -> Void)?
     var keysTaken: () -> Bool = { true }
     var rightToLeft = false
+    var onWindowOrSize: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onWindowOrSize?() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if window != nil, bounds.width >= 1 { onWindowOrSize?() }
+    }
 
     /// The chapter reader's keys (see ReaderKeyController), and ⌘F for Find in Book.
     override var keyCommands: [UIKeyCommand]? {
@@ -3344,6 +3365,10 @@ struct BookWebView: UIViewRepresentable {
         web.rightToLeft = paged && settings.rightToLeft
         web.keysTaken = { [weak model = self.model] in model?.keysTaken ?? true }
         web.onKey = { [weak coordinator] in coordinator?.pressed($0) }
+        web.onWindowOrSize = { [weak coordinator, weak web] in
+            guard let web else { return }
+            coordinator?.retryPlacementIfNeeded(web)
+        }
         model.focusPage = { [weak web] in
             guard let web, web.window != nil else { return }
             web.becomeFirstResponder()
@@ -3378,6 +3403,7 @@ struct BookWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        if let bookWeb = web as? BookWKWebView { bookWeb.onWindowOrSize = nil }
         web.stopLoading()
         coordinator.tearDown()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
@@ -3415,10 +3441,13 @@ struct BookWebView: UIViewRepresentable {
         /// The page a turn over the section's edge slid in, beside the web view.
         private var slidIn: UIView?
         private var offsetObservation: NSKeyValueObservation?
+        private var placingTask: Task<Void, Never>?
 
         init(model: BookReaderModel) { self.model = model }
 
         func tearDown() {
+            placingTask?.cancel()
+            placingTask = nil
             gate.invalidate()
             offsetObservation?.invalidate()
             offsetObservation = nil
@@ -3443,7 +3472,7 @@ struct BookWebView: UIViewRepresentable {
                     if scroll.isTracking, !atEnd { self?.model.ai?.dismissCard() }
                     // Dragging, not tracking: a trackpad scrolls without touching.
                     if let self, scroll.isDragging, self.model.app.reader.mode != .paged { self.model.noteScroll() }
-                    guard let self, self.loaded, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking else { return }
+                    guard let self, self.placed, self.model.activeView == ObjectIdentifier(self), self.model.windowed, !self.model.switching, scroll.isTracking else { return }
                     if self.model.app.reader.mode != .paged {
                         if offset.y > size.height - bounds.height + 90 { self.model.boundary(1) }
                         else if offset.y < -90 { self.model.boundary(-1) }
@@ -3463,6 +3492,7 @@ struct BookWebView: UIViewRepresentable {
                 }
             case "position":
                 guard let resource = body["resource"] as? String,
+                      (web?.bounds.width ?? 0) >= 1,
                       gate.acceptsPosition(resource: resource, token: (body["token"] as? NSNumber)?.intValue) else { return }
                 if let d = body["debug"] as? String, d != model.debug { model.debug = d }
                 PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open")
@@ -3560,6 +3590,8 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private func start(_ web: WKWebView) {
+            placingTask?.cancel()
+            placingTask = nil
             gate.start(resource: model.expectedResource, token: model.documentToken)
             setSelection(false)
             highlightDown = false
@@ -3604,17 +3636,21 @@ struct BookWebView: UIViewRepresentable {
 
         /// The text is there: finds the reader's place in it, then shows the page.
         private func place(_ web: WKWebView, round: Int) {
-            Task { [weak self, weak web] in
-                guard let self, let web, round == self.gate.round else { return }
+            placingTask?.cancel()
+            placingTask = Task { [weak self, weak web] in
+                guard let self, let web, !Task.isCancelled, round == self.gate.round else { return }
                 PerfProbe.shared.end("book.webkit"); PerfProbe.shared.begin("book.firstReport")
                 // Its pages can only be counted at the size they will have.
                 for _ in 0..<100 where web.window == nil || web.bounds.width < 1 {
                     try? await Task.sleep(nanoseconds: 20_000_000)
-                    guard round == self.gate.round else { return }
+                    guard !Task.isCancelled, round == self.gate.round else { return }
                 }
-                guard round == self.gate.round, web.window != nil, web.bounds.width >= 1 else { return }
-                _ = try? await web.callAsyncJavaScript("await settled(); return true;", arguments: [:], in: nil, contentWorld: .page)
-                guard round == self.gate.round else { return }
+                if web.window == nil || web.bounds.width < 1 {
+                    self.gate.markNeedsRetry()
+                }
+                let pictureWait = self.cover is UIImageView ? 2000 : 600
+                _ = try? await web.callAsyncJavaScript("await settled(wait); return true;", arguments: ["wait": pictureWait], in: nil, contentWorld: .page)
+                guard !Task.isCancelled, round == self.gate.round else { return }
                 self.gate.markLoaded()
                 self.model.switching = false
                 if let l = self.model.locator {
@@ -3622,14 +3658,17 @@ struct BookWebView: UIViewRepresentable {
                 } else {
                     _ = try? await web.evaluateJavaScript("startLocate()")
                 }
-                guard round == self.gate.round else { return }
+                guard !Task.isCancelled, round == self.gate.round else { return }
                 self.gate.markPlaced()
                 self.model.paintHighlights()
                 let waiting = self.queued
                 self.queued = []
                 for script in waiting { _ = try? await web.evaluateJavaScript(script) }
                 _ = try? await web.callAsyncJavaScript("await inPlace(); return true;", arguments: [:], in: nil, contentWorld: .page)
-                guard round == self.gate.round else { return }
+                guard !Task.isCancelled, round == self.gate.round else { return }
+                // Once uncovered, a late picture keeps the shown words in place instead of jumping to the end.
+                _ = try? await web.evaluateJavaScript("if (held && held.end) { held = null; } true;")
+                guard !Task.isCancelled, round == self.gate.round else { return }
                 self.revealPage()
                 self.model.pageShown()
                 // Opened right at an edge: its first report came before it was in place.
@@ -3637,6 +3676,11 @@ struct BookWebView: UIViewRepresentable {
                 // The keyboard's keys go to the page, unless a panel is open over it.
                 if self.model.activeView == ObjectIdentifier(self), !self.model.keysTaken { self.model.focusPage?() }
             }
+        }
+
+        func retryPlacementIfNeeded(_ web: WKWebView) {
+            guard web.window != nil, web.bounds.width >= 1, gate.beginRetryPlacement() else { return }
+            place(web, round: gate.round)
         }
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

@@ -76,6 +76,13 @@ final class DownloadQueue {
         revision += 1
     }
 
+    func chaptersMoved(removed: Set<String>, added: Set<String>) {
+        guard !removed.isEmpty || !added.isEmpty else { return }
+        downloaded.subtract(removed)
+        downloaded.formUnion(added)
+        revision += 1
+    }
+
     func deleteNovel(_ id: String) {
         cancel(novel: id)
         let ids = store.downloadIndex().values.filter { $0.novelId == id }.map(\.chapterId)

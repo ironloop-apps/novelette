@@ -69,6 +69,9 @@ final class LegacySettingsTests: XCTestCase {
         XCTAssertEqual(plan(.missing, nil), .init(next: .done))
         XCTAssertEqual(plan(locked, .done), .init(next: .done))
         XCTAssertEqual(plan(locked, .ask, lockChosen: true), .init(next: .done))
+        // An old store that stays unreadable when unlocked asks once instead of never.
+        XCTAssertEqual(plan(.missing, .later), .init(next: .ask))
+        XCTAssertEqual(plan(.missing, .later, lockChosen: true), .init(next: .done))
     }
 
     func testGrace() {
@@ -102,12 +105,19 @@ final class BookContentPagesTests: XCTestCase {
         let total: Int, short: Int?
         private let lock = NSLock()
         private(set) var asked: [Int] = []
+        private var inFlight = 0
+        private(set) var peakInFlight = 0
         init(total: Int, short: Int? = nil) { self.total = total; self.short = short }
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let start = Int(query.first { $0.name == "start" }?.value ?? "") ?? 0
-            lock.withLock { asked.append(start) }
-            try await Task.sleep(nanoseconds: UInt64(max(0, 100 - start)) * 300_000)
+            lock.withLock {
+                asked.append(start)
+                inFlight += 1
+                peakInFlight = max(peakInFlight, inFlight)
+            }
+            defer { lock.withLock { inFlight -= 1 } }
+            try await Task.sleep(nanoseconds: UInt64(max(10, 100 - start)) * 300_000)
             let count = min(start == short ? 5 : 32, total - start)
             let items = (start..<start + count).map {
                 ["position": $0, "linear": true, "readable": true, "resource": ["id": "r\($0)", "href": "\($0).xhtml", "mediaType": "x"] as [String: Any]] as [String: Any]
@@ -131,5 +141,9 @@ final class BookContentPagesTests: XCTestCase {
         }
         let found = try await sections(Shelf(total: 100, short: 32))
         XCTAssertEqual(found, (0..<100).map { "r\($0)" }, "a short page leaves no gap")
+        let long = Shelf(total: 320)
+        let longFound = try await sections(long)
+        XCTAssertEqual(longFound, (0..<320).map { "r\($0)" })
+        XCTAssertLessThanOrEqual(long.peakInFlight, 4)
     }
 }

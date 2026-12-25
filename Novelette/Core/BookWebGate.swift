@@ -17,6 +17,7 @@ struct BookWebGate: Equatable {
         committed = false
         loaded = false
         placed = false
+        needsRetry = false
         expectedResource = resource
         expectedToken = token
     }
@@ -33,6 +34,21 @@ struct BookWebGate: Equatable {
             if let expectedResource, resource != expectedResource { return false }
         }
         placing = round
+        return true
+    }
+
+    private(set) var needsRetry = false
+
+    /// Placement ran before the web view had a window or a usable width; retry once it has both.
+    mutating func markNeedsRetry() {
+        guard committed, placing == round else { return }
+        needsRetry = true
+    }
+
+    /// Returns `true` if a deferred placement should re-run now that the web view has a window and size.
+    mutating func beginRetryPlacement() -> Bool {
+        guard committed, needsRetry, placing == round else { return false }
+        needsRetry = false
         return true
     }
 
@@ -57,5 +73,6 @@ struct BookWebGate: Equatable {
         committed = false
         loaded = false
         placed = false
+        needsRetry = false
     }
 }

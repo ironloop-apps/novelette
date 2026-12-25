@@ -200,11 +200,12 @@ final class ReaderModel {
         guard !recorded.contains(id) else { return }
         recorded.insert(id)
         let app = app, held = details[id], novel = novelId
+        let title = held?.title
         Task {
             let fresh: ChapterDetail?
-            do { fresh = try await app.api.openedChapter(id, etag: held?.etag) } catch {
+            do { fresh = try await app.api.openedChapter(id, etag: held?.etag, title: title) } catch {
                 // Told once there is a connection again.
-                if (error as? APIError)?.isOffline == true { app.outbox.opened(id, novel: novel, etag: held?.etag) }
+                if (error as? APIError)?.isOffline == true { app.outbox.opened(id, novel: novel, etag: held?.etag, title: title) }
                 return
             }
             guard let fresh else { return }
@@ -267,6 +268,10 @@ final class ReaderModel {
     /// Nil for one that was in another chapter that had this id.
     func position(of id: String) -> OfflineStore.Position? {
         guard let saved = positions[id] ?? app.store.position(chapter: id) else { return nil }
+        if saved.title == nil, let listed = chapters.first(where: { $0.id == id })?.title,
+           let detail = details[id], listed != detail.title {
+            return nil
+        }
         return details[id].map(saved.isIn) ?? true ? saved : nil
     }
 

@@ -286,6 +286,8 @@ final class ReadOutbox {
     /// What the server needs to count a novel as read lately, as it does when it sends the chapter.
     struct Opened: Codable, Equatable {
         var novelId: String; var chapterId: String; var etag: String?
+        var title: String?
+        var at: String?
         /// How often the server gave no answer in time.
         var tried: Int?
     }
@@ -293,9 +295,9 @@ final class ReadOutbox {
     /// never wait for a chapter its source is slow to give.
     private(set) var opened: [Opened]
 
-    func opened(_ chapter: String, novel: String, etag: String?) {
+    func opened(_ chapter: String, novel: String, etag: String?, title: String? = nil) {
         opened.removeAll { $0.novelId == novel }
-        opened.append(Opened(novelId: novel, chapterId: chapter, etag: etag))
+        opened.append(Opened(novelId: novel, chapterId: chapter, etag: etag, title: title, at: ReadMark.stamp()))
         saveOpened()
     }
 
@@ -337,6 +339,25 @@ final class ReadOutbox {
         return await task.value
     }
 
+    /// Sends the phone's timestamp only for marks made offline (delayed past a failed send, or
+    /// aged more than a minute), so a skewed clock doesn't misdate online marks.
+    static func lateTime(_ mark: ReadMark, now: Date = Date()) -> String? {
+        guard let at = mark.at else { return nil }
+        if mark.delayed == true { return at }
+        guard let made = WireDate.parse(at) else { return at }
+        return now.timeIntervalSince(made) > 60 ? at : nil
+    }
+
+    private func sendMark(_ mark: ReadMark, using api: APIClient) async throws -> Bool {
+        let sentAt = Self.lateTime(mark)
+        if let chapter = mark.chapterId {
+            return try await api.markChapter(chapter, read: mark.read, at: sentAt, title: mark.title)
+        } else if let novel = mark.novelId {
+            return try await api.markNovel(novel, read: mark.read, through: mark.throughId, at: sentAt, title: mark.title)
+        }
+        return true
+    }
+
     private func send(using api: APIClient) async -> Bool {
         var sent = false
         var refused = 0
@@ -349,21 +370,33 @@ final class ReadOutbox {
             if !unplaced.isEmpty { onUnplaced?(unplaced) }
         }
         while true {
-            while let next = pending.first {
+            while var next = pending.first {
                 do {
-                    var applied = true
-                    if let chapter = next.chapterId {
-                        applied = try await api.markChapter(chapter, read: next.read, at: next.at, title: next.title)
-                    } else if let novel = next.novelId {
-                        applied = try await api.markNovel(novel, read: next.read, through: next.throughId, at: next.at, title: next.title)
+                    var applied = try await sendMark(next, using: api)
+                    if !applied {
+                        if next.retried != true, let novel = next.novelId {
+                            let list = try await api.chapters(novel)
+                            if var retargeted = ReadMarks.retarget(next, in: list) {
+                                retargeted.delayed = next.delayed
+                                if let i = pending.firstIndex(of: next) { pending[i] = retargeted; save() }
+                                next = retargeted
+                                applied = try await sendMark(next, using: api)
+                            }
+                        }
+                        if !applied, let novel = next.novelId, !unplaced.contains(novel) { unplaced.append(novel) }
                     }
-                    if !applied, let novel = next.novelId, !unplaced.contains(novel) { unplaced.append(novel) }
-                    sent = true
+                    if applied { sent = true }
                 } catch {
                     // The server will never take it (the chapter is gone): it must not hold up the rest.
                     // Anything else can pass, so it waits, and so does everything after it.
                     guard case .status(let code)? = error as? APIError,
-                          (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else { return sent }
+                          (400..<500).contains(code), ![401, 403, 408, 425, 429].contains(code) else {
+                        if let i = pending.firstIndex(of: next) {
+                            pending[i].delayed = true
+                            save()
+                        }
+                        return sent
+                    }
                     refused += 1
                 }
                 // It may have been replaced by a newer mark meanwhile, which is still to be sent.
@@ -373,7 +406,7 @@ final class ReadOutbox {
             // One at a time, and marks made while it is asked for go before the next.
             guard var next = opened.first else { return sent }
             do {
-                try await api.openedChapter(next.chapterId, etag: next.etag)
+                try await api.openedChapter(next.chapterId, etag: next.etag, title: next.title, at: next.at)
                 sent = true
             } catch let error as APIError {
                 // A server that is down says nothing about the chapter.

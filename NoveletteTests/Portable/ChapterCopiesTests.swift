@@ -86,4 +86,78 @@ final class ChapterCopiesTests: XCTestCase {
         XCTAssertFalse(place("Chapter 2", "b"))
         XCTAssertFalse(place("Chapter 2", nil))
     }
+
+    func testCopiesAndPlacesFollowTheirChapterOnAShift() {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.saveChapter(ChapterDetail(id: "c1", novelId: "n", title: "Chapter 1", number: 1, contentParagraphs: ["One"],
+                                        nextChapter: .init(id: "c2", title: "Chapter 2", number: 2)))
+        store.recordDownload(.init(chapterId: "c1", novelId: "n", novelTitle: "N", chapterTitle: "Chapter 1", number: 1))
+        store.setPosition(.init(offset: 10, fraction: 0.2, title: "Chapter 1", etag: "\"1\""), chapter: "c1")
+
+        store.saveChapter(ChapterDetail(id: "c2", novelId: "n", title: "Chapter 2", number: 2, contentParagraphs: ["Two"],
+                                        previousChapter: .init(id: "c1", title: "Chapter 1", number: 1)))
+        store.recordDownload(.init(chapterId: "c2", novelId: "n", novelTitle: "N", chapterTitle: "Chapter 2", number: 2))
+        store.setPosition(.init(offset: 20, fraction: 0.4, title: "Chapter 2", etag: "\"2\""), chapter: "c2")
+
+        store.setPosition(.init(offset: 30, fraction: 0.6, title: "Chapter 3", etag: "\"3\""), chapter: "c3")
+
+        let oldList = [
+            ChapterSummary(id: "c1", novelId: "n", title: "Chapter 1", number: 1),
+            ChapterSummary(id: "c2", novelId: "n", title: "Chapter 2", number: 2),
+            ChapterSummary(id: "c3", novelId: "n", title: "Chapter 3", number: 3),
+        ]
+        let newList = [
+            ChapterSummary(id: "c1", novelId: "n", title: "Prologue", number: 0),
+            ChapterSummary(id: "c2", novelId: "n", title: "Chapter 1", number: 1),
+            ChapterSummary(id: "c3", novelId: "n", title: "Chapter 2", number: 2),
+            ChapterSummary(id: "c4", novelId: "n", title: "Chapter 3", number: 3),
+        ]
+
+        let moved = store.followChapters(of: "n", in: newList, previously: oldList)
+        store.flush()
+
+        XCTAssertEqual(moved.removed, ["c1"])
+        XCTAssertEqual(moved.added, ["c3"])
+        XCTAssertNil(store.chapter("c1"))
+        XCTAssertEqual(store.chapter("c2")?.title, "Chapter 1")
+        XCTAssertEqual(store.chapter("c2")?.contentParagraphs, ["One"])
+        XCTAssertEqual(store.chapter("c2")?.nextChapter?.id, "c3")
+        XCTAssertEqual(store.chapter("c3")?.title, "Chapter 2")
+        XCTAssertEqual(store.chapter("c3")?.contentParagraphs, ["Two"])
+        XCTAssertEqual(store.chapter("c3")?.previousChapter?.id, "c2")
+        XCTAssertEqual(store.chapter("c3")?.nextChapter?.id, "c4")
+        XCTAssertNil(store.downloadIndex()["c1"])
+        XCTAssertEqual(store.downloadIndex()["c2"]?.chapterTitle, "Chapter 1")
+        XCTAssertEqual(store.downloadIndex()["c3"]?.chapterTitle, "Chapter 2")
+        XCTAssertFalse(store.isOutdated(newList[1]))
+        XCTAssertFalse(store.isOutdated(newList[2]))
+        XCTAssertNil(store.position(chapter: "c1"))
+        XCTAssertEqual(store.position(chapter: "c2")?.offset, 10)
+        XCTAssertEqual(store.position(chapter: "c3")?.offset, 20)
+        XCTAssertEqual(store.position(chapter: "c4")?.offset, 30)
+    }
+
+    func testPreBuildPlaceWithoutTitleFollowsOrIsDroppedAfterShift() {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.setPosition(.init(offset: 11, fraction: 0.2), chapter: "c1")
+        store.setPosition(.init(offset: 33, fraction: 0.5), chapter: "c3")
+        let oldList = [
+            ChapterSummary(id: "c1", novelId: "n", title: "Chapter 1", number: 1),
+            ChapterSummary(id: "c2", novelId: "n", title: "Chapter 2", number: 2),
+            ChapterSummary(id: "c3", novelId: "n", title: "Removed", number: 3),
+        ]
+        let newList = [
+            ChapterSummary(id: "c1", novelId: "n", title: "Prologue", number: 0),
+            ChapterSummary(id: "c2", novelId: "n", title: "Chapter 1", number: 1),
+            ChapterSummary(id: "c3", novelId: "n", title: "Chapter 2", number: 2),
+        ]
+
+        store.followChapters(of: "n", in: newList, previously: oldList)
+        store.flush()
+
+        XCTAssertNil(store.position(chapter: "c1"))
+        XCTAssertEqual(store.position(chapter: "c2")?.offset, 11)
+        XCTAssertEqual(store.position(chapter: "c2")?.title, "Chapter 1")
+        XCTAssertNil(store.position(chapter: "c3"), "not kept for another chapter after shift")
+    }
 }

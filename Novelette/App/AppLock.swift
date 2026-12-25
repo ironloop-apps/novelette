@@ -27,8 +27,14 @@ final class AppLock {
     init(app: AppModel, scene: UIWindowScene) {
         self.app = app
         self.scene = scene
+        carryOverIfNeeded()
         update()
         track()
+    }
+
+    private func carryOverIfNeeded() {
+        app.retrySignIn()
+        if app.retrySettings() { locked = true }
     }
 
     /// Settings can turn the lock on or off at any time.
@@ -66,10 +72,10 @@ final class AppLock {
             app.store.flush() // iOS may end the app without another word
             if app.lockEnabled && app.lockGrace == 0 { locked = true }
         case .inactive:
+            carryOverIfNeeded()
             obscured = true // hide content in the app switcher
         case .active:
-            app.retrySignIn()
-            if app.retrySettings() { locked = true }
+            carryOverIfNeeded()
             // Only a real return from the background prompts. The Face ID sheet itself also
             // goes inactive and active, and must not re-prompt after a cancel.
             let returned = backgroundedAt != nil
@@ -113,10 +119,17 @@ final class AppLock {
 
 extension AppLock {
     /// Turning it on takes the same proof as opening it, so nobody locks themselves out.
-    static func turnOn(_ app: AppModel) {
+    static func turnOn(_ app: AppModel, then onSuccess: (@MainActor () -> Void)? = nil) {
         let context = LAContext()
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on app lock") { ok, _ in
-            DispatchQueue.main.async { if ok { MainActor.assumeIsolated { app.lockEnabled = true } } }
+            DispatchQueue.main.async {
+                if ok {
+                    MainActor.assumeIsolated {
+                        app.lockEnabled = true
+                        onSuccess?()
+                    }
+                }
+            }
         }
     }
 
@@ -132,8 +145,7 @@ extension AppLock {
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Not Now", style: .cancel) { _ in app.asksAboutLock = false })
         let on = UIAlertAction(title: "Turn On", style: .default) { _ in
-            app.asksAboutLock = false
-            Self.turnOn(app)
+            Self.turnOn(app) { app.asksAboutLock = false }
         }
         alert.addAction(on)
         alert.preferredAction = on

@@ -68,8 +68,8 @@ enum LegacySettings {
         let first = step == .first
         switch store {
         case .missing:
-            // Signed in from the old app, but its files are gone: whether it was locked can't be known.
-            return Plan(next: first && !lockChosen ? .ask : .done)
+            // Signed in from the old app, or its store was there earlier: whether it was locked can't be known.
+            return Plan(next: (first || step == .later) && !lockChosen ? .ask : .done)
         case .unreadable:
             return Plan(next: first ? .first : .later)
         case .found(let values):

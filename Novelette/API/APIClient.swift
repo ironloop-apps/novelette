@@ -222,8 +222,9 @@ final class APIClient: @unchecked Sendable {
     /// Tells the server a chapter held here was opened, without having it sent again. The chapter
     /// comes back only if the server's is another one. `record` false: only asks whether it is.
     @discardableResult
-    func openedChapter(_ id: String, etag: String?, record: Bool = true) async throws -> ChapterDetail? {
-        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))", query: ["prefetch": "0", "record": record ? nil : "0"], etag: etag)
+    func openedChapter(_ id: String, etag: String?, record: Bool = true, title: String? = nil, at: String? = nil) async throws -> ChapterDetail? {
+        let reply = try await answer("GET", "/api/v1/chapters/\(esc(id))",
+                                     query: ["prefetch": "0", "record": record ? nil : "0", "title": title, "at": at], etag: etag)
         guard !reply.same else { return nil }
         var chapter: ChapterDetail = try decode(reply.data)
         chapter.etag = reply.etag
@@ -342,16 +343,25 @@ final class APIClient: @unchecked Sendable {
     func allPublicationContent(_ id: String) async throws -> PublicationContentPage {
         var page = try await publicationContent(id, start: 0, limit: 32)
         var items = page.items ?? []
-        // The rest are asked for together: a long book is several pages, and one after the other
-        // each cost a trip to the server before the first page could show.
+        // The rest are asked for a few at a time: a long book is several pages, and one after the
+        // other each cost a trip to the server before the first page could show.
         let step = items.count
         if step > 0, step < page.total {
+            let starts = Array(stride(from: step, to: page.total, by: step))
             let rest = try await withThrowingTaskGroup(of: PublicationContentPage.self) { group in
-                for start in stride(from: step, to: page.total, by: step) {
+                var index = 0
+                for _ in 0..<min(4, starts.count) {
+                    let start = starts[index]; index += 1
                     group.addTask { try await self.publicationContent(id, start: start, limit: 32) }
                 }
                 var found: [PublicationContentPage] = []
-                for try await one in group { found.append(one) }
+                for try await one in group {
+                    found.append(one)
+                    if index < starts.count {
+                        let start = starts[index]; index += 1
+                        group.addTask { try await self.publicationContent(id, start: start, limit: 32) }
+                    }
+                }
                 return found.sorted { $0.start < $1.start }
             }
             for next in rest {

@@ -14,6 +14,11 @@ struct ReadMark: Codable, Equatable {
     /// The title of the chapter named, as the server gave it with what the reader saw: an id can be
     /// a place in the source's list, and another chapter's once one is put in before it.
     var title: String?
+    /// Set once a mark has been retargeted against a refreshed list after `applied: false`, so it
+    /// is re-sent at most once.
+    var retried: Bool?
+    /// True once this mark waited through a failed send, so its own clock time is kept.
+    var delayed: Bool?
 
     static func chapter(_ id: String, novel: String?, read: Bool, title: String? = nil) -> ReadMark {
         ReadMark(chapterId: id, read: read, novelId: novel, at: stamp(), id: UUID().uuidString, title: title)
@@ -72,6 +77,20 @@ enum ReadMarks {
             }
         }
         return placed
+    }
+
+    /// Moves a mark that the server couldn't place onto the unique chapter in `list` with the
+    /// same title, if any.
+    static func retarget(_ mark: ReadMark, in list: [ChapterSummary]) -> ReadMark? {
+        guard mark.retried != true, let title = mark.title else { return nil }
+        let matches = list.filter { $0.title == title }
+        guard matches.count == 1 else { return nil }
+        var updated = mark
+        if mark.chapterId != nil { updated.chapterId = matches[0].id }
+        else if mark.throughId != nil { updated.throughId = matches[0].id }
+        else { return nil }
+        updated.retried = true
+        return updated
     }
 
     static func unread(in list: [ChapterSummary]) -> Int {
