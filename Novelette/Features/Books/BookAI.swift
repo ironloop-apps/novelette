@@ -87,8 +87,7 @@ final class BookAIService {
     }
 
     /// Whether a book's AI tools are offered at all. A server that never answered (offline since
-    /// install) still gets them if this book has saved answers. With every tool switched off the
-    /// menu stays for Find in Book, which isn't AI.
+    /// install) still gets them if this book has saved answers.
     func offered(hasData: Bool) -> Bool {
         switch server {
         case .on: return true

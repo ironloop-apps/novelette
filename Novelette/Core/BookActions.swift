@@ -155,8 +155,6 @@ struct BookActionFacts: Equatable {
     /// A later volume with earlier ones to catch up on.
     var inSeries = false
     var hasContents = false
-    /// Find in Book's server is there.
-    var findAvailable = false
     /// The server answers Before You Start.
     var beforeAvailable = true
     /// There are names with ties to map.
@@ -180,7 +178,8 @@ enum BookActions {
         var reading: [BookAction] = []
         if page { reading.append(.read) }
         if facts.hasContents { reading.append(.goTo) }
-        if facts.findAvailable, begun { reading.append(.find) }
+        // Not AI: without the server's search the downloaded text is searched.
+        if begun { reading.append(.find) }
 
         let understand = understanding.filter { shows($0, facts) }
 

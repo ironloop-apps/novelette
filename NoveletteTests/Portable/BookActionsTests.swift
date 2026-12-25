@@ -11,7 +11,7 @@ final class BookActionsTests: XCTestCase {
     private func page(started: Bool = true, finished: Bool = false, ai: Set<AIFeature>? = nil,
                       offline: BookOfflineState = .none) -> BookActionFacts {
         BookActionFacts(context: .bookPage, ai: ai ?? allAI, started: started, finished: finished, hasContents: true,
-                        findAvailable: true, offline: offline)
+                        offline: offline)
     }
 
     func testABookBegunListsEveryActionInThreeGroups() {
@@ -66,7 +66,7 @@ final class BookActionsTests: XCTestCase {
     }
 
     func testTheReaderHasTheSameMenuForItsOwnPlace() {
-        var reader = BookActionFacts(context: .reader, ai: allAI, hasContents: true, findAvailable: true, offline: .current)
+        var reader = BookActionFacts(context: .reader, ai: allAI, hasContents: true, offline: .current)
         reader.timelineReady = true
         XCTAssertEqual(actions(reader, .reading), [.goTo, .find], "the book is open already")
         XCTAssertEqual(actions(reader, .understand), [.previously, .lost, .who, .timeline, .ask, .talk, .theories],

@@ -195,6 +195,20 @@ final class BookAskTours: ScreenshotTests {
         snap("ask-12-ai-off")
     }
 
+    /// Put away while it is being written, an explanation says when it is there.
+    func testAnExplanationComesOverThePage() {
+        launch(["-explainDemo"])
+        openBook("b-1")
+        openReader()
+        wait("explain.done", 10).tap()
+        XCTAssertTrue(element("explain.done").waitForNonExistence(timeout: 4))
+        XCTAssertTrue(wait("ask.banner.view", 30).exists, "the banner comes")
+        snap("explain-03-banner")
+        wait("ask.banner.view").tap()
+        XCTAssertTrue(wait("explain.text", 10).exists, "and leads to it")
+        wait("explain.done").tap()
+    }
+
     /// (e) Explain sheet opened via -explainDemo renders the passage and explanation.
     func testExplainDemo() {
         launch(["-explainDemo"])

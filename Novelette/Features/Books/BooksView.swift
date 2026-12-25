@@ -291,7 +291,7 @@ struct BookDetailView: View {
         if ask?.featureDisabled == true { features.remove(.ask) }
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
                                inSeries: SeriesLogic.state(series) != .none, hasContents: !navigation.isEmpty,
-                               findAvailable: ai?.offered ?? false, beforeAvailable: before?.unsupported != true,
+                               beforeAvailable: before?.unsupported != true,
                                castReady: castMap != nil, timelineReady: timeline?.isReady == true,
                                offline: BookOfflineState.of(book, in: app.books))
     }
@@ -1728,7 +1728,9 @@ final class BookReaderModel {
     /// Small at the foot of the page while the controls are away; nil where something else is said there.
     var footText: String? {
         guard isShown, app.reader.mode == .paged, app.reader.showProgress, page != nil,
-              !visiting, wayBack == nil, otherDevice == nil, notice == nil else { return nil }
+              !visiting, wayBack == nil, otherDevice == nil, notice == nil,
+              ai?.card == nil, ai?.seriesOffer == nil, ai?.endOffer != true,
+              ask?.unseen == nil, ask?.unseenExplanation == nil, talk?.unseen == nil else { return nil }
         guard chapterIndex != nil else { return readoutText(.page) }
         if let chapterPlace { return PlaceLogic.pagesLeft(chapterPlace.count - chapterPlace.page) }
         // The whole book laid out: counted where the chapter's end is in this section.
@@ -2675,10 +2677,11 @@ enum BookHTML {
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
         // and about a finger on a highlight (its tap must not also turn the page).
-        let lastSel = false;
+        let lastSel = false, lastSelText = '';
         document.addEventListener('selectionchange', () => {
           const s = window.getSelection(), on = !!(s && !s.isCollapsed);
-          if (on !== lastSel) { lastSel = on; post({ type: 'selection', active: on }); }
+          const text = on ? s.toString().slice(0, 120) : '';
+          if (on !== lastSel || text !== lastSelText) { lastSel = on; lastSelText = text; post({ type: 'selection', active: on, text }); }
         });
         let hlDown = false;
         document.addEventListener('touchstart', (e) => {
@@ -2926,7 +2929,7 @@ struct BookReaderView: View {
             .onChange(of: panelOpen) { _, open in
                 if !open { Task { try? await Task.sleep(nanoseconds: 600_000_000); if !panelOpen { model?.focusPage?() } } }
             }
-            .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.ai?.offered == true { showFind = true } }
+            .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.html != nil { showFind = true } }
             .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
     }
 
@@ -2996,6 +2999,11 @@ struct BookReaderView: View {
             )
             .readerPanelScheme(palette)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let model, model.offerExplain, let ask = model.ask, let ready = ask.unseenExplanation {
+            AskAnswerBanner(title: "Your explanation is ready", question: ready.selection.text,
+                            view: { ask.dismissExplainBanner(); model.explain(ready.selection) }, close: { ask.dismissExplainBanner() })
+                .readerPanelScheme(palette)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, model.offerTalk, let talk = model.talk, let unseen = talk.unseen {
             AskAnswerBanner(question: unseen.question, view: { talk.dismissBanner(); tool = .talk }, close: { talk.dismissBanner() })
                 .readerPanelScheme(palette)
@@ -3331,7 +3339,7 @@ struct BookReaderView: View {
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
-                               findAvailable: offered, castReady: model.ai?.whoState == .ready,
+                               castReady: model.ai?.whoState == .ready,
                                timelineReady: model.offerTimeline, lostInBar: wide && model.offerLost,
                                offline: BookOfflineState.of(model.book, in: app.books))
     }
@@ -3650,6 +3658,13 @@ final class BookWKWebView: WKWebView {
     var onMenu: ((String) -> Void)?
     var offerExplain = false
     var offerWho = false
+    /// The words selected, as the page tells: a moment after they are, when the menu may be up already.
+    var selectedText = "" {
+        didSet {
+            guard offerWho, WhoLogic.looksLikeName(selectedText) != WhoLogic.looksLikeName(oldValue) else { return }
+            UIMenuSystem.context.setNeedsRebuild()
+        }
+    }
 
     // MARK: Keyboard
 
@@ -3724,7 +3739,11 @@ final class BookWKWebView: WKWebView {
         }
         if offerWho {
             let who = UIAction(title: "Who Is This?", image: UIImage(systemName: "person.crop.circle.badge.questionmark")) { [weak self] _ in self?.onMenu?("who") }
-            children.append(who)
+            if WhoLogic.looksLikeName(selectedText) {
+                children.insert(who, at: 0)
+            } else {
+                children.append(who)
+            }
         }
         let menu = UIMenu(title: "", options: .displayInline, children: children)
         if builder.menu(for: .standardEdit) != nil {
@@ -3944,6 +3963,7 @@ struct BookWebView: UIViewRepresentable {
                 guard placed else { return }
                 model.notePageTurn()
             case "selection":
+                (web as? BookWKWebView)?.selectedText = (body["text"] as? String) ?? ""
                 setSelection((body["active"] as? Bool) ?? false)
             case "highlightTouch":
                 highlightDown = (body["down"] as? Bool) ?? false
@@ -3975,6 +3995,7 @@ struct BookWebView: UIViewRepresentable {
         private func setSelection(_ on: Bool) {
             if hasSelection && !on { selectionClearedAt = Date() }
             hasSelection = on
+            if !on { (web as? BookWKWebView)?.selectedText = "" }
             stack?.pan.isEnabled = !on
             bookCurl?.setSelectionActive(on)
         }

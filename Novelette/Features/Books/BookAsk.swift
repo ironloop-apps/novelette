@@ -21,16 +21,29 @@ final class BookAskSession {
     private(set) var submitError: String? = nil
     /// Set if the server answers 501; hides both Ask the Book and Explain for this session.
     private(set) var featureDisabled = false
+    struct UnseenExplanation: Equatable {
+        let selection: BookSelection
+        let explanation: BookExplanation
+    }
+
     /// An answer that finished while the sheet was closed, driving the unobtrusive banner.
     private(set) var unseen: BookAnswer? = nil
+    /// An explanation that finished after the reader closed its sheet.
+    private(set) var unseenExplanation: UnseenExplanation? = nil
+
+    /// The answer left for a passage it points at: coming back, the sheet opens there. Not once a
+    /// newer one has come.
+    @ObservationIgnored var left: String?
 
     private(set) var explanations: [String: BookExplanation] = [:]
     private(set) var explanationErrors: [String: String] = [:]
 
     @ObservationIgnored private var sheetOpen = false
+    @ObservationIgnored private var openExplainKey: String?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private var bannerTimer: Task<Void, Never>?
+    @ObservationIgnored private var explainBannerTimer: Task<Void, Never>?
     @ObservationIgnored private var explanationTasks: [String: Task<Void, Never>] = [:]
 
     init(bookId: String, service: BookAIService, api: APIClient, store: OfflineStore) {
@@ -84,6 +97,7 @@ final class BookAskSession {
         guard sheetOpen != open else { return }
         sheetOpen = open
         if open {
+            if hasNewAnswer { left = nil }
             dismissBanner()
             markSeen()
             loadHistoryIfNeeded()
@@ -130,6 +144,7 @@ final class BookAskSession {
         do {
             let answer = try await api.ask(publicationId: bookId, question: valid)
             guard !closed else { return false }
+            left = nil
             setUnread(unread + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
@@ -158,6 +173,7 @@ final class BookAskSession {
             let answer = try await api.ask(publicationId: bookId, question: failedItem.question)
             guard !closed else { return }
             items.removeAll { $0.id == failedItem.id }
+            left = nil
             setUnread(unread.filter { $0 != failedItem.id } + [answer.id])
             upsert(answer)
             if AskLogic.isPending(answer.status) {
@@ -206,7 +222,7 @@ final class BookAskSession {
         let resource = selection.resource
         let progression = selection.progression
         explanationTasks[key] = Task { [weak self] in
-            await self?.runExplain(key: key, text: clamped, resource: resource, progression: progression)
+            await self?.runExplain(key: key, selection: selection, text: clamped, resource: resource, progression: progression)
         }
     }
 
@@ -215,8 +231,34 @@ final class BookAskSession {
         explanations[explainKey(selection)] = explanation
     }
 
+    func setExplainOpen(_ selection: BookSelection, open: Bool) {
+        let key = explainKey(selection)
+        if open {
+            openExplainKey = key
+            if let unseen = unseenExplanation, explainKey(unseen.selection) == key {
+                dismissExplainBanner()
+            }
+        } else if openExplainKey == key {
+            openExplainKey = nil
+        }
+    }
+
+    func dismissExplainBanner() {
+        explainBannerTimer?.cancel()
+        explainBannerTimer = nil
+        if unseenExplanation != nil {
+            withAnimation(.snappy) { unseenExplanation = nil }
+        }
+    }
+
     /// Whether the banner over the page will say that this one is answered.
-    func announces(_ id: String) -> Bool { !closed && items.contains { $0.id == id && AskLogic.isPending($0.status) } }
+    func announces(_ id: String) -> Bool {
+        !closed && (
+            items.contains { $0.id == id && AskLogic.isPending($0.status) }
+                // Only while it is being waited for: shut and opened again, the book has let it go.
+                || explanations.contains { $0.value.id == id && AskLogic.isPending($0.value.status) && explanationTasks[$0.key] != nil }
+        )
+    }
 
     func retryExplain(_ selection: BookSelection) {
         let key = explainKey(selection)
@@ -233,6 +275,8 @@ final class BookAskSession {
         poller = nil
         bannerTimer?.cancel()
         bannerTimer = nil
+        explainBannerTimer?.cancel()
+        explainBannerTimer = nil
         for task in explanationTasks.values { task.cancel() }
         explanationTasks.removeAll()
     }
@@ -250,7 +294,7 @@ final class BookAskSession {
         "\(selection.resource)|\(AskLogic.clampSelection(selection.text))"
     }
 
-    private func runExplain(key: String, text: String, resource: String, progression: Double) async {
+    private func runExplain(key: String, selection: BookSelection, text: String, resource: String, progression: Double) async {
         defer { explanationTasks[key] = nil }
         do {
             var current = try await api.explain(publicationId: bookId, text: text, resourceId: resource, progression: progression)
@@ -272,11 +316,24 @@ final class BookAskSession {
                     // Keep polling after a transient failure.
                 }
             }
+            if !Task.isCancelled, !closed, current.status.lowercased() == "done", openExplainKey != key {
+                showExplainBanner(for: selection, explanation: current)
+            }
         } catch is CancellationError {
         } catch APIError.status(501) {
             featureDisabled = true
         } catch {
             explanationErrors[key] = errorMessage(for: error)
+        }
+    }
+
+    private func showExplainBanner(for selection: BookSelection, explanation: BookExplanation) {
+        explainBannerTimer?.cancel()
+        withAnimation(.snappy) { unseenExplanation = UnseenExplanation(selection: selection, explanation: explanation) }
+        explainBannerTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { self?.unseenExplanation = nil }
         }
     }
 
@@ -405,15 +462,15 @@ struct AskBookView: View {
                     if !session.featureDisabled { inputBar }
                 }
                 .onChange(of: session.items.last?.id) { _, lastId in
-                    scrollToBottom(proxy: proxy, id: lastId)
+                    if session.left == nil { scrollToStart(proxy: proxy, id: lastId) }
                 }
                 .onChange(of: session.items.last?.status) { _, _ in
-                    scrollToBottom(proxy: proxy, id: session.items.last?.id)
+                    if session.left == nil { scrollToStart(proxy: proxy, id: session.items.last?.id) }
                 }
                 .onAppear {
                     session.setSheetOpen(true)
                     if let suggested, draft.isEmpty { draft = suggested }
-                    scrollToBottom(proxy: proxy, id: session.items.last?.id, animated: false)
+                    scrollToStart(proxy: proxy, id: session.left ?? session.items.last?.id, animated: false)
                 }
                 .onDisappear {
                     session.setSheetOpen(false)
@@ -527,7 +584,7 @@ struct AskBookView: View {
                                   let cite = citations.first(where: { $0.number == number }) else {
                                 return .systemAction
                             }
-                            jump(to: cite)
+                            jump(to: cite, in: item)
                             return .handled
                         })
                 }
@@ -536,7 +593,7 @@ struct AskBookView: View {
                         HStack(spacing: 8) {
                             ForEach(Array(citations.enumerated()), id: \.offset) { _, cite in
                                 Button {
-                                    jump(to: cite)
+                                    jump(to: cite, in: item)
                                 } label: {
                                     HStack(spacing: 5) {
                                         Text("\(cite.number)")
@@ -628,7 +685,8 @@ struct AskBookView: View {
         }
     }
 
-    private func jump(to citation: BookAnswer.Citation) {
+    private func jump(to citation: BookAnswer.Citation, in item: BookAnswer) {
+        session.left = item.id
         onJump(citation)
         dismiss()
     }
@@ -662,12 +720,12 @@ struct AskBookView: View {
         return result
     }
 
-    private func scrollToBottom(proxy: ScrollViewProxy, id: String?, animated: Bool = true) {
+    private func scrollToStart(proxy: ScrollViewProxy, id: String?, animated: Bool = true) {
         guard let id else { return }
         if animated {
-            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .bottom) }
+            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .top) }
         } else {
-            proxy.scrollTo(id, anchor: .bottom)
+            proxy.scrollTo(id, anchor: .top)
         }
     }
 }
@@ -714,7 +772,11 @@ struct ExplainSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { session.explain(selection) }
+        .onAppear {
+            session.setExplainOpen(selection, open: true)
+            session.explain(selection)
+        }
+        .onDisappear { session.setExplainOpen(selection, open: false) }
         .answersOnScreen("explain")
     }
 
@@ -774,7 +836,7 @@ struct ExplainSheet: View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
-            Text("Usually a few minutes.")
+            Text("Usually a few minutes. You can keep reading.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -786,6 +848,7 @@ struct ExplainSheet: View {
 /// Quiet banner at the foot of the page when an answer finishes while the Ask sheet is closed.
 /// The transparent spacer above it passes page-turn taps straight through.
 struct AskAnswerBanner: View {
+    var title: String = "Your question is answered"
     let question: String
     let view: () -> Void
     let close: () -> Void
@@ -798,7 +861,7 @@ struct AskAnswerBanner: View {
                     .font(.headline)
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Your question is answered")
+                    Text(title)
                         .font(.subheadline.weight(.semibold))
                     Text(question)
                         .font(.caption)

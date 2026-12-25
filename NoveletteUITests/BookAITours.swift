@@ -343,9 +343,10 @@ final class BookAITours: ScreenshotTests {
         // The ••• menu stays for the book's own actions, with no AI tool in it.
         wait("book.more").tap()
         XCTAssertTrue(menuItem("Mark as Finished").waitForExistence(timeout: 3), "the book's own actions stay")
-        for gone in ["Previously On", "Who's Who", "Ask the Book", "Find in Book"] {
+        for gone in ["Previously On", "Who's Who", "Ask the Book"] {
             XCTAssertFalse(menuItem(gone).exists, "no \(gone) when the server has the feature off")
         }
+        XCTAssertTrue(menuItem("Find in Book").exists, "Find in Book isn't AI")
         snap("ai-13-reader-feature-off")
         tapAt(0.5, 0.8)
         sleep(1)
@@ -534,7 +535,7 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(download.exists, "picking a copy asks first")
         snap("x-15-get-confirm")
         download.tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         sleep(1)
         snap("x-16-get-sent")
         closePanel("getsheet.done", title: "The Glass Lantern")
@@ -557,7 +558,7 @@ final class BookAITours: ScreenshotTests {
         wait("getsheet.get").tap()
         wait("get.candidate.c3", 10).tap()
         wait("get.download", 3).tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         wait("getsheet.done").tap()
         XCTAssertTrue(element("getsheet.done").waitForNonExistence(timeout: 5))
 
@@ -581,7 +582,7 @@ final class BookAITours: ScreenshotTests {
         second.tap()
         wait("get.candidate.c3").tap()
         wait("get.download", 3).tap()
-        waitForStatus("Downloading on your seedbox")
+        waitForStatus("Downloading to your library")
         sleep(1)
         snap("x-32-several-page")
         app.navigationBars["The Cartographer's Daughter"].buttons.firstMatch.tap() // back to the list, where Done is

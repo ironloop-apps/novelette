@@ -113,7 +113,25 @@ final class BookDiscoveryTours: ScreenshotTests {
         offlineField.tap()
         offlineField.typeText("map\n")
         XCTAssertTrue(anyText(containing: "Can't connect").waitForExistence(timeout: 10))
+        XCTAssertTrue(anyText(containing: "isn't downloaded").exists, "and why this device can't search it either")
         snap("find-07-offline")
+        app.terminate()
+
+        // Downloaded, it is searched here, as far as it has been read.
+        launch(["-findState", "offline"])
+        openBook("b-1")
+        wait("bookdetail.more").tap()
+        menuItem("book.download", "Download for Offline").tap()
+        XCTAssertTrue(wait("bookdetail.offline", 15).exists)
+        openReader()
+        openAIMenuEntry("book.find", "Find in Book")
+        let localField = wait("find.field")
+        localField.tap()
+        localField.typeText("lamplighters\n")
+        XCTAssertTrue(wait("find.result.0", 10).exists)
+        XCTAssertTrue(wait("find.localBanner").exists, "it says only downloaded text was searched")
+        XCTAssertFalse(anyText(containing: "Part 3").exists, "nothing unread")
+        snap("find-08-downloaded")
     }
 
     // MARK: - Shelf Tools & Search Inside Books

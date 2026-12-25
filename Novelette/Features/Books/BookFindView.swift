@@ -15,10 +15,13 @@ final class BookFindSession {
     private(set) var index: BookFindIndex? = nil
     private(set) var searching = false
     private(set) var hasSearched = false
+    private(set) var usedLocalFallback = false
     private(set) var error: String? = nil
-    /// Asking again can help: not when search is off on the server or the key is wrong.
+    /// Asking again can help: not when the key is wrong.
     private(set) var canRetry = true
 
+    /// Searches what is downloaded, where the server can't; nil when there is nothing to search.
+    @ObservationIgnored var localSearch: (@MainActor (String) async -> FindLogic.LocalSearchOutput?)?
     @ObservationIgnored private var currentTask: Task<Void, Never>?
 
     init(publicationId: String? = nil, api: APIClient) {
@@ -45,6 +48,7 @@ final class BookFindSession {
         index = nil
         searching = false
         hasSearched = false
+        usedLocalFallback = false
         error = nil
     }
 
@@ -63,15 +67,24 @@ final class BookFindSession {
             lastQuery = valid
             results = response.results ?? []
             index = response.index
+            usedLocalFallback = false
             hasSearched = true
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
+            let apiError = error as? APIError
+            // A wrong key is for the person to put right; anything else the device can do by itself.
+            if apiError != .unauthorized {
+                let found = await localSearch?(valid)
+                guard !Task.isCancelled else { return }
+                if let found, found.booksSearched > 0 { return showLocal(found, for: valid) }
+            }
             // The last search's results would read as this one's.
             results = []
             index = nil
-            switch error as? APIError {
-            case .unauthorized?, .status(501)?: canRetry = false
+            usedLocalFallback = false
+            switch apiError {
+            case .unauthorized?: canRetry = false
             default: canRetry = true
             }
             self.error = errorMessage(for: error)
@@ -79,11 +92,22 @@ final class BookFindSession {
         }
     }
 
+    private func showLocal(_ output: FindLogic.LocalSearchOutput, for valid: String) {
+        lastQuery = valid
+        results = output.results
+        index = nil
+        usedLocalFallback = true
+        error = nil
+        hasSearched = true
+    }
+
     private func errorMessage(for error: Error) -> String {
+        let missing = publicationId == nil ? "no books are downloaded to this device" : "this book isn't downloaded to this device"
+        let hint = publicationId == nil ? "Downloaded books can be searched without it." : "Once downloaded, it can be searched without it."
         switch error as? APIError {
-        case .network?: return "Can't connect right now."
+        case .network?: return "Can't connect to your server, and \(missing). \(hint)"
         case .unauthorized?: return "Unauthorized — check the API key in Settings."
-        case .status(501)?: return "Search isn't turned on."
+        case .status(404)?, .status(501)?: return "Your server has no search, and \(missing). \(hint)"
         default: return "Couldn't search right now."
         }
     }
@@ -117,6 +141,11 @@ struct BookFindView: View {
                             buildingBanner
                         }
                     }
+                    if session.usedLocalFallback, session.hasSearched, !session.results.isEmpty {
+                        Section {
+                            downloadedOnlyBanner
+                        }
+                    }
                     if !session.results.isEmpty {
                         if isCrossBook {
                             crossBookSections
@@ -143,12 +172,43 @@ struct BookFindView: View {
                 }
             }
             .onAppear {
+                configureFallback()
                 if session.results.isEmpty && !session.hasSearched {
                     fieldFocused = true
                 }
             }
         }
         .presentationDetents(isCrossBook ? [.large] : [.medium, .large])
+    }
+
+    /// One book at a time and off the main thread: each is megabytes to read and strip of its tags.
+    @MainActor private func configureFallback() {
+        let app = self.app
+        let publicationId = session.publicationId
+        session.localSearch = { query in
+            let books = Dictionary(app.publications.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            // The last read first, where the results of all of them stop at a number.
+            let ids = publicationId.map { [$0] } ?? app.books.installed.keys.sorted {
+                (books[$0]?.lastReadAt ?? "", $1) > (books[$1]?.lastReadAt ?? "", $0)
+            }
+            let limit = publicationId == nil ? 30 : 20
+            var output = FindLogic.LocalSearchOutput(results: [], booksSearched: 0)
+            for id in ids where output.results.count < limit {
+                guard !Task.isCancelled, let package = await app.books.open(id), let items = package.content.items else { continue }
+                let book = FindLogic.LocalBook(
+                    publicationId: id, title: books[id]?.title ?? package.title, revisionId: package.revisionId, items: items,
+                    navigation: package.navigation, book: books[id],
+                    locator: app.store.read(PublicationLocator.self, key: "book-position:\(id)"),
+                    sectionPosition: app.store.read(Int.self, key: "book-section:\(id)"))
+                let left = limit - output.results.count
+                let found = await Task.detached(priority: .userInitiated) {
+                    FindLogic.searchLocal(query: query, books: [book], singleBook: publicationId != nil, limit: left)
+                }.value
+                output.results += found?.results ?? []
+                output.booksSearched += 1
+            }
+            return output
+        }
     }
 
     private var searchBar: some View {
@@ -197,6 +257,18 @@ struct BookFindView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var downloadedOnlyBanner: some View {
+        Label(
+            isCrossBook
+                ? "Only downloaded books were searched, up to where you've read."
+                : "Only downloaded text was searched, up to where you've read.",
+            systemImage: "arrow.down.circle"
+        )
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("find.localBanner")
     }
 
     @ViewBuilder
@@ -325,6 +397,10 @@ struct BookFindView: View {
             } description: {
                 Text(FindLogic.isIndexBuilding(session.index)
                      ? "Still preparing this book, some passages may be missing."
+                     : session.usedLocalFallback
+                     ? (isCrossBook
+                        ? "Nothing in the downloaded books matched that. Only downloaded books were searched, up to where you've read."
+                        : "Nothing in what you've read matched that. Only downloaded text was searched.")
                      : "Nothing in what you've read matched that.")
             }
             .accessibilityIdentifier("find.none")

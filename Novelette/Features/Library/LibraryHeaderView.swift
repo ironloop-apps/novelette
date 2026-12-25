@@ -55,6 +55,7 @@ final class LibraryHeaderView: UICollectionReusableView {
             return attributes
         }
         categoryButton.tintColor = .label
+        categoryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         categoryButton.showsMenuAsPrimaryAction = true
         categoryButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.categoryItems?() ?? [])
@@ -84,9 +85,13 @@ final class LibraryHeaderView: UICollectionReusableView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         let guide = safeAreaLayoutGuide
-        // Below required, so the stack's own zero height for a hidden row wins.
-        let rowHeight = categoryRow.heightAnchor.constraint(equalToConstant: 44)
+        // Below required, so the stack's own zero height for a hidden row wins while growing for large text.
+        let rowHeight = categoryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         rowHeight.priority = .defaultHigh
+        let categoryTop = categoryButton.topAnchor.constraint(greaterThanOrEqualTo: categoryRow.topAnchor)
+        categoryTop.priority = UILayoutPriority(rawValue: 749)
+        let categoryBottom = categoryButton.bottomAnchor.constraint(lessThanOrEqualTo: categoryRow.bottomAnchor)
+        categoryBottom.priority = UILayoutPriority(rawValue: 749)
         shelvesSlot.translatesAutoresizingMaskIntoConstraints = false
         // Nothing drawn outside it while its height catches up with the shelves.
         shelvesSlot.clipsToBounds = true
@@ -95,6 +100,8 @@ final class LibraryHeaderView: UICollectionReusableView {
         shelvesHeight = slotHeight
         NSLayoutConstraint.activate([
             rowHeight,
+            categoryTop,
+            categoryBottom,
             slotHeight,
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             shelvesSlot.topAnchor.constraint(equalTo: stack.bottomAnchor),
@@ -134,6 +141,11 @@ final class LibraryHeaderView: UICollectionReusableView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { PickerTrace.shared.start(self) }
+    }
+
+    func invalidateTextSizes() {
+        categoryButton.setNeedsUpdateConfiguration()
+        categoryButton.invalidateIntrinsicContentSize()
     }
 
     func configure(_ content: Content) {
