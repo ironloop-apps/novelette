@@ -16,6 +16,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// before) and shared by the scene's screens.
     var app: AppModel?
 
+    override init() {
+        // On CI, XCTest logs heavily from inside the app to a slowly drained terminal: the main
+        // thread stands still for as long as a write blocks, and UI queries time out.
+        if ProcessInfo.processInfo.arguments.contains("-uiTesting") {
+            let log = NSTemporaryDirectory() + "novelette-uitest.log"
+            freopen(log, "a", stderr)
+            freopen(log, "a", stdout)
+        }
+        super.init()
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         app = MainActor.assumeIsolated { AppModel() }
         UNUserNotificationCenter.current().delegate = self

@@ -735,6 +735,8 @@ struct BookTagsRow: View {
                     Label("Content notes: " + notes.joined(separator: ", "), systemImage: "exclamationmark.bubble")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        // One thing to VoiceOver, not a picture and then the words.
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("bookdetail.notes")
                 } else {
                     Button { withAnimation(.snappy) { showNotes = true } } label: {

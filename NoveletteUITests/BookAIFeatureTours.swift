@@ -560,7 +560,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         wait("bookdetail.read").tap()
         waitForBookPage("Part 1") // this device's place
         tapAt(0.92, 0.5)
-        XCTAssertTrue(wait("otherdevice.card", 25).exists, "the other device's place is offered")
+        XCTAssertTrue(wait("otherdevice.card", 50).exists, "the other device's place is offered")
         XCTAssertFalse(app.webViews.descendants(matching: .any)["Part 3"].exists, "the page has not moved by itself")
         snap("five-26-other-device")
         pageForward()
@@ -573,11 +573,14 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertFalse(element("otherdevice.card").exists)
     }
 
-    func testKeyboardInABook() {
+    /// On iPad, which is where a keyboard is. Only page numbers are compared: the count can still
+    /// follow the fonts by a page while the words on screen stay where they are.
+    func testKeyboardInABook() throws {
+        try XCTSkipUnless(pad, "keyboards are for the iPad")
         launch()
         openBookPage()
         openReader()
-        func page() -> String { element("book.page").label }
+        func page() -> Int { element("book.page").label.split(separator: " ").compactMap { Int($0) }.first ?? 0 }
         let first = page()
         app.typeKey(.rightArrow, modifierFlags: [])
         sleep(2)

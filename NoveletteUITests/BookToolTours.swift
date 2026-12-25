@@ -343,14 +343,18 @@ final class BookToolTours: ScreenshotTests {
         launch(["-splitBook", "-readerTheme", "sepia"])
         openBookPage()
         openReader()
-        for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
+        for _ in 0..<25 where !element("afterword.offer").exists {
+            pageForward()
+            waitForBookPage() // the next section takes a while on a slow machine
+        }
         XCTAssertTrue(wait("afterword.offer").exists, "turning past the story's last page offers it")
+        XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 "), "at once, not after the thanks: \(element("book.page").label)")
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].exists, "on the thanks' first page")
         assertSepia(under: element("afterword.offer"), "the end card")
         snap("six-43-story-end")
         XCTAssertTrue(element("end.close").exists)
         pageForward()
-        XCTAssertFalse(element("afterword.offer").exists, "reading the thanks puts it away")
+        XCTAssertTrue(element("afterword.offer").waitForNonExistence(timeout: 4), "reading the thanks puts it away")
         showBookControls()
         wait("book.prev").tap()
         sleep(1)
@@ -381,8 +385,10 @@ final class BookToolTours: ScreenshotTests {
         showBookControls()
         wait("book.settings").tap()
         wait("settings.mode")
-        for _ in 0..<8 where !app.staticTexts["Behaviour"].exists { app.swipeUp() }
-        for _ in 0..<3 { app.swipeUp() }
+        // On iPad they are in a popover, which a swipe on the page behind it closes.
+        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        for _ in 0..<14 where !element("settings.resetReader").exists { area.swipeUp() }
+        area.swipeUp()
         XCTAssertTrue(app.switches["Whole book at once"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["Mark read when going to the next chapter"].exists)
         XCTAssertFalse(app.switches["Copy button in the reader"].exists)

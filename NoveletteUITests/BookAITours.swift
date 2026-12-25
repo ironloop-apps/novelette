@@ -243,12 +243,13 @@ final class BookAITours: ScreenshotTests {
         for _ in 0..<12 where place().page > 1 { back() }
         XCTAssertEqual(place().page, 1, "at the section's first page: \(place().text)")
         back()
-        sleep(5) // the fonts have arrived and the page has settled
+        waitForBookPage("Part 1") // the fonts have arrived and the page has settled
         let now = place()
         snap("ai-15-back-into-last-page")
         XCTAssertGreaterThan(now.count, 1, now.text)
         XCTAssertEqual(now.page, now.count, "the previous section opens at its last page: \(now.text)")
         back()
+        waitForBookPage()
         XCTAssertEqual(place().page, now.count - 1, "and back again is the page before that: \(place().text)")
     }
 

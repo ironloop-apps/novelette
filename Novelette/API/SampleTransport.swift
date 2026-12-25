@@ -254,9 +254,13 @@ struct SampleTransport: Transport {
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
-            // `-otherDevice`: read further on another device, and the server is slow to say so.
+            // `-otherDevice`: read further on another device, and the server is slow to say so. Not at
+            // the first opening, which waits for it; after that slower than the slowest machine
+            // opens the book, or the place is gone to instead of offered.
             if method == "GET", ProcessInfo.processInfo.arguments.contains("-otherDevice") {
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                let first = Sample.firstPlace
+                Sample.firstPlace = false
+                try? await Task.sleep(nanoseconds: first ? 1_000_000_000 : 30_000_000_000)
                 return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0.4, "totalProgression": 0.8,
                                        "updatedAt": Sample.iso(hoursAgo: -1)] as J])
             }
@@ -460,6 +464,9 @@ enum Sample {
         if number == 20 || number == 19 { json["cached"] = true }
         return json
     }
+
+    /// `-otherDevice`: the place hasn't been asked for yet.
+    nonisolated(unsafe) static var firstPlace = true
 
     /// `-splitBook`: files that aren't chapters. One chapter starts two thirds into the first file and
     /// fills the second; the thanks are the third.

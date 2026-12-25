@@ -1127,6 +1127,9 @@ final class BookReaderModel {
     /// turning or scrolling rather than by jumping.
     @ObservationIgnored private var lastChapter: Int?
     @ObservationIgnored private var movedOn = Date.distantPast
+    /// Read on into another section, which is still loading: however long that takes, its first
+    /// page is where the reader turned to.
+    @ObservationIgnored private var readingOn = false
     @ObservationIgnored private var storyEnded = false
     /// Past the story, so nothing is left to spoil. Not merely close to it: the last pages are
     /// where the ending is.
@@ -1136,11 +1139,12 @@ final class BookReaderModel {
     /// is over for them here, not after the last advertisement.
     private func noticeStoryEnd(total: Double) {
         guard visit == nil, let now = chapterIndex else { return }
-        let before = lastChapter
+        let before = lastChapter, turned = readingOn || Date().timeIntervalSince(movedOn) < 5
         lastChapter = now
+        readingOn = false
         let past = storyEnd.map { now > $0 } ?? (total >= 0.99)
         if pastEnd != past { pastEnd = past }
-        guard let storyEnd, !storyEnded, before == storyEnd, now == storyEnd + 1, Date().timeIntervalSince(movedOn) < 5 else { return }
+        guard let storyEnd, !storyEnded, before == storyEnd, now == storyEnd + 1, turned else { return }
         storyEnded = true
         ai?.offerEnd(place: placeKey)
     }
@@ -1166,6 +1170,7 @@ final class BookReaderModel {
         if direction > 0, visit == nil, let chapterPlace, chapterPlace.page >= chapterPlace.count {
             movedOn = Date()
             pick(mark.resource, fragment: mark.fragment)
+            readingOn = true
         } else {
             look(at: mark.resource, fragment: mark.fragment)
         }
@@ -1449,6 +1454,7 @@ final class BookReaderModel {
         let target = sectionIndex + direction
         guard items.indices.contains(target) else { return }
         switching = true
+        readingOn = true
         save()
         chapterReport = nil
         chapterPlace = nil
@@ -1793,6 +1799,7 @@ final class BookReaderModel {
     }
 
     func go(to resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
+        readingOn = false
         if windowed, let i = items.firstIndex(where: { $0.resource.id == resource }), i != sectionIndex {
             // Another section: load it, and the page goes to the locator once it has loaded.
             save()
