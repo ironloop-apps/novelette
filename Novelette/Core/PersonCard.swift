@@ -11,10 +11,12 @@ struct PersonTie: Hashable, Identifiable {
     /// The tie runs from the person the card is about; nil when it runs both ways.
     var outgoing: Bool?
     var since: PublicationWho.Appearance?
+    /// Belongs to a group, or it to them.
+    var member = false
     /// What it was before it changed, the latest first.
     var before: [PublicationRelations.Change] = []
-    var quote: PlacedText?
-    /// Relatives who are something more: "enemy" beside "family".
+    var place: BookPlace?
+    /// Relatives who are something more: "now enemy: testifies against her".
     var besides: String?
 
     var id: String { other }
@@ -30,13 +32,13 @@ struct PersonTie: Hashable, Identifiable {
 
     /// "Works for · hired her".
     var words: String {
-        var parts = [kind == .other ? nil : TieLogic.noun(kind), label, besides].compactMap { $0 }
+        var parts = [member ? "Member" : kind == .other ? nil : TieLogic.noun(kind), label, besides].compactMap { $0 }
         if parts.isEmpty { parts = ["Connected"] }
         return parts.joined(separator: " · ")
     }
 
     /// What fits on a line of the map.
-    var short: String { TieLogic.short(label, kind) }
+    var short: String { member && TieLogic.short(label, .other).isEmpty ? "member" : TieLogic.short(label, kind) }
 }
 
 enum TieLogic {
@@ -90,15 +92,27 @@ enum TieLogic {
             var label = tidy(now.edge.label)
             if let l = label, l.lowercased() == kind.shortLabel || l.lowercased() == kind.rawValue { label = nil }
             var before = (now.edge.history ?? []).filter { ($0.position ?? 0) <= upto }
-            // The history may end with how it stands now.
-            if let last = before.last, RelationKind(raw: last.kind) == kind, tidy(last.label) == tidy(now.edge.label) { before.removeLast() }
-            let beside = now.edge.now.flatMap { ($0.position ?? 0) <= upto ? tidy($0.label) ?? noun(RelationKind(raw: $0.kind)).lowercased() : nil }
-                ?? list.first { $0.edge != now.edge && RelationKind(raw: $0.edge.kind) != kind && kind == .family }.map { noun(RelationKind(raw: $0.edge.kind)).lowercased() }
+            // It ends with how they stand now, which has been said.
+            let present = now.edge.now.map { (RelationKind(raw: $0.kind), tidy($0.label)) } ?? (kind, tidy(now.edge.label))
+            if let last = before.last, RelationKind(raw: last.kind) == present.0, tidy(last.label) == present.1 { before.removeLast() }
+            func also(_ kind: String, _ label: String?) -> String { "now " + ([noun(RelationKind(raw: kind)).lowercased()] + [tidy(label)].compactMap { $0 }).joined(separator: ": ") }
+            let beside = now.edge.now.flatMap { ($0.position ?? 0) <= upto ? also($0.kind, $0.label) : nil }
+                ?? list.first { $0.edge != now.edge && RelationKind(raw: $0.edge.kind) != kind && kind == .family }.map { also($0.edge.kind, nil) }
             let earliest = list.compactMap(\.edge.since).min { $0.position < $1.position }
-            let quote = now.edge.quote.flatMap { ($0.position ?? 0) <= upto ? $0 : nil }
+            let place = now.edge.place.flatMap { $0.position <= upto ? $0 : nil }
             return PersonTie(other: display[other] ?? other, kind: kind, label: label, outgoing: now.edge.directed == true ? now.out : nil,
-                             since: before.isEmpty ? earliest : now.edge.since, before: before.reversed(), quote: quote, besides: beside)
+                             since: before.isEmpty ? earliest : now.edge.since, member: now.edge.member == true, before: before.reversed(), place: place, besides: beside)
         }
+    }
+
+    /// Every kind told of one pair, how they stand now first.
+    static func kinds(_ edges: [PublicationRelations.Edge]) -> [RelationKind] {
+        guard let now = edges.max(by: { rank($0) < rank($1) }) else { return [] }
+        let first = RelationKind(raw: now.kind)
+        var others = Set(edges.map { RelationKind(raw: $0.kind) })
+        if let beside = now.now { others.insert(RelationKind(raw: beside.kind)) }
+        others.remove(first)
+        return [first] + others.sorted { $0.sortOrder < $1.sortOrder }
     }
 
     static func hasTies(_ person: String, in relations: PublicationRelations?) -> Bool {
@@ -120,8 +134,11 @@ struct PersonCard: Equatable {
     /// "Also called Holt".
     var also: String?
     var who: String?
-    /// "Dead · Part 3".
+    /// "Last: hides the bell rope from the magister".
+    var lately: String?
+    /// "Missing, as of Part 2", and where it says so.
     var status: String?
+    var statusPlace: BookPlace?
     /// To the people on the page first; to somebody else only when none of those is tied to them.
     var ties: [PersonTie]
     var isGroup = false
@@ -137,18 +154,20 @@ enum PersonCardLogic {
 
     static func card(_ item: PublicationWho.Item, relations: PublicationRelations?, here: PeopleHere = PeopleHere(), upto: Int = .max,
                      label: (Int) -> String? = { _ in nil }) -> PersonCard {
-        let newest = item.latest.flatMap { ($0.position ?? 0) <= upto ? $0.text : nil }
+        let newest = item.latest.flatMap { ($0.position ?? 0) <= upto ? tidy($0.text) : nil }
         let also = (item.aliases ?? []).filter { TieLogic.key($0) != TieLogic.key(item.name) }
         let status = item.status.flatMap { s -> String? in
-            guard (s.position ?? 0) <= upto, !["alive", "unknown", "active", "none"].contains(s.text.lowercased()) else { return nil }
-            let where_ = s.label ?? s.position.flatMap(label)
-            return [s.text.prefix(1).uppercased() + s.text.dropFirst(), where_].compactMap { $0 }.joined(separator: " · ")
+            guard (s.position ?? 0) <= upto, let state = states[s.state.lowercased()] else { return nil }
+            // What is known so far: the book may yet bring them back.
+            return (tidy(s.place?.sectionLabel) ?? s.position.flatMap(label)).map { "\(state), as of \($0)" } ?? "\(state), as far as you've read"
         }
         return PersonCard(name: item.name, also: also.isEmpty ? nil : "Also called " + also.prefix(3).joined(separator: ", "),
-                          who: tidy(newest) ?? tidy(item.description), status: status,
+                          who: tidy(item.description), lately: newest.map { "Last: " + $0 }, status: status, statusPlace: status == nil ? nil : item.status?.place,
                           ties: tiesHere(TieLogic.ties(of: item.name, in: relations, upto: upto), here: here),
                           isGroup: item.kind?.lowercased() == "group", first: item.firstAppearance)
     }
+
+    private static let states = ["dead": "Dead", "missing": "Missing", "captured": "Captured", "away": "Away"]
 
     /// Somebody the finished chapters don't have.
     static func new(_ name: String) -> PersonCard { PersonCard(name: name, ties: [], isNew: true) }
@@ -216,7 +235,7 @@ enum PersonCardLogic {
 
     /// The cast as the text is searched for it, and with somebody the list doesn't have.
     static func cast(_ who: PublicationWho?, adding name: String? = nil) -> [NamedPerson] {
-        let known = (who?.items ?? []).map { NamedPerson(name: $0.name, aliases: $0.aliases ?? [], kind: $0.kind) }
+        let known = (who?.items ?? []).map { NamedPerson(name: $0.name, aliases: $0.aliases ?? [], forms: $0.names, kind: $0.kind) }
         guard let name else { return known }
         return known + [NamedPerson(name: name)]
     }

@@ -93,7 +93,7 @@ final class PersonCardTests: XCTestCase {
         XCTAssertEqual(clerk?.excerpt, Excerpt(before: "", name: "The clerk", after: " waited."))
         XCTAssertEqual(clerk?.inChapter, true)
         let people = await text.here(cast, here)
-        XCTAssertEqual(people, PeopleHere(page: ["Wren Halloway"], chapter: ["Wren Halloway": 1, "The clerk": 1]))
+        XCTAssertEqual(people, PeopleHere(page: ["Wren Halloway"], pageCounts: ["Wren Halloway": 1], chapter: ["Wren Halloway": 1, "The clerk": 1]))
         let all = await text.all(0, of: cast, here)
         XCTAssertEqual(all.count, 2)
         XCTAssertEqual(all.shown.map(\.position), [1, 0], "the latest first")
@@ -137,10 +137,6 @@ final class PersonCardTests: XCTestCase {
         XCTAssertEqual(told?.excerpt.text, "So the clerk hired Wren at last.")
         let early = await text.together(0, 1, of: cast, in: 0, spot(0, "The clerk woke."))
         XCTAssertNil(early)
-        let quote = await text.passage("the clerk hired Wren", in: 0, all)
-        XCTAssertEqual(quote?.highlight, "the clerk hired Wren")
-        let ahead = await text.passage("the clerk hired Wren", in: 0, spot(0, "The clerk woke."))
-        XCTAssertNil(ahead)
     }
 
     func testSpotsWithoutWords() {
@@ -166,8 +162,11 @@ final class PersonCardTests: XCTestCase {
 
     func testSentences() {
         func excerpt(_ text: String, _ name: String, upTo end: String? = nil) -> String {
-            let t = SectionText(text: text), at = t.find(name)!
-            return t.excerpt(at, upTo: end.map { t.find($0)!.upperBound } ?? t.bytes.count).text
+            func at(_ words: String) -> Range<Int> {
+                let r = text.range(of: words)!
+                return text[..<r.lowerBound].utf8.count..<text[..<r.upperBound].utf8.count
+            }
+            return SectionText(text: text).excerpt(at(name), upTo: end.map { at($0).upperBound } ?? text.utf8.count).text
         }
         XCTAssertEqual(excerpt("It rained. “Go,” said Mr. Pike to J. Hale. Nobody went.", "Pike"), "“Go,” said Mr. Pike to J. Hale.")
         XCTAssertEqual(excerpt("“Who?” “Pike is here!” he said.", "Pike"), "“Pike is here!”")
@@ -203,7 +202,7 @@ final class PersonCardTests: XCTestCase {
         XCTAssertEqual(wren[0].lead, "The clerk to them")
         XCTAssertEqual(wren[1].lead, "With Isolde")
         XCTAssertEqual(wren[1].kind, .family, "family stays family")
-        XCTAssertEqual(wren[1].words, "Family · mother and daughter · enemy")
+        XCTAssertEqual(wren[1].words, "Family · mother and daughter · now enemy")
         XCTAssertEqual(TieLogic.ties(of: "Nobody", in: relations), [])
         XCTAssertEqual(TieLogic.ties(of: "Wren", in: nil), [])
     }
@@ -223,16 +222,19 @@ final class PersonCardTests: XCTestCase {
         XCTAssertEqual(near.who, "Brings commissions.")
         XCTAssertEqual(PersonCardLogic.card(clerk, relations: relations, here: PeopleHere(page: [], chapter: ["Pim": 2])).ties.map(\.other), ["Pim"])
         XCTAssertEqual(PersonCardLogic.card(clerk, relations: relations).ties.map(\.other), ["Wren Halloway"])
-        clerk.latest = PlacedText(text: "Dismissed, and in hiding.", position: 4)
-        clerk.status = PlacedText(text: "missing", position: 4)
+        clerk.latest = .init(text: "hides the bell rope", position: 4)
+        clerk.status = .init(state: "missing", position: 4)
         let now = PersonCardLogic.card(clerk, relations: nil, upto: 4) { "Part \($0 + 1)" }
-        XCTAssertEqual(now.who, "Dismissed, and in hiding.")
-        XCTAssertEqual(now.status, "Missing · Part 5")
+        XCTAssertEqual(now.who, "Brings commissions.")
+        XCTAssertEqual(now.lately, "Last: hides the bell rope")
+        XCTAssertEqual(now.status, "Missing, as of Part 5")
         let before = PersonCardLogic.card(clerk, relations: nil, upto: 3)
-        XCTAssertEqual(before.who, "Brings commissions.")
+        XCTAssertNil(before.lately)
         XCTAssertNil(before.status, "nothing ahead of the reader")
-        clerk.status = PlacedText(text: "alive")
-        XCTAssertNil(PersonCardLogic.card(clerk, relations: nil).status)
+        clerk.status = .init(state: "alive")
+        XCTAssertNil(PersonCardLogic.card(clerk, relations: nil).status, "only what the app has words for")
+        clerk.status = .init(state: "away")
+        XCTAssertEqual(PersonCardLogic.card(clerk, relations: nil).status, "Away, as far as you've read")
         XCTAssertEqual(PersonCardLogic.question(now), "What do I know about The clerk so far?")
         XCTAssertEqual(PersonCardLogic.question(PersonCardLogic.new("Maren")), "Who is Maren?")
     }
@@ -247,38 +249,63 @@ final class PersonCardTests: XCTestCase {
         XCTAssertNil(PersonCardLogic.nameIn(" … "))
     }
 
-    /// The server's newest fields, in any shape it may send them, or none.
+    /// As the server documents them, in a shape nobody knows, or missing.
     func testTheNewFieldsAreOptional() throws {
         let json = """
-        {"upto": 4, "items": [
-          {"name": "A", "status": "dead", "latest": {"text": "Gone.", "position": 3}, "aliases": ["Ay"]},
-          {"name": "B", "status": {"state": "missing", "position": 2, "quote": {"text": "He was gone.", "position": 2}}, "latest": 7, "aliases": null},
-          {"name": "C", "status": {"odd": true}, "firstAppearance": {"position": 1, "label": "Part 2"}},
-          {"name": "D"}]}
+        {"upto": 7, "items": [
+          {"name": "Wren Halloway", "kind": "person", "mentions": 9, "description": "keeper of the bell tower",
+           "firstAppearance": {"position": 1, "label": "Part 1"}, "aliases": ["Wren", "The Night Ringer"],
+           "names": ["Wren Halloway", "The Night Ringer", "Miss Halloway", "Halloway", "Wren"],
+           "latest": {"text": "hides the bell rope from the magister", "position": 7, "label": "Part 2"},
+           "status": {"state": "missing", "position": 6, "place": {"position": 6, "sectionLabel": "Part 2", "quote": "Nobody had seen Wren since the flood.", "locator": {}}}},
+          {"name": "B", "status": "dead", "latest": 7, "aliases": null, "names": "B"},
+          {"name": "C"}]}
         """
         let who = try JSONDecoder().decode(PublicationWho.self, from: Data(json.utf8))
-        XCTAssertEqual(who.items?.count, 4)
-        XCTAssertEqual(who.items?[0].status, PlacedText(text: "dead"))
-        XCTAssertEqual(who.items?[0].latest, PlacedText(text: "Gone.", position: 3))
-        XCTAssertEqual(who.items?[1].status, PlacedText(text: "missing", position: 2, quote: "He was gone."))
+        XCTAssertEqual(who.items?.count, 3)
+        let wren = try XCTUnwrap(who.items?.first)
+        XCTAssertEqual(wren.names?.count, 5)
+        XCTAssertEqual(wren.status?.place?.quote, "Nobody had seen Wren since the flood.")
+        XCTAssertNil(wren.status?.place?.locator, "an empty one opens nothing")
+        XCTAssertEqual(PersonCardLogic.card(wren, relations: nil).status, "Missing, as of Part 2")
+        XCTAssertNil(who.items?[1].status)
         XCTAssertNil(who.items?[1].latest)
-        XCTAssertNil(who.items?[2].status)
         XCTAssertEqual(try JSONDecoder().decode(PublicationWho.self, from: JSONEncoder().encode(who)), who, "kept for offline as it came")
 
         let told = """
-        {"upto": 4, "edges": [
-          {"a": "A", "b": "B", "kind": "ally", "label": "friends now", "directed": false, "since": {"position": 3, "label": "Part 4"},
-           "history": [{"kind": "enemy", "label": "at war", "position": 0}, {"kind": "ally", "label": "friends now", "position": 3}],
-           "quotes": [{"text": "They shook hands.", "position": 3}]},
-          {"a": "A", "b": "C", "kind": "family", "now": {"kind": "enemy", "position": 2}, "history": "none"},
-          {"a": "B", "b": "C", "kind": "rival"}]}
+        {"upto": 7, "nodes": [{"name": "The Guard", "kind": "group"}], "edges": [
+          {"a": "Magister Thule", "b": "Wren", "kind": "ally", "label": "hides her from the guard", "directed": false, "since": {"position": 7, "label": "Part 2"},
+           "place": {"position": 7, "sectionLabel": "Part 2", "quote": "Thule drew the curtain.",
+                     "locator": {"revisionId": "r", "resourceId": "res_9", "href": "p2.xhtml", "position": 7, "progression": 0.41, "highlight": "Thule drew the curtain."}},
+           "history": [{"kind": "enemy", "label": "had her dismissed", "position": 2, "place": {}}, {"kind": "ally", "label": "hides her from the guard", "position": 7, "place": {}}]},
+          {"a": "Ada", "b": "Wren", "kind": "family", "label": "sisters", "since": {"position": 1, "label": "Part 1"}, "place": {},
+           "now": {"kind": "enemy", "label": "testifies against her", "position": 7, "place": {}},
+           "history": [{"kind": "ally", "label": "share a room", "position": 1}, {"kind": "enemy", "label": "testifies against her", "position": 7}]},
+          {"a": "Wren", "b": "The Guard", "kind": "works-for", "directed": true, "member": true},
+          {"a": "Wren", "b": "Pim", "kind": "rival", "history": "none", "place": 4}]}
         """
         let relations = try JSONDecoder().decode(PublicationRelations.self, from: Data(told.utf8))
-        let ties = TieLogic.ties(of: "A", in: relations)
+        let ties = TieLogic.ties(of: "Wren", in: relations)
+        XCTAssertEqual(ties.map(\.other), ["Magister Thule", "Ada", "The Guard", "Pim"])
         XCTAssertEqual(ties[0].before.map(\.kind), ["enemy"])
-        XCTAssertEqual(PersonCardLogic.sinceLine(ties[0]) { _ in nil }, "since Part 4 · before: at war")
-        XCTAssertEqual(ties[0].quote?.text, "They shook hands.")
-        XCTAssertEqual(ties[1].words, "Family · enemy")
-        XCTAssertNil(PersonCardLogic.sinceLine(ties[1]) { _ in nil })
+        XCTAssertEqual(PersonCardLogic.sinceLine(ties[0]) { _ in nil }, "since Part 2 · before: had her dismissed")
+        XCTAssertEqual(ties[0].place?.locator?.progression, 0.41)
+        XCTAssertEqual(ties[1].words, "Family · sisters · now enemy: testifies against her")
+        XCTAssertEqual(PersonCardLogic.sinceLine(ties[1]) { _ in nil }, "since Part 1 · before: share a room")
+        XCTAssertNil(ties[1].place)
+        XCTAssertEqual(ties[2].words, "Member")
+        XCTAssertEqual(ties[2].short, "member")
+        XCTAssertEqual(TieLogic.ties(of: "The Guard", in: relations)[0].lead, "Wren to them")
+        XCTAssertTrue(CastMapLogic.cast(relations: relations, who: nil).people.first { $0.name == "The Guard" }?.isGroup == true)
+        XCTAssertEqual(CastMapLogic.cast(relations: relations, who: nil).ties.count, 4)
+        XCTAssertEqual(ties[3].words, "Rival")
+        XCTAssertNil(PersonCardLogic.sinceLine(ties[3]) { _ in nil })
+    }
+
+    /// The server's own list of how a name is written: nothing is guessed beside it.
+    func testNamesAsTheServerKnowsThem() {
+        let people = [NamedPerson(name: "Grace Holloway", forms: ["Grace Holloway", "Miss Holloway", "Grace"]), NamedPerson(name: "Thomas Holloway", forms: ["Thomas Holloway", "Thomas"])]
+        XCTAssertEqual(named("Then Grace saw Miss Holloway’s hat. Holloway left with grace. Thomas Holloway stayed.", people),
+                       ["Grace Holloway", "Grace Holloway", "Thomas Holloway"])
     }
 }

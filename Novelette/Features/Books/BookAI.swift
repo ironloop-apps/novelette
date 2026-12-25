@@ -488,8 +488,8 @@ struct WhoIsWhoView: View {
         NavigationStack {
             List {
                 Group {
-                    if castMap != nil, query.isEmpty {
-                        Section { CastMapRow { showCastMap = true } }
+                    if castMap != nil, people != nil, query.isEmpty {
+                        Section { CastMapRow { castMap?.start = nil; showCastMap = true } }
                     }
                     if !shown.isEmpty {
                     Section {
@@ -524,7 +524,7 @@ struct WhoIsWhoView: View {
                 await ai?.loadRelations()
                 castMap = CastMapSource.make(relations: ai?.relations, who: who, label: label)
             }
-            .castMap(isPresented: $showCastMap, source: castMap)
+            .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors.map(leaving))
         }
         .presentationDetents([.medium, .large])
     }
@@ -545,6 +545,19 @@ struct WhoIsWhoView: View {
         var doors = doors
         doors.map = castMap == nil ? nil : { name in castMap?.start = name; showCastMap = true }
         return doors
+    }
+
+    /// From the map over this list: that goes first, then the list with whatever it leads to.
+    private func leaving(_ doors: PersonDoors) -> PersonDoors {
+        func after(_ work: @escaping @MainActor () -> Void) {
+            showCastMap = false
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 500_000_000); work() }
+        }
+        var out = doors
+        out.jump = { place, position in after { doors.jump(place, position) } }
+        out.mentions = doors.mentions.map { go in { card in after { go(card) } } }
+        out.ask = doors.ask.map { go in { question in after { go(question) } } }
+        return out
     }
 
     private func rowContent(_ item: PublicationWho.Item) -> some View {

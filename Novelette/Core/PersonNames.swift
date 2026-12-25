@@ -177,6 +177,8 @@ extension NameToken {
 struct NamedPerson: Hashable, Sendable {
     var name: String
     var aliases: [String] = []
+    /// Every way the server knows the book to write them. With these nothing is guessed.
+    var forms: [String]? = nil
     /// As the server has it: person, group, place, ship, term. nil counts as a person.
     var kind: String? = nil
 
@@ -232,7 +234,7 @@ struct NameIndex: Sendable {
 
         for (i, person) in people.enumerated() {
             let own = NameToken.tokens(Array(person.name.utf8))
-            let names = [(own, Strength.own)] + person.aliases.map { (NameToken.tokens(Array($0.utf8)), Strength.alias) }
+            let names = [(own, Strength.own)] + (person.forms ?? person.aliases).map { (NameToken.tokens(Array($0.utf8)), Strength.alias) }
             for (tokens, strength) in names {
                 guard let first = tokens.first else { continue }
                 let led = WhoLogic.articles.contains(first.key)
@@ -241,7 +243,7 @@ struct NameIndex: Sendable {
                 // "Lantern Hall" of "The Lantern Hall".
                 let rest = Array(tokens.dropFirst(led ? 1 : 0))
                 if led, !rest.isEmpty, rest.allSatisfy(\.capital) { add(rest, i, .part) }
-                if person.isPerson { for part in Self.parts(rest) { add(part, i, .part) } }
+                if person.isPerson, person.forms == nil { for part in Self.parts(rest) { add(part, i, .part) } }
             }
         }
         for form in forms.values {

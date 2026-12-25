@@ -34,7 +34,7 @@ final class CastMapTests: XCTestCase {
         XCTAssertEqual(one.nodes?.first?.description, "The keeper.")
         XCTAssertEqual(Set(CastMapLogic.cast(relations: one, who: who).people.map(\.name)), ["Edwin Holt", "Mara Finch", "Ines", "The captain"],
                        "a name two people go by is left alone")
-        XCTAssertEqual(RelationsLogic.groups(for: "Edwin Holt", in: one).flatMap(\.entries).count, 2, "with everyone tied to either name")
+        XCTAssertEqual(TieLogic.ties(of: "Edwin Holt", in: one).count, 2, "with everyone tied to either name")
         XCTAssertEqual(RelationsLogic.canonical(told, who: nil), told)
     }
 
@@ -159,8 +159,6 @@ final class CastMapTests: XCTestCase {
     }
 
     func testTooFewForAMap() {
-        let two = CastMapLogic.cast(relations: relations(2), who: nil)
-        XCTAssertFalse(CastMapLogic.worthAMap(two))
         XCTAssertFalse(CastMapLogic.worthAMap(CastMapLogic.cast(relations: nil, who: nil)))
         XCTAssertTrue(CastMapLogic.worthAMap(CastMapLogic.cast(relations: relations(12), who: nil)))
     }
@@ -171,7 +169,7 @@ final class CastMapTests: XCTestCase {
         for count in [14, 26, 38, 50, 200] {
             let cast = CastMapLogic.shown(all, count: count)
             let names = Set(cast.people.map(\.name))
-            XCTAssertTrue(before.isSubset(of: names), "Show More takes nobody away")
+            XCTAssertTrue(before.isSubset(of: names), "more of them takes nobody away")
             XCTAssertGreaterThanOrEqual(names.count, min(count, 80))
             let tied = Set(cast.ties.flatMap { [$0.a, $0.b] })
             XCTAssertEqual(tied.count, cast.people.count, "nobody without a line")

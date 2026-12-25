@@ -1,9 +1,11 @@
 import SwiftUI
 import UIKit
 
-// The Cast Map: the book's main people on one map, families and allies together, up to where
-// the reader is. Drawn from the saved connections and Who's Who, so it works offline and asks
-// nobody anything. Full screen: moving the map must not pull a sheet down.
+// The Cast Map: who somebody is to the others. It opens on one person, the one asked about or the
+// one this page is about, with the people around them and words on the lines; a tap puts somebody
+// else in the middle. Everyone is its second side (CastMapEveryone.swift). Drawn from the saved
+// connections and Who's Who, up to where the reader is, so it works offline and asks nobody
+// anything. Full screen: moving the map must not pull a sheet down.
 
 /// What the map is drawn from.
 struct CastMapSource {
@@ -16,7 +18,7 @@ struct CastMapSource {
 
     var cast: Cast { CastMapLogic.cast(relations: relations, who: who) }
 
-    /// nil when there are too few connections for a map to say more than a list.
+    /// nil while nobody is anything to anybody.
     static func make(relations: PublicationRelations?, who: PublicationWho?, start: String? = nil, label: @escaping (Int) -> String?) -> CastMapSource? {
         guard let relations = relations.map({ RelationsLogic.canonical($0, who: who) }) else { return nil }
         let source = CastMapSource(relations: relations, who: who, start: start, label: label)
@@ -37,7 +39,7 @@ struct CastMapRow: View {
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Cast Map").font(.body.weight(.semibold)).foregroundStyle(Color.primary)
-                    Text("Everyone so far, and how they're connected").font(.footnote).foregroundStyle(.secondary)
+                    Text("Who is what to whom, so far").font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -51,9 +53,18 @@ struct CastMapRow: View {
 }
 
 extension View {
-    /// Presents the map over a reader's panel or a page, in the same colours.
-    func castMap(isPresented: Binding<Bool>, source: CastMapSource?) -> some View {
-        modifier(CastMapPresenter(shown: isPresented, source: source))
+    /// Presents the map over a reader's panel or a page, in the same colours. `doors`: where the
+    /// cards on it lead; each closes the map first.
+    func castMap(isPresented: Binding<Bool>, source: CastMapSource?, people: BookPeople?, doors: PersonDoors?) -> some View {
+        modifier(CastMapPresenter(shown: isPresented, source: source, people: people, doors: doors))
+    }
+
+    /// A sheet over the map, in the page's colours: a cover's sheets take the window's own.
+    fileprivate func mapSheet(_ surface: Color?, _ card: Color?, _ scheme: ColorScheme) -> some View {
+        preferredColorScheme(surface == nil ? nil : scheme)
+            .environment(\.readerSurface, surface)
+            .environment(\.readerCard, card)
+            .presentationBackground(surface ?? Color(.systemGroupedBackground))
     }
 }
 
@@ -63,11 +74,13 @@ private struct CastMapPresenter: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Binding var shown: Bool
     let source: CastMapSource?
+    let people: BookPeople?
+    let doors: PersonDoors?
 
     func body(content: Content) -> some View {
         content.fullScreenCover(isPresented: $shown) {
-            if let source {
-                CastMapView(source: source)
+            if let source, let people, let doors {
+                CastMapView(source: source, people: people, doors: doors)
                     // A cover takes the window's style, not the page's, as sheets do.
                     .preferredColorScheme(surface == nil ? nil : scheme)
                     .environment(\.readerSurface, surface)
@@ -88,328 +101,178 @@ private struct CastMapPresenter: ViewModifier {
     }
 }
 
-/// One finished layout, with what it was made for.
-private struct CastDrawing {
+/// The cast with its groups, worked out once for as long as the map is open.
+struct MapCast: Sendable {
     var cast: Cast
-    var names: [[String]]
-    var placement: CastMapLayout.Placement
-    /// Which circle each person is in, or nil.
-    var circle: [Int?]
+    var groups: [PeopleGroup]
+    /// Each person's place in `groups`.
+    var groupOf: [Int?]
+
+    init(_ cast: Cast) {
+        self.cast = cast
+        groups = PeopleGroups.make(cast)
+        groupOf = PeopleGroups.index(groups, count: cast.people.count)
+    }
+
+    func place(of name: String?) -> Int? { name.flatMap { name in cast.people.firstIndex { TieLogic.key($0.name) == TieLogic.key(name) } } }
 }
 
 struct CastMapView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.readerSurface) private var surface
-    @Environment(\.readerCard) private var card
+    @Environment(\.readerCard) private var cardColour
 
     let source: CastMapSource
+    let people: BookPeople
+    let doors: PersonDoors
 
-    @State private var everyone = Cast(people: [], ties: [])
-    @State private var story: [Cast] = []
-    @State private var drawing: CastDrawing?
-    /// The screen it was opened on; turning it or sharing it with another app keeps the map.
-    @State private var wide: Bool?
-    @State private var count = 0
-    /// Kinds of connection picked in the legend; none picked shows them all.
-    @State private var picked: Set<RelationKind> = []
-    @State private var selected: String?
-    /// VoiceOver starts on the list, which says everything the map shows.
+    private enum Side: Hashable { case one, everyone }
+
+    @State private var map: MapCast?
+    @State private var side = Side.one
+    /// Everybody who stood in the middle on the way here; the last does now.
+    @State private var trail: [String] = []
+    /// Whose line to the middle was tapped: the card says what is between them.
+    @State private var tied: String?
+    @State private var rest: [MapSpoke] = []
+    @State private var showRest = false
+    @State private var showCard = false
+    /// VoiceOver reads everyone as a list, which says all the map shows.
     @State private var asList = UIAccessibility.isVoiceOverRunning
-    @State private var opened: String?
-    @State private var camera = CastCamera()
-    @State private var legendHeight: CGFloat = 0
-    @State private var cardHeight: CGFloat = 0
+
+    private var centre: String? { trail.last }
+    private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if asList { list } else { map }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) { legend }
-            .themedBackground()
-            // The map is no list: without a colour of its own the navigation stack paints white.
-            .background((surface ?? Color(.systemGroupedBackground)).ignoresSafeArea())
-            .navigationTitle("Cast Map")
-            .modifier(CastSubtitle(text: source.label(source.relations.upto).map { "Up to \($0)" }))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        selected = nil
-                        withAnimation(reduceMotion ? nil : .snappy) { asList.toggle() }
-                    } label: {
-                        Label(asList ? "Show Map" : "Show List", systemImage: asList ? "map" : "list.bullet")
-                    }
-                    .keyboardShortcut("l", modifiers: .command)
-                    .accessibilityIdentifier("castmap.mode")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("castmap.done")
-                }
-            }
-            .navigationDestination(item: $opened) { person in
-                CharacterConnectionsView(person: person, relations: source.relations, label: source.label, surface: surface)
-            }
+            content
+                .safeAreaInset(edge: .top, spacing: 0) { head }
+                .themedBackground()
+                // The map is no list: without a colour of its own the navigation stack paints white.
+                .background { (surface ?? Color(.systemGroupedBackground)).ignoresSafeArea() }
+                .navigationTitle(side == .one ? centre ?? "Cast Map" : "Cast Map")
+                .modifier(CastSubtitle(text: source.label(source.relations.upto).map { "Up to \($0)" }))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { bar }
         }
-        // In the list as well as on the map.
-        .background {
-            Button("Close") { if opened != nil { opened = nil } else if selected != nil { selected = nil } else { dismiss() } }
-                .keyboardShortcut(.cancelAction)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
-        .task(id: count) { await draw() }
+        .background { keys }
+        .sheet(isPresented: $showCard) { fullCard.mapSheet(surface, cardColour, scheme) }
+        .sheet(isPresented: $showRest) { restList.mapSheet(surface, cardColour, scheme) }
+        .task { await open() }
     }
 
-    // MARK: Layout
-
-    private func draw() async {
-        let wide = self.wide ?? (sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad)
-        if self.wide == nil {
-            self.wide = wide
-            everyone = source.cast
-            selected = source.start
-            count = CastMapLogic.firstCount(wide: wide)
-            return // the new count starts this again
+    /// Who stands in the middle is settled once, before anything shows: the one asked for, or who
+    /// this page is about. The page is asked for that, which takes a moment, but no longer.
+    private func open() async {
+        guard map == nil else { return }
+        let relations = source.relations, who = source.who
+        let made = await Task.detached(priority: .userInitiated) { MapCast(CastMapLogic.cast(relations: relations, who: who)) }.value
+        let before = people.looks
+        // Somebody's card has just looked.
+        if source.start == nil || before == 0 { Task { await people.look() } }
+        if source.start == nil {
+            for _ in 0..<24 where people.looks == before { try? await Task.sleep(nanoseconds: 50_000_000) }
+            if UIAccessibility.isVoiceOverRunning { side = .everyone }
         }
-        let everyone = self.everyone, wanted = count, relations = source.relations, who = source.who, had = story
-        let result = await Task.detached(priority: .userInitiated) { () -> (CastDrawing, [Cast]) in
-            let story = had.isEmpty ? CastMapLogic.story(relations: relations, who: who) : had
-            let cast = CastMapLogic.shown(everyone, count: wanted)
-            let names = cast.people.map { CastMapLogic.nameLines($0.name) }
-            let placement = CastMapLayout.place(cast, sizes: names.map(CastDrawingStyle.size), aspect: CastMapLayout.aspect(wide: wide), story: story)
-            var circle = [Int?](repeating: nil, count: cast.people.count)
-            for (i, people) in placement.circles.enumerated() { for p in people { circle[p] = i } }
-            return (CastDrawing(cast: cast, names: names, placement: placement, circle: circle), story)
-        }.value
         guard !Task.isCancelled else { return }
-        story = result.1
-        if let selected, !result.0.cast.people.contains(where: { $0.name == selected }) { self.selected = nil }
-        withAnimation(.easeInOut(duration: 0.25)) { drawing = result.0 }
+        if let first = PersonMapLogic.centre(made.cast, asked: source.start, here: people.here) { trail = [made.cast.people[first].name] }
+        withAnimation(.easeOut(duration: 0.2)) { map = made }
     }
 
-    private var allShown: Bool { (drawing?.cast.people.count ?? 0) >= everyone.people.count || count >= everyone.people.count }
-
-    // MARK: Map
-
-    private var map: some View {
-        ZStack {
-            if let drawing {
-                CastCanvas(drawing: drawing, camera: camera, picked: picked, selected: selected, card: card)
-                    .id(drawing.cast.people.count)
-                    .transition(.opacity)
-                CastScroll(drawing: drawing, camera: camera, bottom: cardHeight, still: reduceMotion) { person in
-                    withAnimation(reduceMotion ? nil : .snappy) { selected = person }
+    @ViewBuilder private var content: some View {
+        if let map {
+            switch side {
+            case .one: onePerson(map)
+            case .everyone:
+                EveryoneView(map: map, source: source, here: people.here, wide: wide, asList: asList, card: { short($0) }) { name in
+                    withAnimation(reduceMotion ? nil : .snappy) { side = .one }
+                    move(to: name)
                 }
-                .accessibilityHidden(true)
-                people(drawing)
-            } else {
-                ProgressView()
             }
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .overlay(alignment: .bottom) { controls }
-        .background { shortcuts }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("castmap.map")
     }
 
-    /// The names for Voice Control, Switch Control and VoiceOver; touches go to the map below.
-    private func people(_ drawing: CastDrawing) -> some View {
-        GeometryReader { space in
-            let screen = CGRect(origin: .zero, size: space.size)
-            ForEach(Array(drawing.cast.people.enumerated()), id: \.element.id) { i, person in
-                let frame = camera.onScreen(drawing.placement.names[i])
-                if camera.scale > 0, screen.intersects(frame) {
-                    Color.clear
-                        .frame(width: frame.width, height: frame.height)
-                        .accessibilityElement()
-                        .accessibilityLabel(person.name)
-                        .accessibilityValue(CastMapLogic.summary(of: i, in: drawing.cast))
-                        .accessibilityAddTraits(person.name == selected ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { selected = person.name }
-                        .accessibilityIdentifier("castmap.person.\(person.name)")
-                        .position(x: frame.midX, y: frame.midY)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
+    // MARK: The bars
 
-    private var controls: some View {
-        VStack(spacing: 10) {
-            HStack {
-                if everyone.people.count > CastMapLogic.firstCount(wide: wide ?? false) {
-                    Button(allShown ? "Show Fewer" : "Show More") {
-                        let wide = self.wide ?? false
-                        count = allShown ? CastMapLogic.firstCount(wide: wide) : count + CastMapLogic.step(wide: wide)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .glassButton()
-                    .accessibilityValue("\(drawing?.cast.people.count ?? 0) of \(everyone.people.count) shown")
-                    .accessibilityIdentifier("castmap.more")
-                }
-                Spacer()
-                Button { camera.fit() } label: {
-                    Label("Fit to Screen", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .glassButton()
-                .keyboardShortcut("0", modifiers: .command)
-                .accessibilityIdentifier("castmap.fit")
+    private var head: some View {
+        VStack(spacing: 2) {
+            Picker("Shows", selection: $side) {
+                Text("One Person").tag(Side.one)
+                Text("Everyone").tag(Side.everyone)
             }
-            if let drawing, let i = drawing.cast.people.firstIndex(where: { $0.name == selected }) {
-                personCard(drawing, i)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
-    }
-
-    private func personCard(_ drawing: CastDrawing, _ i: Int) -> some View {
-        let person = drawing.cast.people[i]
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(person.name).font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button { withAnimation(reduceMotion ? nil : .snappy) { selected = nil } } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("castmap.card.close")
-            }
-            if let description = person.description, !description.isEmpty {
-                Text(description).font(.subheadline).lineLimit(4)
-            }
-            Text(CastMapLogic.summary(of: i, in: drawing.cast)).font(.caption).foregroundStyle(.secondary)
-            Button { opened = person.name } label: {
-                Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("castmap.card.connections")
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 420)
+            .accessibilityIdentifier("castmap.side")
+            if side == .one { steps }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
-        .frame(maxWidth: 460, alignment: .leading)
-        .glassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("castmap.card")
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity)
+        .background { (surface ?? Color(.systemGroupedBackground)).ignoresSafeArea() }
     }
 
-    /// Zoom from a keyboard.
-    private var shortcuts: some View {
-        Group {
-            Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("+", modifiers: .command)
-            Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("=", modifiers: .command)
-            Button("Zoom Out") { camera.zoom(by: 1 / 1.4) }.keyboardShortcut("-", modifiers: .command)
-        }
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
-
-    // MARK: Legend
-
-    /// What the lines mean, and a filter: picking kinds shows only those.
-    private var legend: some View {
-        VStack(spacing: 6) {
+    /// The way here, each step a way back. The same height without one, so the map doesn't jump.
+    @ViewBuilder private var steps: some View {
+        if trail.count > 1 {
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(CastMapLogic.legend(everyone), id: \.self) { kind in chip(kind) }
+                HStack(spacing: 4) {
+                    ForEach(trail, id: \.self) { name in
+                        if name != trail.first { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).accessibilityHidden(true) }
+                        Button { move(to: name) } label: {
+                            Text(name)
+                                .font(.footnote.weight(name == centre ? .semibold : .regular))
+                                .foregroundStyle(name == centre ? Color.primary : Color.accentColor)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(name == centre)
+                        .accessibilityIdentifier("castmap.step.\(name)")
+                    }
                 }
-                .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            Text("Names in the same colour are in the same group. AI can make mistakes.")
-                .font(.caption2)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        } else {
+            Text("Tap somebody to put them in the middle.")
+                .font(.footnote)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
         }
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity)
-        .readerFieldBar()
     }
 
-    private func chip(_ kind: RelationKind) -> some View {
-        let on = picked.contains(kind)
-        return Button {
-            withAnimation(reduceMotion ? nil : .snappy) {
-                if on { picked.remove(kind) } else { picked.insert(kind) }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Path { $0.move(to: CGPoint(x: 0, y: 4)); $0.addLine(to: CGPoint(x: 18, y: 4)) }
-                    .stroke(kind.color, style: CastDrawingStyle.stroke(kind, width: 2.5))
-                    .frame(width: 18, height: 8)
-                Text(kind.sectionTitle).font(.footnote.weight(.medium)).foregroundStyle(Color.primary)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 34)
-            .background(kind.color.opacity(on ? 0.22 : 0), in: Capsule())
-            .background(card ?? Color(.secondarySystemGroupedBackground), in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? kind.color : Color.secondary.opacity(0.25), lineWidth: on ? 1.5 : 1))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(kind.sectionTitle)
-        .accessibilityHint("Shows only the connections picked here")
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("castmap.kind.\(kind.rawValue)")
-    }
-
-    // MARK: List
-
-    /// Everything the map says, in words: everyone, most important first.
-    private var list: some View {
-        let rows = everyone.people.enumerated().filter { i, _ in
-            picked.isEmpty || everyone.ties.contains { ($0.a == i || $0.b == i) && CastMapLogic.drawn($0, picked: picked) != nil }
-        }
-        return List {
-            Group {
-                ForEach(rows, id: \.element.id) { i, person in
-                    Button { opened = person.name } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(person.name).font(.headline).foregroundStyle(Color.primary)
-                                if let description = person.description, !description.isEmpty {
-                                    Text(description).font(.subheadline).foregroundStyle(Color.primary)
-                                }
-                                Text(CastMapLogic.summary(of: i, in: everyone)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint("Opens their connections")
-                    .accessibilityIdentifier("castmap.row.\(person.name)")
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if side == .everyone {
+                Button { withAnimation(reduceMotion ? nil : .snappy) { asList.toggle() } } label: {
+                    Label(asList ? "Show Map" : "Show List", systemImage: asList ? "map" : "list.bullet")
                 }
+                .keyboardShortcut("l", modifiers: .command)
+                .accessibilityIdentifier("castmap.mode")
+            } else if trail.count > 1 {
+                Button(action: back) { Label("Back to \(trail[trail.count - 2])", systemImage: "chevron.backward").labelStyle(.iconOnly) }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .accessibilityIdentifier("castmap.back")
             }
-            .readerCards()
         }
-        .readerSurfaceInside()
-        .accessibilityIdentifier("castmap.list")
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { dismiss() }.accessibilityIdentifier("castmap.done")
+        }
+    }
+
+    private var keys: some View {
+        Button("Close") { if tied != nil { tied = nil } else { dismiss() } }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     private struct CastSubtitle: ViewModifier {
@@ -418,368 +281,170 @@ struct CastMapView: View {
             if #available(iOS 26, *), let text { content.navigationSubtitle(text) } else { content }
         }
     }
-}
 
-// MARK: Drawing
+    // MARK: One person
 
-private enum CastDrawingStyle {
-    static let fontSize: CGFloat = 12
-    static let lineHeight: CGFloat = 15
-
-    /// The room a name takes on the map, before zooming.
-    static func size(_ lines: [String]) -> CastMapLayout.Size {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
-        let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return CastMapLayout.Size(width: Double(max(width.rounded(.up) + 20, 36)), height: Double(CGFloat(lines.count) * lineHeight + 12))
-    }
-
-    /// Rivals and enemies are dashed, so the lines don't rest on colour alone.
-    static func stroke(_ kind: RelationKind, width: CGFloat) -> StrokeStyle {
-        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: kind == .enemy || kind == .rival ? [5, 4.5] : [])
-    }
-
-    /// The shades of people who belong together; none of them a line's colour.
-    static let shades: [Color] = [.purple, .brown, .yellow, .cyan, .mint, Color(red: 0.75, green: 0.45, blue: 0.75), Color(red: 0.55, green: 0.65, blue: 0.3)]
-}
-
-/// Draws at the camera's zoom rather than being scaled by it, so names stay sharp.
-private struct CastCanvas: View {
-    let drawing: CastDrawing
-    let camera: CastCamera
-    let picked: Set<RelationKind>
-    let selected: String?
-    let card: Color?
-
-    var body: some View {
-        let scale = camera.scale, origin = camera.origin
-        let people = drawing.cast.people, ties = drawing.cast.ties
-        let chosen = people.firstIndex { $0.name == selected }
-        // Who stays bright: the picked person and theirs, or whoever has a line left showing.
-        var bright = Set<Int>()
-        for tie in ties where CastMapLogic.drawn(tie, picked: picked) != nil && (chosen == nil || tie.a == chosen || tie.b == chosen) {
-            bright.insert(tie.a); bright.insert(tie.b)
-        }
-        if let chosen { bright.insert(chosen) }
-        let base = card ?? Color(.secondarySystemGroupedBackground)
-
-        return Canvas { context, size in
-            guard scale > 0 else { return }
-            context.translateBy(x: origin.x, y: origin.y)
-            context.scaleBy(x: scale, y: scale)
-            let seen = CGRect(x: -origin.x / scale, y: -origin.y / scale, width: size.width / scale, height: size.height / scale)
-
-            // Highlighted lines last, over the faded ones.
-            for front in [false, true] {
-                for (i, tie) in ties.enumerated() {
-                    guard let kind = CastMapLogic.drawn(tie, picked: picked) else { continue }
-                    let mine = chosen == nil || tie.a == chosen || tie.b == chosen
-                    guard mine == front else { continue }
-                    let strong = chosen != nil && mine
-                    context.stroke(Self.path(drawing.placement.lines[i]), with: .color(kind.color.opacity(strong ? 1 : mine ? 0.7 : 0.12)),
-                                   style: CastDrawingStyle.stroke(kind, width: strong ? 2.6 : 1.7))
+    /// The map with the card under it, or beside it on an iPad on its side.
+    private func onePerson(_ map: MapCast) -> some View {
+        GeometryReader { space in
+            let beside = wide && space.size.width > space.size.height && space.size.width >= 900
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if let at = map.place(of: centre) {
+                        OnePersonMap(map: map, relations: source.relations, centre: at, here: people.here, upto: people.upto, wide: wide, tied: tied,
+                                     move: move, open: { if !beside { showCard = true } }, tie: { name in withAnimation(reduceMotion ? nil : .snappy) { tied = name } },
+                                     more: { rest = $0; showRest = true }, menu: menu)
+                    }
+                    if !beside, let centre { foot(centre) }
                 }
+                if beside, let centre { column(centre) }
             }
-            for (i, person) in people.enumerated() {
-                let rect = drawing.placement.names[i].cgRect
-                guard rect.intersects(seen) else { continue }
-                let shape = RoundedRectangle(cornerRadius: person.isGroup ? 5 : 12, style: .continuous).path(in: rect)
-                let lit = bright.contains(i)
-                context.fill(shape, with: .color(base))
-                if let circle = drawing.circle[i] {
-                    context.fill(shape, with: .color(CastDrawingStyle.shades[circle % CastDrawingStyle.shades.count].opacity(lit ? 0.24 : 0.08)))
+        }
+    }
+
+    private func column(_ name: String) -> some View {
+        HStack(spacing: 0) {
+            Divider()
+            ScrollView {
+                PersonCardView(card: card(of: name), people: people, doors: cardDoors, focus: tie(from: name)).padding(20)
+            }
+            .id(name)
+        }
+        .frame(width: 320)
+        .background { (cardColour ?? Color(.secondarySystemGroupedBackground)).opacity(0.5).ignoresSafeArea() }
+    }
+
+    private func foot(_ name: String) -> some View {
+        short(name)
+            .id(name)
+            .transition(.opacity)
+    }
+
+    /// The few lines of a card that fit under the map; the rest is a tap away.
+    private func short(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // At the largest text sizes the lines would leave the map no room: they are one tap away.
+            if !typeSize.isAccessibilitySize || side == .everyone || tied != nil {
+                PersonCardView(card: card(of: name), people: people, doors: cardDoors, showsName: side == .everyone, extent: .short, focus: tie(from: name),
+                               clear: side == .everyone ? 40 : 0)
+                    .padding(.top, 12)
+            }
+            Button { if side == .everyone { withAnimation(reduceMotion ? nil : .snappy) { side = .one }; move(to: name) } else { showCard = true } } label: {
+                Text(side == .everyone ? "Put in the Middle" : "More About \(PeopleGroups.callName(name))")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .accessibilityIdentifier("castmap.card.more")
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 560)
+        .background(cardColour ?? Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("castmap.card")
+    }
+
+    private var fullCard: some View {
+        ScrollView {
+            if let centre {
+                PersonCardView(card: card(of: centre), people: people, doors: cardDoors, focus: tie(from: centre), clear: 40)
+                    .padding(20)
+            }
+        }
+        .overlay(alignment: .topTrailing) { CardCloseButton(id: "castmap.card.close") { showCard = false }.padding(10) }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    /// Who there was no room for around the middle.
+    private var restList: some View {
+        NavigationStack {
+            List {
+                Group {
+                    ForEach(rest) { spoke in
+                        Button { showRest = false; move(to: spoke.name) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(spoke.name).font(.headline).foregroundStyle(Color.primary)
+                                Text(spoke.tie.words).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("castmap.rest.\(spoke.name)")
+                    }
                 }
-                context.stroke(shape, with: .color(i == chosen ? .accentColor : .secondary.opacity(lit ? 0.55 : 0.2)), lineWidth: i == chosen ? 2.4 : 1)
-                let lines = drawing.names[i]
-                for (row, line) in lines.enumerated() {
-                    let y = rect.midY + (CGFloat(row) - CGFloat(lines.count - 1) / 2) * CastDrawingStyle.lineHeight
-                    context.draw(Text(line).font(.system(size: CastDrawingStyle.fontSize, weight: .semibold))
-                        .foregroundColor(.primary.opacity(lit ? 1 : 0.35)), at: CGPoint(x: rect.midX, y: y))
-                }
+                .readerCards()
             }
+            .readerSurfaceInside()
+            .navigationTitle("Also Tied to \(centre.map(PeopleGroups.callName) ?? "Them")")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showRest = false }.accessibilityIdentifier("castmap.rest.done") } }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        .presentationDetents([.medium, .large])
     }
 
-    /// The line with its bends rounded off.
-    private static func path(_ points: [CastMapLayout.Point]) -> Path {
-        let at = points.map { CGPoint(x: $0.x, y: $0.y) }
-        var path = Path()
-        guard let first = at.first, let last = at.last else { return path }
-        path.move(to: first)
-        for i in at.indices.dropFirst().dropLast() { path.addArc(tangent1End: at[i], tangent2End: at[i + 1], radius: 8) }
-        path.addLine(to: last)
-        return path
-    }
-}
+    // MARK: Moving
 
-// MARK: Moving about
-
-private extension CastMapLayout.Rect {
-    var cgRect: CGRect { CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height)) }
-}
-
-/// Where the map is on the screen. The scroll view below sets it; the drawing follows.
-@MainActor
-@Observable
-final class CastCamera {
-    fileprivate(set) var scale: CGFloat = 0
-    fileprivate(set) var origin = CGPoint.zero
-    @ObservationIgnored fileprivate weak var view: CastScrollView?
-
-    func onScreen(_ r: CastMapLayout.Rect) -> CGRect {
-        let rect = r.cgRect
-        return CGRect(x: rect.minX * scale + origin.x, y: rect.minY * scale + origin.y, width: rect.width * scale, height: rect.height * scale)
-    }
-    func fit() { view?.fit() }
-    func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
-}
-
-/// A scroll view with nothing in it: the system's own feel for panning and pinching.
-private struct CastScroll: UIViewRepresentable {
-    let drawing: CastDrawing
-    let camera: CastCamera
-    /// What the buttons and the card cover at the bottom.
-    let bottom: CGFloat
-    /// Reduce Motion: jumps instead of gliding.
-    let still: Bool
-    let select: (String?) -> Void
-
-    func makeUIView(context: Context) -> CastScrollView {
-        let view = CastScrollView()
-        view.camera = camera
-        camera.view = view
-        return view
+    private func move(to name: String) {
+        guard name != centre else { return }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) {
+            trail = PersonMapLogic.trail(trail, to: name)
+            tied = nil
+        }
+        UIAccessibility.post(notification: .announcement, argument: "\(name) in the middle")
     }
 
-    func updateUIView(_ view: CastScrollView, context: Context) {
-        view.still = still
-        view.tapped = { point in
-            // The nearest name within a fingertip of the tap.
-            var best: (name: String, distance: CGFloat)?
-            for (i, person) in drawing.cast.people.enumerated() {
-                let r = camera.onScreen(drawing.placement.names[i])
-                let distance = hypot(max(r.minX - point.x, 0, point.x - r.maxX), max(r.minY - point.y, 0, point.y - r.maxY))
-                if distance < 14, distance < best?.distance ?? .infinity { best = (person.name, distance) }
+    private func back() { if trail.count > 1 { move(to: trail[trail.count - 2]) } }
+
+    // MARK: Cards
+
+    /// The server's list has nearly everybody; somebody only named in a tie still has a card.
+    private func card(of name: String) -> PersonCard {
+        if let item = people.items.first(where: { TieLogic.key($0.name) == TieLogic.key(name) }) { return people.card(item) }
+        return PersonCard(name: name, who: map.flatMap { map in map.place(of: name).flatMap { map.cast.people[$0].description } }, ties: [])
+    }
+
+    private func tie(from name: String) -> PersonTie? {
+        guard side == .one, let tied else { return nil }
+        return TieLogic.ties(of: name, in: source.relations, upto: people.upto).first { $0.other == tied }
+    }
+
+    /// This is the map already; the other ways are as from any card, once the sheet over the map has gone.
+    private var cardDoors: PersonDoors {
+        var doors = self.doors
+        doors.map = nil
+        guard showCard else { return doors }
+        let on = self.doors
+        func after(_ work: @escaping @MainActor () -> Void) {
+            showCard = false
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 450_000_000); work() }
+        }
+        doors.jump = { place, position in after { on.jump(place, position) } }
+        doors.mentions = on.mentions.map { go in { card in after { go(card) } } }
+        doors.ask = on.ask.map { go in { question in after { go(question) } } }
+        return doors
+    }
+
+    /// Holding a name.
+    private func menu(_ name: String) -> MapMenu {
+        let card = self.card(of: name), doors = self.doors
+        return MapMenu(lastSeen: {
+            Task {
+                if let place = await people.lastSeen(card) { doors.jump(place, nil) } else { move(to: name) }
             }
-            // The first tap of a double tap on empty space must not put the card away.
-            view.later?.cancel()
-            guard best != nil else {
-                let away = DispatchWorkItem { select(nil) }
-                view.later = away
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: away)
-                return
-            }
-            select(best?.name)
-            if let best, let i = drawing.cast.people.firstIndex(where: { $0.name == best.name }) { view.wanted = drawing.placement.names[i].cgRect }
-        }
-        let size = CGSize(width: drawing.placement.size.width, height: drawing.placement.size.height)
-        let lead = drawing.placement.names.first.map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero
-        view.show(size: size, lead: lead, names: drawing.placement.names.count, bottom: bottom)
+        }, mentions: doors.mentions.map { go in { go(card) } }, ask: doors.ask.map { go in { go(PersonCardLogic.question(card)) } })
     }
 }
 
-private final class CastScrollView: UIScrollView, UIScrollViewDelegate {
-    weak var camera: CastCamera?
-    var tapped: ((CGPoint) -> Void)?
-    var still = false
-    /// The name just tapped: kept clear of the card that comes up for it.
-    var wanted: CGRect?
-    /// Putting the card away, unless a second tap follows.
-    var later: DispatchWorkItem?
-
-    private let sheet = UIView()
-    private var size = CGSize.zero
-    private var lead = CGPoint.zero
-    private var names = 0
-    private var covered: CGFloat = 0
-    /// What the buttons alone cover, which the whole map is fitted above.
-    private var buttons: CGFloat = 0
-    private var laidOut = CGSize.zero
-    private var arranging = false
-    private var glide: (link: CADisplayLink, start: CFTimeInterval, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        delegate = self
-        backgroundColor = .clear
-        contentInsetAdjustmentBehavior = .never
-        showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = false
-        // The drawing can't follow the system's snap back from too far in or out.
-        bouncesZoom = false
-        decelerationRate = .normal
-        sheet.backgroundColor = .clear
-        addSubview(sheet)
-        let once = UITapGestureRecognizer(target: self, action: #selector(tap))
-        let twice = UITapGestureRecognizer(target: self, action: #selector(doubleTap))
-        twice.numberOfTapsRequired = 2
-        addGestureRecognizer(once)
-        addGestureRecognizer(twice)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func show(size: CGSize, lead: CGPoint, names: Int, bottom: CGFloat) {
-        if size != self.size || names != self.names {
-            self.size = size
-            self.lead = lead
-            self.names = names
-            covered = bottom
-            if buttons == 0 || bottom < buttons { buttons = bottom }
-            laidOut = .zero
-            setNeedsLayout()
-        } else if bottom != covered {
-            covered = bottom
-            // The buttons' height comes in just after the map: fit it again above them.
-            if buttons == 0 || bottom < buttons { buttons = bottom; laidOut = .zero }
-            setNeedsLayout()
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0, size.width > 0 else { return }
-        arranging = true
-        defer { arranging = false }
-        if bounds.size != laidOut {
-            laidOut = bounds.size
-            start()
-        } else if contentInset != insets(zoomScale) {
-            contentInset = insets(zoomScale)
-        }
-        if let r = wanted, covered > buttons {
-            wanted = nil
-            uncover(r)
-        }
-        // Not while SwiftUI is still laying out what draws from it.
-        DispatchQueue.main.async { [weak self] in self?.report() }
-    }
-
-    // MARK: Zoom
-
-    private var fitScale: CGFloat {
-        min(bounds.width / size.width, max(bounds.height - buttons, 80) / size.height, 1.4)
-    }
-    /// The smallest zoom names are still easy to read at, larger for larger text.
-    private var readable: CGFloat { 0.8 * min(max(UIFontMetrics.default.scaledValue(for: 100) / 100, 1), 1.8) }
-
-    /// The whole map if its names can be read that small, or as near as they can, around the
-    /// book's main person.
-    private func start() {
-        stopGlide()
-        minimumZoomScale = 0.01
-        maximumZoomScale = 10
-        zoomScale = 1
-        sheet.frame = CGRect(origin: .zero, size: size)
-        contentSize = size
-        let scale = max(fitScale, readable)
-        zoomScale = scale
-        minimumZoomScale = fitScale
-        maximumZoomScale = max(3, fitScale * 2)
-        contentInset = insets(scale)
-        contentOffset = offset(centring: scale > fitScale ? lead : CGPoint(x: size.width / 2, y: size.height / 2), at: scale)
-    }
-
-    /// Centres a map smaller than the screen in what isn't covered.
-    private func insets(_ scale: CGFloat) -> UIEdgeInsets {
-        let h = max(0, (bounds.width - size.width * scale) / 2)
-        let v = max(0, (bounds.height - buttons - size.height * scale) / 2)
-        return UIEdgeInsets(top: v, left: h, bottom: v + covered, right: h)
-    }
-
-    /// The offset that puts a point of the map in the middle of what isn't covered, within the map.
-    private func offset(centring p: CGPoint, at scale: CGFloat) -> CGPoint {
-        let inset = insets(scale)
-        let x = p.x * scale - bounds.width / 2, y = p.y * scale - (bounds.height - covered) / 2
-        let right = max(size.width * scale + inset.right - bounds.width, -inset.left)
-        let bottom = max(size.height * scale + inset.bottom - bounds.height, -inset.top)
-        return CGPoint(x: min(max(x, -inset.left), right), y: min(max(y, -inset.top), bottom))
-    }
-
-    private var centre: CGPoint {
-        CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + (bounds.height - covered) / 2) / zoomScale)
-    }
-
-    func fit() { go(to: fitScale, centring: CGPoint(x: size.width / 2, y: size.height / 2)) }
-
-    func zoom(by factor: CGFloat) { go(to: zoomScale * factor, centring: centre) }
-
-    private func uncover(_ r: CGRect) {
-        // A double tap is still zooming in on it: arrive with it in the clear.
-        if let glide { return go(to: glide.to.0, centring: CGPoint(x: r.midX, y: r.midY)) }
-        let top = r.minY * zoomScale - contentOffset.y, bottom = r.maxY * zoomScale - contentOffset.y
-        let left = r.minX * zoomScale - contentOffset.x, right = r.maxX * zoomScale - contentOffset.x
-        if top < 8 || bottom > bounds.height - covered - 8 || left < 0 || right > bounds.width {
-            go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY))
-        }
-    }
-
-    private func go(to wanted: CGFloat, centring p: CGPoint) {
-        guard size.width > 0, bounds.width > 0 else { return }
-        stopGlide()
-        let scale = min(max(wanted, minimumZoomScale), maximumZoomScale)
-        if still { return move(scale, p) }
-        let link = CADisplayLink(target: self, selector: #selector(step))
-        link.add(to: .main, forMode: .common)
-        glide = (link, CACurrentMediaTime(), (zoomScale, centre), (scale, p))
-    }
-
-    private func move(_ scale: CGFloat, _ p: CGPoint) {
-        zoomScale = scale
-        contentInset = insets(scale)
-        contentOffset = offset(centring: p, at: scale)
-        report()
-    }
-
-    @objc private func step() {
-        guard let glide else { return }
-        let t = min(CGFloat((CACurrentMediaTime() - glide.start) / 0.32), 1)
-        let e = 1 - (1 - t) * (1 - t) * (1 - t)
-        let (from, to) = (glide.from, glide.to)
-        let growth: CGFloat = pow(to.0 / from.0, e)
-        let x = from.1.x + (to.1.x - from.1.x) * e, y = from.1.y + (to.1.y - from.1.y) * e
-        move(from.0 * growth, CGPoint(x: x, y: y))
-        if t >= 1 { stopGlide() }
-    }
-
-    private func stopGlide() {
-        glide?.link.invalidate()
-        glide = nil
-    }
-
-    override func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-        if newWindow == nil { stopGlide() }
-    }
-
-    // MARK: Touches
-
-    @objc private func tap(_ recognizer: UITapGestureRecognizer) {
-        let p = recognizer.location(in: self)
-        tapped?(CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y))
-        setNeedsLayout()
-    }
-
-    @objc private func doubleTap(_ recognizer: UITapGestureRecognizer) {
-        later?.cancel()
-        let near = max(1.6, fitScale * 1.8)
-        if zoomScale < near - 0.05 { go(to: near, centring: recognizer.location(in: sheet)) } else { fit() }
-    }
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { sheet }
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide() }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide() }
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { if !arranging { report() } }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        contentInset = insets(zoomScale)
-        if !arranging { report() }
-    }
-
-    private func report() {
-        guard let camera, laidOut != .zero else { return }
-        let origin = CGPoint(x: -contentOffset.x, y: -contentOffset.y)
-        if camera.scale != zoomScale { camera.scale = zoomScale }
-        if camera.origin != origin { camera.origin = origin }
-    }
+/// What holding a name on the map offers.
+struct MapMenu {
+    var lastSeen: () -> Void
+    var mentions: (() -> Void)?
+    var ask: (() -> Void)?
 }

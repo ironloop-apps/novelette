@@ -198,7 +198,8 @@ enum SampleCast {
         let items = upto < 0 || nobody ? [] : people.map { name, kind, description, mentions -> J in
             var item: J = ["name": name, "kind": kind, "description": description, "firstAppearance": part1, "mentions": mentions]
             if name == "The clerk" { item["aliases"] = ["Mr. Hob"] }
-            if name == "Old Bram Halloway" { item["status"] = "dead" }
+            if name == "Wren Halloway" { item["latest"] = ["text": "takes the money for a map of the cold city", "position": 0, "label": "Part 1"] as J }
+            if name == "Old Bram Halloway" { item["status"] = ["state": "dead", "position": 0, "place": ["position": 0, "sectionLabel": "Part 1"] as J] as J }
             return item
         }
         return ["publicationId": book, "upto": upto, "requestedUpto": upto, "items": items, "model": "claude"]
@@ -209,7 +210,10 @@ enum SampleCast {
         let nodes = people.map { name, _, description, _ -> J in ["name": name, "description": description, "firstAppearance": part1] }
         let edges = ties.map { a, b, kind, label -> J in
             var edge: J = ["a": a, "b": b, "kind": kind, "label": label, "directed": kind == "works-for" || kind == "mentor", "since": part1]
-            if a == "Magister Orrin Thule", b == "Wren Halloway" { edge["history"] = [["kind": "mentor", "label": "once her teacher", "position": 0] as J] }
+            if kind == "works-for", people.contains(where: { $0.0 == b && $0.1 == "group" }) { edge["member"] = true }
+            if a == "Magister Orrin Thule", b == "Wren Halloway" {
+                edge["history"] = [["kind": "mentor", "label": "once her teacher", "position": 0] as J, ["kind": kind, "label": label, "position": 0] as J]
+            }
             return edge
         }
         return ["publicationId": book, "upto": 0, "requestedUpto": 0, "nodes": nodes, "edges": edges]

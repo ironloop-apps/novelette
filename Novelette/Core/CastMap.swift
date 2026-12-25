@@ -20,7 +20,7 @@ struct CastPerson: Hashable, Identifiable {
 struct CastTie: Hashable {
     var a: Int
     var b: Int
-    /// In `RelationKind.sortOrder`; the first gives the line its colour.
+    /// How they stand now first, which gives the line its colour; the others in `sortOrder`.
     var kinds: [RelationKind]
 }
 
@@ -32,17 +32,7 @@ struct Cast: Hashable {
 }
 
 enum CastMapLogic {
-    /// Fewer than this and a person's own Connections page already says it all.
-    static let fewestPeople = 5
-    static let fewestTies = 4
-
-    /// How many names the map starts with, and how many each Show More adds.
-    static func firstCount(wide: Bool) -> Int { wide ? 28 : 14 }
-    static func step(wide: Bool) -> Int { wide ? 20 : 12 }
-
-    private static func key(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
+    private static func key(_ name: String) -> String { TieLogic.key(name) }
 
     /// People and groups with at least one tie. Places and things stay off the map; Who's Who
     /// has them.
@@ -62,23 +52,23 @@ enum CastMapLogic {
             return kind == "person" || kind == "group"
         }
         struct Pair: Hashable { var a: String; var b: String }
-        var kinds: [Pair: Set<RelationKind>] = [:]
+        var told: [Pair: [PublicationRelations.Edge]] = [:]
         var display: [String: String] = [:]
         var since: [String: Int] = [:]
         for edge in relations.edges ?? [] {
             let a = key(edge.a), b = key(edge.b)
             guard a != b, !a.isEmpty, !b.isEmpty, onMap(a), onMap(b) else { continue }
-            kinds[a < b ? Pair(a: a, b: b) : Pair(a: b, b: a), default: []].insert(RelationKind(raw: edge.kind))
+            told[a < b ? Pair(a: a, b: b) : Pair(a: b, b: a), default: []].append(edge)
             for (k, name) in [(a, edge.a), (b, edge.b)] {
                 if display[k] == nil { display[k] = nodes[k]?.name ?? name }
                 since[k] = min(since[k] ?? .max, edge.since?.position ?? .max)
             }
         }
         var degree: [String: Int] = [:]
-        for pair in kinds.keys { degree[pair.a, default: 0] += 1; degree[pair.b, default: 0] += 1 }
+        for pair in told.keys { degree[pair.a, default: 0] += 1; degree[pair.b, default: 0] += 1 }
         var people = display.map { k, name -> CastPerson in
             CastPerson(name: name, description: known[k]?.description ?? nodes[k]?.description,
-                       isGroup: known[k]?.kind?.lowercased() == "group",
+                       isGroup: (known[k]?.kind ?? nodes[k]?.kind)?.lowercased() == "group",
                        firstPosition: (nodes[k]?.firstAppearance ?? known[k]?.firstAppearance)?.position ?? since[k] ?? .max,
                        mentions: known[k]?.mentions ?? 0, ties: degree[k] ?? 0)
         }
@@ -91,15 +81,16 @@ enum CastMapLogic {
             return x != y ? x > y : key($0.name) < key($1.name)
         }
         let index = Dictionary(uniqueKeysWithValues: people.enumerated().map { (key($1.name), $0) })
-        let ties = kinds.compactMap { pair, set -> CastTie? in
+        let ties = told.compactMap { pair, edges -> CastTie? in
             guard let a = index[pair.a], let b = index[pair.b] else { return nil }
-            return CastTie(a: min(a, b), b: max(a, b), kinds: set.sorted { $0.sortOrder < $1.sortOrder })
+            return CastTie(a: min(a, b), b: max(a, b), kinds: TieLogic.kinds(edges))
         }
         .sorted { ($0.a, $0.b) < ($1.a, $1.b) }
         return Cast(people: people, ties: ties)
     }
 
-    static func worthAMap(_ cast: Cast) -> Bool { cast.people.count >= fewestPeople && cast.ties.count >= fewestTies }
+    /// Two people who are something to each other are already worth a look.
+    static func worthAMap(_ cast: Cast) -> Bool { !cast.ties.isEmpty }
 
     /// The `count` most important people who have a tie to somebody else shown, as a cast of
     /// its own: a name with no line on the map would only puzzle.
@@ -179,9 +170,9 @@ enum CastMapLogic {
 /// people are placed in the order the book brings them in, reading on adds to it rather than
 /// dealing it afresh.
 enum CastMapLayout {
-    typealias Point = ConnectionsGraphLayout.Point
-    typealias Rect = ConnectionsGraphLayout.Rect
-    typealias Size = ConnectionsGraphLayout.Size
+    typealias Point = MapShape.Point
+    typealias Rect = MapShape.Rect
+    typealias Size = MapShape.Size
 
     struct Placement: Hashable {
         var size: Size
@@ -266,12 +257,13 @@ enum CastMapLayout {
     /// The map of `cast`, starting from where the story so far put everyone: the book is
     /// played through once, section by section, so a later place in it continues the same map.
     /// `sizes`: each name's own size. `aspect`: the screen's width over its height.
-    static func place(_ cast: Cast, sizes: [Size], aspect: Double, story: [Cast] = []) -> Placement {
+    /// `groups`: who belongs together, where that is known better than by the ties alone.
+    static func place(_ cast: Cast, sizes: [Size], aspect: Double, story: [Cast] = [], groups: [[Int]]? = nil) -> Placement {
         let n = cast.people.count
         guard n > 0, sizes.count == n else { return Placement(size: Size(width: 2 * margin, height: 2 * margin), names: [], lines: [], circles: []) }
         var board: [String: Point] = [:]
         for stage in story { settle(stage, circles: circles(stage), sizes: nil, aspect: aspect, board: &board, rounds: 30) }
-        let circles = circles(cast)
+        let circles = groups ?? circles(cast)
         settle(cast, circles: circles, sizes: sizes, aspect: aspect, board: &board, rounds: story.isEmpty ? 200 : 60)
         var x = cast.people.map { board[$0.name]?.x ?? 0 }, y = cast.people.map { board[$0.name]?.y ?? 0 }
         // The lines need a way through between the names; if one is ever shut, spread them out.

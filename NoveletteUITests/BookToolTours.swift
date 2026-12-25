@@ -458,20 +458,6 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertFalse(element("afterword.offer").exists, "and it is offered once")
     }
 
-    /// The map straight from the reader's menu, in the page's colours.
-    func testCastMapFromTheReadersMenu() {
-        launch(["-castDemo", "-readerTheme", "sepia"])
-        openBookPage()
-        openReader()
-        openMenu()
-        menuItem("book.cast", "Cast Map").tap()
-        wait("castmap.person.Wren Halloway", 15)
-        snap("six-44-map-from-menu")
-        wait("castmap.done").tap()
-        XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(wait("book.web").exists, "back on the page")
-    }
-
     /// Over a book, only settings that do something there.
     func testReadingSettingsForABook() {
         launch()

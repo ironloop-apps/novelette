@@ -63,8 +63,9 @@ extension FindLogic {
 
 /// Who is named near the reader.
 struct PeopleHere: Equatable, Sendable {
-    /// On the page on screen, in order.
+    /// On the page on screen, in order, and how often.
     var page: [String] = []
+    var pageCounts: [String: Int] = [:]
     /// In the chapter so far and how often, the page included.
     var chapter: [String: Int] = [:]
 }
@@ -142,6 +143,7 @@ actor BookText {
             for hit in hits(i, of: people) where range.contains(hit.start) && hit.end <= range.upperBound {
                 let name = people[hit.person].name
                 if !out.page.contains(name) { out.page.append(name) }
+                out.pageCounts[name, default: 0] += 1
             }
         }
         for i in items.indices where items[i].position >= spot.chapter && items[i].position <= spot.position {
@@ -213,15 +215,6 @@ actor BookText {
         }
         return nil
     }
-
-    /// Where a passage the server quotes stands, so it opens at its words. Only as far as read.
-    func passage(_ quote: String, in position: Int, _ spot: ReadingSpot) -> PublicationLocator? {
-        guard position <= spot.position, let i = items.firstIndex(where: { $0.position == position }) else { return nil }
-        let text = text(i), words = InlineHTML.collapse(quote).trimmingCharacters(in: CharacterSet(charactersIn: "…\"“”").union(.whitespacesAndNewlines))
-        guard let at = text.find(words), at.upperBound <= limit(i, spot) else { return nil }
-        return PublicationLocator(revisionId: revision, resourceId: items[i].resource.id, href: items[i].resource.href,
-                                  progression: text.fraction(at: at.lowerBound), highlight: words)
-    }
 }
 
 extension SectionText {
@@ -229,15 +222,6 @@ extension SectionText {
         var i = offset
         while i > 0, bytes[i - 1] != 0x0A { i -= 1 }
         return i
-    }
-
-    func find(_ words: String) -> Range<Int>? {
-        let wanted = Array(words.utf8)
-        guard let first = wanted.first, wanted.count <= bytes.count else { return nil }
-        for i in 0...(bytes.count - wanted.count) where bytes[i] == first && bytes[i..<(i + wanted.count)].elementsEqual(wanted) {
-            return i..<(i + wanted.count)
-        }
-        return nil
     }
 
     /// The sentence around a name, no longer than a few lines and never past `end`, where reading

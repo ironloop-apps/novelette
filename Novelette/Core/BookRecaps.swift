@@ -50,10 +50,25 @@ struct PublicationWho: Codable, Hashable {
         var aliases: [String]?
         /// person, group, place, ship or term; missing from older servers.
         var kind: String? = nil
-        /// Who they are by now, where the book has moved on from the first description.
-        var latest: PlacedText? = nil
-        /// Dead, gone, missing: only where the text says so outright.
-        var status: PlacedText? = nil
+        /// Every way the finished parts write this person, the longest first, for finding them in the
+        /// text. A form two people share is not in it.
+        var names: [String]? = nil
+        /// What the newest part says of them, where that is something else than who they are.
+        var latest: Latest? = nil
+        /// Dead, missing, captured or away: as far as has been read, never the end of the matter.
+        var status: Status? = nil
+    }
+
+    struct Latest: Codable, Hashable {
+        var text: String
+        var position: Int?
+        var label: String? = nil
+    }
+
+    struct Status: Codable, Hashable {
+        var state: String
+        var position: Int?
+        var place: BookPlace? = nil
     }
 
     var publicationId: String?
@@ -65,42 +80,34 @@ struct PublicationWho: Codable, Hashable {
     var model: String?
 }
 
-/// A few words from the server, and the section they are from. It may send the words alone.
-struct PlacedText: Codable, Hashable, Sendable {
-    var text: String
-    var position: Int? = nil
-    var label: String? = nil
-    /// The book's own words for it, where they stand.
+/// A place in the book the server points at: a sentence of its own, copied letter for letter, or
+/// only the section where no sentence says it. It opens as a Find result does.
+struct BookPlace: Codable, Hashable, Sendable {
+    var position: Int
+    var sectionLabel: String? = nil
     var quote: String? = nil
+    var locator: PublicationLocator? = nil
 }
 
-extension PlacedText {
-    private enum Keys: String, CodingKey { case text, state, status, value, kind, position, label, quote, at, since, firstAppearance }
-
+extension BookPlace {
     init(from decoder: Decoder) throws {
-        if let words = try? decoder.singleValueContainer().decode(String.self) { self.init(text: words); return }
-        let c = try decoder.container(keyedBy: Keys.self)
-        func words(_ keys: [Keys]) -> String? { keys.lazy.compactMap { try? c.decodeIfPresent(String.self, forKey: $0) }.first { !$0.isEmpty } }
-        let place = [Keys.at, .since, .firstAppearance].lazy.compactMap { try? c.decodeIfPresent(PublicationWho.Appearance.self, forKey: $0) }.first
-        var quote = words([.quote]), position = (try? c.decodeIfPresent(Int.self, forKey: .position)) ?? place?.position
-        if quote == nil, let inner = try? c.decodeIfPresent(PlacedText.self, forKey: .quote) { quote = inner.text; position = position ?? inner.position }
-        guard let text = words([.text, .state, .status, .value, .kind]) ?? quote else {
-            throw DecodingError.dataCorruptedError(forKey: .text, in: c, debugDescription: "no words")
-        }
-        self.init(text: text, position: position, label: words([.label]) ?? place?.label, quote: quote)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(position: try c.decode(Int.self, forKey: .position), sectionLabel: try? c.decodeIfPresent(String.self, forKey: .sectionLabel),
+                  quote: try? c.decodeIfPresent(String.self, forKey: .quote), locator: try? c.decodeIfPresent(PublicationLocator.self, forKey: .locator))
     }
 }
 
 extension PublicationWho.Item {
-    /// The newest fields may come in another shape than this app knows: then they are left out, and
-    /// the people still show.
+    /// The newest fields may be missing, or come in another shape than this app knows: then they
+    /// are left out, and the people still show.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(name: try c.decode(String.self, forKey: .name), description: try c.decodeIfPresent(String.self, forKey: .description),
                   firstAppearance: try c.decodeIfPresent(PublicationWho.Appearance.self, forKey: .firstAppearance),
                   mentions: try c.decodeIfPresent(Int.self, forKey: .mentions), aliases: try? c.decodeIfPresent([String].self, forKey: .aliases),
-                  kind: try c.decodeIfPresent(String.self, forKey: .kind), latest: try? c.decodeIfPresent(PlacedText.self, forKey: .latest),
-                  status: try? c.decodeIfPresent(PlacedText.self, forKey: .status))
+                  kind: try c.decodeIfPresent(String.self, forKey: .kind), names: try? c.decodeIfPresent([String].self, forKey: .names),
+                  latest: try? c.decodeIfPresent(PublicationWho.Latest.self, forKey: .latest),
+                  status: try? c.decodeIfPresent(PublicationWho.Status.self, forKey: .status))
     }
 }
 

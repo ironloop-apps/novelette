@@ -50,7 +50,14 @@ final class BookPeople {
 
     /// Who the words may name: somebody of the finished chapters, or else a name from the text.
     func cards(for words: String) -> [PersonCard] {
-        if case .found(let people) = WhoLogic.find(words, in: items) {
+        // By every way the book writes them, where the server knows those.
+        let written = items.map { item in
+            var item = item
+            item.aliases = (item.aliases ?? []) + (item.names ?? [])
+            return item
+        }
+        if case .found(let found) = WhoLogic.find(words, in: written) {
+            let names = found.map(\.name), people = names.compactMap { name in items.first { $0.name == name } }
             // Of several, the ones of this chapter first.
             let near = people.filter { here.chapter[$0.name] != nil }, far = people.filter { here.chapter[$0.name] == nil }
             return (near + far).map(card)
@@ -66,6 +73,12 @@ final class BookPeople {
     func cast(with card: PersonCard) -> (people: [NamedPerson], at: Int)? {
         let people = PersonCardLogic.cast(ai.who, adding: card.isNew ? card.name : nil)
         return people.lastIndex { TieLogic.key($0.name) == TieLogic.key(card.name) }.map { (people, $0) }
+    }
+
+    /// The last place before this page somebody is named.
+    func lastSeen(_ card: PersonCard) async -> PublicationLocator? {
+        guard let text, let spot, let (people, at) = cast(with: card) else { return nil }
+        return await text.last(at, of: people, spot)?.locator(revision: text.revision)
     }
 
     /// Every place somebody is named, for Find; nil without the book's text here.
@@ -97,26 +110,57 @@ struct PersonCardView: View {
     let doors: PersonDoors
     /// A page with a title of its own says the name there.
     var showsName = true
+    /// Under the map: who they are and where they were last, always the same few lines high, so
+    /// the map over it stays where it is.
+    var extent = Extent.full
+    /// The tie being asked about, before the others.
+    var focus: PersonTie? = nil
     /// Room at the end of the name, for a close button there.
     var clear: CGFloat = 0
+    enum Extent { case full, short }
     @State private var last: Mention?
     @State private var first: Mention?
     @State private var searched = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            heading
-            if !card.ties.isEmpty {
-                VStack(alignment: .leading, spacing: 4) { ForEach(card.ties) { tie($0) } }
-            }
-            places
-            actions
-            Text(footnote).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: extent == .short ? 6 : 12) {
+            if extent == .short { short } else { full }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: "\(card.name) \(people.looks)") { await search() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("person.card")
+    }
+
+    @ViewBuilder private var full: some View {
+        heading
+        let ties = (focus.map { [$0] } ?? []) + card.ties.filter { $0.other != focus?.other }
+        if !ties.isEmpty {
+            VStack(alignment: .leading, spacing: 4) { ForEach(ties) { tie($0) } }
+        }
+        places
+        actions
+        Text(footnote).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var short: some View {
+        if showsName { Text(card.name).font(.headline).accessibilityAddTraits(.isHeader).accessibilityIdentifier("person.name").padding(.trailing, clear) }
+        if let focus {
+            tie(focus)
+        } else {
+            Text(card.who ?? card.also ?? "Named in what you've read.")
+                .font(.subheadline)
+                .lineLimit(2, reservesSpace: true)
+                .frame(minHeight: 44, alignment: .topLeading)
+                .accessibilityIdentifier("person.who")
+        }
+        if let last {
+            place(PersonCardLogic.lastTitle(last, label: people.label), last, quoted: true, id: "person.last")
+        } else {
+            row(searched ? "Not named before this page." : "Looking…", Excerpt(before: "", name: "", after: ""), leads: false)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(!searched)
+        }
     }
 
     // MARK: Who
@@ -129,9 +173,15 @@ struct PersonCardView: View {
             }
             if let also = card.also { Text(also).font(.footnote).foregroundStyle(.secondary) }
             if let status = card.status {
-                Text(status).font(.footnote.weight(.semibold)).accessibilityIdentifier("person.status")
+                Button { if let place = card.statusPlace { doors.jump(place.locator, place.position) } } label: {
+                    Text(status).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary).frame(minHeight: card.statusPlace == nil ? 0 : 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(card.statusPlace == nil)
+                .accessibilityIdentifier("person.status")
             }
             if let who = card.who { Text(who).font(.subheadline).lineSpacing(2).accessibilityIdentifier("person.who") }
+            if let lately = card.lately { Text(lately).font(.subheadline).lineSpacing(2).foregroundStyle(.secondary).accessibilityIdentifier("person.lately") }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -212,7 +262,7 @@ struct PersonCardView: View {
                 if let words {
                     Text("\(Text(words.before))\(Text(words.name).fontWeight(.semibold))\(Text(words.after))")
                         .font(.subheadline)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+                        .lineLimit(extent == .short ? 2 : typeSize.isAccessibilitySize ? 12 : 4, reservesSpace: extent == .short)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -309,15 +359,18 @@ struct PersonCardView: View {
 
     private func show(_ change: () -> Void) { withAnimation(.easeOut(duration: 0.15), change) }
 
-    /// Where the tie was told: the server's own words for it, else the first paragraph of that
+    /// Where the tie was told: the sentence the server gives, else the first paragraph of that
     /// section that names both, else the section.
     private func open(_ tie: PersonTie) {
-        guard let position = tie.quote?.position ?? tie.since?.position else { return }
+        guard let position = tie.place?.position ?? tie.since?.position else { return }
+        // The server's own sentence, or at least where the two are first named together.
+        if let place = tie.place, let locator = place.locator, place.quote != nil || (locator.progression ?? 0) > 0 {
+            return doors.jump(locator, position)
+        }
         Task {
             var place: PublicationLocator?
             if let text = people.text, let spot = people.spot {
-                if let words = tie.quote?.quote ?? tie.quote?.text { place = await text.passage(words, in: position, spot) }
-                if place == nil, let (cast, me) = people.cast(with: card), let them = cast.firstIndex(where: { TieLogic.key($0.name) == TieLogic.key(tie.other) }) {
+                if let (cast, me) = people.cast(with: card), let them = cast.firstIndex(where: { TieLogic.key($0.name) == TieLogic.key(tie.other) }) {
                     place = await text.together(me, them, of: cast, in: position, spot)?.locator(revision: text.revision)
                 }
             }

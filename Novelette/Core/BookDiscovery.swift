@@ -478,6 +478,8 @@ struct PublicationRelations: Codable, Hashable {
         var name: String
         var description: String?
         var firstAppearance: PublicationWho.Appearance?
+        /// person or group; missing from older servers.
+        var kind: String? = nil
     }
 
     struct Edge: Codable, Hashable {
@@ -487,12 +489,14 @@ struct PublicationRelations: Codable, Hashable {
         var label: String?
         var directed: Bool?
         var since: PublicationWho.Appearance?
+        /// `a` belongs to the group `b`; without it, somebody who works for a group is only hired.
+        var member: Bool? = nil
+        /// Where the book shows it.
+        var place: BookPlace? = nil
         /// How two relatives stand besides being family, where that is worth a word.
         var now: Change? = nil
-        /// What they were to each other before, oldest first; the edge itself is how it stands now.
+        /// What really changed between them, oldest first, ending with how they stand now.
         var history: [Change]? = nil
-        /// The words it was told in.
-        var quote: PlacedText? = nil
     }
 
     struct Change: Codable, Hashable {
@@ -511,18 +515,16 @@ struct PublicationRelations: Codable, Hashable {
 }
 
 extension PublicationRelations.Edge {
-    private enum More: String, CodingKey { case quotes }
-
-    /// The newest fields may come in another shape than this app knows; the tie itself still shows.
+    /// The newest fields may be missing, or come in another shape than this app knows; the tie
+    /// itself still shows.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(a: try c.decode(String.self, forKey: .a), b: try c.decode(String.self, forKey: .b), kind: try c.decode(String.self, forKey: .kind),
                   label: try c.decodeIfPresent(String.self, forKey: .label), directed: try c.decodeIfPresent(Bool.self, forKey: .directed),
                   since: try c.decodeIfPresent(PublicationWho.Appearance.self, forKey: .since),
+                  member: try? c.decodeIfPresent(Bool.self, forKey: .member), place: try? c.decodeIfPresent(BookPlace.self, forKey: .place),
                   now: try? c.decodeIfPresent(PublicationRelations.Change.self, forKey: .now),
-                  history: try? c.decodeIfPresent([PublicationRelations.Change].self, forKey: .history),
-                  quote: (try? c.decodeIfPresent(PlacedText.self, forKey: .quote))
-                      ?? (try? decoder.container(keyedBy: More.self).decodeIfPresent([PlacedText].self, forKey: .quotes))?.last)
+                  history: try? c.decodeIfPresent([PublicationRelations.Change].self, forKey: .history))
     }
 }
 
@@ -581,33 +583,6 @@ enum RelationKind: String, CaseIterable, Hashable, Codable {
     }
 }
 
-struct RelationEntry: Hashable, Identifiable {
-    var name: String
-    var kind: RelationKind
-    var detail: String?
-    var sinceText: String?
-    var earliestPosition: Int
-
-    var id: String { "\(kind.rawValue)|\(name)" }
-}
-
-struct RelationGroup: Hashable, Identifiable {
-    var kind: RelationKind
-    var title: String
-    var entries: [RelationEntry]
-
-    var id: RelationKind { kind }
-}
-
-struct RelationNeighbour: Hashable, Identifiable {
-    var name: String
-    var primaryKind: RelationKind
-    var kinds: [RelationKind]
-    var edgeCount: Int
-
-    var id: String { name }
-}
-
 enum RelationsLogic {
     private static func key(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -643,178 +618,21 @@ enum RelationsLogic {
         if relations.nodes != nil { out.nodes = kept }
         return out
     }
-
-    private struct IncidentEdge {
-        var other: String
-        var kind: RelationKind
-        var outgoing: Bool
-        var directed: Bool
-        var label: String?
-        var since: PublicationWho.Appearance?
-    }
-
-    private static func incidentEdges(for person: String, in relations: PublicationRelations) -> [IncidentEdge] {
-        let target = key(person)
-        guard !target.isEmpty else { return [] }
-        var out: [IncidentEdge] = []
-        for edge in relations.edges ?? [] {
-            let ka = key(edge.a)
-            let kb = key(edge.b)
-            guard ka != kb else { continue }
-            let kind = RelationKind(raw: edge.kind)
-            let directed = edge.directed ?? false
-            if ka == target {
-                out.append(IncidentEdge(other: edge.b, kind: kind, outgoing: true, directed: directed,
-                                        label: edge.label, since: edge.since))
-            } else if kb == target {
-                out.append(IncidentEdge(other: edge.a, kind: kind, outgoing: false, directed: directed,
-                                        label: edge.label, since: edge.since))
-            }
-        }
-        return out
-    }
-
-    static func hasConnections(for person: String, in relations: PublicationRelations?) -> Bool {
-        guard let relations else { return false }
-        return !incidentEdges(for: person, in: relations).isEmpty
-    }
-
-    /// Directional wording for a directed edge, or nil for undirected edges (where `label` carries the meaning).
-    static func directedPhrase(other: String, kind: RelationKind, outgoing: Bool) -> String {
-        switch kind {
-        case .worksFor:
-            return outgoing ? "works for \(other)" : "\(other) works for them"
-        case .mentor:
-            return outgoing ? "mentors \(other)" : "\(other) mentors them"
-        case .family:
-            return outgoing ? "family of \(other)" : "\(other) is family"
-        case .romance:
-            return outgoing ? "romantic interest in \(other)" : "\(other) has romantic interest"
-        case .ally:
-            return outgoing ? "ally to \(other)" : "\(other) is an ally"
-        case .rival:
-            return outgoing ? "rival of \(other)" : "\(other) is a rival"
-        case .enemy:
-            return outgoing ? "enemy of \(other)" : "\(other) is an enemy"
-        case .other:
-            return outgoing ? "to \(other)" : "from \(other)"
-        }
-    }
-
-    /// Merges multiple edges between `person` and the same neighbour within each kind,
-    /// returning groups sorted in the stable `RelationKind.sortOrder`.
-    static func groups(
-        for person: String,
-        in relations: PublicationRelations,
-        label sectionLabel: (Int) -> String? = { _ in nil }
-    ) -> [RelationGroup] {
-        let edges = incidentEdges(for: person, in: relations)
-        guard !edges.isEmpty else { return [] }
-
-        // Group by (kind, neighbourKey).
-        struct PairKey: Hashable { var kind: RelationKind; var otherKey: String }
-        var buckets: [PairKey: [IncidentEdge]] = [:]
-        var displayName: [String: String] = [:]
-        for node in relations.nodes ?? [] {
-            let k = key(node.name)
-            if displayName[k] == nil { displayName[k] = node.name }
-        }
-        for edge in edges {
-            let ok = key(edge.other)
-            if displayName[ok] == nil { displayName[ok] = edge.other }
-            buckets[PairKey(kind: edge.kind, otherKey: ok), default: []].append(edge)
-        }
-
-        var entriesByKind: [RelationKind: [RelationEntry]] = [:]
-        for (pair, pairEdges) in buckets {
-            let otherName = displayName[pair.otherKey] ?? pairEdges[0].other
-            var detailParts: [String] = []
-            for e in pairEdges {
-                var parts: [String] = []
-                if e.directed {
-                    parts.append(directedPhrase(other: otherName, kind: e.kind, outgoing: e.outgoing))
-                }
-                if let rawLabel = e.label?.trimmingCharacters(in: .whitespacesAndNewlines), !rawLabel.isEmpty {
-                    if !parts.contains(where: { $0.caseInsensitiveCompare(rawLabel) == .orderedSame }) {
-                        parts.append(rawLabel)
-                    }
-                }
-                let combined = parts.joined(separator: " · ")
-                if !combined.isEmpty, !detailParts.contains(where: { $0.caseInsensitiveCompare(combined) == .orderedSame }) {
-                    detailParts.append(combined)
-                }
-            }
-            let earliest = pairEdges.compactMap(\.since).min { $0.position < $1.position }
-            let sinceText: String? = earliest.flatMap { app -> String? in
-                let sec = (app.label?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-                    ?? sectionLabel(app.position)
-                return sec.map { "since \($0)" }
-            }
-            let entry = RelationEntry(
-                name: otherName,
-                kind: pair.kind,
-                detail: detailParts.isEmpty ? nil : detailParts.joined(separator: "; "),
-                sinceText: sinceText,
-                earliestPosition: earliest?.position ?? .max
-            )
-            entriesByKind[pair.kind, default: []].append(entry)
-        }
-
-        return entriesByKind.keys
-            .sorted { $0.sortOrder < $1.sortOrder }
-            .map { kind in
-                let sorted = (entriesByKind[kind] ?? []).sorted {
-                    $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                }
-                return RelationGroup(kind: kind, title: kind.sectionTitle, entries: sorted)
-            }
-    }
-
-    /// Neighbours ranked by total number of edges (across all kinds) descending, then name ascending, up to `limit`.
-    static func topNeighbours(for person: String, in relations: PublicationRelations, limit: Int = 8) -> [RelationNeighbour] {
-        let edges = incidentEdges(for: person, in: relations)
-        guard !edges.isEmpty, limit > 0 else { return [] }
-
-        var displayName: [String: String] = [:]
-        for node in relations.nodes ?? [] {
-            let k = key(node.name)
-            if displayName[k] == nil { displayName[k] = node.name }
-        }
-        var grouped: [String: [IncidentEdge]] = [:]
-        for edge in edges {
-            let ok = key(edge.other)
-            if displayName[ok] == nil { displayName[ok] = edge.other }
-            grouped[ok, default: []].append(edge)
-        }
-
-        let neighbours = grouped.map { ok, list -> RelationNeighbour in
-            let kinds = Array(Set(list.map(\.kind))).sorted { $0.sortOrder < $1.sortOrder }
-            return RelationNeighbour(
-                name: displayName[ok] ?? list[0].other,
-                primaryKind: kinds.first ?? .other,
-                kinds: kinds,
-                edgeCount: list.count
-            )
-        }
-
-        return Array(
-            neighbours.sorted { a, b in
-                if a.edgeCount != b.edgeCount { return a.edgeCount > b.edgeCount }
-                return a.name.localizedStandardCompare(b.name) == .orderedAscending
-            }.prefix(limit)
-        )
-    }
 }
 
-/// Pure geometry for the radial Character Connections graph so node frames never overlap or clip
-/// at iPhone widths or iPad popover widths (~400 pt).
-enum ConnectionsGraphLayout {
-    struct Point: Hashable {
+/// Points, sizes and boxes for the maps, in doubles: laid out off the main thread and on Linux.
+enum MapShape {
+    struct Point: Hashable, Sendable {
         var x: Double
         var y: Double
     }
 
-    struct Rect: Hashable {
+    struct Size: Hashable, Sendable {
+        var width: Double
+        var height: Double
+    }
+
+    struct Rect: Hashable, Sendable {
         var x: Double
         var y: Double
         var width: Double
@@ -827,106 +645,17 @@ enum ConnectionsGraphLayout {
         var midX: Double { x + width / 2 }
         var midY: Double { y + height / 2 }
 
-        func intersects(_ other: Rect) -> Bool {
-            minX < other.maxX && maxX > other.minX && minY < other.maxY && maxY > other.minY
+        init(x: Double, y: Double, width: Double, height: Double) {
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
         }
-    }
+        init(centre: Point, size: Size) { self.init(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height) }
 
-    struct Size: Hashable {
-        var width: Double
-        var height: Double
-    }
-
-    struct Placement: Hashable {
-        var center: Point
-        var centerSize: Size
-        var nodes: [Point]
-        var labels: [Point]
-        var nodeMaxWidth: Double
-        var nodeEstimatedHeight: Double
-
-        var centerRect: Rect {
-            Rect(
-                x: center.x - centerSize.width / 2,
-                y: center.y - centerSize.height / 2,
-                width: centerSize.width,
-                height: centerSize.height
-            )
+        func intersects(_ other: Rect, gap: Double = 0) -> Bool {
+            minX < other.maxX + gap && maxX + gap > other.minX && minY < other.maxY + gap && maxY + gap > other.minY
         }
-
-        func nodeRect(at index: Int) -> Rect {
-            let p = nodes[index]
-            return Rect(
-                x: p.x - nodeMaxWidth / 2,
-                y: p.y - nodeEstimatedHeight / 2,
-                width: nodeMaxWidth,
-                height: nodeEstimatedHeight
-            )
-        }
-    }
-
-    static func recommendedHeight(for count: Int) -> Double {
-        count <= 4 ? 260 : 348
-    }
-
-    static func layout(count: Int, width: Double, height: Double) -> Placement {
-        let safeW = max(280, width)
-        let safeH = max(220, height)
-        let cx = safeW / 2
-        let cy = safeH / 2
-        let nodeMaxWidth = min(98.0, max(72.0, safeW * 0.27))
-        let nodeHeight = 42.0
-        let centerWidth = min(102.0, max(76.0, safeW * 0.28))
-        let centerHeight = 32.0
-
-        guard count > 0 else {
-            return Placement(
-                center: Point(x: cx, y: cy),
-                centerSize: Size(width: centerWidth, height: centerHeight),
-                nodes: [],
-                labels: [],
-                nodeMaxWidth: nodeMaxWidth,
-                nodeEstimatedHeight: nodeHeight
-            )
-        }
-
-        let padX = 6.0
-        let padY = 6.0
-        let rx = max(60.0, (safeW - nodeMaxWidth) / 2.0 - padX)
-        let ry = max(55.0, (safeH - nodeHeight) / 2.0 - padY)
-
-        var nodes: [Point] = []
-        var labels: [Point] = []
-        nodes.reserveCapacity(count)
-        labels.reserveCapacity(count)
-
-        for i in 0..<count {
-            let angle = -Double.pi / 2.0 + (2.0 * Double.pi * Double(i)) / Double(count)
-            let nx = cx + rx * cos(angle)
-            let ny = cy + ry * sin(angle)
-            nodes.append(Point(x: nx, y: ny))
-
-            // Place the kind word slightly toward the neighbour, and shift vertically off mostly-horizontal lines.
-            let t = 0.54
-            var lx = cx + (nx - cx) * t
-            var ly = cy + (ny - cy) * t
-            if abs(ny - cy) < 28 {
-                ly -= 14
-            } else {
-                // Nudge horizontally off steep vertical lines so the word sits clearly beside/on the line.
-                if abs(nx - cx) < 12 { lx += 0 }
-            }
-            labels.append(Point(x: lx, y: ly))
-        }
-
-        return Placement(
-            center: Point(x: cx, y: cy),
-            centerSize: Size(width: centerWidth, height: centerHeight),
-            nodes: nodes,
-            labels: labels,
-            nodeMaxWidth: nodeMaxWidth,
-            nodeEstimatedHeight: nodeHeight
-        )
     }
 }
 

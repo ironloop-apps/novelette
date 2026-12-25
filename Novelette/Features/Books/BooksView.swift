@@ -186,7 +186,7 @@ struct BookDetailView: View {
                 Section { AfterwordRow { showAfterword = true } }
             }
             if app.ai.on(.connections), castMap != nil {
-                Section { CastMapRow { showCastMap = true } }
+                Section { CastMapRow { castMap?.start = nil; showCastMap = true } }
             }
             if let description = book.description, !description.isEmpty {
                 Section("Description") {
@@ -247,7 +247,7 @@ struct BookDetailView: View {
             try? await Task.sleep(nanoseconds: 600_000_000)
             if !Task.isCancelled { BookWebWarm.shared.prepare(app) }
         }
-        .castMap(isPresented: $showCastMap, source: castMap)
+        .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors)
         .sheet(isPresented: $showStory) {
             if let series { SeriesStoryView(recap: series).environment(app) }
         }
@@ -326,7 +326,7 @@ struct BookDetailView: View {
         case .previously: showPreviously = true
         case .lost: showLost = true
         case .who: showWho = true
-        case .cast: showCastMap = true
+        case .cast: castMap?.start = nil; showCastMap = true
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .series: showStory = true
@@ -3424,7 +3424,7 @@ struct BookReaderView: View {
                                   jump: { jumpTo(locator: $0, position: $1) }, doors: model.map { panelDoors($0) { showLost = false } }))
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
-            .castMap(isPresented: $showCastMap, source: castMap)
+            .castMap(isPresented: $showCastMap, source: castMap, people: model?.people, doors: model.map { panelDoors($0) { showCastMap = false } })
             .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
