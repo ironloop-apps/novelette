@@ -75,6 +75,7 @@ private struct BookConfirmations: ViewModifier {
 
 struct BookDetailView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.router) private var router
     /// This page's cover as the book's zoom source.
     @State private var zoomSource = UUID().uuidString
     @State var book: Publication
@@ -112,6 +113,7 @@ struct BookDetailView: View {
     @State private var showLost = false
     @State private var showFind = false
     @State private var tool: BookTool?
+    @State private var pendingTool: BookTool?
     @State private var showBefore = false
     @State private var showContents = false
     @State private var expanded = false
@@ -163,8 +165,11 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 if app.ai.on(.tags), !(book.tags ?? []).isEmpty || !(book.contentNotes ?? []).isEmpty {
-                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel)
-                        .listRowSeparator(.hidden)
+                    BookTagsRow(tags: book.tags ?? [], notes: book.contentNotes ?? [], model: book.tagsModel,
+                                bookId: book.id, books: app.publications) { tag in
+                        router?.push(.bookTag(tag))
+                    }
+                    .listRowSeparator(.hidden)
                 }
             }
             if !strip.isEmpty {
@@ -259,10 +264,19 @@ struct BookDetailView: View {
         }
         .modifier(DetailTools(tool: $tool, showBefore: $showBefore, talk: talk, theories: theories, timeline: timeline, before: before,
                               title: book.title, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
-                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) }))
+                              openBook: openEarlier, read: { app.open(book: book, from: zoomSource) },
+                              who: ai?.who, upto: timelineUpto,
+                              isTheorySaved: detailTheorySaved,
+                              saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
+                              loadTheories: loadDetailTheories,
+                              onDismiss: openPendingTool))
         .modifier(DetailAISheets(showPreviously: $showPreviously, showWho: $showWho, showAsk: $showAsk, showLost: $showLost,
                                  showFind: $showFind, ai: ai, ask: ask, lost: lost, find: find, label: sectionLabel, look: lookAt,
-                                 askLost: askLost, people: people, doors: doors, askDraft: $askDraft))
+                                 askLost: askLost, people: people, doors: doors, askDraft: $askDraft,
+                                 isTheorySaved: detailTheorySaved,
+                                 saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
+                                 loadTheories: loadDetailTheories,
+                                 onAskDismiss: openPendingTool))
         .onAppear {
             makeSessions()
             talk?.reopen()
@@ -452,6 +466,36 @@ struct BookDetailView: View {
         guard started, let place, let section = readingOrder.firstIndex(where: { $0.resource.id == place.resourceId }) else { return nil }
         return BookChapters(navigation: navigation, order: readingOrder.map { ($0.resource.id, $0.navigationTitle) })
             .entry(saved: app.store.read(String.self, key: "book-chapter:\(book.id)"), section: section)
+    }
+
+    private var timelineUpto: Int? {
+        book.finished == true ? .max : BookActions.position(of: place, in: readingOrder) ?? app.store.read(Int.self, key: "book-section:\(book.id)")
+    }
+
+    private var canSaveTheory: Bool { app.ai.on(.theories) && theories != nil && book.finished != true }
+
+    private func detailTheorySaved(_ text: String) -> Bool {
+        theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false
+    }
+
+    private func loadDetailTheories() {
+        guard canSaveTheory, let theories, !theories.loaded else { return }
+        Task { await theories.load() }
+    }
+
+    private func detailSaveAsTheory(_ text: String) {
+        guard canSaveTheory, let theories else { return }
+        theories.draft = TheoryLogic.prefill(text)
+        pendingTool = .theories
+        tool = nil
+        showAsk = false
+    }
+
+    private func openPendingTool() {
+        if let next = pendingTool {
+            pendingTool = nil
+            tool = next
+        }
     }
 
     private func sectionLabel(_ position: Int) -> String? { readingOrder.first { $0.position == position }?.navigationTitle }
@@ -799,9 +843,17 @@ final class BookReaderModel {
         whoSelection = nil
     }
     @ObservationIgnored private var afterwards: (() -> Void)?
+    /// From an explanation: a question about the same passage, once that sheet has gone.
+    func askMore(_ draft: String) {
+        afterwards = { [weak self] in self?.ask(draft) }
+        explainSelection = nil
+    }
+    /// The panel open now makes way for this tool.
+    func queueTool(_ tool: BookTool) { afterwards = { [weak self] in self?.requestedTool = tool } }
     /// What Ask the Book opens with.
     var askDraft: String?
     var askRequests = 0
+    var requestedTool: BookTool?
 
     /// Said at the foot of the page for a moment.
     private(set) var notice: String?
@@ -836,6 +888,11 @@ final class BookReaderModel {
     var tappedHighlight: WordbankEntry?
     /// A picture on the page, opened on the whole screen.
     var picture: BookPicture?
+
+    func pictureClosed() {
+        run("window.getSelection().removeAllRanges();")
+        focusPage?()
+    }
 
     /// Its file: from the book's copy on this device, else from the server.
     func pictureImage(_ src: String) async -> UIImage? {
@@ -945,6 +1002,7 @@ final class BookReaderModel {
             lastSaved = Date()
             endVisit()
         }
+        noteSkip(from: locator?.totalProgression, to: textFraction(resource: resource, progression: 0))
         userNavigated = true
         go(to: resource, fragment: fragment)
     }
@@ -961,6 +1019,7 @@ final class BookReaderModel {
     /// Back to Your Page.
     func returnFromVisit() {
         guard let home = visit?.home ?? wayBack else { return }
+        if visit == nil { skipped = false }
         endVisit()
         userNavigated = true
         locator = home
@@ -971,7 +1030,8 @@ final class BookReaderModel {
     /// Stay Here: the page on screen becomes the reader's place.
     func stayHere() {
         keepWayBack(nil)
-        guard visit != nil else { return }
+        guard let visit else { return }
+        noteSkip(from: visit.home?.totalProgression, to: visit.landed)
         endVisit()
         // Chosen: another device's place arriving now is offered, not jumped to.
         userNavigated = true
@@ -1343,6 +1403,11 @@ final class BookReaderModel {
         guard currentIndex == items.count - 1, chapterIndex == chapters.marks.count - 1, let report = chapterReport else { return false }
         return report.last
     }
+    /// A good part was jumped over in this opening (see PlaceLogic.skips).
+    @ObservationIgnored private var skipped = false
+    private func noteSkip(from: Double?, to: Double?) {
+        if let to, PlaceLogic.skips(from: from ?? 0, to: to) { skipped = true }
+    }
     private var isOver: Bool { storyEnd.map { end in (chapterIndex ?? -1) > end } ?? onLastPage }
 
     /// The reader turned from the story's last page into what the publisher put after it: the book
@@ -1436,6 +1501,7 @@ final class BookReaderModel {
             if visit {
                 await visitFromOutside()
             } else {
+                noteSkip(from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
                 // A chapter picked on the book's page. Another device's later place is offered, not written over.
                 useNote(over: localPlace())
                 if offline { remoteCheck = .failed } else { startRemoteCheck(opening: false) }
@@ -1941,6 +2007,7 @@ final class BookReaderModel {
                 // What the publisher put after the story isn't read on into.
                 let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
                 guard visit?.readOn == true, !after else { return }
+                noteSkip(from: home, to: visit?.landed)
                 keepWayBack(visit?.home)
                 say("Your place is here now")
             }
@@ -1982,7 +2049,7 @@ final class BookReaderModel {
     }
 
     /// The page on screen is the book's end, and this is that page (not one being gone back to).
-    private func isAtEnd(_ place: PublicationLocator) -> Bool { visit == nil && isOver && place.resourceId == currentResource }
+    private func isAtEnd(_ place: PublicationLocator) -> Bool { visit == nil && isOver && !skipped && place.resourceId == currentResource }
 
     private func keepAndSend(_ place: PublicationLocator) {
         lastSaved = Date()
@@ -2264,7 +2331,7 @@ enum BookHTML {
         body { \(hyphens) }
         body * { color: inherit !important; background-color: transparent !important; }
         \(layout)
-        img, svg { max-width: 100% !important; height: auto !important; -webkit-touch-callout: none; }
+        img, svg { max-width: 100% !important; height: auto !important; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
         a { color: inherit !important; text-decoration: none; -webkit-tap-highlight-color: transparent; }
         </style>
         <style id="nv-text">\(textStyle(settings, tablet: tablet))</style>
@@ -2853,23 +2920,31 @@ enum BookHTML {
           return src ? { e, src: new URL(src, document.baseURI).href, alt: e.getAttribute('alt') || e.getAttribute('aria-label') || '' } : null;
         };
         let picture = null, pictureTimer = 0, pictureTap = null, pictureX = 0, pictureY = 0;
+        // Held, a picture also has WebKit select the nearest words: not when it is the picture that was
+        // meant, or they stay selected behind it and hold up every tap after.
+        const selecting = () => { const s = window.getSelection(); return !!(s && !s.isCollapsed); };
+        let onPicture = false;
+        document.addEventListener('selectstart', e => { if (onPicture) e.preventDefault(); });
         const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
-        const openPicture = p => { letPictureGo(); pictureTap = null; post({ type: 'picture', src: p.src, alt: p.alt }); };
+        const openPicture = p => { letPictureGo(); pictureTap = null; window.getSelection().removeAllRanges(); post({ type: 'picture', src: p.src, alt: p.alt }); };
         document.addEventListener('touchstart', e => {
-          letPictureGo();
+          letPictureGo(); onPicture = false;
           if (e.touches.length !== 1) return;
           const p = openable(e.target); if (!p) { pictureTap = null; return; }
+          // A hold while words are selected belongs to them.
+          const held = selecting(); onPicture = !held;
           picture = p; pictureX = e.touches[0].clientX; pictureY = e.touches[0].clientY;
           post({ type: 'pictureTouch' });
-          pictureTimer = setTimeout(() => openPicture(p), 500);
+          if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', e => {
           if (picture && Math.hypot(e.touches[0].clientX - pictureX, e.touches[0].clientY - pictureY) > 10) letPictureGo();
         }, { passive: true, capture: true });
-        document.addEventListener('touchend', () => {
+        document.addEventListener('touchend', e => {
           const p = picture; letPictureGo(); if (!p) return;
-          const now = performance.now();
-          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 350) openPicture(p); else pictureTap = { e: p.e, at: now };
+          // When the finger lifted, not when a busy page came to hear of it.
+          const now = e.timeStamp;
+          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 450) openPicture(p); else pictureTap = { e: p.e, at: now };
         }, true);
         document.addEventListener('touchcancel', letPictureGo, true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
@@ -3080,6 +3155,7 @@ struct BookReaderView: View {
             }
             .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.html != nil { showFind = true } }
             .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
+            .onChange(of: model?.requestedTool) { _, next in if let next { tool = next; model?.requestedTool = nil } }
     }
 
     private var bars: some View {
@@ -3399,7 +3475,15 @@ struct BookReaderView: View {
             .sheet(isPresented: $showAsk, onDismiss: { model?.askDraft = nil; model?.presentPending() }) {
                 if let ask = model?.ask {
                     AskBookView(session: ask, sectionLabel: { model?.sectionLabel(position: $0) }, onJump: { jumpToCitation($0) },
-                                suggested: model?.askDraft)
+                                suggested: model?.askDraft,
+                                isTheorySaved: { text in model?.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
+                                saveAsTheory: (model?.offerTheories == true && model?.finished != true) ? { text in
+                                    guard let theories = model?.theories else { return }
+                                    theories.draft = TheoryLogic.prefill(text)
+                                    model?.queueTool(.theories)
+                                    showAsk = false
+                                } : nil)
+                    .task { if let theories = model?.theories, model?.offerTheories == true, model?.finished != true, !theories.loaded { await theories.load() } }
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
                 }
@@ -3415,7 +3499,8 @@ struct BookReaderView: View {
             }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
-                    ExplainSheet(selection: selection, session: ask)
+                    ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition,
+                                 askMore: model?.offerAsk == true ? { draft in model?.askMore(draft) } : nil)
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -3739,7 +3824,16 @@ private struct ToolSheets: ViewModifier {
             switch tool {
             case .talk:
                 if let talk = model.talk {
-                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) }) { jump($0.locator, $0.position) }
+                    BookTalkView(session: talk, sectionLabel: { model.sectionLabel(position: $0) },
+                                 jump: { jump($0.locator, $0.position) },
+                                 isTheorySaved: { text in model.theories.map { TheoryLogic.contains(text, in: $0.items) } ?? false },
+                                 saveAsTheory: (model.offerTheories && !model.finished) ? { text in
+                                     guard let theories = model.theories else { return }
+                                     theories.draft = TheoryLogic.prefill(text)
+                                     model.queueTool(.theories)
+                                     self.tool = nil
+                                 } : nil)
+                    .task { if let theories = model.theories, model.offerTheories, !model.finished, !theories.loaded { await theories.load() } }
                 }
             case .theories:
                 if let theories = model.theories {
@@ -3747,9 +3841,12 @@ private struct ToolSheets: ViewModifier {
                 }
             case .timeline:
                 if let timeline = model.timeline {
-                    BookTimelineView(session: timeline, reload: { await model.loadTimeline() }) { event in
-                        if let resource = event.resourceId { model.look(at: resource) } else { jump(nil, event.position) }
-                    }
+                    BookTimelineView(session: timeline, reload: { await model.loadTimeline() },
+                                     show: { event in
+                                         if let resource = event.resourceId { model.look(at: resource) } else { jump(nil, event.position) }
+                                     },
+                                     who: model.ai?.who,
+                                     upto: model.finished ? .max : model.placePosition)
                 }
             }
         }
@@ -3770,19 +3867,31 @@ private struct DetailTools: ViewModifier {
     let loadTimeline: () async -> Void
     let openBook: (String) -> Void
     let read: () -> Void
+    let who: PublicationWho?
+    let upto: Int?
+    let isTheorySaved: (String) -> Bool
+    let saveAsTheory: ((String) -> Void)?
+    let loadTheories: () -> Void
+    let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $tool) { tool in
+            .sheet(item: $tool, onDismiss: onDismiss) { tool in
                 switch tool {
                 case .talk:
-                    if let talk { BookTalkView(session: talk, sectionLabel: label) { look($0.locator, $0.position) } }
+                    if let talk {
+                        BookTalkView(session: talk, sectionLabel: label, jump: { look($0.locator, $0.position) },
+                                     isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)
+                            .task { loadTheories() }
+                    }
                 case .theories:
                     if let theories { BookTheoriesView(session: theories, sectionLabel: label, jump: look) }
                 case .timeline:
-                    if let timeline { BookTimelineView(session: timeline, reload: loadTimeline) { event in
-                        look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
-                    } }
+                    if let timeline {
+                        BookTimelineView(session: timeline, reload: loadTimeline, show: { event in
+                            look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
+                        }, who: who, upto: upto)
+                    }
                 }
             }
             .sheet(isPresented: $showBefore) {
@@ -3811,6 +3920,10 @@ private struct DetailAISheets: ViewModifier {
     let people: BookPeople?
     let doors: PersonDoors
     @Binding var askDraft: String?
+    let isTheorySaved: (String) -> Bool
+    let saveAsTheory: ((String) -> Void)?
+    let loadTheories: () -> Void
+    let onAskDismiss: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -3826,12 +3939,13 @@ private struct DetailAISheets: ViewModifier {
                     }
                 }
             }
-            .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil }) {
+            .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil; onAskDismiss() }) {
                 if let ask {
                     AskBookView(session: ask, sectionLabel: label, onJump: { citation in
                         showAsk = false
                         look(citation.locator, citation.position)
-                    }, suggested: askDraft)
+                    }, suggested: askDraft, isTheorySaved: isTheorySaved, saveAsTheory: saveAsTheory)
+                    .task { loadTheories() }
                 }
             }
             .sheet(isPresented: $showLost) {
@@ -3910,6 +4024,15 @@ final class BookWKWebView: WKWebView {
     var keysTaken: () -> Bool = { true }
     var rightToLeft = false
     var onWindowOrSize: (() -> Void)?
+
+    /// Taps on the page. On the view around it, not on itself: WebKit holds back every recogniser on
+    /// a web view until its own double tap is ruled out, and the second of two quick taps was lost.
+    var pageTap: UITapGestureRecognizer?
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        guard let pageTap else { return }
+        if let superview { superview.addGestureRecognizer(pageTap) } else { pageTap.view?.removeGestureRecognizer(pageTap) }
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -4054,7 +4177,7 @@ struct BookWebView: UIViewRepresentable {
         }
         let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = coordinator
-        web.addGestureRecognizer(tap)
+        web.pageTap = tap
         coordinator.web = web
         model.activeView = ObjectIdentifier(coordinator)
         coordinator.observeOverscroll(web.scrollView)
@@ -4179,7 +4302,7 @@ struct BookWebView: UIViewRepresentable {
                 guard let resource = body["resource"] as? String,
                       (web?.bounds.width ?? 0) >= 1,
                       gate.acceptsPosition(resource: resource, token: (body["token"] as? NSNumber)?.intValue) else { return }
-                if let d = body["debug"] as? String, d != model.debug { model.debug = d }
+                if let d = (body["debug"] as? String).map({ $0 + " taps=\(taps)" }), d != model.debug { model.debug = d }
                 PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open")
                 if let page = (body["page"] as? NSNumber)?.intValue, let count = (body["count"] as? NSNumber)?.intValue {
                     bookCurl?.noted(page: page, count: count)
@@ -4215,7 +4338,7 @@ struct BookWebView: UIViewRepresentable {
             case "pictureTouch":
                 pictureTouched = Date()
             case "picture":
-                guard placed, !hasSelection, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
+                guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
                 pictureTap?.cancel()
                 pictureOpened = Date()
                 model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
@@ -4479,6 +4602,12 @@ struct BookWebView: UIViewRepresentable {
                     turnPage(dir)
                 }
             }
+        }
+
+        /// Around the page there are also the pictures of a turn; a tap counts only on the page itself.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let web = web as? BookWKWebView, g === web.pageTap else { return true }
+            return touch.view?.isDescendant(of: web) ?? false
         }
 
         /// With text selected only taps run (they clear the selection); swipes would turn the page.
@@ -4868,7 +4997,11 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
+        /// For the tours: how many taps came through.
+        private var taps = 0
+
         @objc func tapped(_ tap: UITapGestureRecognizer) {
+            taps += 1
             guard let web, !highlightDown, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
             // A tap with a selection only clears it (WebKit does that); the selection report can
             // land just before or after this tap, so a just-cleared selection counts too.
@@ -4879,7 +5012,7 @@ struct BookWebView: UIViewRepresentable {
             guard Date().timeIntervalSince(pictureTouched) < 0.5 else { return act(at: point) }
             pictureTap?.cancel()
             pictureTap = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 380_000_000)
+                try? await Task.sleep(nanoseconds: 480_000_000)
                 if !Task.isCancelled { self?.act(at: point) }
             }
         }

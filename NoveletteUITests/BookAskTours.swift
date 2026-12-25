@@ -209,20 +209,24 @@ final class BookAskTours: ScreenshotTests {
         wait("explain.done").tap()
     }
 
-    /// (e) Explain sheet opened via -explainDemo renders the passage and explanation.
+    /// (e) Explain sheet opened via -explainDemo renders known people while waiting and Ask More when done.
     func testExplainDemo() {
         launch(["-explainDemo"])
         openBook("b-1")
         openReader()
 
         XCTAssertTrue(wait("explain.done", 10).exists, "ExplainSheet opens with -explainDemo")
+        XCTAssertTrue(wait("explain.known.Wren Halloway", 6).exists, "known people show immediately while waiting")
         snap("explain-01-pending")
 
         let text = wait("explain.text", 25)
         XCTAssertTrue(text.label.contains("Wren"), "explanation arrives: \(text.label)")
         snap("explain-02-done")
 
-        wait("explain.done").tap()
-        XCTAssertTrue(element("explain.done").waitForNonExistence(timeout: 4))
+        wait("explain.askMore", 5).tap()
+        XCTAssertTrue(wait("ask.field", 8).exists, "Ask More opens Ask with passage prefilled")
+        snap("explain-04-ask-more")
+        wait("ask.done").tap()
+        XCTAssertTrue(element("ask.done").waitForNonExistence(timeout: 4))
     }
 }

@@ -155,4 +155,16 @@ final class BookAskTests: XCTestCase {
         )
         XCTAssertEqual(AskLogic.segments(answer: "", citations: citations), [])
     }
+
+    func testDraftWithPassageQuotesAndLeavesRoom() {
+        XCTAssertEqual(AskLogic.draftWithPassage("   \n\t  "), "")
+        let short = AskLogic.draftWithPassage("The lantern\n  went out.")
+        XCTAssertEqual(short, "“The lantern went out.” ")
+
+        let longWords = Array(repeating: "harbour", count: 80).joined(separator: " ")
+        let drafted = AskLogic.draftWithPassage(longWords)
+        XCTAssertTrue(drafted.hasPrefix("“"))
+        XCTAssertTrue(drafted.hasSuffix("…” "))
+        XCTAssertLessThanOrEqual(drafted.count + 140, AskLogic.maxQuestionLength, "leaves room for the user's question")
+    }
 }

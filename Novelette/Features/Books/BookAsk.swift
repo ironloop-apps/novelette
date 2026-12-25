@@ -428,6 +428,8 @@ struct AskBookView: View {
     let onJump: (BookAnswer.Citation) -> Void
     /// A question brought along, to send as it is or change.
     var suggested: String? = nil
+    var isTheorySaved: ((String) -> Bool)? = nil
+    var saveAsTheory: ((String) -> Void)? = nil
 
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
@@ -548,6 +550,17 @@ struct AskBookView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(item.question)
                 .font(.body.weight(.semibold))
+                .contextMenu {
+                    Button { UIPasteboard.general.string = item.question } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    if let saveAsTheory {
+                        if isTheorySaved?(item.question) == true {
+                            Button {} label: { Label("Saved as Theory", systemImage: "lightbulb.fill") }
+                                .disabled(true)
+                        } else {
+                            Button { saveAsTheory(item.question) } label: { Label("Save as Theory", systemImage: "lightbulb") }
+                        }
+                    }
+                }
             if AskLogic.isPending(item.status) {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -623,6 +636,14 @@ struct AskBookView: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask.item.\(index)")
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let saveAsTheory, isTheorySaved?(item.question) != true {
+                Button { saveAsTheory(item.question) } label: {
+                    Label("Save as Theory", systemImage: "lightbulb")
+                }
+                .tint(.orange)
+            }
+        }
     }
 
     private var footer: some View {
@@ -738,6 +759,9 @@ struct ExplainSheet: View {
     @Environment(\.dismiss) private var dismiss
     let selection: BookSelection
     let session: BookAskSession
+    var who: PublicationWho? = nil
+    var readerUpto: Int? = nil
+    var askMore: ((String) -> Void)? = nil
 
     var body: some View {
         let passage = AskLogic.clampSelection(selection.text)
@@ -756,7 +780,7 @@ struct ExplainSheet: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
-                    content
+                    content(passage: passage)
                 }
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -781,7 +805,7 @@ struct ExplainSheet: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(passage: String) -> some View {
         if session.featureDisabled {
             Text(AskLogic.errorMessage(status: 501))
                 .font(.subheadline)
@@ -800,7 +824,7 @@ struct ExplainSheet: View {
             }
         } else if let item = session.explanation(for: selection) {
             if AskLogic.isPending(item.status) {
-                pendingView
+                pendingView(passage: passage)
             } else if item.status.lowercased() == "failed" {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Couldn't explain this passage.")
@@ -825,20 +849,64 @@ struct ExplainSheet: View {
                     Text("\(prefix) · Answers use only what you've read. AI can make mistakes.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    if let askMore {
+                        Button {
+                            askMore(AskLogic.draftWithPassage(passage))
+                        } label: {
+                            Label("Ask More", systemImage: "text.bubble")
+                        }
+                        .glassButton()
+                        .padding(.top, 4)
+                        .accessibilityIdentifier("explain.askMore")
+                    }
                 }
             }
         } else {
-            pendingView
+            pendingView(passage: passage)
         }
     }
 
-    private var pendingView: some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-            Text("Usually a few minutes. You can keep reading.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private func knownPeople(in passage: String) -> [PublicationWho.Item] {
+        guard let who, let items = who.items, !items.isEmpty else { return [] }
+        let limit = readerUpto.map { min(who.upto, $0) } ?? who.upto
+        return WhoLogic.mentioned(in: passage, from: items, upto: limit, includeGroups: false)
+    }
+
+    private func pendingView(passage: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Usually a few minutes. You can keep reading.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            let people = knownPeople(in: passage)
+            if !people.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("People in This Passage")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(people, id: \.name) { person in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(person.name)
+                                .font(.subheadline.weight(.semibold))
+                            if let description = person.description, !description.isEmpty {
+                                Text(description)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("explain.known.\(person.name)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("explain.known")
+            }
         }
     }
 }

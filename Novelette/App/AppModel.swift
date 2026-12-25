@@ -62,7 +62,16 @@ final class AppModel {
         if !waiting.isEmpty { Task { await sendFinished() } }
         do {
             let fetched = try await api.publications()
-            let fresh = finishQueue.applied(to: waiting.applied(to: fetched))
+            let existing = Dictionary(publications.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let carried = fetched.map { item -> Publication in
+                guard item.tags == nil, let old = existing[item.id], old.activeRevisionId == item.activeRevisionId else { return item }
+                var copy = item
+                copy.tags = old.tags
+                copy.contentNotes = old.contentNotes
+                copy.tagsModel = old.tagsModel
+                return copy
+            }
+            let fresh = finishQueue.applied(to: waiting.applied(to: carried))
             if fresh != publications { publications = fresh }
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
@@ -104,9 +113,16 @@ final class AppModel {
     /// A book as the server has it now, with a mark still to be sent; the shelf hears of it too.
     func heard(_ fresh: Publication) -> Publication {
         let book = finishQueue.applied(to: fresh)
-        if let i = publications.firstIndex(where: { $0.id == book.id }), publications[i].finished != book.finished {
-            publications[i].finished = book.finished
-            store.write(publications, key: "books")
+        if let i = publications.firstIndex(where: { $0.id == book.id }) {
+            var updated = publications[i]
+            updated.finished = book.finished
+            if let tags = book.tags { updated.tags = tags }
+            if let notes = book.contentNotes { updated.contentNotes = notes }
+            if let model = book.tagsModel { updated.tagsModel = model }
+            if updated != publications[i] {
+                publications[i] = updated
+                store.write(publications, key: "books")
+            }
         }
         return book
     }

@@ -64,6 +64,19 @@ enum TheoryLogic {
         return trimmed.isEmpty || trimmed.count > maxLength ? nil : trimmed
     }
 
+    /// Cleans a message from Talk or Ask so it fits in the theory field for editing.
+    static func prefill(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > maxLength ? String(trimmed.prefix(maxLength)) : trimmed
+    }
+
+    /// True when the same theory (after trimming) is already saved or queued on this device.
+    static func contains(_ text: String, in list: [BookTheory]) -> Bool {
+        let target = prefill(text)
+        guard !target.isEmpty else { return false }
+        return list.contains { prefill($0.text) == target }
+    }
+
     /// The promise under the field.
     static let promise = "Only you see these until you finish the book. Then After the Last Page tells you how they turned out."
 

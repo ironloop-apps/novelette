@@ -92,6 +92,25 @@ enum AskLogic {
         return String(trimmed.prefix(maxSelectionLength))
     }
 
+    /// Formats a passage as a quoted prefix for "Ask More", leaving room to type a question.
+    static func draftWithPassage(_ text: String) -> String {
+        let collapsed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !collapsed.isEmpty else { return "" }
+        let limit = max(80, maxQuestionLength - 150)
+        let snippet: String
+        if collapsed.count <= limit {
+            snippet = collapsed
+        } else {
+            let head = collapsed.prefix(limit - 1)
+            if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > limit / 2 {
+                snippet = String(head[..<space]) + "…"
+            } else {
+                snippet = String(head) + "…"
+            }
+        }
+        return "“\(snippet)” "
+    }
+
     static func errorMessage(status code: Int) -> String {
         switch code {
         case 400: return "That request wasn't valid."

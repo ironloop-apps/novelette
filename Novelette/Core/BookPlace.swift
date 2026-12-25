@@ -20,7 +20,7 @@ struct PlaceVisit: Equatable {
     private var ahead = 0
     private var last: Double?
     /// Where the last jump landed.
-    private var landed: Double?
+    private(set) var landed: Double?
     /// A link led here: to notes at the end of the book, most likely.
     private var linked = false
 
@@ -123,6 +123,10 @@ enum PlaceLogic {
         }
         return !moved && (shownFor ?? 0) < within && same(local, base, near: near) ? .adopt : .offer
     }
+
+    /// Whether a jump left out a good part of the book: more than a tenth of it, going forward. Its
+    /// last page then doesn't mean it has been read; the end card asks.
+    static func skips(from: Double, to: Double) -> Bool { to - from > 0.1 }
 
     /// The progress to send. The server counts a book as finished from 99 %, which in a long one is
     /// a dozen pages before its ending; only the end itself may read as that.

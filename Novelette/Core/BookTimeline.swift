@@ -35,6 +35,8 @@ struct BookTimeline: Codable, Hashable {
 }
 
 enum TimelineLogic {
+    static let foldThreshold = 10
+
     enum Row: Hashable, Identifiable {
         case event(BookTimeline.Event)
         case here(BookTimeline.Here)
@@ -43,6 +45,20 @@ enum TimelineLogic {
             switch self {
             case .event(let event): return "event-" + event.id
             case .here: return "here"
+            }
+        }
+    }
+
+    struct Period: Hashable, Identifiable {
+        var id: String
+        var title: String
+        var rows: [Row]
+        var containsHere: Bool
+
+        var eventCount: Int {
+            rows.reduce(0) { count, row in
+                if case .event = row { return count + 1 }
+                return count
             }
         }
     }
@@ -56,6 +72,144 @@ enum TimelineLogic {
         guard let i = rows.firstIndex(where: { $0.id == "event-" + after }) else { return rows }
         rows.insert(.here(here), at: i + 1)
         return rows
+    }
+
+    /// People from the glossary who appear in at least one timeline event, ordered by event count.
+    static func people(in timeline: BookTimeline, from items: [PublicationWho.Item], upto: Int? = nil) -> [PublicationWho.Item] {
+        let events = timeline.events ?? []
+        guard !events.isEmpty, !items.isEmpty else { return [] }
+        var counts: [String: Int] = [:]
+        var firstSeen: [String: Int] = [:]
+        var itemByKey: [String: PublicationWho.Item] = [:]
+        for (idx, event) in events.enumerated() {
+            let hits = WhoLogic.mentioned(in: event.text, from: items, upto: upto, includeGroups: false)
+            var seenInEvent: Set<String> = []
+            for item in hits {
+                let key = item.name.lowercased()
+                guard seenInEvent.insert(key).inserted else { continue }
+                counts[key, default: 0] += 1
+                if firstSeen[key] == nil { firstSeen[key] = idx }
+                if itemByKey[key] == nil { itemByKey[key] = item }
+            }
+        }
+        return itemByKey.keys.sorted { a, b in
+            let ca = counts[a, default: 0], cb = counts[b, default: 0]
+            if ca != cb { return ca > cb }
+            let fa = firstSeen[a, default: .max], fb = firstSeen[b, default: .max]
+            if fa != fb { return fa < fb }
+            return itemByKey[a]!.name.localizedStandardCompare(itemByKey[b]!.name) == .orderedAscending
+        }.compactMap { itemByKey[$0] }
+    }
+
+    /// Rows filtered to events mentioning `person` (keeping "You Are Here" in its chronological place).
+    static func rows(_ timeline: BookTimeline, person: PublicationWho.Item?) -> [Row] {
+        let all = rows(timeline)
+        guard let person else { return all }
+        return all.filter { row in
+            switch row {
+            case .here: return true
+            case .event(let event):
+                return !WhoLogic.mentioned(in: event.text, from: [person], includeGroups: false).isEmpty
+            }
+        }
+    }
+
+    /// Folds long timelines into chronological periods; returns empty when short enough to stay flat.
+    static func periods(_ rows: [Row], foldAbove: Int = foldThreshold) -> [Period] {
+        let eventIndices = rows.indices.filter { if case .event = rows[$0] { return true }; return false }
+        guard eventIndices.count >= foldAbove else { return [] }
+
+        // Group consecutive events sharing the same non-empty `when` into runs, carrying any
+        // adjacent `.here` row inside its chronological spot.
+        var runs: [[Row]] = []
+        var leadingHere: Row?
+        for row in rows {
+            switch row {
+            case .here:
+                if runs.isEmpty { leadingHere = row }
+                else { runs[runs.count - 1].append(row) }
+            case .event(let event):
+                let key = normalizedWhen(event.when)
+                if let lastRun = runs.last,
+                   let prevEvent = lastRun.compactMap({ if case .event(let e) = $0 { return e }; return nil }).last,
+                   !key.isEmpty, normalizedWhen(prevEvent.when) == key {
+                    runs[runs.count - 1].append(row)
+                } else {
+                    var next: [Row] = []
+                    if let here = leadingHere {
+                        next.append(here)
+                        leadingHere = nil
+                    }
+                    next.append(row)
+                    runs.append(next)
+                }
+            }
+        }
+        if let leadingHere {
+            if runs.isEmpty { runs.append([leadingHere]) }
+            else { runs[0].insert(leadingHere, at: 0) }
+        }
+
+        func countEvents(in slice: [Row]) -> Int {
+            slice.reduce(0) { total, r in
+                if case .event = r { return total + 1 }
+                return total
+            }
+        }
+
+        // Use the `when` runs directly when they already form balanced periods; otherwise chunk evenly.
+        let buckets: [[Row]]
+        let runSizes = runs.map(countEvents)
+        if runs.count >= 2 && runs.count <= 8 && runSizes.allSatisfy({ $0 >= 2 && $0 <= 8 }) {
+            buckets = runs
+        } else {
+            let totalEvents = eventIndices.count
+            let periodCount = max(2, min(6, (totalEvents + 4) / 5))
+            let target = (totalEvents + periodCount - 1) / periodCount
+            var grouped: [[Row]] = []
+            var current: [Row] = []
+            var currentCount = 0
+            for (idx, run) in runs.enumerated() {
+                let runCount = runSizes[idx]
+                let remainingEvents = totalEvents - (grouped.reduce(0) { $0 + countEvents(in: $1) } + currentCount + runCount)
+                current.append(contentsOf: run)
+                currentCount += runCount
+                let hasMoreRuns = idx < runs.count - 1
+                // Avoid leaving a 1-event tail period at the end.
+                if hasMoreRuns && currentCount >= target && remainingEvents >= 2 {
+                    grouped.append(current)
+                    current = []
+                    currentCount = 0
+                }
+            }
+            if !current.isEmpty { grouped.append(current) }
+            buckets = grouped
+        }
+
+        guard buckets.count >= 2 else { return [] }
+        return buckets.enumerated().map { idx, bucket in
+            let hasHere = bucket.contains { if case .here = $0 { return true }; return false }
+            let id = "period-\(idx)"
+            return Period(id: id, title: periodTitle(for: bucket, index: idx), rows: bucket, containsHere: hasHere)
+        }
+    }
+
+    private static func normalizedWhen(_ text: String?) -> String {
+        (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    private static func periodTitle(for rows: [Row], index: Int) -> String {
+        let labels = rows.compactMap { row -> String? in
+            guard case .event(let e) = row else { return nil }
+            return when(e.when)
+        }
+        guard let first = labels.first else { return "Period \(index + 1)" }
+        let distinct = labels.reduce(into: [String]()) { acc, label in
+            if !acc.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) { acc.append(label) }
+        }
+        if distinct.count <= 1 { return first }
+        return "\(first) – \(distinct.last!)"
     }
 
     /// "Eighteen years earlier", as the book has it but starting with a capital.

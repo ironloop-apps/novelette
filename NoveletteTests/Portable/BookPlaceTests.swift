@@ -299,4 +299,16 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.pagesLeft(1), "1 page left in chapter")
         XCTAssertEqual(PlaceLogic.pagesLeft(0), "Last page in chapter")
     }
+
+    func testAJumpOverMuchOfTheBookIsASkip() {
+        XCTAssertTrue(PlaceLogic.skips(from: 0.43, to: 0.67), "from the second part to the third")
+        XCTAssertFalse(PlaceLogic.skips(from: 0.43, to: 0.47), "the next chapter")
+        XCTAssertFalse(PlaceLogic.skips(from: 0.9, to: 0.2), "back is no skip")
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        _ = visit.reached(0.67)
+        visit.turned()
+        _ = visit.reached(0.7)
+        XCTAssertEqual(visit.landed, 0.67)
+    }
 }

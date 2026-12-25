@@ -362,4 +362,66 @@ final class BookToolsTests: XCTestCase {
         XCTAssertEqual(off, .status(403))
         XCTAssertEqual(key, .unauthorized)
     }
+
+    // MARK: Theory Prefill, Practice Place, Timeline Filtering & Folding
+
+    func testTheoryPrefillAndDuplicateCheck() {
+        let saved = [
+            BookTheory(id: "t1", text: "The clerk hid the key", status: "saved"),
+            BookTheory(id: "local-1", text: "The bells signal midnight", status: "saved"),
+        ]
+        XCTAssertEqual(TheoryLogic.prefill("  The clerk hid the key \n"), "The clerk hid the key")
+        XCTAssertTrue(TheoryLogic.contains(" The clerk hid the key ", in: saved))
+        XCTAssertTrue(TheoryLogic.contains("The bells signal midnight", in: saved))
+        XCTAssertFalse(TheoryLogic.contains("Something new", in: saved))
+        XCTAssertFalse(TheoryLogic.contains("   ", in: saved))
+        XCTAssertEqual(TheoryLogic.prefill(String(repeating: "a", count: 1200)).count, TheoryLogic.maxLength)
+    }
+
+    func testPracticePlaceRequiresBookAndSection() {
+        let known = PracticeCard(id: "c1", word: "lantern", publicationId: "b-1", bookTitle: "Book",
+                                 resourceId: "res-2", progression: 0.4, meaning: "light")
+        XCTAssertEqual(PracticeLogic.place(for: known), .init(publicationId: "b-1", resourceId: "res-2", progression: 0.4))
+
+        let missingResource = PracticeCard(id: "c2", word: "lantern", publicationId: "b-1", bookTitle: "Book",
+                                           resourceId: nil, progression: 0.4, meaning: "light")
+        XCTAssertNil(PracticeLogic.place(for: missingResource))
+
+        let missingBook = PracticeCard(id: "c3", word: "lantern", publicationId: " ", bookTitle: nil,
+                                       resourceId: "res-2", progression: nil, meaning: "light")
+        XCTAssertNil(PracticeLogic.place(for: missingBook))
+    }
+
+    func testTimelinePeopleFilterAndPeriodFolding() {
+        let wren = PublicationWho.Item(name: "Wren Halloway", firstAppearance: .init(position: 0, label: nil), mentions: 5, kind: "person")
+        let clerk = PublicationWho.Item(name: "Tomas", firstAppearance: .init(position: 1, label: nil), mentions: 2, kind: "person")
+        let future = PublicationWho.Item(name: "Future Guest", firstAppearance: .init(position: 9, label: nil), mentions: 1, kind: "person")
+
+        var events: [BookTimeline.Event] = []
+        for i in 1...12 {
+            let when = i <= 4 ? "Ten years ago" : i <= 8 ? "Last winter" : "This week"
+            let text = i % 2 == 0 ? "Wren visits pier \(i)" : i == 3 ? "Tomas meets Future Guest" : "Rain over pier \(i)"
+            events.append(BookTimeline.Event(id: "e\(i)", when: when, text: text, sure: i != 5, position: 0))
+        }
+        let timeline = BookTimeline(status: "timeline", events: events, here: .init(afterId: "e6", when: "Now", section: "Part 2"))
+
+        let people = TimelineLogic.people(in: timeline, from: [future, clerk, wren], upto: 2)
+        XCTAssertEqual(people.map(\.name), ["Wren Halloway", "Tomas"])
+
+        let filtered = TimelineLogic.rows(timeline, person: clerk)
+        XCTAssertEqual(filtered.compactMap { row -> String? in
+            if case .event(let e) = row { return e.id }
+            return nil
+        }, ["e3"])
+        XCTAssertTrue(filtered.contains { if case .here = $0 { return true }; return false })
+
+        let shortRows = Array(TimelineLogic.rows(timeline).prefix(5))
+        XCTAssertEqual(TimelineLogic.periods(shortRows), [], "short lists stay flat")
+
+        let periods = TimelineLogic.periods(TimelineLogic.rows(timeline))
+        XCTAssertEqual(periods.count, 3)
+        XCTAssertEqual(periods.map(\.title), ["Ten years ago", "Last winter", "This week"])
+        XCTAssertEqual(periods.filter(\.containsHere).count, 1)
+        XCTAssertTrue(periods[1].containsHere)
+    }
 }

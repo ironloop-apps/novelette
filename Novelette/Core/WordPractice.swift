@@ -195,6 +195,21 @@ struct PracticeState: Codable {
 }
 
 enum PracticeLogic {
+    struct Place: Equatable {
+        var publicationId: String
+        var resourceId: String
+        var progression: Double?
+    }
+
+    /// Where the word was saved, when both the book and the section are known.
+    static func place(for card: PracticeCard) -> Place? {
+        guard let pubId = card.publicationId?.trimmingCharacters(in: .whitespacesAndNewlines), !pubId.isEmpty,
+              let resId = card.resourceId?.trimmingCharacters(in: .whitespacesAndNewlines), !resId.isEmpty else {
+            return nil
+        }
+        return Place(publicationId: pubId, resourceId: resId, progression: card.progression)
+    }
+
     /// The sentence cut around the word, to set it apart: before, the word, after. nil without it.
     static func parts(_ sentence: String, word: String) -> (String, String, String)? {
         guard !word.isEmpty else { return nil }

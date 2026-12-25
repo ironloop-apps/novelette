@@ -156,6 +156,10 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(wait("timeline.here", 8).label.contains("Part 2"), "you are here")
         sleep(1)
         snap("six-10-timeline")
+        wait("timeline.person.Wren Halloway", 5).tap()
+        XCTAssertTrue(wait("timeline.event.e2", 4).exists)
+        snap("six-10b-timeline-filtered")
+        wait("timeline.person.all").tap()
         scrollTo("timeline.event.e1", up: true).tap()
         XCTAssertTrue(element("timeline.done").waitForNonExistence(timeout: 6))
         openMenu()
@@ -373,7 +377,7 @@ final class BookToolTours: ScreenshotTests {
         wait("picture.close").tap()
         XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
         picture.doubleTap()
-        XCTAssertTrue(wait("picture.view", 10).exists, "tapped twice, it opens")
+        XCTAssertTrue(wait("picture.view", 10).exists, "tapped twice, it opens: \(element("book.page").value ?? "")")
         wait("picture.close").tap()
         XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
         XCTAssertEqual(element("book.page").label, page, "and the page has not turned")
@@ -381,15 +385,15 @@ final class BookToolTours: ScreenshotTests {
 
     /// Two taps in quick succession are two pages, though the first is still turning.
     func testQuickTapsTurnEveryPage() throws {
-        try XCTSkipIf(pad, "its sections are too short to go back two pages")
+        try XCTSkipIf(pad, "its sections are too short for two pages more")
         launch()
         openBookPage()
         openReader()
         if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
         XCTAssertTrue(element("book.page").label.hasPrefix("Page 3 "), element("book.page").label)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).doubleTap()
-        let first = expectation(for: NSPredicate(format: "label BEGINSWITH 'Page 1 '"), evaluatedWith: element("book.page"))
-        XCTAssertEqual(XCTWaiter.wait(for: [first], timeout: 8), .completed, "\(element("book.page").label) \(element("book.page").value ?? "")")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).doubleTap()
+        let both = expectation(for: NSPredicate(format: "label BEGINSWITH 'Page 5 '"), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [both], timeout: 8), .completed, "\(element("book.page").label) \(element("book.page").value ?? "")")
     }
 
     /// From one file of the book to the next the page slides like any other, and letting go halfway
