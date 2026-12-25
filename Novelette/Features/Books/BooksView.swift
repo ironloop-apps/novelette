@@ -1912,7 +1912,8 @@ final class BookReaderModel {
     private var highlightList: String {
         let list = app.wordbank.highlights(in: book.id).compactMap { e -> [String: String]? in
             guard let resource = e.resourceId else { return nil }
-            return ["id": e.id.uuidString, "resource": resource, "text": e.quoteHighlight ?? e.word, "before": e.quoteBefore ?? ""]
+            return ["id": e.id.uuidString, "resource": resource, "text": e.quoteHighlight ?? e.word, "before": e.quoteBefore ?? "",
+                    "after": e.quoteAfter ?? "", "progression": e.progression.map { "\($0)" } ?? ""]
         }
         return (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
     }
@@ -2139,6 +2140,29 @@ enum BookHTML {
             + ".nv-section + .nv-section, .nv-nav { border-color: \(hex(palette.element)) !important; }"
     }
 
+    /// Finds the copy of selected words that was selected. Pure, so it is tested on its own.
+    /// The selection says a paragraph's end as line breaks and the page may not, so white space
+    /// doesn't count. Of several copies the one with the same words before it is right, then after
+    /// it, then the nearest to where it was: `progression` is the top of its page, `screen` a page's length.
+    static let copyScript = """
+        function copyOf(text, words, before, after, progression, screen) {
+          const skip = /[\\s\\u00ad\\u200b]/, bare = t => Array.from({ length: (t || '').length }, (_, i) => t[i]).filter(c => !skip.test(c)).join('');
+          const at = []; let all = '';
+          for (let i = 0; i < text.length; i++) if (!skip.test(text[i])) { at.push(i); all += text[i]; }
+          const w = bare(words), b = bare(before), a = bare(after);
+          if (!w) return null;
+          let best = null;
+          for (let i = all.indexOf(w); i >= 0; i = all.indexOf(w, i + 1)) {
+            let left = 0; while (left < b.length && left < i && b[b.length - 1 - left] === all[i - 1 - left]) left++;
+            let right = 0; while (right < a.length && a[right] === all[i + w.length + right]) right++;
+            const f = i / all.length, far = isFinite(progression) ? Math.max(progression - f, f - progression - screen, 0) : 0;
+            if (!best || left > best.left || (left === best.left && (right > best.right || (right === best.right && far < best.far))))
+              best = { left, right, far, from: at[i], to: at[i + w.length - 1] + 1 };
+          }
+          return best;
+        }
+    """
+
     private static func script(paged: Bool, token: Int) -> String {
         """
         const paged = \(paged);
@@ -2329,32 +2353,35 @@ enum BookHTML {
           if (p < 0 || p >= pageCount()) { post({ type: 'boundary', dir }); return; }
           scrollToPage(p, true);
         }
-        function findQuote(section, quote) {
-          if (!quote) return null;
+        // A section's text as one string, and the nodes it comes from: words run on over italics,
+        // links and highlights, each a node of its own.
+        function textOf(section) {
           const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
-          let node; while ((node = walker.nextNode())) {
-            const i = node.data.indexOf(quote);
-            if (i >= 0) { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length); return r; }
-          }
-          return null;
+          const parts = []; let text = '', n;
+          while ((n = walker.nextNode())) { parts.push({ node: n, at: text.length }); text += n.data; }
+          return { text, parts };
         }
+        // Where the characters from `from` up to `to` are, node by node.
+        function piecesOf(whole, from, to) {
+          const found = [];
+          for (const p of whole.parts) {
+            const a = Math.max(from - p.at, 0), b = Math.min(to - p.at, p.node.data.length);
+            if (a < b) found.push({ node: p.node, from: a, to: b });
+          }
+          return found;
+        }
+        \(copyScript)
         // Every place the words appear in a section. The top of a page is often the short end
         // of a paragraph ("he said."), which can appear more than once.
         function quoteRanges(section, quote) {
           const found = [];
           if (!quote) return found;
-          const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
-          let node, total = 0;
-          while ((node = walker.nextNode())) {
-            let i = node.data.indexOf(quote);
-            while (i >= 0) {
-              const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + quote.length);
-              found.push({ range: r, at: total + i });
-              i = node.data.indexOf(quote, i + 1);
-            }
-            total += node.data.length;
+          const whole = textOf(section);
+          for (let i = whole.text.indexOf(quote); i >= 0; i = whole.text.indexOf(quote, i + 1)) {
+            const pieces = piecesOf(whole, i, i + quote.length), last = pieces[pieces.length - 1];
+            const r = document.createRange(); r.setStart(pieces[0].node, pieces[0].from); r.setEnd(last.node, last.to);
+            found.push({ range: r, fraction: i / whole.text.length });
           }
-          for (const f of found) f.fraction = total > 0 ? f.at / total : 0;
           return found;
         }
         // Where a run of words starts, from the box of its first character. The box of the whole
@@ -2496,14 +2523,25 @@ enum BookHTML {
             if (document.querySelector('mark[data-id="' + h.id + '"]')) continue;
             const s = document.querySelector('.nv-section[data-resource="' + CSS.escape(h.resource) + '"]');
             if (!s) continue;
-            const r = findQuote(s, h.text); if (!r) continue;
-            const mark = document.createElement('mark'); mark.className = 'nv-hl'; mark.dataset.id = h.id;
-            try { mark.appendChild(r.extractContents()); r.insertNode(mark); } catch (e) {}
+            const whole = textOf(s), secs = paged ? sections() : [], i = secs.indexOf(s);
+            const screen = paged ? 1 / Math.max(sectionEndPage(secs, i) - sectionStartPage(s), 1) : 0;
+            const copy = copyOf(whole.text, h.text, h.before, h.after, parseFloat(h.progression), screen);
+            if (!copy) continue;
+            // A mark around each node's part: one around them all would tear paragraphs apart.
+            for (const p of piecesOf(whole, copy.from, copy.to)) {
+              if (!p.node.data.slice(p.from, p.to).trim()) continue;
+              const r = document.createRange(); r.setStart(p.node, p.from); r.setEnd(p.node, p.to);
+              const mark = document.createElement('mark'); mark.className = 'nv-hl'; mark.dataset.id = h.id;
+              try { r.surroundContents(mark); } catch (e) {}
+            }
+            // The words being held may have moved into a mark.
+            if (held && held.range) held.range = nearestQuote(s, held.quote, page, window.scrollY, held.fraction) || held.range;
           }
         }
         function unpaint(id) {
-          const m = document.querySelector('mark[data-id="' + id + '"]'); if (!m) return;
-          const parent = m.parentNode; while (m.firstChild) parent.insertBefore(m.firstChild, m); parent.removeChild(m); parent.normalize();
+          document.querySelectorAll('mark[data-id="' + id + '"]').forEach(m => {
+            const parent = m.parentNode; while (m.firstChild) parent.insertBefore(m.firstChild, m); parent.removeChild(m); parent.normalize();
+          });
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
         // and about a finger on a highlight (its tap must not also turn the page).

@@ -1,3 +1,4 @@
+import JavaScriptCore
 import XCTest
 @testable import Novelette
 import SQLite3
@@ -179,6 +180,19 @@ final class BookPackageTests: XCTestCase {
 
     func testJavaScriptStringsAreEscaped() {
         XCTAssertEqual(BookHTML.js("a\"b</script>"), #""a\"b<\/script>""#)
+    }
+
+    /// A highlight is found again over italics and paragraphs, and at the copy that was marked.
+    func testHighlightFindsItsOwnCopy() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.evaluateScript(BookHTML.copyScript)
+        js.setObject("One warm map. She said so.\n Two warm map. She said no. One warm map. She left.", forKeyedSubscript: "text" as NSString)
+        func found(_ call: String) -> String? { js.evaluateScript("(c => c ? text.slice(c.from, c.to) + '@' + c.from : null)(\(call))").flatMap { $0.isNull ? nil : $0.toString() } }
+        XCTAssertEqual(found("copyOf(text, 'warm map', 'Two ', '. She', NaN, 0)"), "warm map@32")
+        XCTAssertEqual(found("copyOf(text, 'so.\\n\\nTwo', 'She said ', '', NaN, 0)"), "so.\n Two@23", "over a paragraph's end")
+        XCTAssertEqual(found("copyOf(text, 'warm map', 'One ', '. She le', NaN, 0)"), "warm map@59", "told apart by what follows")
+        XCTAssertEqual(found("copyOf(text, 'warm map', '', '', 0.6, 0.3)"), "warm map@59", "told apart by where it was")
+        XCTAssertNil(found("copyOf(text, 'cold map', '', '', NaN, 0)"))
     }
 
     func testDocumentEmbedsTokenAndDelaysReflowReportingUntilPlaced() {
