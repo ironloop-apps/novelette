@@ -31,6 +31,7 @@ final class ReaderModel {
     private(set) var currentId: String {
         didSet {
             let id = currentId
+            app.readingChapter = id
             app.noteResume(novel: novelId, chapter: chapters.first { $0.id == id }
                 ?? details[id].map { ChapterSummary(id: id, novelId: novelId, title: $0.title, number: $0.number) })
         }
@@ -134,6 +135,7 @@ final class ReaderModel {
         novelId = request.novelId
         novelTitle = request.novelTitle
         currentId = request.chapterId
+        app.readingChapter = request.chapterId
         // iOS can kill a backgrounded app, so pending progress and the read mark are written now.
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main

@@ -1324,11 +1324,15 @@ final class ReaderTours: ScreenshotTests {
             sleep(2)
             app.terminate()
             launch(["-readerMode", mode, "-storeSuite", suite])
+            wait("reader.anchor", 15)
+            sleep(3)
+            print("restore \(mode): after relaunch \(place.offset)")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): after a relaunch, the chapter is open again at the place")
+            closeReader(mode)
             openFirstNovel()
             wait("novel.read").tap()
             sleep(3)
-            print("restore \(mode): after relaunch \(place.offset)")
-            XCTAssertEqual(place.offset, left.offset, "\(mode): after a relaunch, Continue opens at the place")
+            XCTAssertEqual(place.offset, left.offset, "\(mode): and Continue opens at it")
             app.terminate()
         }
     }

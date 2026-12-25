@@ -372,7 +372,13 @@ final class AppModel {
     var scenePhase: ScenePhase = .inactive
 
     /// The reader is presented full screen from the root, whichever tab opened it.
-    var readerRequest: ReaderRequest?
+    var readerRequest: ReaderRequest? {
+        didSet { if readerRequest == nil, oldValue != nil { readingChapter = nil; store.remove(folder: "cache", key: Self.openChapterKey) } }
+    }
+    /// The chapter on show in the reader, which may be further on than the one it was opened with.
+    @ObservationIgnored var readingChapter: String?
+    private struct OpenChapter: Codable { var novelId: String; var novelTitle: String; var chapterId: String }
+    private static let openChapterKey = "chapter-open"
 
     /// `source`: the zoom source id of the cover the reader opens from, if the opener marked one.
     func read(novel id: String, title: String, chapter: String, from source: String? = nil) {
@@ -394,16 +400,24 @@ final class AppModel {
 
     private static let openBookKey = "book-open"
 
-    /// The app is leaving the screen, and iOS may close it there: the open book is remembered.
+    /// The app is leaving the screen, and iOS may close it there: what is being read is remembered.
     func rememberOpenBook() {
+        if let open = readerRequest {
+            store.write(OpenChapter(novelId: open.novelId, novelTitle: open.novelTitle, chapterId: readingChapter ?? open.chapterId), key: Self.openChapterKey)
+        }
         if let book = bookRequest?.book { store.write(book, key: Self.openBookKey) }
     }
 
-    /// Opens the book that was open when iOS closed the app, at its saved place. Once: were it to
-    /// fail, the next launch starts in the Library.
+    /// Opens the book or chapter that was open when iOS closed the app, at its saved place. Once: were
+    /// it to fail, the next launch starts in the Library.
     func reopenBook() {
-        guard bookRequest == nil, readerRequest == nil, credentials.isComplete,
-              let book = store.read(Publication.self, key: Self.openBookKey) else { return }
+        guard bookRequest == nil, readerRequest == nil, credentials.isComplete else { return }
+        if let open = store.read(OpenChapter.self, key: Self.openChapterKey) {
+            store.remove(folder: "cache", key: Self.openChapterKey)
+            read(novel: open.novelId, title: open.novelTitle, chapter: open.chapterId)
+            return
+        }
+        guard let book = store.read(Publication.self, key: Self.openBookKey) else { return }
         store.remove(folder: "cache", key: Self.openBookKey)
         open(book: book)
     }
