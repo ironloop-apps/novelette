@@ -96,12 +96,12 @@ struct BookTimelineView: View {
                         } else {
                             Section {
                                 eventRows(rows)
-                            } footer: {
-                                Text(footer(timeline))
-                                    .accessibilityIdentifier("timeline.model")
                             } header: {
                                 Text(activePerson.map { "Events with \($0.name)" } ?? "In the order it happened, as far as you've read")
                                     .textCase(nil)
+                            } footer: {
+                                Text(footer(timeline))
+                                    .accessibilityIdentifier("timeline.model")
                             }
                             .readerCards()
                         }

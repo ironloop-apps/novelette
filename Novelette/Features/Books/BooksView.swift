@@ -858,6 +858,11 @@ final class BookReaderModel {
     /// A picture on the page, opened on the whole screen.
     var picture: BookPicture?
 
+    func pictureClosed() {
+        run("window.getSelection().removeAllRanges();")
+        focusPage?()
+    }
+
     /// Its file: from the book's copy on this device, else from the server.
     func pictureImage(_ src: String) async -> UIImage? {
         guard let url = URL(string: src) else { return nil }
@@ -966,6 +971,7 @@ final class BookReaderModel {
             lastSaved = Date()
             endVisit()
         }
+        noteSkip(from: locator?.totalProgression, to: textFraction(resource: resource, progression: 0))
         userNavigated = true
         go(to: resource, fragment: fragment)
     }
@@ -982,6 +988,7 @@ final class BookReaderModel {
     /// Back to Your Page.
     func returnFromVisit() {
         guard let home = visit?.home ?? wayBack else { return }
+        if visit == nil { skipped = false }
         endVisit()
         userNavigated = true
         locator = home
@@ -992,7 +999,8 @@ final class BookReaderModel {
     /// Stay Here: the page on screen becomes the reader's place.
     func stayHere() {
         keepWayBack(nil)
-        guard visit != nil else { return }
+        guard let visit else { return }
+        noteSkip(from: visit.home?.totalProgression, to: visit.landed)
         endVisit()
         // Chosen: another device's place arriving now is offered, not jumped to.
         userNavigated = true
@@ -1314,6 +1322,11 @@ final class BookReaderModel {
         guard currentIndex == items.count - 1, chapterIndex == chapters.marks.count - 1, let report = chapterReport else { return false }
         return report.last
     }
+    /// A good part was jumped over in this opening (see PlaceLogic.skips).
+    @ObservationIgnored private var skipped = false
+    private func noteSkip(from: Double?, to: Double?) {
+        if let to, PlaceLogic.skips(from: from ?? 0, to: to) { skipped = true }
+    }
     private var isOver: Bool { storyEnd.map { end in (chapterIndex ?? -1) > end } ?? onLastPage }
 
     /// The reader turned from the story's last page into what the publisher put after it: the book
@@ -1407,6 +1420,7 @@ final class BookReaderModel {
             if visit {
                 await visitFromOutside()
             } else {
+                noteSkip(from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
                 // A chapter picked on the book's page. Another device's later place is offered, not written over.
                 useNote(over: localPlace())
                 if offline { remoteCheck = .failed } else { startRemoteCheck(opening: false) }
@@ -1912,6 +1926,7 @@ final class BookReaderModel {
                 // What the publisher put after the story isn't read on into.
                 let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
                 guard visit?.readOn == true, !after else { return }
+                noteSkip(from: home, to: visit?.landed)
                 keepWayBack(visit?.home)
                 say("Your place is here now")
             }
@@ -1953,7 +1968,7 @@ final class BookReaderModel {
     }
 
     /// The page on screen is the book's end, and this is that page (not one being gone back to).
-    private func isAtEnd(_ place: PublicationLocator) -> Bool { visit == nil && isOver && place.resourceId == currentResource }
+    private func isAtEnd(_ place: PublicationLocator) -> Bool { visit == nil && isOver && !skipped && place.resourceId == currentResource }
 
     private func keepAndSend(_ place: PublicationLocator) {
         lastSaved = Date()
@@ -2235,7 +2250,7 @@ enum BookHTML {
         body { \(hyphens) }
         body * { color: inherit !important; background-color: transparent !important; }
         \(layout)
-        img, svg { max-width: 100% !important; height: auto !important; -webkit-touch-callout: none; }
+        img, svg { max-width: 100% !important; height: auto !important; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
         a { color: inherit !important; text-decoration: none; -webkit-tap-highlight-color: transparent; }
         </style>
         <style id="nv-text">\(textStyle(settings, tablet: tablet))</style>
@@ -2762,23 +2777,31 @@ enum BookHTML {
           return src ? { e, src: new URL(src, document.baseURI).href, alt: e.getAttribute('alt') || e.getAttribute('aria-label') || '' } : null;
         };
         let picture = null, pictureTimer = 0, pictureTap = null, pictureX = 0, pictureY = 0;
+        // Held, a picture also has WebKit select the nearest words: not when it is the picture that was
+        // meant, or they stay selected behind it and hold up every tap after.
+        const selecting = () => { const s = window.getSelection(); return !!(s && !s.isCollapsed); };
+        let onPicture = false;
+        document.addEventListener('selectstart', e => { if (onPicture) e.preventDefault(); });
         const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
-        const openPicture = p => { letPictureGo(); pictureTap = null; post({ type: 'picture', src: p.src, alt: p.alt }); };
+        const openPicture = p => { letPictureGo(); pictureTap = null; window.getSelection().removeAllRanges(); post({ type: 'picture', src: p.src, alt: p.alt }); };
         document.addEventListener('touchstart', e => {
-          letPictureGo();
+          letPictureGo(); onPicture = false;
           if (e.touches.length !== 1) return;
           const p = openable(e.target); if (!p) { pictureTap = null; return; }
+          // A hold while words are selected belongs to them.
+          const held = selecting(); onPicture = !held;
           picture = p; pictureX = e.touches[0].clientX; pictureY = e.touches[0].clientY;
           post({ type: 'pictureTouch' });
-          pictureTimer = setTimeout(() => openPicture(p), 500);
+          if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', e => {
           if (picture && Math.hypot(e.touches[0].clientX - pictureX, e.touches[0].clientY - pictureY) > 10) letPictureGo();
         }, { passive: true, capture: true });
-        document.addEventListener('touchend', () => {
+        document.addEventListener('touchend', e => {
           const p = picture; letPictureGo(); if (!p) return;
-          const now = performance.now();
-          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 350) openPicture(p); else pictureTap = { e: p.e, at: now };
+          // When the finger lifted, not when a busy page came to hear of it.
+          const now = e.timeStamp;
+          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 450) openPicture(p); else pictureTap = { e: p.e, at: now };
         }, true);
         document.addEventListener('touchcancel', letPictureGo, true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
@@ -3769,6 +3792,15 @@ final class BookWKWebView: WKWebView {
     var rightToLeft = false
     var onWindowOrSize: (() -> Void)?
 
+    /// Taps on the page. On the view around it, not on itself: WebKit holds back every recogniser on
+    /// a web view until its own double tap is ruled out, and the second of two quick taps was lost.
+    var pageTap: UITapGestureRecognizer?
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        guard let pageTap else { return }
+        if let superview { superview.addGestureRecognizer(pageTap) } else { pageTap.view?.removeGestureRecognizer(pageTap) }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onWindowOrSize?() }
@@ -3912,7 +3944,7 @@ struct BookWebView: UIViewRepresentable {
         }
         let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = coordinator
-        web.addGestureRecognizer(tap)
+        web.pageTap = tap
         coordinator.web = web
         model.activeView = ObjectIdentifier(coordinator)
         coordinator.observeOverscroll(web.scrollView)
@@ -4035,7 +4067,7 @@ struct BookWebView: UIViewRepresentable {
                 guard let resource = body["resource"] as? String,
                       (web?.bounds.width ?? 0) >= 1,
                       gate.acceptsPosition(resource: resource, token: (body["token"] as? NSNumber)?.intValue) else { return }
-                if let d = body["debug"] as? String, d != model.debug { model.debug = d }
+                if let d = (body["debug"] as? String).map({ $0 + " taps=\(taps)" }), d != model.debug { model.debug = d }
                 PerfProbe.shared.end("book.firstReport"); PerfProbe.shared.end("book.open")
                 if let page = (body["page"] as? NSNumber)?.intValue, let count = (body["count"] as? NSNumber)?.intValue {
                     bookCurl?.noted(page: page, count: count)
@@ -4071,7 +4103,7 @@ struct BookWebView: UIViewRepresentable {
             case "pictureTouch":
                 pictureTouched = Date()
             case "picture":
-                guard placed, !hasSelection, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
+                guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
                 pictureTap?.cancel()
                 pictureOpened = Date()
                 model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
@@ -4313,6 +4345,12 @@ struct BookWebView: UIViewRepresentable {
                     turnPage(dir)
                 }
             }
+        }
+
+        /// Around the page there are also the pictures of a turn; a tap counts only on the page itself.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let web = web as? BookWKWebView, g === web.pageTap else { return true }
+            return touch.view?.isDescendant(of: web) ?? false
         }
 
         /// With text selected only taps run (they clear the selection); swipes would turn the page.
@@ -4702,7 +4740,11 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
+        /// For the tours: how many taps came through.
+        private var taps = 0
+
         @objc func tapped(_ tap: UITapGestureRecognizer) {
+            taps += 1
             guard let web, !highlightDown, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
             // A tap with a selection only clears it (WebKit does that); the selection report can
             // land just before or after this tap, so a just-cleared selection counts too.
@@ -4713,7 +4755,7 @@ struct BookWebView: UIViewRepresentable {
             guard Date().timeIntervalSince(pictureTouched) < 0.5 else { return act(at: point) }
             pictureTap?.cancel()
             pictureTap = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 380_000_000)
+                try? await Task.sleep(nanoseconds: 480_000_000)
                 if !Task.isCancelled { self?.act(at: point) }
             }
         }

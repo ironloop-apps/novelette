@@ -16,7 +16,7 @@ struct BookPictureCover: ViewModifier {
 
     func body(content: Content) -> some View {
         let shown = Binding<BookPicture?>(get: { model?.picture }, set: { model?.picture = $0 })
-        content.fullScreenCover(item: shown, onDismiss: { model?.focusPage?() }) { picture in
+        content.fullScreenCover(item: shown, onDismiss: { model?.pictureClosed() }) { picture in
             BookPictureView(picture: picture, background: palette.background, load: { src in await model?.pictureImage(src) })
                 .readerPanelScheme(palette)
         }

@@ -96,12 +96,27 @@ class ScreenshotTests: XCTestCase {
             area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
                 .press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
         }
+        // One in a row that scrolls sideways can be past the screen's edge, where asking whether it
+        // can be tapped is an error.
+        func canTap() -> Bool {
+            guard e.exists else { return false }
+            let screen = app.frame
+            for _ in 0..<6 {
+                let f = e.frame
+                guard f.midY > 0, f.midY < screen.height, f.minX < -2 || f.maxX > screen.width + 2, f.width < screen.width else { break }
+                let y = f.midY / screen.height, left = f.minX < 0
+                app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.3 : 0.7, dy: y))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.7 : 0.3, dy: y)))
+            }
+            let x = e.frame.midX
+            return x > 0 && x < screen.width && e.isHittable
+        }
         var tries = 0
-        if up { while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 } }
+        if up { while !canTap() && tries < 16 { drag(0.65, 0.85); tries += 1 } }
         tries = 0
-        while !(e.exists && e.isHittable) && tries < 12 { drag(0.85, 0.65); tries += 1 }
+        while !canTap() && tries < 12 { drag(0.85, 0.65); tries += 1 }
         tries = 0
-        if !up { while !(e.exists && e.isHittable) && tries < 16 { drag(0.65, 0.85); tries += 1 } }
+        if !up { while !canTap() && tries < 16 { drag(0.65, 0.85); tries += 1 } }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
     }
