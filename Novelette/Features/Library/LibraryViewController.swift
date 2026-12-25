@@ -1255,6 +1255,12 @@ final class LibraryViewController: UIViewController {
                 self?.endSelecting()
             })
         }
+        // Before a trip: one choice for all of them.
+        let device = UIMenu(title: "Download to This Device", image: UIImage(systemName: "arrow.down.circle"), children: [
+            UIAction(title: "Next 10 Chapters of Each") { [weak self] _ in self?.download(ids, ahead: 10) },
+            UIAction(title: "Next 25 Chapters of Each") { [weak self] _ in self?.download(ids, ahead: 25) },
+            UIAction(title: "All Unread Chapters") { [weak self] _ in self?.download(ids, ahead: .max) },
+        ])
         let cache = UIMenu(title: "Cache on Server", image: UIImage(systemName: "externaldrive"), children: [
             UIAction(title: "Next 10 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 10)) },
             UIAction(title: "Next 25 Chapters") { [weak self] _ in self?.bulk(.init(action: "download", novelIds: ids, mode: "next_N", count: 25)) },
@@ -1269,7 +1275,7 @@ final class LibraryViewController: UIViewController {
             self.confirmBulkRemove(from: self.actionsItem)
         }
         return [UIMenu(options: .displayInline, children: mark), UIMenu(options: .displayInline, children: settings),
-                UIMenu(options: .displayInline, children: [cache, refresh, remove])]
+                UIMenu(options: .displayInline, children: [device, cache, refresh, remove])]
     }
 
     @objc private func removeSelected() { confirmBulkRemove(from: removeItem) }
@@ -1498,6 +1504,38 @@ final class LibraryViewController: UIViewController {
             alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
             presenter.present(alert, animated: true)
         }
+    }
+
+    /// Several novels at once: their lists are looked at first, then one summary says what it comes to.
+    private func download(_ ids: [String], ahead: Int) {
+        countLabel.text = "Looking at \(ids.count) \(ids.count == 1 ? "novel" : "novels")…"
+        countLabel.sizeToFit()
+        actionsItem.isEnabled = false
+        Task {
+            let plan = await app.planDownload(ids, ahead: ahead)
+            // Done was tapped meanwhile: not wanted any more.
+            guard isEditing else { return }
+            endSelecting()
+            confirmDownload(plan)
+        }
+    }
+
+    private func confirmDownload(_ plan: AppModel.DownloadPlan) {
+        let some = plan.novels.filter { !$0.chapters.isEmpty }.count
+        var lines: [String] = []
+        if plan.without > 0 { lines.append("\(plan.without) \(plan.without == 1 ? "novel has" : "novels have") no chapter list here yet and \(plan.without == 1 ? "is" : "are") left out.") }
+        guard plan.count > 0 else {
+            return showNotice((["Nothing new to download."] + lines).joined(separator: " "))
+        }
+        lines.append(DownloadQueue.takesTime)
+        let alert = UIAlertController(title: "Download \(plan.count) \(plan.count == 1 ? "chapter" : "chapters") of \(some) \(some == 1 ? "novel" : "novels")?",
+                                      message: lines.joined(separator: "\n\n"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
+            self?.app.start(plan)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        })
+        presenter.present(alert, animated: true)
     }
 
     private func menu(for book: Publication) -> UIMenu {

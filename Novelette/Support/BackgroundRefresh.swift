@@ -95,7 +95,8 @@ enum BackgroundRefresh {
             if preferences.backgroundDownloads, onWiFi {
                 let queue = DownloadQueue.shared(for: store)
                 if queue.api == nil { queue.api = api }
-                _ = await queue.drain(limit: 3)
+                // As many as fit in the time iOS gives: it is stopped when that is up.
+                _ = await queue.drain(limit: 20)
             }
             store.flush()
             lastRun = Date()

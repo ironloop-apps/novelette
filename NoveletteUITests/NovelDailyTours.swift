@@ -158,6 +158,27 @@ final class NovelDailyTours: ScreenshotTests {
         snap("day-11-history-offline")
     }
 
+    /// Before a trip: several novels in one go, with one summary.
+    func testDownloadSeveralNovels() {
+        launch()
+        wait("library.novel.n-ember")
+        startSelecting()
+        element("library.novel.n-ember").tap()
+        element("library.novel.n-tide").tap()
+        wait("library.bulk.actions").tap()
+        let menu = menuItem(nil, "Download to This Device")
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        snap("day-14-bulk-menu")
+        menu.tap()
+        menuItem(nil, "Next 10 Chapters of Each").tap()
+        let ask = app.alerts.matching(NSPredicate(format: "label CONTAINS '20 chapters of 2 novels'")).firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), "one summary for both")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Keep the app open'")).firstMatch.exists, "and what it takes")
+        snap("day-15-bulk-summary")
+        ask.buttons["Download"].tap()
+        XCTAssertTrue(waitHittable(wait("library.more", 5)))
+    }
+
     // MARK: Updates
 
     /// From Updates straight into the next chapter; or read elsewhere, marked with a swipe and taken back.
