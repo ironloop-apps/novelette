@@ -414,7 +414,8 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             let number = state.numberTitle || chapter.titleShowsNumber ? nil : "Chapter \(chapter.number.chapterLabel)"
             content.secondaryText = [number, WireDate.relative(chapter.publishedAt)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             content.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
-            content.secondaryTextProperties.color = .tertiaryLabel
+            // The faintest grey, on black, is for what has been read: elsewhere the date is to be seen.
+            content.secondaryTextProperties.color = chapter.isRead ? .tertiaryLabel : .secondaryLabel
             content.textToSecondaryTextVerticalPadding = 3
             cell.contentConfiguration = content
 

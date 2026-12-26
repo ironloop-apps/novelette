@@ -411,7 +411,10 @@ struct NovelDetailPage: View {
                         if let source = novel?.source { Text("· \(app.sourceName(source))") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
-                    Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
+                    // Not "0 chapters" while the list is on its way.
+                    if !chapters.isEmpty {
+                        Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
+                    }
                     if fromCache {
                         Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -508,7 +511,7 @@ struct NovelDetailPage: View {
                     .accessibilityLabel("Find Chapter")
                     .accessibilityIdentifier("novel.findChapter")
                 }
-                if !selecting {
+                if !selecting, !chapters.isEmpty {
                     Button {
                         withAnimation { selecting = true; selected = [] }
                     } label: {

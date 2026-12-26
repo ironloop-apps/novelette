@@ -880,14 +880,15 @@ final class AppModel {
 
     /// After a move to another source: the chapters downloaded from the old one are fetched from the
     /// new one, and each old copy goes once its new one is here. How many were queued.
-    func moveDownloads(from old: String, to new: String) async -> Int {
+    func moveDownloads(from old: String, to new: String) async -> Bool {
         await loadNovel(new, force: true)
         let entry = novelEntry(new)
         let pairs = CopyReplacement.pairs(old: store.downloadIndex().values.filter { $0.novelId == old }, new: entry.chapters)
-        guard !pairs.isEmpty else { return 0 }
+        guard !pairs.isEmpty else { return false }
         // The old source's chapters still on their way aren't wanted any more; those here stay.
         downloads.cancel(novel: old)
-        return downloads.replace(pairs, with: entry.chapters, novelTitle: entry.detail?.title ?? "")
+        _ = downloads.replace(pairs, with: entry.chapters, novelTitle: entry.detail?.title ?? "")
+        return true
     }
     func downloadCount(novel id: String) -> Int { store.downloadIndex().values.reduce(0) { $0 + ($1.novelId == id ? 1 : 0) } }
 

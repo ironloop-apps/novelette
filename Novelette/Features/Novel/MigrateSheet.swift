@@ -94,7 +94,7 @@ struct MigrateSheet: View {
             } message: { Text(failure ?? "") }
             .alert("Moved", isPresented: Binding(get: { moved != nil }, set: { if !$0 { moved = nil } }), presenting: moved) { done in
                 if done.downloads > 0 {
-                    Button("Download Them Again") { Task { _ = await app.moveDownloads(from: novelId, to: done.target); onDone(done.target) } }
+                    Button("Download Them Again") { Task { await downloadAgain(from: done.target) } }
                     Button("Keep the Old Ones") { onDone(done.target) }
                 } else {
                     Button("OK") { onDone(done.target) }
@@ -114,6 +114,19 @@ struct MigrateSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// The new source's list is fetched first, which can take a while; the sheet says so meanwhile.
+    private func downloadAgain(from new: String) async {
+        moving = true
+        defer { moving = false }
+        let found = await app.moveDownloads(from: novelId, to: new)
+        onDone(new)
+        guard !found else { return }
+        let why = app.novelEntry(new).chapters.isEmpty ? "The new source's chapter list couldn't be loaded" : "The downloaded chapters weren't found on the new source"
+        // Once the sheet has gone: shown over it, it would go with it.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        app.notice = why + ", so nothing is downloaded again. The old copies stay readable."
     }
 
     private func migrate(to candidate: MigrateCandidate) async {

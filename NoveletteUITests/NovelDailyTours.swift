@@ -17,8 +17,15 @@ final class NovelDailyTours: ScreenshotTests {
         launch()
         openChapter()
         let before = readerState
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).press(forDuration: 1)
-        XCTAssertTrue(wait("lookup.save", 6).exists, "the definition opens")
+        // Near the start of a line, where the short last line of a paragraph has words too. Between
+        // two paragraphs there is none to hold: then a little lower.
+        var height: CGFloat = 0.42
+        for y: CGFloat in [0.42, 0.44, 0.46] where !element("lookup.save").exists {
+            height = y
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y)).press(forDuration: 1)
+            _ = element("lookup.save").waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(element("lookup.save").exists, "the definition opens")
         sleep(1)
         snap("day-01-held-word")
         wait("lookup.save").tap()
@@ -27,8 +34,8 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(readerState, before, "the page has not turned")
         XCTAssertFalse(element("reader.close").exists, "nor have the controls come up")
         // Held and dragged on: the words up to there, and still no page turn.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.42))
-            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.42)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: height))
+            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: height + 0.06)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(wait("lookup.phrase", 6).exists, "several words are taken together")
         snap("day-02-held-words")
         app.navigationBars["Definition"].buttons["Done"].tap()
@@ -78,6 +85,7 @@ final class NovelDailyTours: ScreenshotTests {
         scrollTo("chapter.n-ember-c4").tap()
         XCTAssertTrue(wait("reader.retry", 8).exists)
         XCTAssertTrue(element("reader.skip").exists)
+        XCTAssertTrue(app.staticTexts["Not loaded"].exists, "no page number where there is no page")
         snap("day-06-broken-chapter")
         wait("reader.next").tap()
         waitForState(containing: "n-ember-c5", timeout: 8)
@@ -93,6 +101,7 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertTrue(again.waitForExistence(timeout: 4))
         XCTAssertTrue(menuItem("reader.original", "Open Original Page").exists)
         snap("day-07-reader-menu")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "nothing is typed here")
         again.tap()
         XCTAssertTrue(app.staticTexts["The source has the same text"].waitForExistence(timeout: 6))
         XCTAssertEqual(readerState, before, "the place is kept")
@@ -266,6 +275,8 @@ final class NovelDailyTours: ScreenshotTests {
         launch(["-lateChapterList", "14"])
         openFirstNovel()
         XCTAssertTrue(wait("novel.awaitingList", 6).exists)
+        XCTAssertFalse(app.staticTexts["0 chapters"].exists)
+        XCTAssertFalse(element("novel.select").exists, "nothing to select yet")
         snap("day-21-awaiting-list")
         XCTAssertTrue(app.staticTexts["24 chapters"].waitForExistence(timeout: 25), "the list came")
         XCTAssertFalse(element("novel.awaitingList").exists)
@@ -277,6 +288,14 @@ final class NovelDailyTours: ScreenshotTests {
     func testMigrateSaysWhatWasLost() {
         launch(["-migrateLoss"])
         openFirstNovel()
+        moveToTheOtherSource()
+        XCTAssertTrue(app.alerts["Moved"].waitForExistence(timeout: 5))
+        snap("day-19-moved")
+        app.alerts["Moved"].buttons.firstMatch.tap()
+        XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
+    }
+
+    private func moveToTheOtherSource() {
         wait("novel.more").tap()
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
         for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
@@ -287,10 +306,28 @@ final class NovelDailyTours: ScreenshotTests {
         wait("migrate.n-ember-qp").tap()
         XCTAssertTrue(app.alerts.buttons["Migrate"].waitForExistence(timeout: 3))
         app.alerts.buttons["Migrate"].tap()
-        XCTAssertTrue(app.alerts["Moved"].waitForExistence(timeout: 5))
-        snap("day-19-moved")
-        app.alerts["Moved"].buttons.firstMatch.tap()
+    }
+
+    /// A downloaded chapter is fetched from the new source when asked for.
+    func testMigrateDownloadsAgain() {
+        launch()
+        openFirstNovel()
+        scrollTo("novel.select").tap()
+        app.swipeUp()
+        wait("chapter.n-ember-c18").tap()
+        wait("novel.selection.download").tap()
+        app.buttons["Download"].firstMatch.tap()
+        sleep(3)
+        moveToTheOtherSource()
+        let again = app.alerts["Moved"].buttons["Download Them Again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        snap("day-24-download-again")
+        again.tap()
         XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
+        let row = scrollTo("chapter.n-ember-qp-c18")
+        let here = expectation(for: NSPredicate(format: "label CONTAINS[c] 'downloaded'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 10), .completed, row.label)
+        snap("day-25-downloaded-again")
     }
 
     // MARK: Looking at another chapter

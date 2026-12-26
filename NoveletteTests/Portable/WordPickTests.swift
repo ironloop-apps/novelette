@@ -22,11 +22,11 @@ final class WordPickTests: XCTestCase {
 
     func testDraggingOnTakesWholeWords() {
         let held = WordPick.range(in: text, at: text.range(of: "map").location)!
-        let on = WordPick.range(in: text, from: held, to: text.range(of: "smoked").location + 2)
+        let on = WordPick.range(in: text, from: held, marked: held, to: text.range(of: "smoked").location + 2)
         XCTAssertEqual(text.substring(with: on), "map smoked")
-        let back = WordPick.range(in: text, from: held, to: text.range(of: "The").location + 1)
+        let back = WordPick.range(in: text, from: held, marked: on, to: text.range(of: "The").location + 1)
         XCTAssertEqual(text.substring(with: back), "The cartographer's map")
-        XCTAssertEqual(WordPick.range(in: text, from: held, to: text.range(of: ". “").location), held, "between words nothing changes")
+        XCTAssertEqual(WordPick.range(in: text, from: held, marked: on, to: text.range(of: ". “").location), on, "between words nothing changes")
     }
 
     func testTheSentenceAroundIt() {

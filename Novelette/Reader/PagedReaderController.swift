@@ -605,7 +605,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         case .changed:
             guard let picked, let layout = picked.view.layout,
                   let at = layout.character(at: g.location(in: picked.view), page: picked.view.page) else { return }
-            let range = WordPick.range(in: layout.storage.string as NSString, from: picked.held, to: at)
+            let range = WordPick.range(in: layout.storage.string as NSString, from: picked.held, marked: picked.range, to: at)
             self.picked?.range = range
             picked.view.marked = range
         case .ended:

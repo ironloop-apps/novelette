@@ -295,8 +295,10 @@ struct SampleTransport: Transport {
             return ok(["items": (1...Sample.chapters(in: id)).map { Sample.chapterSummaryJSON(novel: id, number: $0) } as [J]])
         case path.hasPrefix("/api/v1/novels/"):
             let id = String(path.split(separator: "/")[3])
-            guard let n = Sample.byId[id] else { break }
-            var json = Sample.summaryJSON(n)
+            // The first novel's copy on the other source, which the tours move it to.
+            let copy = id == "n-ember-qp"
+            guard let n = Sample.byId[copy ? "n-ember" : id] else { break }
+            var json = Sample.summaryJSON(n, extra: copy ? ["id": id, "source": "quietpress"] : [:])
             json["description"] = n.blurb
             json["author"] = n.author
             json["chapterCount"] = Sample.chapters(in: id)
