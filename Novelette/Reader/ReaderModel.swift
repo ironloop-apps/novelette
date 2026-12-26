@@ -29,11 +29,17 @@ final class ReaderModel {
     let novelTitle: String
 
     private(set) var currentId: String {
-        didSet {
-            app.readingChapter = currentId
-            if look == nil { noteResume() }
-        }
+        // Gone on to by the arrows, but never here: the place stays until it is.
+        didSet { if details[currentId] != nil { arrived() } }
     }
+
+    private func arrived() {
+        movedOn = false
+        app.readingChapter = currentId
+        if look == nil { noteResume() }
+    }
+    /// Gone on to a chapter that didn't come: where one reads, once Try Again brings it.
+    private var movedOn = false
 
     private func noteResume() {
         let id = currentId
@@ -224,7 +230,7 @@ final class ReaderModel {
         // offline after a relaunch).
         app.prepareNovel(novelId)
         // Picked in the list, far from where the novel is being read.
-        if let home = app.progress[novelId]?.resumeChapterId { beginLook(from: home, to: currentId) }
+        if !movedOn, let home = app.progress[novelId]?.resumeChapterId { beginLook(from: home, to: currentId) }
         let found = await watched { await load(currentId, record: look == nil) }
         guard !closed else { return }
         // Gone on to another chapter meanwhile, by the arrows or the list: this one stays away.
@@ -236,6 +242,7 @@ final class ReaderModel {
             await loadChapters()
             return
         }
+        if movedOn { arrived() }
         let saved = position(of: detail.id)
         jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
         isLoading = false
@@ -560,7 +567,7 @@ final class ReaderModel {
         guard let detail = loaded else {
             isLoading = false
             // With nothing on show the page itself says it; the arrows go on from there.
-            if current == nil { currentId = id; loadError = failures[id] ?? "It couldn't be loaded." }
+            if current == nil { currentId = id; movedOn = true; loadError = failures[id] ?? "It couldn't be loaded." }
             else { couldNot(id, forward: ReadMarks.neighbour(of: id, forward: true, in: chapters)?.id != currentId) }
             return
         }

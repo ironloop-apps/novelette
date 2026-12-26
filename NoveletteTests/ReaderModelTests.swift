@@ -10,6 +10,7 @@ final class HeldSample: Transport, @unchecked Sendable {
     init(held: Set<String> = [], refused: Set<String> = []) { self.held = held; self.refused = refused }
 
     func refuse(_ id: String) { lock.withLock { _ = refused.insert(id) } }
+    func allow(_ id: String) { lock.withLock { _ = refused.remove(id) } }
     func release(_ id: String) { lock.withLock { _ = held.remove(id) } }
     func wasAsked(for id: String) -> Bool { lock.withLock { asked.contains(id) } }
     private func note(_ id: String) { lock.withLock { _ = asked.insert(id) } }
@@ -106,5 +107,27 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertNil(model.look)
         XCTAssertEqual(model.app.progress["n-glass"]?.resumeChapterId, "n-glass-c13")
         XCTAssertFalse(model.chapters.first { $0.id == "n-glass-c12" }?.isRead ?? true, "the settings say no marks")
+    }
+
+    /// The arrows go past chapters that don't come: the place moves once one is there.
+    func testAChapterThatNeverCameIsNotThePlace() async throws {
+        let server = HeldSample(refused: ["n-tide-c3", "n-tide-c4", "n-tide-c5"])
+        let model = await reader("n-tide-c3", server, of: "n-tide")
+        let place = try XCTUnwrap(model.app.progress["n-tide"]?.resumeChapterId)
+        XCTAssertEqual(place, "n-tide-c3")
+        await model.start()
+        await model.next()
+        await model.next()
+        XCTAssertEqual(model.currentId, "n-tide-c5")
+        XCTAssertNotNil(model.loadError)
+        XCTAssertEqual(model.app.progress["n-tide"]?.resumeChapterId, place)
+        XCTAssertEqual(model.app.readingChapter, "n-tide-c3")
+
+        server.allow("n-tide-c5")
+        await model.retry()
+        XCTAssertNil(model.loadError)
+        XCTAssertNil(model.look, "gone on to, not looked at")
+        XCTAssertEqual(model.app.progress["n-tide"]?.resumeChapterId, "n-tide-c5")
+        XCTAssertEqual(model.app.readingChapter, "n-tide-c5")
     }
 }
