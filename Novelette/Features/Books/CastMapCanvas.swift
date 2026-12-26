@@ -1,42 +1,182 @@
 import SwiftUI
 import UIKit
 
-// The drawing of many people at once, and the scroll view it moves in: used by Everyone on the Cast
-// Map. It draws at the zoom it is seen at, so names stay sharp.
+// The drawing of everybody on the Cast Map, and the scroll view it moves in. It draws at the zoom it
+// is seen at, so names stay sharp and the same size, and appear as one goes nearer. Where everything
+// stands, and which name has room at which zoom, is decided in Core/WholeMap.swift.
 
-/// One finished layout, with what it was made for.
-struct CastDrawing {
-    var cast: Cast
-    var names: [[String]]
-    var placement: CastMapLayout.Placement
-    /// Each person's group, for its colour, and the groups' names where they have room.
-    var group: [Int?]
-    var labels: [(name: String, group: Int, rect: MapShape.Rect)] = []
+/// The sizes the names are written in: the reader's own text size, within bounds. Larger names come
+/// at a nearer zoom, none is ever cut.
+struct MapLetters: Equatable, Sendable {
+    var name: CGFloat
+    var label: CGFloat
+    var word: CGFloat
+
+    @MainActor init() {
+        let scale = min(max(UIFontMetrics.default.scaledValue(for: 100) / 100, 0.9), 1.8)
+        name = 12 * scale
+        label = 11.5 * scale
+        word = 11 * scale
+    }
+
+    static func size(_ lines: [String], _ size: CGFloat, _ weight: UIFont.Weight) -> MapShape.Size {
+        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return MapShape.Size(width: Double(width.rounded(.up) + 4), height: Double((CGFloat(lines.count) * size * 1.2).rounded(.up) + 1))
+    }
+}
+
+/// Everybody in their place, measured and ready to be drawn.
+struct WholePicture: Sendable {
+    let cast: Cast
+    let map: WholeMap
+    let groups: [PeopleGroup]
+    let groupOf: [Int?]
+    let letters: MapLetters
+    let names: [[String]]
+    let sizes: [MapShape.Size]
+    let radii: [Double]
+    let labels: [NameLevels.Label]
+    /// The soft ground under each group, in the map's own measure.
+    let grounds: [Path]
+
+    init(_ all: MapCast, kept: [String: WholeMap.Home], wide: Bool, letters: MapLetters) {
+        cast = all.cast
+        groups = all.groups
+        groupOf = all.groupOf
+        self.letters = letters
+        let map = WholeMap.place(all.cast, groups: all.groups, kept: kept, aspect: WholeMap.aspect(wide: wide)), radii = NameLevels.radii(all.cast)
+        self.map = map
+        self.radii = radii
+        names = all.cast.people.map { CastMapLogic.nameLines($0.name) }
+        sizes = names.map { MapLetters.size($0, letters.name, .semibold) }
+        labels = map.areas.map { area in
+            NameLevels.Label(at: area.label, size: MapLetters.size([all.groups[area.group].name], letters.label, .bold), radius: area.top.map { radii[$0] }.max() ?? 0)
+        }
+        grounds = map.areas.map { area in
+            var path = Path()
+            for p in all.groups[area.group].members {
+                let at = map.places[p]
+                path.addRoundedRect(in: CGRect(x: at.x - 54, y: at.y - 19, width: 108, height: 68), cornerSize: CGSize(width: 24, height: 24), style: .continuous)
+            }
+            // Under its name as well.
+            let xs = area.top.map { map.places[$0].x }, left = (xs.min() ?? 0) - 54, right = (xs.max() ?? 0) + 54
+            path.addRoundedRect(in: CGRect(x: left, y: area.rect.minY + 2, width: right - left, height: 72), cornerSize: CGSize(width: 24, height: 24), style: .continuous)
+            return path
+        }
+    }
+
+    func line(_ i: Int) -> Path {
+        let tie = cast.ties[i], a = map.places[tie.a], b = map.places[tie.b], bend = map.bends[i]
+        var path = Path()
+        path.move(to: CGPoint(x: a.x, y: a.y))
+        path.addQuadCurve(to: CGPoint(x: b.x, y: b.y), control: CGPoint(x: bend.x, y: bend.y))
+        return path
+    }
+}
+
+/// Who or what is chosen on the map: places in the cast's people and ties.
+enum MapChoice: Hashable {
+    case person(Int), tie(Int)
+}
+
+/// How the picture looks with somebody chosen, or some kinds of tie: worked out when that changes, not
+/// for every frame.
+struct MapLook {
+    struct Lines { var kind: RelationKind; var path: Path }
+    struct Word { var tie: Int; var text: String; var kind: RelationKind; var size: MapShape.Size }
+
+    var bright: [Bool]
+    /// Nobody is chosen: the lines between groups are lighter than the ones inside.
+    var calm = true
+    var faint = Path()
+    var between: [Lines] = []
+    var inside: [Lines] = []
+    var strong: [Lines] = []
+    /// From which zoom each name is written; nil: not at all.
+    var names: [Double?]
+    var labels: [Double?]
+    var words: [Word] = []
+    /// The lines a finger can mean from any distance.
+    var mine: [Int] = []
+    /// And those it can mean from near.
+    var others: [Int] = []
+
+    /// `told`: what the chosen person is to each of the others, for the words on their lines.
+    init(_ picture: WholePicture, chosen: MapChoice?, kinds: Set<RelationKind>, told: [PersonTie]) {
+        let cast = picture.cast, everybody = chosen == nil && kinds.isEmpty
+        bright = [Bool](repeating: everybody, count: cast.people.count)
+        var lines: [(front: Int, kind: RelationKind, path: Path)] = []
+        let words = Dictionary(told.map { (TieLogic.key($0.other), $0) }, uniquingKeysWith: { a, _ in a })
+        for (i, tie) in cast.ties.enumerated() {
+            // Between two chosen people the filter doesn't matter: that line was asked for.
+            let asked = chosen == .tie(i)
+            guard let kind = CastMapLogic.drawn(tie, picked: asked ? [] : kinds) else { continue }
+            let own: Bool
+            switch chosen {
+            case .person(let p)?: own = tie.a == p || tie.b == p
+            case .tie?: own = asked
+            case nil: own = true
+            }
+            if own, !everybody { bright[tie.a] = true; bright[tie.b] = true }
+            let path = picture.line(i)
+            if !own {
+                faint.addPath(path)
+            } else if chosen != nil {
+                lines.append((2, kind, path))
+                mine.append(i)
+                if case .person(let p)? = chosen {
+                    let other = cast.people[tie.a == p ? tie.b : tie.a].name
+                    let text = words[TieLogic.key(other)].map { $0.short } ?? ""
+                    let said = text.isEmpty ? (kind == .other ? "" : kind.shortLabel) : text
+                    if !said.isEmpty {
+                        let size = MapLetters.size([said], picture.letters.word, .medium)
+                        self.words.append(Word(tie: i, text: said, kind: kind, size: MapShape.Size(width: size.width + 14, height: size.height + 2)))
+                    }
+                }
+            } else {
+                let together = picture.groupOf[tie.a] != nil && picture.groupOf[tie.a] == picture.groupOf[tie.b]
+                lines.append((together ? 1 : 0, kind, path))
+                others.append(i)
+            }
+        }
+        if case .person(let p)? = chosen { bright[p] = true }
+        calm = chosen == nil
+        func gathered(_ front: Int) -> [Lines] {
+            RelationKind.allCases.compactMap { kind in
+                var all = Path()
+                for line in lines where line.front == front && line.kind == kind { all.addPath(line.path) }
+                return all.isEmpty ? nil : Lines(kind: kind, path: all)
+            }
+        }
+        between = gathered(0); inside = gathered(1); strong = gathered(2)
+
+        // Names: everybody's, or only of those meant, who then have more room.
+        let lit = bright
+        var order = NameLevels.order(cast).filter { lit[$0] }
+        var leading = NameLevels.leading
+        switch chosen {
+        case .person(let p)?: order.removeAll { $0 == p }; order.insert(p, at: 0); leading = 1
+        case .tie?: leading = 2
+        case nil: break
+        }
+        let shown = picture.map.areas.map { area in everybody || (chosen == nil && picture.groups[area.group].members.contains { lit[$0] }) }
+        let labelled = picture.labels.indices.filter { shown[$0] }
+        let levels = NameLevels.levels(places: picture.map.places, radii: picture.radii, names: picture.sizes, order: order, dots: order, labels: labelled.map { picture.labels[$0] },
+                                       leading: leading, near: chosen == nil ? NameLevels.near : 0)
+        names = levels.people
+        var tops = [Double?](repeating: nil, count: picture.labels.count)
+        for (i, level) in zip(labelled, levels.labels) { tops[i] = level }
+        labels = tops
+    }
 }
 
 // MARK: Drawing
 
 enum CastDrawingStyle {
-    static let fontSize: CGFloat = 13
-    static let lineHeight: CGFloat = 16
-    static let labelSize: CGFloat = 11
-
-    /// The room a name takes on the map, before zooming.
-    static func size(_ lines: [String]) -> CastMapLayout.Size {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
-        let width = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return CastMapLayout.Size(width: Double(max(width.rounded(.up) + 20, 36)), height: Double(CGFloat(lines.count) * lineHeight + 12))
-    }
-
     /// Rivals and enemies are dashed, so the lines don't rest on colour alone.
-    static func stroke(_ kind: RelationKind, width: CGFloat) -> StrokeStyle {
-        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: kind == .enemy || kind == .rival ? [5, 4.5] : [])
-    }
-
-    /// The room a group's name takes over its people.
-    static func labelSize(_ name: String) -> MapShape.Size {
-        let font = UIFont.systemFont(ofSize: labelSize, weight: .semibold)
-        return MapShape.Size(width: Double((name as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 4), height: Double(labelSize) + 3)
+    static func stroke(_ kind: RelationKind, width: CGFloat, zoom: CGFloat = 1) -> StrokeStyle {
+        StrokeStyle(lineWidth: width / zoom, lineCap: .round, lineJoin: .round, dash: kind == .enemy || kind == .rival ? [5 / zoom, 4.5 / zoom] : [])
     }
 
     /// The colour of a group, the same wherever it is seen. Steps of the golden angle: neighbours in
@@ -44,84 +184,139 @@ enum CastDrawingStyle {
     static func shade(_ group: Int) -> Color {
         Color(hue: (0.08 + Double(group) * 0.381966).truncatingRemainder(dividingBy: 1), saturation: 0.55, brightness: 0.75)
     }
+
+    /// A name fades in over a little more zoom than it needs.
+    static func shown(_ level: Double?, at zoom: Double) -> Double {
+        guard let level, zoom >= level - 1e-6 else { return 0 }
+        return level <= 0 ? 1 : min(1, 0.25 + (zoom / level - 1) * 12)
+    }
 }
 
-/// Draws at the camera's zoom rather than being scaled by it, so names stay sharp.
-struct CastCanvas: View {
-    let drawing: CastDrawing
+/// Draws at the camera's zoom rather than being scaled by it.
+struct WholeCanvas: View {
+    let picture: WholePicture
+    let look: MapLook
     let camera: CastCamera
-    let picked: Set<RelationKind>
-    let selected: String?
-    let card: Color?
+    let chosen: MapChoice?
+    /// Who is on the page being read.
+    let page: Set<Int>
     let surface: Color
 
     var body: some View {
         let scale = camera.scale, origin = camera.origin
-        let people = drawing.cast.people, ties = drawing.cast.ties
-        let chosen = people.firstIndex { $0.name == selected }
-        // Who stays bright: the picked person and theirs, or whoever has a line left showing.
-        var bright = Set<Int>()
-        for tie in ties where CastMapLogic.drawn(tie, picked: picked) != nil && (chosen == nil || tie.a == chosen || tie.b == chosen) {
-            bright.insert(tie.a); bright.insert(tie.b)
-        }
-        if let chosen { bright.insert(chosen) }
-        let base = card ?? Color(.secondarySystemGroupedBackground)
-
         return Canvas { context, size in
             guard scale > 0 else { return }
-            context.translateBy(x: origin.x, y: origin.y)
-            context.scaleBy(x: scale, y: scale)
-            let seen = CGRect(x: -origin.x / scale, y: -origin.y / scale, width: size.width / scale, height: size.height / scale)
-
-            // Highlighted lines last, over the faded ones.
-            for front in [false, true] {
-                for (i, tie) in ties.enumerated() {
-                    guard let kind = CastMapLogic.drawn(tie, picked: picked) else { continue }
-                    let mine = chosen == nil || tie.a == chosen || tie.b == chosen
-                    guard mine == front else { continue }
-                    let strong = chosen != nil && mine
-                    context.stroke(Self.path(drawing.placement.lines[i]), with: .color(kind.color.opacity(strong ? 1 : mine ? 0.7 : 0.12)),
-                                   style: CastDrawingStyle.stroke(kind, width: strong ? 2.6 : 1.7))
-                }
+            var map = context
+            map.translateBy(x: origin.x, y: origin.y)
+            map.scaleBy(x: scale, y: scale)
+            for (i, ground) in picture.grounds.enumerated() {
+                let group = picture.map.areas[i].group
+                map.fill(ground, with: .color(CastDrawingStyle.shade(group).opacity(look.calm ? 0.16 : 0.09)))
             }
-            // Over the lines, so they can be read; every name is clear of them.
-            for label in drawing.labels {
-                let rect = label.rect.cgRect
-                context.fill(Capsule().path(in: rect), with: .color(surface))
-                context.draw(Text(label.name).font(.system(size: CastDrawingStyle.labelSize, weight: .semibold)).foregroundColor(.secondary),
+            // The meant lines last, over the others.
+            map.stroke(look.faint, with: .color(.secondary.opacity(0.13)), lineWidth: 1 / scale)
+            for lines in look.between { map.stroke(lines.path, with: .color(lines.kind.color.opacity(0.3)), style: CastDrawingStyle.stroke(lines.kind, width: 1.2, zoom: scale)) }
+            for lines in look.inside { map.stroke(lines.path, with: .color(lines.kind.color.opacity(0.8)), style: CastDrawingStyle.stroke(lines.kind, width: 1.8, zoom: scale)) }
+            for lines in look.strong { map.stroke(lines.path, with: .color(lines.kind.color), style: CastDrawingStyle.stroke(lines.kind, width: 2.6, zoom: scale)) }
+
+            let screen = CGRect(origin: .zero, size: size).insetBy(dx: -90, dy: -50), zoom = Double(scale)
+            for (i, person) in picture.cast.people.enumerated() {
+                let at = camera.onScreen(picture.map.places[i])
+                guard screen.contains(at) else { continue }
+                dot(context, i, person, at)
+            }
+            var written: [MapShape.Rect] = []
+            for i in picture.labels.indices {
+                let shown = CastDrawingStyle.shown(look.labels[i], at: zoom)
+                guard shown > 0 else { continue }
+                let rect = picture.label(i, camera)
+                written.append(rect)
+                guard rect.cgRect.intersects(screen) else { continue }
+                context.draw(Text(picture.groups[picture.map.areas[i].group].name).font(.system(size: picture.letters.label, weight: .bold)).foregroundColor(.secondary.opacity(shown)),
                              at: CGPoint(x: rect.midX, y: rect.midY))
             }
-            for (i, person) in people.enumerated() {
-                let rect = drawing.placement.names[i].cgRect
-                guard rect.intersects(seen) else { continue }
-                let shape = RoundedRectangle(cornerRadius: person.isGroup ? 5 : 12, style: .continuous).path(in: rect)
-                let lit = bright.contains(i)
-                context.fill(shape, with: .color(base))
-                if let group = drawing.group[i] {
-                    context.fill(shape, with: .color(CastDrawingStyle.shade(group).opacity(lit ? 0.32 : 0.1)))
-                }
-                context.stroke(shape, with: .color(i == chosen ? .accentColor : .secondary.opacity(lit ? 0.55 : 0.2)), lineWidth: i == chosen ? 2.4 : 1)
-                let lines = drawing.names[i]
+            // The first of them last, on top.
+            for (i, lines) in picture.names.enumerated().reversed() {
+                let shown = CastDrawingStyle.shown(look.names[i], at: zoom)
+                guard shown > 0 else { continue }
+                let rect = picture.name(i, camera)
+                written.append(rect)
+                guard rect.cgRect.intersects(screen) else { continue }
+                plate(context, rect.cgRect, shown)
+                let height = CGFloat(rect.height) / CGFloat(lines.count)
                 for (row, line) in lines.enumerated() {
-                    let y = rect.midY + (CGFloat(row) - CGFloat(lines.count - 1) / 2) * CastDrawingStyle.lineHeight
-                    context.draw(Text(line).font(.system(size: CastDrawingStyle.fontSize, weight: .semibold))
-                        .foregroundColor(.primary.opacity(lit ? 1 : 0.35)), at: CGPoint(x: rect.midX, y: y))
+                    context.draw(Text(line).font(.system(size: picture.letters.name, weight: .semibold)).foregroundColor(.primary.opacity(shown)),
+                                 at: CGPoint(x: CGFloat(rect.midX), y: CGFloat(rect.minY) + (CGFloat(row) + 0.5) * height))
                 }
             }
+            words(context, written)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    /// The line with its bends rounded off.
-    private static func path(_ points: [CastMapLayout.Point]) -> Path {
-        let at = points.map { CGPoint(x: $0.x, y: $0.y) }
-        var path = Path()
-        guard let first = at.first, let last = at.last else { return path }
-        path.move(to: first)
-        for i in at.indices.dropFirst().dropLast() { path.addArc(tangent1End: at[i], tangent2End: at[i + 1], radius: 8) }
-        path.addLine(to: last)
-        return path
+    private func dot(_ context: GraphicsContext, _ i: Int, _ person: CastPerson, _ at: CGPoint) {
+        let r = CGFloat(picture.radii[i] * NameLevels.growth(Double(camera.scale))), lit = look.bright[i]
+        let box = CGRect(x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r)
+        func shape(_ by: CGFloat) -> Path {
+            let box = box.insetBy(dx: -by, dy: -by)
+            return person.isGroup ? Path(roundedRect: box, cornerRadius: 3 + by) : Path(ellipseIn: box)
+        }
+        // On its own ground, so that no line shows through it.
+        context.fill(shape(1.5), with: .color(surface))
+        context.fill(shape(0), with: .color((picture.groupOf[i].map(CastDrawingStyle.shade) ?? .gray).opacity(lit ? 1 : 0.28)))
+        if chosen == .person(i) {
+            context.stroke(shape(3.5), with: .color(.accentColor), lineWidth: 3)
+        } else if page.contains(i) {
+            context.stroke(shape(2.5), with: .color(.accentColor.opacity(lit ? 1 : 0.4)), lineWidth: 1.8)
+        }
+    }
+
+    /// Something of the page's colour behind words, or the lines run through them.
+    private func plate(_ context: GraphicsContext, _ rect: CGRect, _ shown: Double) {
+        context.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(surface.opacity(0.72 * shown)))
+    }
+
+    /// What the chosen one is to each of theirs, on the lines.
+    private func words(_ context: GraphicsContext, _ written: [MapShape.Rect]) {
+        guard !look.words.isEmpty else { return }
+        func at(_ p: MapShape.Point) -> MapShape.Point { let p = camera.onScreen(p); return MapShape.Point(x: Double(p.x), y: Double(p.y)) }
+        let ties = picture.cast.ties, grow = NameLevels.growth(Double(camera.scale))
+        let lines = look.words.map { word in (a: at(picture.map.places[ties[word.tie].a]), bend: at(picture.map.bends[word.tie]), b: at(picture.map.places[ties[word.tie].b])) }
+        let dots = look.bright.indices.filter { look.bright[$0] }.map { i -> MapShape.Rect in
+            MapShape.Rect(centre: at(picture.map.places[i]), size: MapShape.Size(width: 2 * picture.radii[i] * grow, height: 2 * picture.radii[i] * grow))
+        }
+        for (word, rect) in zip(look.words, NameLevels.words(lines, sizes: look.words.map(\.size), avoiding: written + dots)) {
+            guard let rect else { continue }
+            context.fill(Path(roundedRect: rect.cgRect, cornerRadius: CGFloat(rect.height) / 2), with: .color(surface))
+            context.fill(Path(ellipseIn: CGRect(x: rect.minX + 3, y: rect.midY - 3, width: 6, height: 6)), with: .color(word.kind.color))
+            context.draw(Text(word.text).font(.system(size: picture.letters.word, weight: .medium)).foregroundColor(.primary), at: CGPoint(x: rect.midX + 5, y: rect.midY))
+        }
+    }
+}
+
+extension WholePicture {
+    /// Where a name is on the screen, whether or not it is written at this zoom.
+    @MainActor func name(_ i: Int, _ camera: CastCamera) -> MapShape.Rect {
+        let at = camera.onScreen(map.places[i])
+        return NameLevels.rect(sizes[i], under: MapShape.Point(x: Double(at.x), y: Double(at.y)), radius: radii[i] * NameLevels.growth(Double(camera.scale)))
+    }
+    @MainActor func label(_ i: Int, _ camera: CastCamera) -> MapShape.Rect {
+        let at = camera.onScreen(labels[i].at)
+        return NameLevels.rect(labels[i].size, over: MapShape.Point(x: Double(at.x), y: Double(at.y)), radius: labels[i].radius * NameLevels.growth(Double(camera.scale)))
+    }
+
+    /// Who or what is under a fingertip.
+    @MainActor func touched(_ p: CGPoint, _ look: MapLook, _ camera: CastCamera) -> MapTouch? {
+        func at(_ p: MapShape.Point) -> MapShape.Point { let p = camera.onScreen(p); return MapShape.Point(x: Double(p.x), y: Double(p.y)) }
+        let zoom = Double(camera.scale), grow = NameLevels.growth(zoom)
+        // From far out the lines are too close to mean one of them.
+        let lines = look.mine + (zoom >= 0.6 ? look.others : [])
+        return MapTouch.find(at: MapShape.Point(x: Double(p.x), y: Double(p.y)),
+                             dots: map.places.indices.map { (at: at(map.places[$0]), radius: radii[$0] * grow) },
+                             names: names.indices.map { CastDrawingStyle.shown(look.names[$0], at: zoom) > 0 ? name($0, camera) : nil },
+                             labels: labels.indices.map { CastDrawingStyle.shown(look.labels[$0], at: zoom) > 0 ? label($0, camera) : nil },
+                             lines: lines.map { (tie: $0, a: at(map.places[cast.ties[$0].a]), bend: at(map.bends[$0]), b: at(map.places[cast.ties[$0].b])) })
     }
 }
 
@@ -131,31 +326,41 @@ extension MapShape.Rect {
     var cgRect: CGRect { CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height)) }
 }
 
-/// Where the map is on the screen. The scroll view below sets it; the drawing follows.
+/// Where the map is on the screen. The scroll view below sets it; the drawing follows. Kept by the map's
+/// first page, so that coming back finds everything where it was.
 @MainActor
 @Observable
 final class CastCamera {
+    struct Spot: Equatable { var scale: CGFloat; var origin: CGPoint }
+
     fileprivate(set) var scale: CGFloat = 0
     fileprivate(set) var origin = CGPoint.zero
+    /// Where it came to rest: for what need not follow every frame.
+    fileprivate(set) var settled: Spot?
     @ObservationIgnored fileprivate weak var view: CastScrollView?
 
-    func onScreen(_ r: CastMapLayout.Rect) -> CGRect {
-        let rect = r.cgRect
-        return CGRect(x: rect.minX * scale + origin.x, y: rect.minY * scale + origin.y, width: rect.width * scale, height: rect.height * scale)
-    }
+    func onScreen(_ p: MapShape.Point) -> CGPoint { CGPoint(x: CGFloat(p.x) * scale + origin.x, y: CGFloat(p.y) * scale + origin.y) }
+    /// The whole map again.
     func fit() { view?.fit() }
     func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
+    /// To somebody, near enough to read the names around them.
+    func fly(to p: MapShape.Point) { view?.fly(to: CGPoint(x: p.x, y: p.y)) }
+    /// To a part of the map, all of it on the screen.
+    func fly(to r: MapShape.Rect) { view?.fly(to: r.cgRect) }
 }
 
 /// A scroll view with nothing in it: the system's own feel for panning and pinching.
 struct CastScroll: UIViewRepresentable {
-    let drawing: CastDrawing
+    let size: CGSize
     let camera: CastCamera
-    /// What the buttons and the card cover at the bottom.
-    let bottom: CGFloat
+    /// What the card covers, at the foot or at the side.
+    let covered: UIEdgeInsets
     /// Reduce Motion: jumps instead of gliding.
     let still: Bool
-    let select: (String?) -> Void
+    /// A tap; what to keep clear of the card that comes up for it. nil: nothing there, or nothing that stays.
+    let tapped: (CGPoint) -> CastScrollView.Tapped
+    /// Holding somebody.
+    let held: (CGPoint) -> CastScrollView.Held?
 
     func makeUIView(context: Context) -> CastScrollView {
         let view = CastScrollView()
@@ -166,48 +371,36 @@ struct CastScroll: UIViewRepresentable {
 
     func updateUIView(_ view: CastScrollView, context: Context) {
         view.still = still
-        view.tapped = { point in
-            // The nearest name within a fingertip of the tap.
-            var best: (name: String, distance: CGFloat)?
-            for (i, person) in drawing.cast.people.enumerated() {
-                let r = camera.onScreen(drawing.placement.names[i])
-                let distance = hypot(max(r.minX - point.x, 0, point.x - r.maxX), max(r.minY - point.y, 0, point.y - r.maxY))
-                if distance < 14, distance < best?.distance ?? .infinity { best = (person.name, distance) }
-            }
-            // The first tap of a double tap on empty space must not put the card away.
-            view.later?.cancel()
-            guard best != nil else {
-                let away = DispatchWorkItem { select(nil) }
-                view.later = away
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: away)
-                return
-            }
-            select(best?.name)
-            if let best, let i = drawing.cast.people.firstIndex(where: { $0.name == best.name }) { view.wanted = drawing.placement.names[i].cgRect }
-        }
-        let size = CGSize(width: drawing.placement.size.width, height: drawing.placement.size.height)
-        let lead = drawing.placement.names.first.map { CGPoint(x: $0.midX, y: $0.midY) } ?? .zero
-        view.show(size: size, lead: lead, names: drawing.placement.names.count, bottom: bottom)
+        view.tapped = tapped
+        view.held = held
+        view.show(size: size, covered: covered)
     }
 }
 
-final class CastScrollView: UIScrollView, UIScrollViewDelegate {
-    weak var camera: CastCamera?
-    var tapped: ((CGPoint) -> Void)?
-    var still = false
-    /// The name just tapped: kept clear of the card that comes up for it.
-    var wanted: CGRect?
-    /// Putting the card away, unless a second tap follows.
-    var later: DispatchWorkItem?
+final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
+    /// What a tap does.
+    enum Tapped {
+        /// Somebody, at once; their place on the map is kept clear of the card.
+        case now(CGRect, () -> Void)
+        /// Anything else, unless a second tap follows.
+        case later(() -> Void)
+    }
+    struct Held { var name: String; var at: CGPoint; var menu: MapMenu }
 
+    weak var camera: CastCamera?
+    var tapped: ((CGPoint) -> Tapped)?
+    var held: ((CGPoint) -> Held?)?
+    var still = false
+
+    private var wanted: CGRect?
+    private var later: DispatchWorkItem?
+    private var rest: DispatchWorkItem?
     private let sheet = UIView()
     private var size = CGSize.zero
-    private var lead = CGPoint.zero
-    private var names = 0
-    private var covered: CGFloat = 0
-    /// What the buttons alone cover, which the whole map is fitted above.
-    private var buttons: CGFloat = 0
+    private var covered = UIEdgeInsets.zero
     private var laidOut = CGSize.zero
+    /// What is in the middle, for the same after a turn.
+    private var middle = CGPoint.zero
     private var arranging = false
     private var glide: (link: CADisplayLink, start: CFTimeInterval, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
 
@@ -218,6 +411,9 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
         contentInsetAdjustmentBehavior = .never
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
+        // Always its own drag, also with the whole map on the screen: the sheet around it must not take it.
+        alwaysBounceVertical = true
+        alwaysBounceHorizontal = true
         // The drawing can't follow the system's snap back from too far in or out.
         bouncesZoom = false
         decelerationRate = .normal
@@ -228,23 +424,19 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
         twice.numberOfTapsRequired = 2
         addGestureRecognizer(once)
         addGestureRecognizer(twice)
+        addInteraction(UIContextMenuInteraction(delegate: self))
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func show(size: CGSize, lead: CGPoint, names: Int, bottom: CGFloat) {
-        if size != self.size || names != self.names {
+    func show(size: CGSize, covered: UIEdgeInsets) {
+        if size != self.size {
             self.size = size
-            self.lead = lead
-            self.names = names
-            covered = bottom
-            if buttons == 0 || bottom < buttons { buttons = bottom }
             laidOut = .zero
             setNeedsLayout()
-        } else if bottom != covered {
-            covered = bottom
-            // The buttons' height comes in just after the map: fit it again above them.
-            if buttons == 0 || bottom < buttons { buttons = bottom; laidOut = .zero }
+        }
+        if covered != self.covered {
+            self.covered = covered
             setNeedsLayout()
         }
     }
@@ -255,12 +447,15 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
         arranging = true
         defer { arranging = false }
         if bounds.size != laidOut {
+            let first = laidOut == .zero
             laidOut = bounds.size
-            start()
+            arrange(first: first)
         } else if contentInset != insets(zoomScale) {
             contentInset = insets(zoomScale)
+            // The card has gone: nothing is left standing outside the map.
+            if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre) }
         }
-        if let r = wanted, covered > buttons {
+        if let r = wanted, covered != .zero {
             wanted = nil
             uncover(r)
         }
@@ -270,72 +465,73 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: Zoom
 
-    private var fitScale: CGFloat {
-        min(bounds.width / size.width, max(bounds.height - buttons, 80) / size.height, 1.4)
-    }
-    /// The smallest zoom names are still easy to read at, larger for larger text.
-    private var readable: CGFloat { min(max(UIFontMetrics.default.scaledValue(for: 100) / 100, 1), 1.8) }
+    private var fitScale: CGFloat { min(bounds.width / size.width, bounds.height / size.height, 1.4) }
 
-    /// The whole map if its names can be read that small, or as near as they can, around the
-    /// book's main person.
-    private func start() {
+    /// The whole map; or, when the screen turned, what was looked at before.
+    private func arrange(first: Bool) {
         stopGlide()
+        let scale = zoomScale, at = middle, whole = first || scale <= minimumZoomScale * 1.01
         minimumZoomScale = 0.01
         maximumZoomScale = 10
-        zoomScale = 1
-        sheet.frame = CGRect(origin: .zero, size: size)
-        contentSize = size
-        let scale = max(fitScale, readable)
-        zoomScale = scale
+        if first {
+            zoomScale = 1
+            sheet.frame = CGRect(origin: .zero, size: size)
+            contentSize = size
+        }
+        zoomScale = whole ? fitScale : min(max(scale, fitScale), Self.nearest)
         minimumZoomScale = fitScale
-        maximumZoomScale = max(3, fitScale * 2)
-        contentInset = insets(scale)
-        contentOffset = offset(centring: scale > fitScale ? lead : CGPoint(x: size.width / 2, y: size.height / 2), at: scale)
+        maximumZoomScale = max(Self.nearest, fitScale * 2)
+        contentInset = insets(zoomScale)
+        contentOffset = offset(centring: whole ? CGPoint(x: size.width / 2, y: size.height / 2) : at, at: zoomScale)
+    }
+    private static let nearest: CGFloat = 3.2
+
+    /// Centres a map smaller than the screen; more room where the card is, so that all of it can be moved clear.
+    private func insets(_ scale: CGFloat) -> UIEdgeInsets {
+        let h = max(0, (bounds.width - size.width * scale) / 2), v = max(0, (bounds.height - size.height * scale) / 2)
+        return UIEdgeInsets(top: v, left: h, bottom: v + covered.bottom, right: h + covered.right)
     }
 
-    /// Centres a map smaller than the screen in what isn't covered.
-    private func insets(_ scale: CGFloat) -> UIEdgeInsets {
-        let h = max(0, (bounds.width - size.width * scale) / 2)
-        let v = max(0, (bounds.height - buttons - size.height * scale) / 2)
-        return UIEdgeInsets(top: v, left: h, bottom: v + covered, right: h)
-    }
+    private var clear: CGPoint { CGPoint(x: (bounds.width - covered.right) / 2, y: (bounds.height - covered.bottom) / 2) }
 
     /// The offset that puts a point of the map in the middle of what isn't covered, within the map.
     private func offset(centring p: CGPoint, at scale: CGFloat) -> CGPoint {
         let inset = insets(scale)
-        let x = p.x * scale - bounds.width / 2, y = p.y * scale - (bounds.height - covered) / 2
+        let x = p.x * scale - clear.x, y = p.y * scale - clear.y
         let right = max(size.width * scale + inset.right - bounds.width, -inset.left)
         let bottom = max(size.height * scale + inset.bottom - bounds.height, -inset.top)
         return CGPoint(x: min(max(x, -inset.left), right), y: min(max(y, -inset.top), bottom))
     }
 
-    private var centre: CGPoint {
-        CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + (bounds.height - covered) / 2) / zoomScale)
-    }
+    private var centre: CGPoint { CGPoint(x: (contentOffset.x + clear.x) / zoomScale, y: (contentOffset.y + clear.y) / zoomScale) }
 
     func fit() { go(to: fitScale, centring: CGPoint(x: size.width / 2, y: size.height / 2)) }
-
     func zoom(by factor: CGFloat) { go(to: zoomScale * factor, centring: centre) }
+    func fly(to p: CGPoint) { go(to: max(zoomScale, 1.1), centring: p, slowly: true) }
+    func fly(to r: CGRect) {
+        let room = CGSize(width: bounds.width - covered.right - 24, height: bounds.height - covered.bottom - 24)
+        go(to: min(room.width / r.width, room.height / r.height, 1.6), centring: CGPoint(x: r.midX, y: r.midY), slowly: true)
+    }
 
     private func uncover(_ r: CGRect) {
         // A double tap is still zooming in on it: arrive with it in the clear.
         if let glide { return go(to: glide.to.0, centring: CGPoint(x: r.midX, y: r.midY)) }
-        let top = r.minY * zoomScale - contentOffset.y, bottom = r.maxY * zoomScale - contentOffset.y
-        let left = r.minX * zoomScale - contentOffset.x, right = r.maxX * zoomScale - contentOffset.x
-        if top < 8 || bottom > bounds.height - covered - 8 || left < 0 || right > bounds.width {
-            go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY))
-        }
+        let seen = CGRect(x: 0, y: 0, width: bounds.width - covered.right, height: bounds.height - covered.bottom).insetBy(dx: 8, dy: 8)
+        let there = CGRect(x: r.minX * zoomScale - contentOffset.x, y: r.minY * zoomScale - contentOffset.y, width: r.width * zoomScale, height: r.height * zoomScale)
+        if !seen.contains(CGPoint(x: there.midX, y: there.midY)) || there.maxY > seen.maxY { go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY)) }
     }
 
-    private func go(to wanted: CGFloat, centring p: CGPoint) {
+    private func go(to wanted: CGFloat, centring p: CGPoint, slowly: Bool = false) {
         guard size.width > 0, bounds.width > 0 else { return }
         stopGlide()
         let scale = min(max(wanted, minimumZoomScale), maximumZoomScale)
         if still { return move(scale, p) }
+        pace = slowly ? 0.45 : 0.32
         let link = CADisplayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
         glide = (link, CACurrentMediaTime(), (zoomScale, centre), (scale, p))
     }
+    private var pace = 0.32
 
     private func move(_ scale: CGFloat, _ p: CGPoint) {
         zoomScale = scale
@@ -346,7 +542,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
 
     @objc private func step() {
         guard let glide else { return }
-        let t = min(CGFloat((CACurrentMediaTime() - glide.start) / 0.32), 1)
+        let t = min(CGFloat((CACurrentMediaTime() - glide.start) / pace), 1)
         let e = 1 - (1 - t) * (1 - t) * (1 - t)
         let (from, to) = (glide.from, glide.to)
         let growth: CGFloat = pow(to.0 / from.0, e)
@@ -362,20 +558,38 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { stopGlide() }
+        // A step was opened over it while it glided: it arrives at once, so that Back finds it there.
+        if newWindow == nil, let to = glide?.to { stopGlide(); move(to.0, to.1) }
     }
 
     // MARK: Touches
 
+    /// A drag that starts on the map moves the map: whatever would drag the sheet has to wait for it.
+    func gestureRecognizer(_ mine: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        guard mine === panGestureRecognizer, other is UIPanGestureRecognizer, !(other is UIScreenEdgePanGestureRecognizer), let owner = other.view else { return false }
+        return !owner.isDescendant(of: self)
+    }
+
     @objc private func tap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: self)
-        tapped?(CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y))
-        setNeedsLayout()
+        later?.cancel()
+        switch tapped?(CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y)) {
+        case .now(let place, let act)?:
+            wanted = place
+            act()
+            setNeedsLayout()
+        case .later(let act)?:
+            // The first tap of a double tap must not put the card away.
+            let work = DispatchWorkItem(block: act)
+            later = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        case nil: break
+        }
     }
 
     @objc private func doubleTap(_ recognizer: UITapGestureRecognizer) {
         later?.cancel()
-        let near = max(1.6, fitScale * 1.8)
+        let near = max(1.2, fitScale * 1.8)
         if zoomScale < near - 0.05 { go(to: near, centring: recognizer.location(in: sheet)) } else { fit() }
     }
 
@@ -391,8 +605,131 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate {
     private func report() {
         guard let camera, laidOut != .zero else { return }
         let origin = CGPoint(x: -contentOffset.x, y: -contentOffset.y)
+        middle = centre
         if camera.scale != zoomScale { camera.scale = zoomScale }
         if camera.origin != origin { camera.origin = origin }
+        let spot = CastCamera.Spot(scale: zoomScale, origin: origin)
+        rest?.cancel()
+        guard camera.settled != spot else { return }
+        let work = DispatchWorkItem { [weak camera] in camera?.settled = spot }
+        rest = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    // MARK: Holding somebody
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let held = held?(CGPoint(x: location.x - contentOffset.x, y: location.y - contentOffset.y)) else { return nil }
+        later?.cancel()
+        lifted = held
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in held.menu.menu(held.name) }
+    }
+    private var lifted: Held?
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration, highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        preview()
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration, dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        preview()
+    }
+
+    /// Their name, not the whole map, comes up.
+    private func preview() -> UITargetedPreview? {
+        guard let lifted, window != nil else { return nil }
+        let label = UILabel()
+        label.text = lifted.name
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.textAlignment = .center
+        label.sizeToFit()
+        label.frame = CGRect(x: 0, y: 0, width: label.bounds.width + 28, height: label.bounds.height + 18)
+        label.backgroundColor = .secondarySystemBackground
+        let look = UIPreviewParameters()
+        look.visiblePath = UIBezierPath(roundedRect: label.bounds, cornerRadius: label.bounds.height / 2)
+        return UITargetedPreview(view: label, parameters: look,
+                                 target: UIPreviewTarget(container: self, center: CGPoint(x: lifted.at.x + contentOffset.x, y: lifted.at.y + contentOffset.y)))
+    }
+}
+
+// MARK: What holding a person offers
+
+/// The same few ways on wherever somebody is held: in People, on the map, in a close-up.
+struct MapMenu {
+    struct Item { var title: String; var icon: String; var go: () -> Void }
+    var items: [Item]
+
+    @MainActor func menu(_ name: String) -> UIMenu {
+        UIMenu(title: name, children: items.map { item in UIAction(title: item.title, image: UIImage(systemName: item.icon)) { _ in item.go() } })
+    }
+}
+
+/// In a SwiftUI menu.
+struct MapMenuItems: View {
+    let menu: MapMenu
+    var body: some View {
+        ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
+            Button(action: item.go) { Label(item.title, systemImage: item.icon) }
+        }
+    }
+}
+
+// MARK: Dragging on a page of the map
+
+extension View {
+    /// Takes drags up and down for itself, so that the sheet isn't pulled by something that looks like
+    /// a map or a card. `moved` and `ended`: how far, and how fast at the end.
+    func mapDrag(moved: @escaping (CGFloat) -> Void = { _ in }, ended: @escaping (CGFloat, CGFloat) -> Void = { _, _ in }) -> some View {
+        modifier(MapDrag(moved: moved, ended: ended))
+    }
+}
+
+private struct MapDrag: ViewModifier {
+    let moved: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.gesture(OwnPan(moved: moved, ended: ended))
+        } else {
+            content.gesture(DragGesture(minimumDistance: 10).onChanged { moved($0.translation.height) }
+                .onEnded { ended($0.translation.height, $0.predictedEndTranslation.height - $0.translation.height) })
+        }
+    }
+}
+
+@available(iOS 18, *)
+private struct OwnPan: UIGestureRecognizerRepresentable {
+    let moved: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// Sideways is the way back.
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let speed = pan.velocity(in: pan.view)
+            return abs(speed.y) > abs(speed.x)
+        }
+        func gestureRecognizer(_ mine: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let way = recognizer.translation(in: recognizer.view).y
+        switch recognizer.state {
+        case .changed: moved(way)
+        case .ended: ended(way, recognizer.velocity(in: recognizer.view).y * 0.2)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
     }
 }
 

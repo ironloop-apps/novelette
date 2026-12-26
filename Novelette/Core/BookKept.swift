@@ -8,7 +8,7 @@ enum BookKept {
     static let place = ["book-position", "book-section", "book-chapter", "book-place-note"]
     /// What the AI told as far as the old place, all of it on the server too. Not the ending: that
     /// is for a finished book, and starting over doesn't undo finished.
-    static let told = ["ai-previously", "ai-who", "ai-relations", "ai-timeline", "who-earlier", "margin-notes", "talk", "asks", "explain-unread"]
+    static let told = ["ai-previously", "ai-who", "ai-relations", "cast-map", "cast-map-there", "ai-timeline", "who-earlier", "margin-notes", "talk", "asks", "explain-unread"]
 }
 
 extension OfflineStore {

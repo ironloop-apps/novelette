@@ -13,6 +13,8 @@ final class SheetTours: ScreenshotTests {
         var wide = true
         /// It opens at the top of what it shows, so a drag there closes it too.
         var top = true
+        /// As large as the window lets it be, for a picture that wants the room.
+        var full = false
         let open: () -> Void
     }
 
@@ -60,7 +62,12 @@ final class SheetTours: ScreenshotTests {
         if !popover {
             let width = bar.frame.width
             if thing.wide { XCTAssertGreaterThan(width, 700, "\(name) is wide enough to read, at \(width)") }
-            XCTAssertLessThan(width, 800, "\(name) leaves the page beside it, at \(width)")
+            if thing.full {
+                XCTAssertGreaterThan(width, app.frame.width * 0.8, "\(name) uses the window, at \(width)")
+                XCTAssertLessThan(width, app.frame.width - 40, "\(name) leaves some of the page to tap, at \(width)")
+            } else {
+                XCTAssertLessThan(width, 800, "\(name) leaves the page beside it, at \(width)")
+            }
             XCTAssertEqual(bar.frame.midX, app.frame.midX, accuracy: 4, "\(name) is in the middle")
         }
 
@@ -75,7 +82,7 @@ final class SheetTours: ScreenshotTests {
             closed("a drag on what it shows")
         }
         if open() {
-            if popover { dismissPopover() } else { tapAt(0.04, 0.45) }
+            if popover { dismissPopover() } else { tapAt(thing.full ? 0.012 : 0.04, 0.45) }
             closed("a tap beside it")
         }
         if let done = thing.done, open() {
@@ -144,6 +151,8 @@ final class SheetTours: ScreenshotTests {
             Thing(title: "Reading", marker: "settings.mode", done: nil) { self.showBookControls(); self.wait("book.settings").tap() },
             Thing(title: "Catch Up", marker: "catchup.list", done: "catchup.done") { self.showBookControls(); self.wait("book.catchup").tap() },
             Thing(title: "People", marker: "who.list", done: "who.done") { self.pick("book.who", "People") },
+            // A drag on the map moves the map (PeopleTours).
+            Thing(title: "Cast Map", marker: "castmap.everyone", done: "castmap.done", top: false, full: true) { self.pick("book.castMap", "Cast Map") },
         ]
     }
 
@@ -155,6 +164,23 @@ final class SheetTours: ScreenshotTests {
             Thing(title: "Timeline", marker: "timeline.list", done: "timeline.done", top: false) { self.pick("book.timeline", "Timeline") },
             Thing(title: "Find in Book", marker: "find.done", done: "find.done") { self.pick("book.find", "Find in Book") },
         ]
+    }
+
+    /// The map over People closes to People, in every way there is.
+    func testCastMapOverPeople() throws {
+        try needsPad()
+        launch(["-cast", "25"])
+        openBookPage()
+        openReader()
+        for side in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            turn(side)
+            pick("book.who", "People")
+            check(Thing(title: "Cast Map", marker: "castmap.everyone", done: "castmap.done", top: false, full: true) { self.wait("people.map", 12).tap() }, side)
+            XCTAssertTrue(element("who.list").exists, "the list is still there, \(called(side))")
+            element("who.done").tap()
+            XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+        }
+        turn(.portrait)
     }
 
     /// Dragged shut with something typed, it is there again.
@@ -290,6 +316,7 @@ final class SheetTours: ScreenshotTests {
             Thing(title: "Contents", marker: "contents.nav-0", done: "contents.done") { self.wait("bookdetail.goto").tap() },
             Thing(title: "Catch Up", marker: "catchup.list", done: "catchup.done") { more("book.catchUp", "Catch Up") },
             Thing(title: "People", marker: "who.list", done: "who.done") { more("book.who", "People") },
+            Thing(title: "Cast Map", marker: "castmap.everyone", done: "castmap.done", top: false, full: true) { more("book.castMap", "Cast Map") },
             Thing(title: "Ask", marker: "ask.field", done: "ask.done") { more("book.ask", "Ask") },
             Thing(title: "My Theories", marker: "theories.field", done: "theories.done") { more("book.theories", "My Theories") },
             Thing(title: "Find in Book", marker: "find.done", done: "find.done") { more("book.find", "Find in Book") },

@@ -114,11 +114,29 @@ final class BookActionsTests: XCTestCase {
         facts.timelineReady = false
         XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories], "a book told in order has no Timeline")
         XCTAssertTrue(BookActions.strip(page(started: false)).isEmpty, "nothing before the first page")
+        facts.mapReady = true
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories, .castMap], "a map found late is added at the end")
+        facts.mapKnown = true
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .castMap, .ask, .theories], "one known before is beside People")
+    }
+
+    func testTheCastMapIsBesidePeopleWhenThereIsOne() {
+        var facts = page()
+        XCTAssertFalse(actions(facts, .understand).contains(.castMap), "nobody is anything to anybody yet")
+        facts.mapReady = true
+        XCTAssertEqual(Array(actions(facts, .understand).prefix(3)), [.catchUp, .who, .castMap])
+        facts.context = .reader
+        XCTAssertEqual(Array(actions(facts, .understand).prefix(3)), [.catchUp, .who, .castMap], "in the reader too")
+        facts.ai.remove(.connections)
+        XCTAssertFalse(actions(facts, .understand).contains(.castMap), "it goes with its switch")
+        var unread = page(started: false)
+        unread.mapReady = true
+        XCTAssertFalse(actions(unread, .understand).contains(.castMap))
     }
 
     func testEveryActionHasWordsAndAnIcon() {
         XCTAssertEqual(BookActions.understanding.map { $0.title(started: true) },
-                       ["Catch Up", "People", "Timeline", "Ask", "Explanation", "My Theories", "After the Last Page"])
+                       ["Catch Up", "People", "Cast Map", "Timeline", "Ask", "Explanation", "My Theories", "After the Last Page"])
         for action in BookAction.allCases {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)

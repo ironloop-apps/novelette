@@ -88,6 +88,16 @@ final class BookPeople {
         return await text.last(at, of: people, spot)?.locator(revision: text.revision)
     }
 
+    /// Where a tie was told: the sentence the server gives, else the first paragraph of that section
+    /// that names both, else the section.
+    func told(_ tie: PersonTie, of card: PersonCard) async -> (PublicationLocator?, Int)? {
+        guard let position = tie.place?.position ?? tie.since?.position else { return nil }
+        // The server's own sentence, or at least where the two are first named together.
+        if let place = tie.place, let locator = place.locator, place.quote != nil || (locator.progression ?? 0) > 0 { return (locator, position) }
+        guard let text, let spot, let (people, me) = cast(with: card), let them = people.firstIndex(where: { TieLogic.key($0.name) == TieLogic.key(tie.other) }) else { return (nil, position) }
+        return (await text.together(me, them, of: people, in: position, spot)?.locator(revision: text.revision), position)
+    }
+
     /// Every place somebody is named, for Find; nil without the book's text here.
     func mentions(of card: PersonCard) async -> (results: [BookFindResult], count: Int)? {
         guard let text, let spot, text.hasText, let (people, at) = cast(with: card) else { return nil }
@@ -367,23 +377,8 @@ struct PersonCardView: View {
 
     private func show(_ change: () -> Void) { withAnimation(.easeOut(duration: 0.15), change) }
 
-    /// Where the tie was told: the sentence the server gives, else the first paragraph of that
-    /// section that names both, else the section.
     private func open(_ tie: PersonTie) {
-        guard let position = tie.place?.position ?? tie.since?.position else { return }
-        // The server's own sentence, or at least where the two are first named together.
-        if let place = tie.place, let locator = place.locator, place.quote != nil || (locator.progression ?? 0) > 0 {
-            return doors.jump(locator, position)
-        }
-        Task {
-            var place: PublicationLocator?
-            if let text = people.text, let spot = people.spot {
-                if let (cast, me) = people.cast(with: card), let them = cast.firstIndex(where: { TieLogic.key($0.name) == TieLogic.key(tie.other) }) {
-                    place = await text.together(me, them, of: cast, in: position, spot)?.locator(revision: text.revision)
-                }
-            }
-            doors.jump(place, position)
-        }
+        Task { if let (place, position) = await people.told(tie, of: card) { doors.jump(place, position) } }
     }
 }
 

@@ -79,15 +79,6 @@ final class PeopleMapTests: XCTestCase {
         XCTAssertEqual(PersonMapLogic.ranked(99, cast: cast, relations: told, here: here, groups: index), [])
     }
 
-    func testTheTrail() {
-        XCTAssertEqual(PersonMapLogic.trail([], to: "Wren"), ["Wren"])
-        XCTAssertEqual(PersonMapLogic.trail(["Wren", "The clerk"], to: "Pim"), ["Wren", "The clerk", "Pim"])
-        XCTAssertEqual(PersonMapLogic.trail(["Wren", "The clerk", "Pim"], to: "The clerk"), ["Wren", "The clerk"], "back to somebody on it")
-        XCTAssertEqual(PersonMapLogic.trail((0..<40).map(String.init), to: "x").count, 12)
-    }
-
-    // MARK: Groups
-
     func testGroupsHaveTheNamesAReaderWouldUse() {
         let cast = CastMapLogic.cast(relations: PublicationRelations(upto: 1, edges: eightTies), who: who(eight))
         let groups = PeopleGroups.make(cast)
@@ -257,25 +248,5 @@ final class PeopleMapTests: XCTestCase {
         XCTAssertEqual(Set(search("hallow")), ["Wren Halloway", "Isolde Halloway", "Corin Halloway"])
         XCTAssertEqual(search("zz"), [])
         XCTAssertEqual(search("").count, 8)
-    }
-
-    func testOneGroupByItself() {
-        let (told, who) = households(80)
-        let cast = CastMapLogic.cast(relations: told, who: who), groups = PeopleGroups.make(cast)
-        let family = EveryoneLogic.only(groups[0].members, of: cast)
-        XCTAssertEqual(family.people.count, 4)
-        XCTAssertEqual(family.ties.count, 3)
-        XCTAssertTrue(family.ties.allSatisfy { $0.a < $0.b })
-    }
-
-    func testGroupNamesOnTheMapOfEveryone() {
-        let (told, who) = households(25)
-        let cast = CastMapLogic.cast(relations: told, who: who), groups = PeopleGroups.make(cast)
-        let sizes = cast.people.map { size($0.name, 1) }
-        let p = CastMapLayout.place(cast, sizes: sizes, aspect: 1, groups: groups.map(\.members))
-        XCTAssertEqual(p.circles, groups.map(\.members))
-        let labels = EveryoneLogic.labels(groups.map { ($0.members, Size(width: Double($0.name.count) * 6, height: 13)) }, names: p.names)
-        XCTAssertGreaterThanOrEqual(labels.compactMap { $0 }.count, groups.count - 1)
-        for label in labels.compactMap({ $0 }) { XCTAssertFalse(p.names.contains { $0.intersects(label) }) }
     }
 }

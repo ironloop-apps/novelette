@@ -225,12 +225,6 @@ enum PersonMapLogic {
         let own = groups.indices.contains(map.centre) ? groups[map.centre] : nil
         return found.filter { $0.places.count > 1 || $0.group == own }
     }
-
-    /// The way here: going on adds a step, going back to somebody on it cuts it there.
-    static func trail(_ trail: [String], to name: String) -> [String] {
-        if let at = trail.firstIndex(of: name) { return Array(trail[...at]) }
-        return Array((trail + [name]).suffix(12))
-    }
 }
 
 /// Where the names, the words on the lines and the groups' names go, for one person in the middle.
@@ -445,9 +439,6 @@ struct PeopleSection: Hashable, Identifiable, Sendable {
 }
 
 enum EveryoneLogic {
-    /// More than this in one picture is a tangle: then the groups stand for their people.
-    static let mostInOnePicture = 25
-
     static func inThisChapter(_ cast: Cast, here: PeopleHere) -> Set<Int> {
         let names = Set(here.chapter.keys.map(TieLogic.key))
         return Set(cast.people.indices.filter { names.contains(TieLogic.key(cast.people[$0].name)) })
@@ -464,7 +455,7 @@ enum EveryoneLogic {
         return out.filter { !$0.people.isEmpty }
     }
 
-    /// The bubbles of a large cast: every group, this chapter's first, then the ones in none.
+    /// The groups in the list of everyone: every group, this chapter's first, then the ones in none.
     static func bubbles(_ cast: Cast, groups: [PeopleGroup], here: PeopleHere) -> [PeopleSection] {
         let near = inThisChapter(cast, here: here)
         let grouped = Set(groups.flatMap(\.members))
@@ -484,29 +475,5 @@ enum EveryoneLogic {
         }
         let place = Dictionary(cast.people.enumerated().map { ($1.name, $0) }, uniquingKeysWith: { a, _ in a })
         return PeopleListLogic.search(query, in: items).compactMap { place[$0.name] }
-    }
-
-    /// Some of the cast as a cast of its own: one group's people, with the ties among them.
-    static func only(_ people: [Int], of cast: Cast) -> Cast {
-        let order = people.sorted(), place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-        return Cast(people: order.map { cast.people[$0] }, ties: cast.ties.compactMap { tie in
-            guard let a = place[tie.a], let b = place[tie.b] else { return nil }
-            return CastTie(a: a, b: b, kinds: tie.kinds)
-        })
-    }
-
-    /// Where each group's name goes on the map of everyone: over or under one of its people, clear
-    /// of every name. nil where there is no such place.
-    static func labels(_ groups: [(members: [Int], name: MapShape.Size)], names: [MapShape.Rect]) -> [MapShape.Rect?] {
-        var taken = names
-        return groups.map { group in
-            for p in group.members.map({ names[$0] }).sorted(by: { ($0.minY, $0.minX) < ($1.minY, $1.minX) }) {
-                for y in [p.minY - group.name.height - 1, p.maxY + 1] {
-                    let rect = MapShape.Rect(x: p.midX - group.name.width / 2, y: y, width: group.name.width, height: group.name.height)
-                    if !taken.contains(where: { $0.intersects(rect) }) { taken.append(rect); return rect }
-                }
-            }
-            return nil
-        }
     }
 }

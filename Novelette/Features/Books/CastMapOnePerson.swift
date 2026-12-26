@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 // One person in the middle of the Cast Map, the people around them, and what they are to each
-// other written on the lines. It always fits the screen: who has no room waits under "+5 more".
+// other written on the lines: the close-up of the Cast Map. It always fits the screen: who has no
+// room waits under "+5 more".
 // Where everything goes is decided in Core/PeopleMap.swift.
 
 struct OnePersonMap: View {
@@ -16,12 +17,9 @@ struct OnePersonMap: View {
     let here: PeopleHere
     let upto: Int
     let wide: Bool
-    /// Whose line is picked.
+    /// Who around the middle is chosen; nil: nobody, so the card is the middle's.
     let tied: String?
-    let move: (String) -> Void
-    /// The one in the middle was tapped.
-    let open: () -> Void
-    let tie: (String?) -> Void
+    let choose: (String?) -> Void
     let more: ([MapSpoke]) -> Void
     let menu: (String) -> MapMenu
     @State private var kept = Kept()
@@ -35,7 +33,7 @@ struct OnePersonMap: View {
                     words(scene)
                     names(scene)
                 } else {
-                    Text("There is no room for the map here. Everyone lists the same people.")
+                    Text("There is no room for the map here. The list has the same people.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -45,7 +43,8 @@ struct OnePersonMap: View {
             }
             .frame(width: space.size.width, height: space.size.height)
             .contentShape(Rectangle())
-            .onTapGesture { spot in tie(scene?.spoke(near: spot)) }
+            .onTapGesture { spot in choose(scene?.spoke(near: spot)) }
+            .mapDrag()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("castmap.map")
@@ -68,7 +67,7 @@ struct OnePersonMap: View {
     /// In the text's own colour with a dot of the line's: coloured words are hard to read on sepia.
     @ViewBuilder private func words(_ scene: MapScene) -> some View {
         ForEach(scene.words) { word in
-            Button { tie(word.id == tied ? nil : word.id) } label: {
+            Button { choose(word.id) } label: {
                 HStack(spacing: 4) {
                     Circle().fill(word.kind.color).frame(width: 6, height: 6)
                     Text(word.text).font(.system(size: scene.type.word, weight: .medium)).foregroundStyle(Color.primary).fixedSize()
@@ -103,22 +102,17 @@ struct OnePersonMap: View {
 
     // MARK: Names
 
-    /// The one in the middle is in the same list as the others, so a tapped name glides there.
     @ViewBuilder private func names(_ scene: MapScene) -> some View {
         ForEach(scene.names) { name in
-            let hold = menu(name.id)
-            Button { if name.middle { open() } else { move(name.id) } } label: { chip(name, scene.type) }
+            Button { choose(name.middle ? nil : name.id) } label: { chip(name, scene.type) }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button(action: hold.lastSeen) { Label("Last Seen", systemImage: "book") }
-                    if let mentions = hold.mentions { Button(action: mentions) { Label("Find Every Mention", systemImage: "text.magnifyingglass") } }
-                    if let ask = hold.ask { Button(action: ask) { Label("Ask About Them", systemImage: "text.bubble") } }
-                }
+                .contextMenu { MapMenuItems(menu: menu(name.id)) }
                 .position(x: name.rect.midX, y: name.rect.midY)
                 .transition(.opacity)
                 .accessibilityLabel(name.id)
                 .accessibilityValue(name.said)
-                .accessibilityHint(name.middle ? "Opens who they are" : "Puts them in the middle")
+                .accessibilityHint("Says who they are")
+                .accessibilityAddTraits(name.id == tied ? .isSelected : [])
                 .accessibilitySortPriority(name.middle ? 1 : 0)
                 .accessibilityIdentifier(name.middle ? "castmap.centre.\(name.id)" : "castmap.person.\(name.id)")
         }
@@ -153,7 +147,7 @@ struct OnePersonMap: View {
         .frame(width: name.rect.width, height: name.rect.height)
         .background(tint, in: shape)
         .background(paper, in: shape)
-        .overlay(shape.strokeBorder(name.middle ? Color.accentColor : Color.secondary.opacity(name.near ? 0.55 : 0.28), lineWidth: name.middle ? 2 : 1))
+        .overlay(shape.strokeBorder(name.middle || name.id == tied ? Color.accentColor : Color.secondary.opacity(name.near ? 0.55 : 0.28), lineWidth: name.middle || name.id == tied ? 2 : 1))
         .overlay(alignment: .topTrailing) {
             if name.dot { Circle().fill(Color.accentColor).frame(width: 9, height: 9).overlay(Circle().strokeBorder(ground, lineWidth: 1.5)).offset(x: 2, y: -2) }
         }
