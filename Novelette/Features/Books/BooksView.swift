@@ -2486,6 +2486,17 @@ final class BookReaderModel {
         openedNote = OpenNote(note: note, mark: mark, words: words)
     }
 
+    /// The iPad was turned, or the text set anew, under a card that hangs from words on the page: it goes
+    /// with them, and away where they are on another page now.
+    func heldMoved(words: CGRect?, mark: CGRect?) {
+        if let old = whoSelection?.rect, old != words {
+            if words == nil { whoSelection = nil } else { whoSelection?.rect = words }
+        }
+        if let old = openedNote, old.words != words || old.mark != mark {
+            if let words, let mark { openedNote?.words = words; openedNote?.mark = mark } else { openedNote = nil }
+        }
+    }
+
     /// The place was saved, or the book has just opened: the server tells as far as that.
     private func askNotes() {
         guard let margin, visit == nil, app.ai.on(.marginNotes), let locator, let item = items.first(where: { $0.resource.id == locator.resourceId }) else { return }
@@ -3124,11 +3135,19 @@ enum BookHTML {
           return [x, y, Math.max(...lines.map(r => r.right)) - x, Math.max(...lines.map(r => r.bottom)) - y];
         }
         // The words a card is about stay marked while it is open. Painted, as in flash.
-        function markSelection() {
-          const sel = window.getSelection(); if (!window.Highlight || !CSS.highlights || !sel || !sel.rangeCount) return;
-          CSS.highlights.set('nv-held', new Highlight(sel.getRangeAt(0).cloneRange()));
+        let heldWords = null, heldNote = null;
+        function markWords(range, note) {
+          heldWords = range; heldNote = note;
+          if (window.Highlight && CSS.highlights) CSS.highlights.set('nv-held', new Highlight(range));
         }
-        function unmarkSelection() { if (window.Highlight && CSS.highlights) CSS.highlights.delete('nv-held'); }
+        function markSelection() {
+          const sel = window.getSelection(); if (sel && sel.rangeCount) markWords(sel.getRangeAt(0).cloneRange(), null);
+        }
+        function unmarkSelection() { heldWords = heldNote = null; if (window.Highlight && CSS.highlights) CSS.highlights.delete('nv-held'); }
+        // The text was laid out anew under an open card: its words stand elsewhere now, or on another page.
+        function heldMoved() {
+          if (heldWords) post({ type: 'held', rect: boxOf(heldWords), mark: heldNote && heldNote.isConnected ? dotOf(heldNote) : null });
+        }
         // The page on screen: how far through its section's text it begins and ends, and the words
         // there. What is looked up on the device goes by it, and stops where it ends.
         function pageSpan() {
@@ -3269,7 +3288,7 @@ enum BookHTML {
         document.addEventListener('pointercancel', mouse(letPictureGo), true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
-        function keepPlace() { holdPlace(); placeNotes(); }
+        function keepPlace() { holdPlace(); placeNotes(); heldMoved(); }
         // Margin notes: a dot beside the line, in the margin and outside the text's flow, so nothing
         // moves and no page is added. Drawn in the page, so it turns with it.
         let notes = [];
@@ -3347,9 +3366,12 @@ enum BookHTML {
             .sort((a, b) => Math.abs(at(a.e).top + 22 - y) - Math.abs(at(b.e).top + 22 - y))[0];
           if (!n) return;
           e = n.e;
-          if (window.Highlight && CSS.highlights) CSS.highlights.set('nv-held', new Highlight(n.range));
+          markWords(n.range, e);
+          post({ type: 'note', id: n.id, mark: dotOf(e), rect: boxOf(n.range) });
+        }
+        function dotOf(e) {
           const b = e.getBoundingClientRect(), dot = parseFloat(e.style.getPropertyValue('--dot'));
-          post({ type: 'note', id: n.id, mark: [b.left + dot, b.top + 18.5, 7, 7], rect: boxOf(n.range) });
+          return [b.left + dot, b.top + 18.5, 7, 7];
         }
         function holdPlace() {
           if (!placed) return;
@@ -3769,11 +3791,17 @@ struct BookReaderView: View {
             let label: String = "Page \(model.page ?? 1) of \(model.pageCount ?? 1)"
             Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
                 .accessibilityLabel(label)
-                .accessibilityValue(model.trace + " | " + model.debug + (model.isShown ? " shown=1" : ""))
+                .accessibilityValue(model.trace + " | " + model.debug + (model.isShown ? " shown=1" : "") + heldWords(model))
                 .accessibilityIdentifier("book.page")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// For the tours: where the words are that the open card hangs from.
+    private func heldWords(_ model: BookReaderModel) -> String {
+        guard let r = model.whoSelection?.rect ?? model.openedNote?.words else { return "" }
+        return " word=" + [r.minX, r.minY, r.width, r.height].map { "\(Int($0))" }.joined(separator: ",") + ";"
     }
 
     private func behaviour(_ content: some View) -> some View {
@@ -4785,6 +4813,7 @@ struct BookWebView: UIViewRepresentable {
             case "note":
                 lastHighlightTap = Date()
                 if let id = body["id"] as? String { model.openNote(id, mark: Self.rect(body["mark"]), words: Self.rect(body["rect"])) }
+            case "held": model.heldMoved(words: Self.rect(body["rect"]), mark: Self.rect(body["mark"]))
             case "pictureTouch":
                 pictureTouched = Date()
             case "picture":

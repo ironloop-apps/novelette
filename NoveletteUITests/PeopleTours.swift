@@ -214,14 +214,26 @@ final class PeopleTours: ScreenshotTests {
         snap("people-22-search")
     }
 
+    /// The card stands next to the word it is about, wherever that is now, and not over it.
+    private func assertBesideItsWord(file: StaticString = #filePath, line: UInt = #line) {
+        let said = element("book.page").value as? String ?? ""
+        let numbers = (said.components(separatedBy: " word=").last?.components(separatedBy: ";").first ?? "").split(separator: ",").compactMap { Double($0) }
+        guard numbers.count == 4 else { return XCTFail("no word is held: \(said)", file: file, line: line) }
+        let word = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), card = element("person.card").frame
+        XCTAssertFalse(card.intersects(word), "\(card) over \(word)", file: file, line: line)
+        XCTAssertTrue(card.insetBy(dx: -50, dy: -50).intersects(word), "\(card) is nowhere near \(word)", file: file, line: line)
+    }
+
     /// The iPad on its side, with two pages open: the card beside its word, People, somebody's page, the
     /// places, a way into the book and back, Catch Up and the menus.
     func testPeopleOnItsSide() throws {
         try XCTSkipUnless(pad, "an iPhone is read upright")
         openTheCard(of: "Wren", ["-readerTheme", "sepia"])
         turn(.landscapeLeft)
-        if !element("person.card").exists {
-            // Turned, what hung from a word on the page has gone with it.
+        if element("person.card").exists {
+            assertBesideItsWord()
+        } else {
+            // Its word is on another page of the turned screen.
             app.terminate()
             launch(["-castDemo", "-whoDemo", "Wren", "-readerTheme", "sepia"])
             turn(.landscapeLeft)
