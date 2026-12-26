@@ -152,10 +152,8 @@ final class AppModel {
     /// the server's, and cleared only there, this device would send its own back.
     func startOver(_ id: String) async throws {
         try await api.deletePublicationProgress(id)
-        store.remove(folder: "cache", key: "book-position:\(id)")
-        store.remove(folder: "cache", key: "book-section:\(id)")
-        store.remove(folder: "cache", key: "book-chapter:\(id)")
-        store.remove(folder: "cache", key: "book-place-note:\(id)")
+        let series = publications.first { $0.id == id }?.seriesKey
+        store.forgetPlace(of: id, later: series == nil ? [] : publications.filter { $0.seriesKey == series && $0.id != id }.map(\.id))
         if let i = publications.firstIndex(where: { $0.id == id }) {
             publications[i].totalProgression = nil
             // Kept too: opened again offline, the old progress would count as read on another device,

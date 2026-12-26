@@ -300,6 +300,32 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(PlaceLogic.pagesLeft(0), "Last page in chapter")
     }
 
+    func testAChapterPickedFarIntoAnUnopenedBookIsOnlyLookedAt() {
+        XCTAssertTrue(PlaceLogic.onlyLooks(finished: false, from: nil, to: 0.3), "all before it would count as read")
+        XCTAssertFalse(PlaceLogic.onlyLooks(finished: false, from: nil, to: 0.04), "past the title pages: reading begins there")
+        XCTAssertTrue(PlaceLogic.onlyLooks(finished: false, from: 0.4, to: 0.42), "a book being read keeps its place")
+        XCTAssertFalse(PlaceLogic.onlyLooks(finished: true, from: 1, to: 0.3))
+        XCTAssertFalse(PlaceLogic.onlyLooks(finished: false, from: nil, to: nil))
+    }
+
+    func testStartingOverForgetsWhatWasToldUpToTheOldPlace() throws {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        for id in ["b-1", "b-2"] {
+            for name in BookKept.place + BookKept.told + ["series", "brief-afterword"] { store.write(1, key: "\(name):\(id)") }
+        }
+        let answers = #"[{"id":"x","question":"q","status":"done","citations":[{"number":1,"publicationId":"b-1"}]},{"id":"y","question":"q","status":"done","citations":[{"number":1,"publicationId":"b-2"}]}]"#
+        store.write(try JSONDecoder().decode([LibraryAnswer].self, from: Data(answers.utf8)), key: "library-asks")
+        store.forgetPlace(of: "b-1", later: ["b-2"])
+        for name in BookKept.place + BookKept.told {
+            XCTAssertNil(store.read(Int.self, key: "\(name):b-1"), name)
+            XCTAssertNotNil(store.read(Int.self, key: "\(name):b-2"), "\(name) of another book stays")
+        }
+        XCTAssertNotNil(store.read(Int.self, key: "series:b-1"), "the volumes before it are as read as they were")
+        XCTAssertNil(store.read(Int.self, key: "series:b-2"), "a later volume's story so far tells this one's")
+        XCTAssertNotNil(store.read(Int.self, key: "brief-afterword:b-1"), "starting over doesn't undo finished")
+        XCTAssertEqual(store.read([LibraryAnswer].self, key: "library-asks")?.map(\.id), ["y"])
+    }
+
     func testAJumpOverMuchOfTheBookIsASkip() {
         XCTAssertTrue(PlaceLogic.skips(from: 0.43, to: 0.67), "from the second part to the third")
         XCTAssertFalse(PlaceLogic.skips(from: 0.43, to: 0.47), "the next chapter")

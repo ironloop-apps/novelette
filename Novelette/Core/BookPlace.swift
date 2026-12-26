@@ -128,6 +128,14 @@ enum PlaceLogic {
     /// last page then doesn't mean it has been read; the end card asks.
     static func skips(from: Double, to: Double) -> Bool { to - from > 0.1 }
 
+    /// Whether a chapter picked in the contents is only looked at: where the book is being read
+    /// somewhere, and in an unopened one if a good part would be left out. Made the place, all of
+    /// that would count as read, and the AI tools would tell of it.
+    static func onlyLooks(finished: Bool, from: Double?, to: Double?) -> Bool {
+        guard !finished else { return false }
+        return (from ?? 0) > 0.005 || to.map { skips(from: from ?? 0, to: $0) } ?? false
+    }
+
     /// Whether a finished book's button begins it anew: while its place is where the story ended, which
     /// can be some way before the last page. `again`: begun anew here before, so a place near the end
     /// is read on from until the end itself.

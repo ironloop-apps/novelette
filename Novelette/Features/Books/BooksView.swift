@@ -231,7 +231,8 @@ struct BookDetailView: View {
             }
         }
         .sheet(isPresented: $showContents) {
-            ContentsSheet(items: navigation, current: currentEntry, order: app.ai.on(.previously) ? readingOrder : []) { item in
+            ContentsSheet(items: navigation, current: currentEntry, order: app.ai.on(.previously) ? readingOrder : [],
+                          recapsBefore: started ? timelineUpto ?? 0 : 0) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0),
@@ -975,7 +976,7 @@ final class BookReaderModel {
     func look(at resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
         if visit != nil {
             visit?.jumped()
-        } else if let locator {
+        } else if let locator = locator ?? start {
             save()
             beginVisit(locator, page: pageKey(locator.resourceId, page, pageCount))
         }
@@ -998,7 +999,8 @@ final class BookReaderModel {
     /// A chapter picked in the contents. Often only to look, so the page left can be gone back to;
     /// reading on there makes it the reader's place (see PlaceVisit).
     func choose(_ resource: String, fragment: String?) {
-        if visit != nil || (!finished && progress > 0.005) { look(at: resource, fragment: fragment) } else { pick(resource, fragment: fragment) }
+        let to = textFraction(resource: resource, progression: 0)
+        if visit != nil || PlaceLogic.onlyLooks(finished: finished, from: progress, to: to) { look(at: resource, fragment: fragment) } else { pick(resource, fragment: fragment) }
     }
 
     /// Somewhere to read on, not something to look up, so it ends a look-up too.
@@ -1264,6 +1266,10 @@ final class BookReaderModel {
         return visit?.home.flatMap { home in items.first { $0.resource.id == home.resourceId }?.position }
     }
 
+    /// How far the AI tools may tell: the one place all of them are cut at, on a page only looked at
+    /// too. Not known, nothing is told. Nil only while the book hasn't a page yet.
+    var toldPosition: Int? { currentPosition == nil ? nil : placePosition ?? 0 }
+
     /// `moved`: another section, so what an earlier one had is put away until the new answer.
     func loadTimeline(moved: Bool = false) async {
         guard offers(.timeline), let timeline else { return }
@@ -1402,7 +1408,7 @@ final class BookReaderModel {
         }
     }
 
-    /// The spine position of the section on screen: the place the AI tools are asked about.
+    /// The spine position of the section on screen.
     var currentPosition: Int? { currentIndex.map { items[$0].position } }
 
     /// The spine with any recaps, for the contents.
@@ -1553,8 +1559,9 @@ final class BookReaderModel {
             trace = "from=jump \(describe(jump))"
             locator = PublicationLocator(revisionId: revision, resourceId: jump.resourceId, fragment: jump.fragment,
                                          progression: jump.progression, highlight: jump.highlight)
-            if visit {
-                await visitFromOutside()
+            let skips = PlaceLogic.onlyLooks(finished: finished, from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
+            if visit || skips {
+                await visitFromOutside(skips: skips)
             } else {
                 noteSkip(from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
                 // A chapter picked on the book's page. Another device's later place is offered, not written over.
@@ -1630,11 +1637,12 @@ final class BookReaderModel {
     }
 
     /// Opened at a search result or a saved word: the book's own place is what to go back to.
-    private func visitFromOutside() async {
+    /// `skips`: a good part of the book comes before it.
+    private func visitFromOutside(skips: Bool) async {
         let local = localPlace()
         useNote(over: local)
         var home = local
-        // A book with no place yet has none to keep.
+        // A book with no place yet has none to keep, unless the first page is far from here.
         var found = true
         if home == nil {
             let asked = Date()
@@ -1647,6 +1655,7 @@ final class BookReaderModel {
                 remoteCheck = .failed
             }
         }
+        if home == nil, found, skips { home = start }
         if let old = home, old.revisionId != revision { home = rebase(old) }
         // The server is told a rounded total near the end (see PlaceLogic.sent).
         if var place = home, (place.totalProgression ?? 1) > 0.988, windowed {
@@ -2071,7 +2080,8 @@ final class BookReaderModel {
                 guard visit?.readOn == true, !after else { return }
                 noteSkip(from: home, to: visit?.landed)
                 keepWayBack(visit?.home)
-                say("Your place is here now")
+                let skipped = PlaceLogic.skips(from: home ?? 0, to: visit?.landed ?? 0)
+                say(skipped ? "Your place is here now. What comes before it counts as read." : "Your place is here now")
             }
             endVisit()
         }
@@ -3569,9 +3579,12 @@ struct BookReaderView: View {
             }
             .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false; showWho = false }
             // The AI tools follow the reader's section; reading on puts the Previously card away.
-            .onChange(of: model?.currentPosition) { _, position in
+            .onChange(of: [model?.currentPosition, model?.toldPosition]) { old, now in
+                if now[0] != old[0] { model?.putOpeningAway() }
+                // Not the page: one only looked at tells no more than the place left behind.
+                let position = now[1]
+                guard position != old[1] else { return }
                 if let model { model.ai?.moved(to: position, revision: model.revision) }
-                model?.putOpeningAway()
                 // The book's page tells from it, offline, what is safe to show.
                 if position != nil, let model, let own = model.placePosition {
                     app.store.write(own, key: "book-section:\(request.book.id)")
@@ -3768,7 +3781,7 @@ struct BookReaderView: View {
         await m.load(palette: palette, jump: request.jump, visit: request.visit)
         // No page to open an answer over: not one that turns up over another book later.
         if m.html == nil, app.answerToShow?.publicationId == request.book.id { app.answerToShow = nil }
-        ai.opened(position: m.currentPosition, revision: m.revision,
+        ai.opened(position: m.toldPosition, revision: m.revision,
                   back: CatchUpLogic.away(lastRead: lastRead, jumped: request.jump != nil),
                   neverRead: request.jump == nil && CatchUpLogic.neverRead(lastRead: lastRead, progress: request.book.totalProgression, finished: request.book.finished == true),
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
@@ -3922,7 +3935,7 @@ struct BookReaderView: View {
 
     private var contentsPanel: some View {
         ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry,
-                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model?.currentPosition) { item in
+                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model.map { $0.finished ? .max : $0.toldPosition ?? 0 }) { item in
             showContents = false
             if let resource = item.resourceId { model?.choose(resource, fragment: item.fragment) }
         }
