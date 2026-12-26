@@ -230,7 +230,8 @@ final class ReaderModel {
         // offline after a relaunch).
         app.prepareNovel(novelId)
         // Picked in the list, far from where the novel is being read.
-        if !movedOn, let home = app.progress[novelId]?.resumeChapterId { beginLook(from: home, to: currentId) }
+        let places = [app.novelPages[novelId]?.resume, app.progress[novelId]].compactMap { $0?.resumeChapterId }
+        if !movedOn, let home = ReadMarks.home(of: places, opening: currentId, in: chapters) { beginLook(from: home, to: currentId) }
         let found = await watched { await load(currentId, record: look == nil) }
         guard !closed else { return }
         // Gone on to another chapter meanwhile, by the arrows or the list: this one stays away.

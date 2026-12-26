@@ -416,6 +416,18 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertNil(ReadMarks.distance(from: "a", to: "gone", in: list))
     }
 
+    func testAChapterIsAwayFromEveryPlaceKnown() {
+        let list = (1...60).map { n in ChapterSummary(id: "c\(n)", novelId: "n", title: "c\(n)", number: Double(n), chapterIndex: n) }
+        func home(_ places: String..., opening id: String) -> String? { ReadMarks.home(of: places, opening: id, in: list) }
+        XCTAssertNil(home("c41", "c10", opening: "c41"), "Continue on the novel's page, the Library's place still the old one")
+        XCTAssertNil(home("c10", "c41", opening: "c42"), "and the other way round")
+        XCTAssertEqual(home("c41", "c10", opening: "c55"), "c41")
+        XCTAssertEqual(home("c10", "c41", opening: "c3"), "c41")
+        XCTAssertEqual(home("c10", "gone", opening: "c3"), "c10")
+        XCTAssertNil(home(opening: "c3"))
+        XCTAssertNil(home("c10", opening: "gone"))
+    }
+
     func testUpToHereGoesByTheServersOrder() {
         // Numbering starts over with the second volume.
         let list = [("a", 1.0), ("b", 2), ("c", 1), ("d", 2)].enumerated().map { i, c in
