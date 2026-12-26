@@ -106,6 +106,8 @@ private struct ZoomableImage: UIViewRepresentable {
             addGestureRecognizer(twice)
             pull.addTarget(self, action: #selector(pulled(_:)))
             pull.delegate = self
+            // Two fingers are a pinch.
+            pull.maximumNumberOfTouches = 1
             addGestureRecognizer(pull)
         }
 
