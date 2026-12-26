@@ -53,4 +53,25 @@ final class PageTurnTests: XCTestCase {
         XCTAssertFalse(PageClose.commits(dy: 140, velocity: -300), "brought back up")
         XCTAssertFalse(PageClose.commits(dy: 5, velocity: 900), "a tap that slipped")
     }
+
+    func testATurnUnderWayAsTheReaderClosesCounts() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var open = TurnReports()
+        XCTAssertTrue(open.counts(at: now), "an open reader's page, turned to or not")
+        open.turned()
+        open.closed(at: now)
+        XCTAssertTrue(open.counts(at: now.addingTimeInterval(0.4)), "the page it settled on")
+        XCTAssertFalse(open.counts(at: now.addingTimeInterval(0.5)), "once")
+
+        var still = TurnReports()
+        still.turned()
+        XCTAssertTrue(still.counts(at: now), "told before the close")
+        still.closed(at: now)
+        XCTAssertFalse(still.counts(at: now.addingTimeInterval(0.1)), "nothing was turned: the page is being taken apart")
+
+        var late = TurnReports()
+        late.closed(at: now)
+        late.turned()
+        XCTAssertFalse(late.counts(at: now.addingTimeInterval(5)), "the book may be open again by then")
+    }
 }

@@ -1263,6 +1263,7 @@ final class BookReaderModel {
     @ObservationIgnored private var askAgain = false
     @ObservationIgnored private var checking = false
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var turns = TurnReports()
     /// When the first page appeared.
     @ObservationIgnored private var shownAt: Date?
     private(set) var isShown = false
@@ -1352,6 +1353,7 @@ final class BookReaderModel {
         // It would write over a later opening of this book.
         trailingSave?.cancel()
         closed = true
+        turns.closed()
     }
 
     init(book: Publication, app: AppModel) { self.book = book; self.app = app }
@@ -1493,6 +1495,7 @@ final class BookReaderModel {
     /// One turn can pass through here twice (the tap, then the turn it starts).
     @ObservationIgnored private var lastTurn = Date.distantPast
     func notePageTurn() {
+        turns.turned()
         movedOn = Date()
         putOpeningAway()
         visit?.turned()
@@ -2189,8 +2192,8 @@ final class BookReaderModel {
 
     func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil, screen: Double = 0,
                 chapter: ChapterReport? = nil) {
-        // The place was saved as the book closed; a late one could be written over a later opening's.
-        if closed { return }
+        // The place was saved as the book closed: of what comes later only the page of a turn that was under way.
+        guard turns.counts() else { return }
         // One section is loaded at a time: a report about another one is from the page being
         // replaced (it can still fire while the next section loads) and would show its page number.
         if windowed, items.indices.contains(sectionIndex), resource != items[sectionIndex].resource.id { return }
@@ -2231,6 +2234,12 @@ final class BookReaderModel {
         // At most one save every few seconds while pages turn, and always one for the
         // last turn: a run of turns followed by leaving the app used to lose the last pages.
         trailingSave?.cancel()
+        // Turned to as the book closed: there is no later.
+        if closed {
+            save()
+            app.readerClosed += 1
+            return
+        }
         guard Date().timeIntervalSince(lastSaved) > 4 else {
             trailingSave = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)

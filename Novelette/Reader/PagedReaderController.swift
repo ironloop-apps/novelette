@@ -594,6 +594,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         let fraction = atEnd ? 1 : Double(vc.page) / Double(vc.layout.pageCount - 1)
         model.reportPosition(chapter: vc.chapterId, offset: start, fraction: fraction)
         if atEnd { model.reachedEnd(of: vc.chapterId) }
+        if turned { model.settled() }
         if turned, model.chromeVisible { model.chromeVisible = false }
     }
 

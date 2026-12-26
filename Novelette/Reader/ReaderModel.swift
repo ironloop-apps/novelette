@@ -537,7 +537,17 @@ final class ReaderModel {
         app.markChapter(id, novel: novelId, read: true, title: details[id]?.title)
     }
 
-    func close() { closed = true; flushPending() }
+    func close() { closed = true; turns.closed(); flushPending() }
+
+    /// A page turn settled. One that was still under way as the reader closed is kept as well, with
+    /// the mark of a chapter that it ended.
+    func settled() {
+        turns.turned()
+        guard turns.counts(), closed else { return }
+        flushPending()
+        app.novelReaderClosed()
+    }
+    @ObservationIgnored private var turns = TurnReports()
 
     /// Set once the reader closes: a chapter still loading then doesn't open behind it.
     private var closed = false

@@ -34,6 +34,25 @@ enum PageClose {
     static func commits(dy: Double, velocity: Double) -> Bool { velocity > 600 && dy > 20 || dy > 90 && velocity > -100 }
 }
 
+/// A page turn is told only once it has settled, a moment after it was made: closing the reader in
+/// between must not lose it. Anything else told by a reader that has closed is its page being taken
+/// apart, or could be written over a later opening's place.
+struct TurnReports: Equatable {
+    private var untold = false
+    private var closedAt: Date?
+
+    /// A page was turned; where to comes next.
+    mutating func turned() { untold = true }
+    mutating func closed(at now: Date = Date()) { closedAt = now }
+
+    /// The page on show, told now: whether it counts as the reader's place.
+    mutating func counts(at now: Date = Date()) -> Bool {
+        defer { untold = false }
+        guard let closedAt else { return true }
+        return untold && now.timeIntervalSince(closedAt) < 1
+    }
+}
+
 /// Turns asked for while a page is still turning: each tap is a page, however quick.
 struct PendingTurns: Equatable {
     /// Pages still to turn, forward when positive. A tap back takes back one forward.
