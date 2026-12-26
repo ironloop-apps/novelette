@@ -61,7 +61,10 @@ struct MigrateSheet: View {
                                         Text(candidate.title).foregroundStyle(.primary).lineLimit(2)
                                         if let latest = candidate.latestChapter { Text(latest).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                                     }
+                                    Spacer(minLength: 0)
                                 }
+                                // The whole row: on iPad most of it is beside the title.
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("migrate.\(candidate.targetId)")
