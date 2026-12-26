@@ -28,7 +28,7 @@ struct PeopleView: View {
                     if searching {
                         Section { ForEach(found, id: \.name) { row($0) } }
                     } else {
-                        if !places.isEmpty { side }
+                        if !places.isEmpty { Section { side }.listSectionSpacing(.compact) }
                         if things, !places.isEmpty {
                             Section { ForEach(places, id: \.name) { row($0) } } footer: { footnote }
                         } else {
@@ -38,6 +38,8 @@ struct PeopleView: View {
                 }
                 .readerCards()
             }
+            // The switch sits right under the search field, without the room a first card gets.
+            .contentMargins(.top, places.isEmpty || searching ? nil : 8, for: .scrollContent)
             .accessibilityIdentifier("who.list")
             .readerSurfaceInside()
             .overlay { if searching, found.isEmpty { ContentUnavailableView.search(text: query) } else if people.known.isEmpty { waiting } }
@@ -93,7 +95,7 @@ struct PeopleView: View {
         }
         if people.items.isEmpty, !parts.isEmpty {
             // Only the books before have anybody yet: said once, under them.
-            Text(ai.whoState.reason(.names)).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("ai.waiting")
+            Text(ai.whoState.reason(.names)).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear).accessibilityIdentifier("ai.waiting")
         }
     }
 

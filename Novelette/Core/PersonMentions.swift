@@ -288,17 +288,28 @@ extension SectionText {
         return nil
     }
 
+    /// What is said and who says it are one sentence: “Eels?” asked Maren.
+    private func saysWho(_ i: Int) -> Bool {
+        var j = i + 1
+        while j < bytes.count, bytes[j] == 0x21 || bytes[j] == 0x3F || bytes[j] == 0x2E { j += 1 }
+        let quote = j
+        while j < bytes.count, let n = closer(j) { j += n }
+        return j > quote && j + 1 < bytes.count && bytes[j] == 0x20 && (0x61...0x7A).contains(bytes[j + 1])
+    }
+
     /// Whether the byte ends a sentence: a full stop, but not the one of "Mr." or "J.".
     private func isBreak(_ i: Int) -> Bool {
         switch bytes[i] {
-        case 0x0A, 0x21, 0x3F: return true
+        case 0x0A: return true
+        case 0x21, 0x3F: return !saysWho(i)
         case 0x2E:
             if i + 1 < bytes.count, (0x30...0x39).contains(bytes[i + 1]) { return false }
+            if saysWho(i) { return false }
             var start = i
             while start > 0, i - start < 12, bytes[start - 1] >= 0x41, bytes[start - 1] != 0x5F { start -= 1 }
             let word = string(start..<i)
             return !(word.count == 1 && word.first?.isUppercase == true) && !WhoLogic.titles.contains(word.lowercased()) && word != "St"
-        case 0xA6: return i > 1 && bytes[i - 1] == 0x80 && bytes[i - 2] == 0xE2 // …
+        case 0xA6: return i > 1 && bytes[i - 1] == 0x80 && bytes[i - 2] == 0xE2 && !saysWho(i) // …
         default: return false
         }
     }

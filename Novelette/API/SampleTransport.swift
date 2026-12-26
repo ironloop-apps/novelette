@@ -64,7 +64,7 @@ struct SampleTransport: Transport {
                 loc["updatedAt"] = Sample.iso(hoursAgo: 0)
                 return ok(["locator": loc])
             case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):
-                SampleCast.startOver()
+                SampleCast.startOver(String(path.split(separator: "/")[3]))
                 return ok(["ok": true])
             case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/finish"):
                 SampleBriefs.setFinished(String(path.split(separator: "/")[3]), method == "PUT")
@@ -201,7 +201,7 @@ struct SampleTransport: Transport {
             return ok(SampleDiscovery.wrapped(year: year))
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/manifest"):
             let id = String(path.split(separator: "/")[3])
-            let book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
+            let book = SampleCast.placed(Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0])
             let order: [J] = (0..<3).map { i in SampleAI.withRecap(["position": i, "linear": true, "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml"] as J], position: i) }
             return ok(["publication": book, "resources": [J](), "readingOrder": order,
                        "navigation": Sample.splitBook ? Sample.splitContents
@@ -209,7 +209,7 @@ struct SampleTransport: Transport {
         case path.hasPrefix("/api/v1/publications/") && path.split(separator: "/").count == 4:
             let id = String(path.split(separator: "/")[3])
             if id == SampleExtras.arrivedId { return ok(SampleExtras.arrivedBook) }
-            var book = Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0]
+            var book = SampleCast.placed(Sample.books.first { $0["id"] as? String == id } ?? Sample.books[0])
             // The AI tags come with a book's detail only, as from the server.
             if SampleAI.hasData, book["id"] as? String == "b-1" {
                 book["tags"] = ["Epistolary", "Literary Fiction", "Maritime", "Slow Burn", "Found Family"]
@@ -384,7 +384,7 @@ enum Sample {
     static let byId: [String: Novel] = Dictionary(uniqueKeysWithValues: (novels + generated).map { ($0.id, $0) })
 
     static var allBooks: [J] {
-        guard large else { return books }
+        guard large else { return books.map(SampleCast.placed) }
         // Skipping the ids the small sample already has (with -aiBooks, b-3 and b-4).
         let taken: Set<String> = Set(books.compactMap { $0["id"] as? String })
         let numbers: [Int] = (3...200).filter { !taken.contains("b-\($0)") }

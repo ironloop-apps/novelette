@@ -169,7 +169,9 @@ final class PersonCardTests: XCTestCase {
             return SectionText(text: text).excerpt(at(name), upTo: end.map { at($0).upperBound } ?? text.utf8.count).text
         }
         XCTAssertEqual(excerpt("It rained. “Go,” said Mr. Pike to J. Hale. Nobody went.", "Pike"), "“Go,” said Mr. Pike to J. Hale.")
-        XCTAssertEqual(excerpt("“Who?” “Pike is here!” he said.", "Pike"), "“Pike is here!”")
+        XCTAssertEqual(excerpt("“Who?” “Pike is here!” he said.", "Pike"), "“Pike is here!” he said.", "with who says it")
+        XCTAssertEqual(excerpt("He sat. “Eels?!” asked Pike. Nobody did.", "Pike"), "“Eels?!” asked Pike.", "and what")
+        XCTAssertEqual(excerpt("“Eels?” Pike waited.", "Pike"), "Pike waited.")
         XCTAssertEqual(excerpt("Title\nPike rowed 2.5 miles… and slept.", "Pike"), "Pike rowed 2.5 miles…")
         XCTAssertEqual(excerpt("Pike opened the door and there stood his father.", "Pike", upTo: "door"), "Pike opened the door…", "nothing past the place")
         let long = "When " + String(repeating: "the long rain fell and fell ", count: 12) + "Pike rowed " + String(repeating: "on and on ", count: 30) + "home."
@@ -193,6 +195,8 @@ final class PersonCardTests: XCTestCase {
         let ties = TieLogic.ties(of: "the clerk", in: relations)
         XCTAssertEqual(ties.map(\.other), ["Wren Halloway", "Pim"])
         XCTAssertEqual(ties[0].lead, "To Wren Halloway")
+        XCTAssertEqual(PeopleGroups.inSentence("The clerk"), "the clerk")
+        XCTAssertEqual(PeopleGroups.inSentence("Theodora"), "Theodora")
         XCTAssertEqual(ties[0].words, "Works for · hired her")
         XCTAssertEqual(ties[0].short, "hired her")
         XCTAssertEqual(ties[1].kind, .ally, "a rival who became an ally is one")
@@ -235,7 +239,7 @@ final class PersonCardTests: XCTestCase {
         XCTAssertNil(PersonCardLogic.card(clerk, relations: nil).status, "only what the app has words for")
         clerk.status = .init(state: "away")
         XCTAssertEqual(PersonCardLogic.card(clerk, relations: nil).status, "Away, as far as you've read")
-        XCTAssertEqual(PersonCardLogic.question(now), "What do I know about The clerk so far?")
+        XCTAssertEqual(PersonCardLogic.question(now), "What do I know about the clerk so far?")
         XCTAssertEqual(PersonCardLogic.question(PersonCardLogic.new("Maren")), "Who is Maren?")
     }
 

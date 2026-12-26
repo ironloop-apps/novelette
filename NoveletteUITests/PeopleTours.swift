@@ -148,7 +148,8 @@ final class PeopleTours: ScreenshotTests {
         openBookPage()
         openReader()
         pick("book.who", "People")
-        wait("who.item.The clerk", 10).tap()
+        wait("who.list", 10)
+        scrollTo("who.item.The clerk").tap()
         XCTAssertTrue(wait("person.card", 8).exists, "a row opens the same card")
         XCTAssertTrue(wait("person.last", 15).exists)
         sleep(1)
@@ -160,7 +161,7 @@ final class PeopleTours: ScreenshotTests {
         waitForBookPage()
 
         openCatchUp()
-        wait("brief.part.0", 25)
+        scrollTo("brief.part.0")
         scrollTo("brief.person.Maren Oakes")
         sleep(1)
         snap("people-13-scene-names")
@@ -199,7 +200,7 @@ final class PeopleTours: ScreenshotTests {
         snap("people-20-list")
         assertSepia(under: app.navigationBars["People"], "People")
         XCTAssertTrue(scrollTo("people.part.others").exists, "the others after the chapter's")
-        scrollTo("who.item.Wren Halloway", up: true)
+        scrollTo("people.side", up: true)
         app.segmentedControls.buttons["Places and Things"].firstMatch.tap()
         XCTAssertTrue(wait("who.item.The cold city").exists)
         XCTAssertFalse(element("who.item.Wren Halloway").exists, "places have their own side")
@@ -262,7 +263,7 @@ final class PeopleTours: ScreenshotTests {
         openCatchUp()
         XCTAssertTrue(wait("previously.text", 10).exists, "the recap is there at once")
         snap("catch-01-open")
-        XCTAssertTrue(wait("catchup.chapter.0").label.contains("still smoking"), "each chapter with its line")
+        XCTAssertTrue(scrollTo("catchup.chapter.0").label.contains("still smoking"), "each chapter with its line")
         XCTAssertTrue(scrollTo("brief.part.0").exists, "then the scene")
         wait("brief.part.0", 25)
         sleep(1)
@@ -275,7 +276,7 @@ final class PeopleTours: ScreenshotTests {
         wait("ask.back").tap()
         waitForBookPage()
         openCatchUp()
-        XCTAssertTrue(wait("brief.part.0", 6).exists, "the scene of this page isn't asked for again")
+        XCTAssertTrue(scrollTo("brief.part.0").exists, "the scene of this page isn't asked for again")
         // Closed with a drag down, like any sheet.
         let bar = app.navigationBars["Catch Up"]
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.98)))
@@ -322,7 +323,7 @@ final class PeopleTours: ScreenshotTests {
         openBookPage()
         openReader()
         openCatchUp()
-        XCTAssertTrue(wait("catchup.chapters.waiting", 8).exists, "it opens, and says why there is no recap")
+        XCTAssertTrue(scrollTo("catchup.chapters.waiting").exists, "it opens, and says why there is no recap")
         sleep(1)
         snap("catch-20-nothing-yet")
         app.terminate()
@@ -331,7 +332,7 @@ final class PeopleTours: ScreenshotTests {
         openReader()
         openCatchUp()
         XCTAssertTrue(wait("brief.retry", 12).exists, "with a way to try again")
-        XCTAssertTrue(wait("ai.retry").exists)
+        XCTAssertTrue(scrollTo("ai.retry").exists)
         snap("catch-21-offline")
     }
 
@@ -447,7 +448,8 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("book.web").exists, "back on the page")
         // And from their page in People, over it.
         pick("book.who", "People")
-        wait("who.item.The clerk", 10).tap()
+        wait("who.list", 10)
+        scrollTo("who.item.The clerk").tap()
         wait("person.map", 10).tap()
         XCTAssertTrue(wait("castmap.centre.The clerk", 20).exists)
         wait("castmap.done").tap()

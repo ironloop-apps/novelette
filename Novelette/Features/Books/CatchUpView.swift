@@ -42,6 +42,7 @@ struct CatchUpView: View {
                 }
                 .readerCards()
             }
+            .environment(\.defaultMinListRowHeight, 10)
             .accessibilityIdentifier("catchup.list")
             .overlay {
                 if parts.isEmpty {
@@ -120,6 +121,13 @@ struct CatchUpView: View {
     }
 }
 
+/// A small heading in a card belongs to the row under it.
+private struct CloseToNext: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) { content.listRowInsets(.bottom, 0) } else { content }
+    }
+}
+
 // MARK: This scene
 
 /// Where the reader is, who is there and what led here: written while the rest is read.
@@ -137,6 +145,7 @@ private struct SceneSection: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .listRowSeparator(.hidden, edges: .bottom)
+                        .modifier(CloseToNext())
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("brief.part.\(index)")
                     ForEach(Array(BriefLogic.lines(part.text).enumerated()), id: \.offset) { _, line in row(line, in: part) }

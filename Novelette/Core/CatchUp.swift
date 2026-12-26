@@ -42,6 +42,12 @@ enum CatchUpLogic {
 
     // MARK: Coming back
 
+    /// Whether anybody has read in the book: a date, here or from another device, or a place kept in
+    /// it. A place without a date still is one, and there is something to catch up on.
+    static func neverRead(lastRead: Date?, progress: Double?, finished: Bool) -> Bool {
+        lastRead == nil && !finished && (progress ?? 0) <= 0
+    }
+
     /// What the card over the page says by itself, by how long the book lay.
     enum Return: Int, Comparable {
         /// A night, or a day: nothing.

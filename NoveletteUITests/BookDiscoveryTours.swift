@@ -146,7 +146,7 @@ final class BookDiscoveryTours: ScreenshotTests {
         XCTAssertTrue(wait("shelf.tools.year").exists)
         snap("tools-01-shelf")
 
-        wait("shelf.tools.search").tap()
+        scrollTo("shelf.tools.search").tap()
         let field = wait("find.field")
         field.tap()
         field.typeText("map\n")
@@ -241,7 +241,8 @@ final class BookDiscoveryTours: ScreenshotTests {
     func testYearInBooksAndStates() {
         launch()
         showBooksShelf()
-        wait("shelf.tools.year", 10).tap()
+        wait("shelf.tools", 10)
+        scrollTo("shelf.tools.year").tap()
 
         XCTAssertTrue(wait("year.finished", 10).exists)
         XCTAssertTrue(wait("year.cover.0").exists)
@@ -260,7 +261,8 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         launch(["-wrappedState", "pending"])
         showBooksShelf()
-        wait("shelf.tools.year", 10).tap()
+        wait("shelf.tools", 10)
+        scrollTo("shelf.tools.year").tap()
         let pendingSummary = wait("year.summary", 10)
         XCTAssertTrue(pendingSummary.label.contains("Being written") || anyText(containing: "Being written").exists)
         snap("year-04-pending")
@@ -269,7 +271,8 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         launch(["-wrappedState", "empty"])
         showBooksShelf()
-        wait("shelf.tools.year", 10).tap()
+        wait("shelf.tools", 10)
+        scrollTo("shelf.tools.year").tap()
         XCTAssertTrue(anyText(containing: "No Books Finished").waitForExistence(timeout: 10))
         snap("year-05-empty")
         wait("year.done").tap()

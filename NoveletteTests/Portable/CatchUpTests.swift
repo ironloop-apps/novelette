@@ -15,9 +15,17 @@ final class CatchUpTests: XCTestCase {
         XCTAssertEqual(CatchUpLogic.parts(on: [], hasRecap: true, series: .ready, begun: true), [])
     }
 
+    func testNeverRead() {
+        XCTAssertTrue(CatchUpLogic.neverRead(lastRead: nil, progress: nil, finished: false))
+        XCTAssertTrue(CatchUpLogic.neverRead(lastRead: nil, progress: 0, finished: false))
+        XCTAssertFalse(CatchUpLogic.neverRead(lastRead: nil, progress: 0.42, finished: false), "a place without a date is still a place")
+        XCTAssertFalse(CatchUpLogic.neverRead(lastRead: nil, progress: nil, finished: true))
+        XCTAssertFalse(CatchUpLogic.neverRead(lastRead: Date(), progress: nil, finished: false))
+    }
+
     func testSentences() {
         func sentences(_ text: String) -> [String] { SectionText(text: text).sentences() }
-        XCTAssertEqual(sentences("“Stop!” he said. Mr. Pike went to St. Ives… Then 2.5 miles more?!"), ["“Stop!”", "he said.", "Mr. Pike went to St. Ives…", "Then 2.5 miles more?!"])
+        XCTAssertEqual(sentences("“Stop!” he said. Mr. Pike went to St. Ives… Then 2.5 miles more?!"), ["“Stop!” he said.", "Mr. Pike went to St. Ives…", "Then 2.5 miles more?!"])
         XCTAssertEqual(sentences("One line\nAnother"), ["One line", "Another"])
         XCTAssertEqual(sentences(""), [])
         XCTAssertEqual(sentences("No end"), ["No end"])

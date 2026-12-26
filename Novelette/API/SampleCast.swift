@@ -11,11 +11,17 @@ enum SampleCast {
     }()
     static var enabled: Bool { size != nil }
 
-    /// The book was started over: there is nobody to show until it is read again.
-    nonisolated(unsafe) private static var startedOver = false
+    /// Books started over: they have no place, and nobody to show until they are read again.
+    nonisolated(unsafe) private static var startedOver: Set<String> = []
     private static let lock = NSLock()
-    static func startOver() { lock.lock(); startedOver = true; lock.unlock() }
-    private static var nobody: Bool { lock.lock(); defer { lock.unlock() }; return startedOver }
+    static func startOver(_ book: String) { lock.lock(); startedOver.insert(book); lock.unlock() }
+    private static var nobody: Bool { lock.lock(); defer { lock.unlock() }; return startedOver.contains("b-1") }
+    /// The book as the library has it, without its place once it was started over.
+    static func placed(_ book: [String: Any]) -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        guard let id = book["id"] as? String, startedOver.contains(id) else { return book }
+        return book.filter { $0.key != "totalProgression" && $0.key != "lastReadAt" }
+    }
 
     /// name, kind, description, sections that name them.
     private static let base: [(String, String, String, Int)] = [
@@ -28,7 +34,7 @@ enum SampleCast {
         ("Teodor Venn", "person", "Her son, who would rather sail.", 6),
         ("Lantern Hall", "group", "The counting-house where Wren has inked maps for eleven years.", 10),
         ("Pim Aldergate", "person", "Keeps the ink stores and everybody's secrets.", 5),
-        ("Sister Maren", "person", "Looks after the lower-town bells.", 4),
+        ("Sister Beate", "person", "Looks after the lower-town bells.", 4),
         ("The harbour master", "person", "Owes Wren a favour he would rather forget.", 8),
         ("Captain Ysolde Crake", "person", "Runs the night ferry and does not ask questions.", 7),
         ("Jory Crake", "person", "Her first mate and nephew.", 4),
@@ -117,7 +123,7 @@ enum SampleCast {
         ("Rosalind Wick", "The clerk", "ally", "told him of the city"),
         ("Balthazar Pike", "Una Pike", "family", "father and daughter"),
         ("Balthazar Pike", "Rosalind Wick", "ally", "prints her maps"),
-        ("Sister Maren", "The harbour master", "ally", "rings for his ships"),
+        ("Sister Beate", "The harbour master", "ally", "rings for his ships"),
         ("Wren Halloway", "The cold city", "other", "charted from smoke"),
     ]
 
@@ -126,7 +132,7 @@ enum SampleCast {
 
     /// Eleven more households, for the cast of eighty. Each knows somebody of the cast above.
     private static let houses: [(String, [String], String)] = [
-        ("Marsh", ["Agnes", "Tobias", "Lettice", "Rowan"], "Sister Maren"), ("Pell", ["Osric", "Hanne", "Ivo", "Clemence"], "The harbour master"),
+        ("Marsh", ["Agnes", "Tobias", "Lettice", "Rowan"], "Sister Beate"), ("Pell", ["Osric", "Hanne", "Ivo", "Clemence"], "The harbour master"),
         ("Rook", ["Severin", "Dorothea", "Kit", "Alba"], "Mr. Sallow"), ("Sable", ["Minna", "Gregor", "Elke", "Jonas"], "Lady Perpetua Ashdown"),
         ("Thorn", ["Ambrose", "Philippa", "Wilf", "Nerys"], "Magister Orrin Thule"), ("Vale", ["Cassia", "Edmund", "Tilda", "Bertil"], "Captain Ysolde Crake"),
         ("Orme", ["Ulric", "Sunniva", "Piers", "Maud"], "Professor Anselm Wick"), ("Finch", ["Barnaby", "Odette", "Silas", "Wilhelmina"], "Balthazar Pike"),

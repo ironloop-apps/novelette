@@ -90,6 +90,10 @@ class ScreenshotTests: XCTestCase {
         let e = element(id)
         // Inside a popover (iPad), swipe the popover: a swipe on the page behind closes it.
         let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        // On iPad a sheet is a card, in the middle of the screen or in its lower half: only a drag
+        // that starts on it scrolls it.
+        let middle = UIDevice.current.userInterfaceIdiom == .pad
+        let low: CGFloat = middle ? 0.7 : 0.85, high: CGFloat = middle ? 0.52 : 0.65
         // Short drags low on the screen: a half-height sheet's top edge sits mid-screen, where a
         // swipe tugs the sheet instead of scrolling it, and full swipes can skip over a row.
         func drag(_ from: CGFloat, _ to: CGFloat) {
@@ -112,11 +116,11 @@ class ScreenshotTests: XCTestCase {
             return x > 0 && x < screen.width && e.isHittable
         }
         var tries = 0
-        if up { while !canTap() && tries < 16 { drag(0.65, 0.85); tries += 1 } }
+        if up { while !canTap() && tries < 16 { drag(high, low); tries += 1 } }
         tries = 0
-        while !canTap() && tries < 12 { drag(0.85, 0.65); tries += 1 }
+        while !canTap() && tries < 12 { drag(low, high); tries += 1 }
         tries = 0
-        if !up { while !canTap() && tries < 16 { drag(0.65, 0.85); tries += 1 } }
+        if !up { while !canTap() && tries < 16 { drag(high, low); tries += 1 } }
         XCTAssertTrue(e.exists, "\(id) not found after scrolling", file: file, line: line)
         return e
     }

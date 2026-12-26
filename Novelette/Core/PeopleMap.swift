@@ -118,9 +118,12 @@ enum PeopleGroups {
         return words.count > 1 || titled ? String(decoding: bytes[last.start..<last.end], as: UTF8.self) : nil
     }
 
+    /// A name inside a sentence: "Wren Halloway", "the clerk".
+    static func inSentence(_ name: String) -> String { name.hasPrefix("The ") ? "the" + String(name.dropFirst(3)) : name }
+
     /// What somebody is called for short: "Wren", "the clerk".
     static func callName(_ name: String) -> String {
-        if name.hasPrefix("The ") { return "the" + String(name.dropFirst(3)) }
+        if name.hasPrefix("The ") { return inSentence(name) }
         let (words, bytes) = core(name)
         guard let first = words.first else { return name }
         return String(decoding: bytes[first.start..<first.end], as: UTF8.self)

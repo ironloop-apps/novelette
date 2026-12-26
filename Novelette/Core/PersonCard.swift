@@ -21,12 +21,12 @@ struct PersonTie: Hashable, Identifiable {
 
     var id: String { other }
 
-    /// "To Wren Halloway", "Wren Halloway to them", "With Wren Halloway".
+    /// "To Wren Halloway", "Wren Halloway to them", "With the clerk".
     var lead: String {
         switch outgoing {
-        case true?: return "To \(other)"
+        case true?: return "To \(PeopleGroups.inSentence(other))"
         case false?: return "\(other) to them"
-        case nil: return "With \(other)"
+        case nil: return "With \(PeopleGroups.inSentence(other))"
         }
     }
 
@@ -247,6 +247,6 @@ enum PersonCardLogic {
     }
 
     static func question(_ card: PersonCard) -> String {
-        card.isNew ? WhoLogic.question(card.name) : "What do I know about \(card.name) so far?"
+        card.isNew ? WhoLogic.question(card.name) : "What do I know about \(PeopleGroups.inSentence(card.name)) so far?"
     }
 }

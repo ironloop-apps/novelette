@@ -69,7 +69,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         openReader()
         showBookControls()
         wait("book.catchup").tap()
-        wait("brief.part.0", 25)
+        wait("previously.text", 10)
         checkSepia("Catch Up", done: "catchup.done")
         showBookControls()
         wait("book.close").tap()

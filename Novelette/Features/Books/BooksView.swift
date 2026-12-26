@@ -3727,7 +3727,7 @@ struct BookReaderView: View {
         if m.html == nil, app.answerToShow?.publicationId == request.book.id { app.answerToShow = nil }
         ai.opened(position: m.currentPosition, revision: m.revision,
                   back: CatchUpLogic.away(lastRead: lastRead, jumped: request.jump != nil),
-                  neverRead: lastRead == nil && request.jump == nil,
+                  neverRead: request.jump == nil && CatchUpLogic.neverRead(lastRead: lastRead, progress: request.book.totalProgression, finished: request.book.finished == true),
                   stillAtStart: { [weak m] in m.map { !$0.userNavigated } ?? false })
         AnswersOnScreen.announced = { [weak ask, weak m] id in ask?.announces(id) == true || m?.talk?.announces(id) == true }
         showRequestedAnswer()
