@@ -462,7 +462,8 @@ final class AppModel {
 
     let defaults: UserDefaults
 
-    init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    /// `answers`: another sample server, for the unit tests.
+    init(arguments: [String] = ProcessInfo.processInfo.arguments, answers: Transport = SampleTransport()) {
         // Build everything in locals first: @Observable turns stored properties into
         // computed ones, so `self` must not be read until every property is set.
         let testing = arguments.contains("-uiTesting")
@@ -482,7 +483,7 @@ final class AppModel {
             store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
             creds = Credentials(baseURL: "https://reader.example.invalid", apiKey: "sample")
             if arguments.contains("-unconfigured") { creds = Credentials(baseURL: "", apiKey: "") }
-            transport = SampleTransport()
+            transport = answers
             settings = ReaderSettings()
             settings.autoHide = 0 // UI tests take their time between steps
             // Tours run the app dark and the readers in sepia, the way it is used; a test can ask otherwise.

@@ -74,7 +74,7 @@ final class ReaderModel {
     func backToPlace() async {
         guard let home = look?.home else { return }
         pendingEnd = nil
-        endLook()
+        // The look ends once the place is there: without a connection this one would count as read.
         await open(home, reading: true)
     }
     private(set) var details: [String: ChapterDetail] = [:]
@@ -218,12 +218,18 @@ final class ReaderModel {
     func start() async {
         isLoading = true
         loadError = nil
+        openGeneration += 1
+        let generation = openGeneration
         // The copy saved here, for a reader opened without the novel's page (from the Library, or
         // offline after a relaunch).
         app.prepareNovel(novelId)
         // Picked in the list, far from where the novel is being read.
         if let home = app.progress[novelId]?.resumeChapterId { beginLook(from: home, to: currentId) }
-        guard let detail = await watched({ await load(currentId, record: look == nil) }) else {
+        let found = await watched { await load(currentId, record: look == nil) }
+        guard !closed else { return }
+        // Gone on to another chapter meanwhile, by the arrows or the list: this one stays away.
+        guard generation == openGeneration else { return await loadChapters() }
+        guard let detail = found else {
             isLoading = false
             if loadError == nil { loadError = "This chapter could not be loaded." }
             // The way past it goes by the list.
