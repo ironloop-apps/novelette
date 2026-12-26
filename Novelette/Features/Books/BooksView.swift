@@ -3240,26 +3240,33 @@ enum BookHTML {
         document.addEventListener('selectstart', e => { if (onPicture) e.preventDefault(); });
         const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
         const openPicture = p => { letPictureGo(); pictureTap = null; window.getSelection().removeAllRanges(); post({ type: 'picture', src: p.src, alt: p.alt }); };
-        document.addEventListener('touchstart', e => {
+        const pictureDown = (target, at) => {
           letPictureGo(); onPicture = false;
-          if (e.touches.length !== 1) return;
-          const p = openable(e.target); if (!p) { pictureTap = null; return; }
+          const p = openable(target); if (!p) { pictureTap = null; return; }
           // A hold while words are selected belongs to them.
           const held = selecting(); onPicture = !held;
-          picture = p; pictureX = e.touches[0].clientX; pictureY = e.touches[0].clientY;
+          picture = p; pictureX = at.clientX; pictureY = at.clientY;
           post({ type: 'pictureTouch' });
           if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
-        }, { passive: true, capture: true });
-        document.addEventListener('touchmove', e => {
-          if (picture && Math.hypot(e.touches[0].clientX - pictureX, e.touches[0].clientY - pictureY) > 10) letPictureGo();
-        }, { passive: true, capture: true });
-        document.addEventListener('touchend', e => {
+        };
+        const pictureMove = at => { if (picture && Math.hypot(at.clientX - pictureX, at.clientY - pictureY) > 10) letPictureGo(); };
+        // When the finger lifted, not when a busy page came to hear of it.
+        const pictureUp = now => {
           const p = picture; letPictureGo(); if (!p) return;
-          // When the finger lifted, not when a busy page came to hear of it.
-          const now = e.timeStamp;
           if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 450) openPicture(p); else pictureTap = { e: p.e, at: now };
-        }, true);
+        };
+        document.addEventListener('touchstart', e => {
+          if (e.touches.length === 1) pictureDown(e.target, e.touches[0]); else { letPictureGo(); onPicture = false; }
+        }, { passive: true, capture: true });
+        document.addEventListener('touchmove', e => pictureMove(e.touches[0]), { passive: true, capture: true });
+        document.addEventListener('touchend', e => pictureUp(e.timeStamp), true);
         document.addEventListener('touchcancel', letPictureGo, true);
+        // A mouse or a trackpad touches nothing: its clicks come as these.
+        const mouse = work => e => { if (e.pointerType === 'mouse' && e.isPrimary) work(e); };
+        document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e); else letPictureGo(); }), true);
+        document.addEventListener('pointermove', mouse(pictureMove), true);
+        document.addEventListener('pointerup', mouse(e => pictureUp(e.timeStamp)), true);
+        document.addEventListener('pointercancel', mouse(letPictureGo), true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
         function keepPlace() { holdPlace(); placeNotes(); }

@@ -420,6 +420,14 @@ final class BookToolTours: ScreenshotTests {
         wait("picture.close").tap()
         XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
         XCTAssertEqual(element("book.page").label, page, "and the page has not turned")
+        // A trackpad or a mouse has no finger to tap with.
+        if pad, XCUIDevice.shared.supportsPointerInteraction {
+            picture.doubleClick()
+            XCTAssertTrue(wait("picture.view", 10).exists, "two clicks open it: \(element("book.page").value ?? "")")
+            wait("picture.close").tap()
+            XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
+            XCTAssertEqual(element("book.page").label, page)
+        }
         // At the page's edge a tap on it is a turn.
         let at = picture.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: min(at.maxX - 6, app.frame.width * 0.95), dy: at.midY)).tap()
