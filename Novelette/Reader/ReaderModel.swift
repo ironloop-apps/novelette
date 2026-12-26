@@ -587,14 +587,15 @@ final class ReaderModel {
         preloadNeighbours()
     }
 
+    // `reading`: a downloaded chapter's own next one can be two on, past one that came since.
     func next() async {
         guard let id = next(after: currentId) else { notice = Self.atLatest; return }
-        await open(id, startIfFinished: true)
+        await open(id, startIfFinished: true, reading: true)
     }
 
     func previous() async {
         guard let id = previous(before: currentId) else { return }
-        await open(id, startIfFinished: true)
+        await open(id, startIfFinished: true, reading: true)
     }
 
     func retry() async { await start() }
