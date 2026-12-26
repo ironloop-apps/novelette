@@ -320,8 +320,13 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(told, [2])
     }
 
-    func testUnreadChaptersAreThoseAfterTheFurthestRead() {
-        XCTAssertEqual(ReadMarks.ahead(.max, in: list(6, read: [1, 4]), held: { _ in false }).map(\.id), ["c5", "c6"])
+    func testUnreadChaptersAreEveryOneNotReadSkippedOnesToo() {
+        let l = list(6, read: [1, 4])
+        XCTAssertEqual(ReadMarks.wanted(ahead: .max, in: l, held: { _ in false }).map(\.id), ["c2", "c3", "c5", "c6"])
+        XCTAssertEqual(ReadMarks.wanted(ahead: .max, in: l.reversed(), held: { $0 == "c3" }).map(\.id), ["c2", "c5", "c6"])
+        // Next N still goes forward only.
+        XCTAssertEqual(ReadMarks.wanted(ahead: 2, in: l, held: { _ in false }).map(\.id), ["c5", "c6"])
+        XCTAssertEqual(ReadMarks.wanted(ahead: 10, in: l, held: { _ in false }).map(\.id), ["c5", "c6"])
     }
 
     func testAWriteKeepsTheValueItWasGiven() {
