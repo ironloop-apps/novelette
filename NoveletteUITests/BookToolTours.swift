@@ -92,6 +92,25 @@ final class BookToolTours: ScreenshotTests {
         snap("six-03-ask-passage")
     }
 
+    /// Part of an answer can be taken, not only all of it.
+    func testSelectPartOfAnAnswer() {
+        launch()
+        openBookPage()
+        openReader()
+        pick("book.ask", "Ask")
+        wait("ask.answer.0", 10).press(forDuration: 1.2)
+        let item = app.buttons["Select Text"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        let words = wait("select.text", 8)
+        sleep(1)
+        words.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 28)).doubleTap()
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5) || app.buttons["Copy"].exists, "a word is selected, with what can be done with it")
+        snap("select-part-of-an-answer")
+        wait("select.done").tap()
+        XCTAssertTrue(words.waitForNonExistence(timeout: 5))
+    }
+
     func testAskFailedHiddenAndDeleted() {
         launch(["-talkHidden"])
         openBookPage()
