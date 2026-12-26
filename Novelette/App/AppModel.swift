@@ -886,8 +886,6 @@ final class AppModel {
         let entry = novelEntry(new)
         let pairs = CopyReplacement.pairs(old: store.downloadIndex().values.filter { $0.novelId == old }, new: entry.chapters)
         guard !pairs.isEmpty else { return false }
-        // The old source's chapters still on their way aren't wanted any more; those here stay.
-        downloads.cancel(novel: old)
         _ = downloads.replace(pairs, with: entry.chapters, novelTitle: entry.detail?.title ?? "")
         return true
     }

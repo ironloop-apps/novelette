@@ -121,11 +121,15 @@ final class DownloadQueue {
         persist()
     }
 
-    func cancel(novel id: String) {
+    /// How many were still to come.
+    @discardableResult
+    func cancel(novel id: String) -> Int {
+        let count = queue.filter { $0.novelId == id }.count + (active?.novelId == id ? 1 : 0)
         queue.removeAll { $0.novelId == id }
         failed.removeAll { $0.novelId == id }
         if active?.novelId == id { active = nil }
         persist()
+        return count
     }
 
     func dismissFailed(_ job: Job) { failed.removeAll { $0.id == job.id }; persist() }

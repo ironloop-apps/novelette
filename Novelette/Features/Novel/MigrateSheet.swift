@@ -24,9 +24,11 @@ struct MigrateSheet: View {
         var target: String
         var loss: String?
         var downloads: Int
+        /// Taken off the queue.
+        var waiting: Int
         var id: String { target }
         var text: String {
-            [loss, downloads > 0 ? "\(downloads) downloaded \(downloads == 1 ? "chapter is" : "chapters are") still the old source's. If you download them again, each old copy stays readable until its new one has arrived." : nil]
+            [loss, waiting > 0 ? "\(waiting) \(waiting == 1 ? "chapter" : "chapters") still waiting to download from the old source \(waiting == 1 ? "was" : "were") taken off the queue." : nil, downloads > 0 ? "\(downloads) downloaded \(downloads == 1 ? "chapter is" : "chapters are") still the old source's. If you download them again, each old copy stays readable until its new one has arrived." : nil]
                 .compactMap { $0 }.joined(separator: "\n\n")
         }
     }
@@ -105,7 +107,7 @@ struct MigrateSheet: View {
 
     private func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty else { searching = false; return }
         searching = true
         defer { searching = false }
         do {
@@ -134,12 +136,17 @@ struct MigrateSheet: View {
         defer { moving = false }
         do {
             let result = try await app.api.migrate(from: novelId, to: candidate.targetId)
+            // Looked at a moment ago, it would still show what was read before the move.
+            app.novelPages[candidate.targetId]?.fetchedAt = nil
+            // The old source's chapters still on their way aren't wanted any more; those here stay.
+            var waiting = app.downloads.cancel(novel: novelId)
             // The same is wanted of the new copy.
             if app.isKept(novelId) {
+                waiting = 0 // those come from the new one by themselves
                 app.setKept([novelId], false)
                 app.setKept([candidate.targetId], true, quietly: true)
             }
-            let done = Moved(target: candidate.targetId, loss: result.loss, downloads: app.downloadCount(novel: novelId))
+            let done = Moved(target: candidate.targetId, loss: result.loss, downloads: app.downloadCount(novel: novelId), waiting: waiting)
             if done.text.isEmpty { onDone(done.target) } else { moved = done }
         } catch {
             // The results stay, to try again or pick another.
