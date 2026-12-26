@@ -122,9 +122,28 @@ final class ChapterLayout {
         return layoutManager.characterIndexForGlyph(at: glyph)
     }
 
+    /// The box around words on a page, in the page's own points.
+    func box(of range: NSRange, page: Int) -> CGRect? {
+        guard containers.indices.contains(page) else { return nil }
+        let words = NSIntersectionRange(layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), glyphRange(ofPage: page))
+        return layoutManager.box(of: words, in: containers[page])
+    }
+
     func glyphRange(ofPage page: Int) -> NSRange {
         guard containers.indices.contains(page) else { return NSRange(location: 0, length: 0) }
         return layoutManager.glyphRange(for: containers[page])
+    }
+}
+
+extension NSLayoutManager {
+    /// Around these glyphs line by line; nil where there are none.
+    func box(of glyphs: NSRange, in container: NSTextContainer) -> CGRect? {
+        guard glyphs.length > 0 else { return nil }
+        var box = CGRect.null
+        enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+            box = box.union(rect)
+        }
+        return box.isNull ? nil : box
     }
 }
 

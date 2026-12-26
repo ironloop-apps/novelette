@@ -28,8 +28,15 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertTrue(element("lookup.save").exists, "the definition opens")
         sleep(1)
         snap("day-01-held-word")
+        XCTAssertTrue(element("lookup.copy").exists && element("lookup.share").exists, "the words can be taken along")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let card = app.popovers.firstMatch
+            XCTAssertTrue(card.exists, "beside the word")
+            XCTAssertFalse(card.frame.contains(CGPoint(x: app.frame.width * 0.25, y: app.frame.height * height)), "and not over it")
+            XCTAssertTrue(element("lookup.system").exists, "the system's dictionary is one tap on")
+        }
         wait("lookup.save").tap()
-        app.navigationBars["Definition"].buttons["Done"].tap()
+        closeDefinition()
         XCTAssertTrue(element("lookup.save").waitForNonExistence(timeout: 4))
         XCTAssertEqual(readerState, before, "the page has not turned")
         XCTAssertFalse(element("reader.close").exists, "nor have the controls come up")
@@ -38,8 +45,12 @@ final class NovelDailyTours: ScreenshotTests {
             .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: height + 0.06)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(wait("lookup.phrase", 6).exists, "several words are taken together")
         snap("day-02-held-words")
-        app.navigationBars["Definition"].buttons["Done"].tap()
+        closeDefinition()
         XCTAssertEqual(readerState, before)
+    }
+
+    private func closeDefinition() {
+        if UIDevice.current.userInterfaceIdiom == .pad { dismissPopover() } else { app.navigationBars["Definition"].buttons["Done"].tap() }
     }
 
     // MARK: A slow or broken chapter

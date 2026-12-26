@@ -38,6 +38,8 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         tap.addTarget(self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
+        // Beside the words, on iPad, they stay marked until it goes.
+        if EditMenu.onlyOurs { model.lookupClosed = { [weak self] in self?.letGoOfWords() } }
         textView.addGestureRecognizer(DownDrag.make())
         nextButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -178,6 +180,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         placeNext()
         // Held, so repeated size steps don't each slip back to the start of the top line.
         if let anchor { scroll(toCharacter: anchor); kept = anchor }
+        followWords()
     }
 
     /// A theme change: new colours on the same text, so nothing reflows or scrolls.
@@ -333,9 +336,30 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         guard range.length > 0, let id = chapterId else { return nil }
         let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
             guard let self else { return }
-            self.model.lookUp(range, in: self.textView.textStorage.string as NSString, chapter: id)
+            self.lookedUp = range
+            self.model.lookUp(range, in: self.textView.textStorage.string as NSString, chapter: id, at: self.box(of: range))
         }
-        return UIMenu(children: [define] + suggestedActions)
+        return UIMenu(children: [define] + (EditMenu.onlyOurs ? EditMenu.withoutLookUp(suggestedActions) : suggestedActions))
+    }
+
+    /// The words whose definition is open.
+    private var lookedUp: NSRange?
+
+    /// Where words stand on the screen.
+    private func box(of range: NSRange) -> CGRect? {
+        let glyphs = textView.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let inset = textView.textContainerInset
+        return textView.layoutManager.box(of: glyphs, in: textView.textContainer)?
+            .offsetBy(dx: inset.left, dy: inset.top - textView.contentOffset.y)
+    }
+
+    /// Set anew under an open definition (the iPad was turned): it goes with its words, or closes where
+    /// they have left the screen.
+    private func followWords() {
+        guard let lookedUp, model.lookup?.rect != nil else { return }
+        guard let box = box(of: lookedUp), view.bounds.intersects(box) else { model.lookup = nil; return }
+        textView.selectedRange = lookedUp
+        model.lookup?.rect = box
     }
 
     /// A tap that stops a fling only stops it; it doesn't also show or hide the controls.

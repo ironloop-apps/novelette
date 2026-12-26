@@ -154,10 +154,10 @@ final class ReaderModel {
     /// The definition has been put away: set by the page, which marks the words meanwhile.
     @ObservationIgnored var lookupClosed: (() -> Void)?
 
-    func lookUp(_ range: NSRange, in text: NSString, chapter: String) {
+    func lookUp(_ range: NSRange, in text: NSString, chapter: String, at box: CGRect? = nil) {
         let words = WordPick.words(in: text, range)
         guard !words.isEmpty else { lookupClosed?(); return }
-        lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0)
+        lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0, rect: box)
     }
 
     /// Closes the reader as its close button does, for the keyboard's Escape.

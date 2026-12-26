@@ -350,7 +350,8 @@ final class SheetTours: ScreenshotTests {
             // It opens at the chapter being read.
             Thing(title: "Chapters", marker: "chapters.done", done: "chapters.done", top: false) { self.showControls(); self.wait("reader.chapters").tap() },
             Thing(title: "Reading", marker: "settings.mode", done: nil) { self.showControls(); self.wait("reader.settings").tap() },
-            Thing(title: "Definition", marker: "lookup.save", done: "lookup.done", wide: false) {
+            // Beside the word.
+            Thing(title: "Definition", marker: "lookup.save", done: nil) {
                 if self.element("reader.close").exists { self.tapAt(0.5, 0.3); sleep(1) }
                 for y: CGFloat in [0.42, 0.44, 0.46, 0.5] where !self.element("lookup.save").exists {
                     self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y)).press(forDuration: 1)

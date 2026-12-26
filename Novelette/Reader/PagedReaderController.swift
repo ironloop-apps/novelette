@@ -480,6 +480,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         note("show")
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
         report(vc, turned: hidesControls)
+        followWords()
     }
 
     /// The scrubber was let go at a fraction of the chapter: its page, the controls left showing.
@@ -631,10 +632,28 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
             picked.view.marked = range
         case .ended:
             guard let picked, let layout = picked.view.layout else { return }
-            model.lookUp(picked.range, in: layout.storage.string as NSString, chapter: layout.chapterId)
+            model.lookUp(picked.range, in: layout.storage.string as NSString, chapter: layout.chapterId, at: box(of: picked.range, on: picked.view))
         default:
             letGoOfWords()
         }
+    }
+
+    /// Where words of a page stand on the screen.
+    private func box(of range: NSRange, on page: PageTextView) -> CGRect? {
+        page.layout?.box(of: range, page: page.page).map { page.convert($0, to: view) }
+    }
+
+    /// Laid out anew under an open definition (the iPad was turned): it goes with its words, or closes
+    /// where they are on another page now.
+    private func followWords() {
+        guard let picked, model.lookup?.rect != nil else { return }
+        let id = picked.view.layout?.chapterId
+        let page = visible?.view.subviews.compactMap { $0 as? PageTextView }
+            .first { $0.layout?.chapterId == id && $0.layout?.box(of: picked.range, page: $0.page) != nil }
+        guard let page, let box = box(of: picked.range, on: page) else { model.lookup = nil; return }
+        page.marked = picked.range
+        self.picked?.view = page
+        model.lookup?.rect = box
     }
 
     override var dragOwner: ReaderSwipeClose.Owner { picked == nil ? .nobody : .words }

@@ -80,7 +80,8 @@ struct ReaderScreen: View {
         .sheet(isPresented: $model.showChapters) {
             ChapterListSheet(model: model).readerPanelScheme(palette).readerSheetSurface(palette)
         }
-        .sheet(item: $model.lookup, onDismiss: { model.lookupClosed?() }) { words in
+        .onChange(of: model.lookup == nil) { _, gone in if gone, wide { model.lookupClosed?() } }
+        .sheet(item: Binding(get: { wide ? nil : model.lookup }, set: { model.lookup = $0 }), onDismiss: { model.lookupClosed?() }) { words in
             WordLookupSheet(selection: words, novel: model.novelTitle).readerPanelScheme(palette).readerSheetSurface(palette)
         }
     }
@@ -100,6 +101,7 @@ struct ReaderScreen: View {
                 // A mode switch crossfades: the new view is already laid out at the same line.
                 .transition(.opacity)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
+                .modifier(LookupPopover(words: $model.lookup, wide: wide, palette: palette, novel: model.novelTitle))
                 .ignoresSafeArea()
             }
             if model.isLoading {

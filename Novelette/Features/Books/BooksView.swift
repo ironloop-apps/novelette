@@ -2501,6 +2501,9 @@ final class BookReaderModel {
         if let old = whoSelection?.rect, old != words {
             if words == nil { whoSelection = nil } else { whoSelection?.rect = words }
         }
+        if let old = selection?.rect, old != words {
+            if words == nil { selection = nil } else { selection?.rect = words }
+        }
         if let old = openedNote, old.words != words || old.mark != mark {
             if let words, let mark { openedNote?.words = words; openedNote?.mark = mark } else { openedNote = nil }
         }
@@ -3684,6 +3687,7 @@ struct BookReaderView: View {
                     personCard(selection, model)
                 }
                 .modifier(NotePopover(model: model, wide: wide, card: noteCard))
+                .modifier(LookupPopover(words: Binding(get: { model.selection }, set: { model.selection = $0 }), wide: wide, palette: palette, model: model))
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
                 // The low sheet on iPhone comes up over the foot of the page: words there move clear of it.
                 .offset(y: -lift(model.whoSelection?.rect ?? model.openedNote?.words))
@@ -3810,7 +3814,7 @@ struct BookReaderView: View {
 
     /// For the tours: where the words are that the open card hangs from.
     private func heldWords(_ model: BookReaderModel) -> String {
-        guard let r = model.whoSelection?.rect ?? model.openedNote?.words else { return "" }
+        guard let r = model.whoSelection?.rect ?? model.selection?.rect ?? model.openedNote?.words else { return "" }
         return " word=" + [r.minX, r.minY, r.width, r.height].map { "\(Int($0))" }.joined(separator: ",") + ";"
     }
 
@@ -4010,7 +4014,8 @@ struct BookReaderView: View {
             .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
-            .sheet(item: Binding(get: { model?.selection }, set: { model?.selection = $0 })) { selection in
+            .onChange(of: model?.selection == nil) { _, gone in if gone, wide { model?.run("unmarkSelection()") } }
+            .sheet(item: Binding(get: { wide ? nil : model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(item: Binding(get: { model?.tappedHighlight }, set: { model?.tappedHighlight = $0 })) { entry in
@@ -4592,6 +4597,9 @@ final class BookWKWebView: WKWebView {
             builder.insertChild(menu, atStartOfMenu: .root)
         }
         super.buildMenu(with: builder)
+        if EditMenu.onlyOurs, builder.menu(for: .lookup) != nil {
+            builder.replaceChildren(ofMenu: .lookup) { EditMenu.withoutLookUp($0) }
+        }
     }
 }
 
@@ -5043,7 +5051,8 @@ struct BookWebView: UIViewRepresentable {
                                               before: info["before"] as? String ?? "", after: info["after"] as? String ?? "",
                                               resource: resource, progression: (info["progression"] as? NSNumber)?.doubleValue ?? 0,
                                               rect: Self.rect(info["rect"]))
-                if action == "who" { _ = try? await web.evaluateJavaScript("markSelection(); true") }
+                // Marked while a card stands beside them.
+                if action == "who" || (action == "define" && EditMenu.onlyOurs) { _ = try? await web.evaluateJavaScript("markSelection(); true") }
                 switch action {
                 case "highlight": model.saveHighlight(selection)
                 case "explain": model.explain(selection)
@@ -5561,112 +5570,6 @@ struct BookWebView: UIViewRepresentable {
 }
 
 // MARK: Sheets
-
-struct WordLookupSheet: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    let selection: BookSelection
-    var model: BookReaderModel? = nil
-    /// Looked up in a web novel: its title, kept with the word.
-    var novel: String? = nil
-    @State private var result: LookupResult?
-    @State private var resolved = false
-    @State private var copied = false
-    @State private var saved = false
-
-    private static let posLabel = ["noun": "noun", "verb": "verb", "adjective": "adj.", "adverb": "adv."]
-
-    var body: some View {
-        let text = selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let passage = resolved && result == nil
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if passage {
-                        Text(text).font(.title3)
-                        if text.contains(where: \.isWhitespace) {
-                            Text("Select a single word to look it up.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("lookup.phrase")
-                        } else {
-                            Text(app.dictionaries.hasDictionary ? "No entry for this word." : "No dictionary installed. Add one in Settings → Dictionaries.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("lookup.empty")
-                        }
-                    } else if let result {
-                        Text(result.matched).font(.largeTitle.weight(.semibold)).accessibilityIdentifier("lookup.word")
-                        HStack(spacing: 8) {
-                            if let ipa = result.ipa { Text("/\(ipa)/").foregroundStyle(.secondary) }
-                            if result.matched.lowercased() != result.query.lowercased() {
-                                Text("from “\(text)”").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                        ForEach(Array(result.senses.enumerated()), id: \.offset) { _, sense in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(Self.posLabel[sense.pos] ?? sense.pos).font(.footnote.italic()).foregroundStyle(Color.accentColor)
-                                    .frame(minWidth: 38, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(sense.gloss)
-                                    if !sense.synonyms.isEmpty {
-                                        Text(sense.synonyms.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        action("Speak", "speaker.wave.2") { WordSpeaker.shared.speak(text.isEmpty ? (result?.matched ?? "") : text) }
-                        action(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
-                            UIPasteboard.general.string = passage ? text : (result?.matched ?? text)
-                            copied = true
-                        }
-                        .sensoryFeedback(.success, trigger: copied) { _, new in new }
-                        action(saved ? "Saved" : "Save", saved ? "bookmark.fill" : "bookmark") {
-                            guard !saved else { return }
-                            if let result, let model { model.saveWord(result, from: selection) }
-                            else if let model { model.saveHighlight(selection) }
-                            else {
-                                app.wordbank.add(WordbankEntry(kind: result == nil ? .passage : .word, word: text, lemma: result?.matched,
-                                                               sentence: selection.sentence, publicationTitle: novel, createdAt: Date()))
-                            }
-                            saved = true
-                        }
-                        .sensoryFeedback(.success, trigger: saved) { old, new in !old && new }
-                        .disabled(saved)
-                    }
-                    .padding(.top, 6)
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .navigationTitle("Definition")
-            .themedBackground()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("lookup.done") } }
-        }
-        .smallSheet()
-        .onAppear {
-            result = app.dictionaries.lookup(text)
-            resolved = true
-            saved = app.wordbank.contains(word: text, publication: model?.book.id)
-        }
-        .onDisappear { WordSpeaker.shared.stop() }
-    }
-
-    private func action(_ label: String, _ icon: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.title3)
-                Text(label).font(.caption.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 10)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .glassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true, fallback: .thin)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("lookup.\(label.lowercased())")
-    }
-}
 
 struct HighlightSheet: View {
     @Environment(\.dismiss) private var dismiss
