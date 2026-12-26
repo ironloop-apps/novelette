@@ -135,6 +135,8 @@ struct MigrateSheet: View {
         moving = true
         defer { moving = false }
         do {
+            // Marks still waiting here belong to the old copy, whose history moves with it.
+            await app.outbox.drain(using: app.api)
             let result = try await app.api.migrate(from: novelId, to: candidate.targetId)
             // Looked at a moment ago, it would still show what was read before the move.
             app.novelPages[candidate.targetId]?.fetchedAt = nil

@@ -31,6 +31,20 @@ final class DownloadRetryTests: XCTestCase {
         XCTAssertEqual(DownloadRetry.after(APIError.status(404), tried: 1, serverThere: false), .giveUp)
     }
 
+    func testAPictureIsAskedForAgainButNotForGood() {
+        for error in [APIError.timedOut, .status(502), .status(429)] {
+            XCTAssertEqual(DownloadRetry.picture(error, tried: 1), .later)
+            XCTAssertEqual(DownloadRetry.picture(error, tried: DownloadRetry.tries), .giveUp)
+        }
+        for error in [APIError.status(404), .status(403), .status(401)] {
+            XCTAssertEqual(DownloadRetry.picture(error, tried: 1), .giveUp, "refused by where it comes from")
+        }
+        XCTAssertEqual(DownloadRetry.picture(APIError.network("offline"), tried: 9), .wait)
+        for error in [APIError.timedOut, .status(502)] {
+            XCTAssertEqual(DownloadRetry.picture(error, tried: 9, serverThere: false), .wait)
+        }
+    }
+
     func testWaitsGrowToFiveMinutes() {
         XCTAssertEqual(DownloadRetry.pause(waits: 0), 15)
         XCTAssertEqual(DownloadRetry.pause(waits: 2), 60)

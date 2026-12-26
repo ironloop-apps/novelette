@@ -8,6 +8,9 @@ class ReaderKeyController: UIViewController {
     init(model: ReaderModel) {
         self.model = model
         super.init(nibName: nil, bundle: nil)
+        // Nor the iPad's bar of shortcuts along the bottom.
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
     }
 
     required init?(coder: NSCoder) { fatalError() }

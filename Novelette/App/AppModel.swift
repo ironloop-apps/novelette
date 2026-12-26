@@ -930,8 +930,9 @@ final class AppModel {
                 }
                 guard !list.isEmpty, keptNovels.contains(novel.id) else { continue }
                 keptSeen[novel.id] = state
+                // One that failed is missing too, and asked for again now.
                 downloads.enqueue(ReadMarks.missing(ofNext: Self.keptCount, in: list) {
-                    downloads.isDownloaded($0) || downloads.isQueued($0) || downloads.failedIDs.contains($0)
+                    downloads.isDownloaded($0) || downloads.isQueued($0)
                 }, novelTitle: novel.title)
             }
         }

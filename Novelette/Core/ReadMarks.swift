@@ -140,6 +140,15 @@ enum ReadMarks {
         return b - a
     }
 
+    /// Which of the places known here a chapter opened from elsewhere is away from; nil when it is at
+    /// one of them, or next to it. The novel's page and the Library each have theirs, and after reading
+    /// on another device one may be older: the one further on is the newer.
+    static func home(of places: [String], opening id: String, in list: [ChapterSummary]) -> String? {
+        let away = places.compactMap { place in distance(from: place, to: id, in: list).map { (place, $0) } }
+        guard !away.contains(where: { abs($0.1) <= 1 }) else { return nil }
+        return away.min { $0.1 < $1.1 }?.0
+    }
+
     /// The chapter after this one, or before it.
     static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)

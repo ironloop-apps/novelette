@@ -10,6 +10,7 @@ final class HeldSample: Transport, @unchecked Sendable {
     init(held: Set<String> = [], refused: Set<String> = []) { self.held = held; self.refused = refused }
 
     func refuse(_ id: String) { lock.withLock { _ = refused.insert(id) } }
+    func allow(_ id: String) { lock.withLock { _ = refused.remove(id) } }
     func release(_ id: String) { lock.withLock { _ = held.remove(id) } }
     func wasAsked(for id: String) -> Bool { lock.withLock { asked.contains(id) } }
     private func note(_ id: String) { lock.withLock { _ = asked.insert(id) } }
@@ -29,11 +30,11 @@ final class HeldSample: Transport, @unchecked Sendable {
 
 @MainActor
 final class ReaderModelTests: XCTestCase {
-    private func reader(_ chapter: String, _ server: HeldSample) async -> ReaderModel {
+    private func reader(_ chapter: String, _ server: HeldSample, of novel: String = "n-ember") async -> ReaderModel {
         let app = AppModel(arguments: ["-uiTesting"], answers: server)
         await app.loadLibrary()
-        await app.loadNovel("n-ember")
-        return ReaderModel(app: app, request: ReaderRequest(novelId: "n-ember", novelTitle: "", chapterId: chapter))
+        await app.loadNovel(novel)
+        return ReaderModel(app: app, request: ReaderRequest(novelId: novel, novelTitle: "", chapterId: chapter))
     }
 
     private func settle(until done: () -> Bool) async {
@@ -82,5 +83,83 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(model.currentId, home)
         XCTAssertNil(model.look)
         XCTAssertFalse(model.chapters.first { $0.id == "n-ember-c9" }?.isRead ?? true)
+    }
+
+    /// Read on from, also when an end reached marks nothing. A novel of its own: it is read on in.
+    func testReadingOnEndsALookWithoutMarksAtTheEnd() async throws {
+        let model = await reader("n-glass-c12", HeldSample(), of: "n-glass")
+        model.app.reader.markReadOnLastPage = false
+        model.app.reader.markReadAtBottom = false
+        model.app.reader.markReadOnNext = false
+        await model.start()
+        let home = try XCTUnwrap(model.look?.home)
+        await model.load("n-glass-c13", record: false)
+
+        // Turned to from the middle: still only looking.
+        model.reachedEnd(of: "n-glass-c12")
+        model.reportPosition(chapter: "n-glass-c12", offset: 10, fraction: 0.4)
+        model.crossed(into: "n-glass-c13")
+        XCTAssertEqual(model.look?.home, home)
+        model.crossed(into: "n-glass-c12")
+
+        model.reachedEnd(of: "n-glass-c12")
+        model.crossed(into: "n-glass-c13")
+        XCTAssertNil(model.look)
+        XCTAssertEqual(model.app.progress["n-glass"]?.resumeChapterId, "n-glass-c13")
+        XCTAssertFalse(model.chapters.first { $0.id == "n-glass-c12" }?.isRead ?? true, "the settings say no marks")
+    }
+
+    /// The arrows go past chapters that don't come: the place moves once one is there.
+    func testAChapterThatNeverCameIsNotThePlace() async throws {
+        let server = HeldSample(refused: ["n-tide-c3", "n-tide-c4", "n-tide-c5"])
+        let model = await reader("n-tide-c3", server, of: "n-tide")
+        let place = try XCTUnwrap(model.app.progress["n-tide"]?.resumeChapterId)
+        XCTAssertEqual(place, "n-tide-c3")
+        await model.start()
+        await model.next()
+        await model.next()
+        XCTAssertEqual(model.currentId, "n-tide-c5")
+        XCTAssertNotNil(model.loadError)
+        XCTAssertEqual(model.app.progress["n-tide"]?.resumeChapterId, place)
+        XCTAssertEqual(model.app.readingChapter, "n-tide-c3")
+
+        server.allow("n-tide-c5")
+        await model.retry()
+        XCTAssertNil(model.loadError)
+        XCTAssertNil(model.look, "gone on to, not looked at")
+        XCTAssertEqual(model.app.progress["n-tide"]?.resumeChapterId, "n-tide-c5")
+        XCTAssertEqual(model.app.readingChapter, "n-tide-c5")
+    }
+
+    /// The way back fails at the end of what was looked at: going on from there still counts.
+    func testReadingOnAfterTheWayBackFailed() async throws {
+        let server = HeldSample()
+        let model = await reader("n-iron-c12", server, of: "n-iron")
+        await model.start()
+        let home = try XCTUnwrap(model.look?.home)
+        await model.load("n-iron-c13", record: false)
+        model.reachedEnd(of: "n-iron-c12")
+        server.refuse(home)
+        await model.backToPlace()
+        XCTAssertEqual(model.look?.home, home)
+        model.crossed(into: "n-iron-c13")
+        XCTAssertNil(model.look)
+        XCTAssertTrue(model.chapters.first { $0.id == "n-iron-c12" }?.isRead ?? false)
+    }
+
+    /// Back to the place from the end of the chapter right before it: that one was only looked at.
+    func testBackToThePlaceFromTheChapterBeforeIt() async throws {
+        let model = await reader("n-moss-c3", HeldSample(), of: "n-moss")
+        await model.start()
+        await model.open("n-moss-c12", reading: true)
+        XCTAssertNil(model.look)
+        await model.open("n-moss-c6")
+        XCTAssertEqual(model.look?.home, "n-moss-c12")
+        await model.open("n-moss-c11")
+        model.reachedEnd(of: "n-moss-c11")
+        await model.backToPlace()
+        XCTAssertEqual(model.currentId, "n-moss-c12")
+        XCTAssertNil(model.look)
+        XCTAssertFalse(model.chapters.first { $0.id == "n-moss-c11" }?.isRead ?? true)
     }
 }
