@@ -108,6 +108,7 @@ final class DownloadQueue {
         failed = []
         cancelAll()
         pictureless = []
+        forgetPictureTries()
         downloaded = []
         revision += 1
     }
@@ -238,6 +239,27 @@ final class DownloadQueue {
     @ObservationIgnored private var pictureless: [String] = []
     @ObservationIgnored private var picturing: Task<Void, Never>?
 
+    /// How often each picture has failed, given up at `DownloadRetry.tries`; until all are through.
+    @ObservationIgnored private var pictureTries: [String: Int] = [:]
+    /// Chapters with a picture that is asked for again in a while: the others go first.
+    @ObservationIgnored private var resting = Set<String>()
+    @ObservationIgnored private var rests = 0
+    @ObservationIgnored var restFor: (Int) -> TimeInterval = DownloadRetry.pause(waits:)
+
+    private func forgetPictureTries() { pictureTries = [:]; resting = []; rests = 0 }
+
+    private func rest(_ id: String) {
+        resting.insert(id)
+        guard resting.count == 1 else { return }
+        let pause = restFor(rests)
+        rests += 1
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            self?.resting = []
+            self?.fetchPictures()
+        }
+    }
+
     /// Beside the chapters, one picture at a time. Without a connection the rest wait for the next
     /// start or download; one that can't be had is left to when the chapter is read.
     private func fetchPictures() {
@@ -249,22 +271,33 @@ final class DownloadQueue {
     }
 
     private func workPictures(_ api: APIClient) async {
-        while let id = pictureless.first, !Task.isCancelled {
+        while let id = pictureless.first(where: { !resting.contains($0) }), !Task.isCancelled {
+            var again = false
             if let chapter = store.chapter(id) {
                 for src in ChapterPictures.sources(of: chapter) where !store.hasPicture(src, novel: chapter.novelId) {
-                    guard let request = api.coverRequest(for: src) else { continue }
+                    let file = ChapterPictures.file(src), tried = pictureTries[file] ?? 0
+                    guard tried < DownloadRetry.tries, let request = api.coverRequest(for: src) else { continue }
                     do {
                         let data = try await api.imageData(request)
                         // Deleted while it was on its way.
                         guard downloaded.contains(id) else { break }
                         store.savePicture(data, src: src, novel: chapter.novelId)
                     } catch {
-                        if Task.isCancelled || error is CancellationError || (error as? APIError)?.isUnreachable == true { return }
+                        if Task.isCancelled || error is CancellationError { return }
+                        let there = DownloadRetry.isUnclear(error) ? await api.isThere() : true
+                        if Task.isCancelled { return }
+                        switch DownloadRetry.picture(error, tried: tried + 1, serverThere: there) {
+                        case .wait: return
+                        case .later: pictureTries[file] = tried + 1; again = true
+                        case .giveUp: pictureTries[file] = DownloadRetry.tries
+                        }
                     }
                 }
             }
+            if again, downloaded.contains(id) { rest(id); continue }
             replaceOld(with: id)
             pictureless.removeAll { $0 == id }
+            if pictureless.isEmpty { forgetPictureTries() }
             store.write(pictureless, key: "download-pictures")
         }
     }

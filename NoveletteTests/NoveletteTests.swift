@@ -254,12 +254,32 @@ final class DownloadQueueTests: XCTestCase {
         var slow = Set<String>()
         /// The server itself, not one of its sources.
         var down = false
+        /// What the chapters show, and how often each picture fails before it comes.
+        var pictures: [String: [String]] = [:]
+        var broken: [String: Int] = [:]
+        var picturesAsked: [String] = []
         var underway = 0
         var most = 0
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             let id = request.url!.lastPathComponent
             if down { throw URLError(.timedOut) }
             if id == "genres" { return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
+            func answer(_ status: Int, _ text: String) -> (Data, HTTPURLResponse) {
+                (Data(text.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }
+            if id == "covers" {
+                let name = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "url" }?.value?.components(separatedBy: "/").last ?? ""
+                picturesAsked.append(name)
+                guard let left = broken[name], left > 0 else { return answer(200, "picture") }
+                broken[name] = left - 1
+                return answer(502, "")
+            }
+            if let shown = pictures[id] {
+                asked.append(id)
+                let blocks = shown.map { #"{"tag":"p","text":"","html":"<img src='https://pictures.example.invalid/\#($0)'>"}"# }.joined(separator: ",")
+                return answer(200, #"{"id":"\#(id)","novelId":"n","title":"\#(id)","number":1,"contentBlocks":[\#(blocks)]}"#)
+            }
             asked.append(id)
             underway += 1
             most = max(most, underway)
@@ -271,8 +291,30 @@ final class DownloadQueueTests: XCTestCase {
         }
     }
 
+    private var root = FileManager.default.temporaryDirectory
+    private func kept(_ picture: String) -> Bool {
+        OfflineStore(root: root).hasPicture("https://pictures.example.invalid/" + picture, novel: "n")
+    }
+
+    /// A picture that stumbles is asked for again, after those of the other chapters; one that is
+    /// broken for good is given up.
+    func testPicturesAreAskedForAgain() async {
+        let (queue, transport, _) = make(2)
+        queue.restFor = { _ in 0.2 }
+        transport.pictures = ["c1": ["bad.png", "slow.png", "one.png"], "c2": ["two.png"]]
+        transport.broken = ["bad.png": 99, "slow.png": 1]
+        queue.resume()
+        await settle(queue) { transport.picturesAsked.filter { $0 == "bad.png" }.count == DownloadRetry.tries && kept("slow.png") }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(transport.picturesAsked, ["bad.png", "slow.png", "one.png", "two.png", "bad.png", "slow.png", "bad.png"])
+        for picture in ["slow.png", "one.png", "two.png"] { XCTAssertTrue(kept(picture), picture) }
+        XCTAssertFalse(kept("bad.png"))
+        XCTAssertEqual(OfflineStore(root: root).read([String].self, key: "download-pictures"), [], "nothing is waited for any more")
+    }
+
     private func make(_ count: Int) -> (DownloadQueue, ChapterTransport, [ChapterSummary]) {
-        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = OfflineStore(root: root)
         let queue = DownloadQueue(store: store)
         let transport = ChapterTransport()
         let list = (1...count).map { ChapterSummary(id: "c\($0)", novelId: "n", title: "c\($0)", number: Double($0)) }

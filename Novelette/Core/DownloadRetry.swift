@@ -31,8 +31,21 @@ enum DownloadRetry: Equatable {
         case .timedOut?: return tried < timeoutTries ? .later : .giveUp
         // A 403 is the server's for every chapter: a sign-in in front of it, or a key without rights.
         case .network, .notConfigured, .unauthorized, .status(403): return .wait
-        case .status(let code) where code == 408 || code == 425 || code == 429 || code >= 500:
-            return tried < tries ? .later : .giveUp
+        case .status(let code) where isStumble(code): return tried < tries ? .later : .giveUp
+        default: return .giveUp
+        }
+    }
+
+    private static func isStumble(_ code: Int) -> Bool { code == 408 || code == 425 || code == 429 || code >= 500 }
+
+    /// The same for one of a chapter's pictures. They come from anywhere, so a refusal is about the
+    /// one picture, a 403 too, and a slow one gets no more tries than any other.
+    static func picture(_ error: Error, tried: Int, serverThere: Bool = true) -> DownloadRetry {
+        if isUnclear(error), !serverThere { return .wait }
+        switch error as? APIError {
+        case .timedOut?: return tried < tries ? .later : .giveUp
+        case .network?: return .wait
+        case .status(let code)? where isStumble(code): return tried < tries ? .later : .giveUp
         default: return .giveUp
         }
     }
