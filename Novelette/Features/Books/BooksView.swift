@@ -274,7 +274,7 @@ struct BookDetailView: View {
         Section {
             DetailColumns(hasText: !(book.description ?? "").isEmpty, margin: ShelfMetrics.margin) {
                 about
-                firstLines
+                firstLines.frame(maxWidth: CGFloat(PageShape.line), alignment: .leading)
             } tools: {
                 if !strip.isEmpty { BookToolStrip(actions: strip, open: perform) }
                 Group {
