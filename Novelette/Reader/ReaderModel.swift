@@ -474,7 +474,10 @@ final class ReaderModel {
 
     func reportPosition(chapter id: String, offset: Int, fraction: Double) {
         // Moving back up away from the end withdraws the pending read mark.
-        if pendingEnd == id, fraction < 0.985 { pendingEnd = nil }
+        if fraction < 0.985 {
+            if pendingEnd == id { pendingEnd = nil }
+            if endSeen == id { endSeen = nil }
+        }
         // Observers re-render on every write, so only a visible change is written.
         if abs(progress - fraction) >= 0.001 || (fraction == 0) != (progress == 0) { progress = fraction }
         let p = OfflineStore.Position(offset: offset, fraction: fraction, title: details[id]?.title, etag: details[id]?.etag)
@@ -496,6 +499,7 @@ final class ReaderModel {
     }
 
     func reachedEnd(of id: String) {
+        endSeen = id
         guard settings.mode == .paged ? settings.markReadOnLastPage : settings.markReadAtBottom else { return }
         // In paged mode the last page is "the end"; the read mark lands when the
         // reader actually leaves for the next chapter or closes the book there.
@@ -503,6 +507,8 @@ final class ReaderModel {
     }
 
     private var pendingEnd: String?
+    /// Read to its end, whether or not that marks it: going on from there ends a look.
+    private var endSeen: String?
 
     /// Leaving a chapter for another marks it if it was read to its end, or by going on to the next.
     private func left(_ id: String, for other: String) {
@@ -510,7 +516,7 @@ final class ReaderModel {
         guard details[id] != nil else { return }
         if look != nil {
             // Read to its end and on into the next one: this is where the novel is being read now.
-            guard pendingEnd == id, next(after: id) == other else { pendingEnd = nil; return }
+            guard endSeen == id, next(after: id) == other else { pendingEnd = nil; return }
             endLook()
         }
         if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }

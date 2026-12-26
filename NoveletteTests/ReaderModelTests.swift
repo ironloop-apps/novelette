@@ -29,11 +29,11 @@ final class HeldSample: Transport, @unchecked Sendable {
 
 @MainActor
 final class ReaderModelTests: XCTestCase {
-    private func reader(_ chapter: String, _ server: HeldSample) async -> ReaderModel {
+    private func reader(_ chapter: String, _ server: HeldSample, of novel: String = "n-ember") async -> ReaderModel {
         let app = AppModel(arguments: ["-uiTesting"], answers: server)
         await app.loadLibrary()
-        await app.loadNovel("n-ember")
-        return ReaderModel(app: app, request: ReaderRequest(novelId: "n-ember", novelTitle: "", chapterId: chapter))
+        await app.loadNovel(novel)
+        return ReaderModel(app: app, request: ReaderRequest(novelId: novel, novelTitle: "", chapterId: chapter))
     }
 
     private func settle(until done: () -> Bool) async {
@@ -82,5 +82,29 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(model.currentId, home)
         XCTAssertNil(model.look)
         XCTAssertFalse(model.chapters.first { $0.id == "n-ember-c9" }?.isRead ?? true)
+    }
+
+    /// Read on from, also when an end reached marks nothing. A novel of its own: it is read on in.
+    func testReadingOnEndsALookWithoutMarksAtTheEnd() async throws {
+        let model = await reader("n-glass-c12", HeldSample(), of: "n-glass")
+        model.app.reader.markReadOnLastPage = false
+        model.app.reader.markReadAtBottom = false
+        model.app.reader.markReadOnNext = false
+        await model.start()
+        let home = try XCTUnwrap(model.look?.home)
+        await model.load("n-glass-c13", record: false)
+
+        // Turned to from the middle: still only looking.
+        model.reachedEnd(of: "n-glass-c12")
+        model.reportPosition(chapter: "n-glass-c12", offset: 10, fraction: 0.4)
+        model.crossed(into: "n-glass-c13")
+        XCTAssertEqual(model.look?.home, home)
+        model.crossed(into: "n-glass-c12")
+
+        model.reachedEnd(of: "n-glass-c12")
+        model.crossed(into: "n-glass-c13")
+        XCTAssertNil(model.look)
+        XCTAssertEqual(model.app.progress["n-glass"]?.resumeChapterId, "n-glass-c13")
+        XCTAssertFalse(model.chapters.first { $0.id == "n-glass-c12" }?.isRead ?? true, "the settings say no marks")
     }
 }
