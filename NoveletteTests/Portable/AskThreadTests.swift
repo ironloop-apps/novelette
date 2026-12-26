@@ -74,6 +74,13 @@ final class AskThreadTests: XCTestCase {
         XCTAssertNil(AskThreadLogic.way(talks: true, asks: false, full: true, pending: true))
     }
 
+    func testSelectableTextLeavesOutThePassageMarks() {
+        let cite = BookAnswer.Citation(number: 1, position: 1)
+        XCTAssertEqual(AskThreadLogic.selectable(answer: "She left [1]. Then he stayed [1], alone.", citations: [cite]), "She left. Then he stayed, alone.")
+        XCTAssertEqual(AskThreadLogic.selectable(answer: "Plain words.", citations: []), "Plain words.")
+        XCTAssertEqual(AskThreadLogic.selectable(answer: "", citations: []), "")
+    }
+
     func testStartersNameThePeopleOfThisChapter() {
         XCTAssertEqual(AskThreadLogic.starters(people: ["Wren", "The clerk", "Maren"], finished: false).prefix(2),
                        ["What do I know about Wren so far?", "What is there between Wren and the clerk?"])

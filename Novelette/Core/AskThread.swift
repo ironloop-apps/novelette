@@ -88,6 +88,16 @@ enum AskThreadLogic {
         return out + rest.map { AskEntry($0.item) }
     }
 
+    /// The words of an answer to select from: without the [1] marks, which only open passages.
+    static func selectable(answer: String, citations: [BookAnswer.Citation]) -> String {
+        var text = AskLogic.segments(answer: answer, citations: citations).reduce("") { all, segment in
+            if case .text(let words) = segment { return all + words }
+            return all
+        }
+        while text.contains("  ") { text = text.replacingOccurrences(of: "  ", with: " ") }
+        return text.replacingOccurrences(of: " .", with: ".").replacingOccurrences(of: " ,", with: ",")
+    }
+
     /// Ways to begin, about the people of this chapter as the book names them there: `people`,
     /// those of the page first. Without any, about the story.
     static func starters(people: [String], finished: Bool) -> [String] {
