@@ -31,4 +31,11 @@ final class PageTapTests: XCTestCase {
         XCTAssertTrue(PageTap.waits(onPictureAt: 0.5, turns: true), "in the middle column below, or two taps there would turn back")
         XCTAssertTrue(PageTap.waits(onPictureAt: 0.95, turns: false), "the controls going away can wait")
     }
+
+    func testEscapePutsAwayWhatIsOverThePageFirst() {
+        XCTAssertEqual(PageEscape.first(words: true, look: true, card: true), .words)
+        XCTAssertEqual(PageEscape.first(words: false, look: true, card: true), .look)
+        XCTAssertEqual(PageEscape.first(words: false, look: false, card: true), .card)
+        XCTAssertEqual(PageEscape.first(words: false, look: false, card: false), .close)
+    }
 }

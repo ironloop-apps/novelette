@@ -26,6 +26,9 @@ class ReaderKeyController: UIViewController {
     /// What a drag down on the page is, when it isn't to close the reader.
     var dragOwner: ReaderSwipeClose.Owner { .nobody }
 
+    /// The words selected are let go of.
+    func letGoOfWords() {}
+
     /// Nothing is typed on a page. While it had the keys, opening the bar's menu brought the keyboard
     /// up behind it: a menu counts as presented, so whether the page itself has the keys decides.
     /// A field in what the page presents looks up here for its keyboard, and gets the usual one.
@@ -58,7 +61,7 @@ class ReaderKeyController: UIViewController {
             // Back, as in Apple's apps. Escape too, though the simulator never delivers it to the page.
             UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
-            UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
+            UIKeyCommand(action: #selector(keyEscape), input: UIKeyCommand.inputEscape),
         ]
         // Otherwise the text view and iPadOS's focus movement take the arrows and the space bar.
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
@@ -74,4 +77,12 @@ class ReaderKeyController: UIViewController {
     @objc private func keyNextChapter() { Task { await model.next() } }
     @objc private func keyPreviousChapter() { Task { await model.previous() } }
     @objc private func keyClose() { model.leave?() }
+    @objc private func keyEscape() {
+        switch PageEscape.first(words: dragOwner == .words, look: model.look != nil, card: model.trouble != nil) {
+        case .words: letGoOfWords()
+        case .look: Task { await model.backToPlace() }
+        case .card: model.forgetTrouble()
+        case .close: model.leave?()
+        }
+    }
 }

@@ -351,6 +351,8 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     override var dragOwner: ReaderSwipeClose.Owner { textView.selectedRange.length > 0 ? .words : .nobody }
 
+    override func letGoOfWords() { textView.selectedRange = NSRange(location: textView.selectedRange.location, length: 0) }
+
     @objc private func handleTap() {
         if textView.selectedRange.length > 0 { return }
         // A tap on the page behind an open panel closes the panel, and does nothing else.

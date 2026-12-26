@@ -25,3 +25,13 @@ enum PageTap {
     /// opens by two taps nearer its middle, or held.
     static func waits(onPictureAt x: CGFloat, turns: Bool) -> Bool { !turns || (0.25...0.75).contains(x) }
 }
+
+/// What Escape puts away on a reader's page: one thing at a time, the reader itself last.
+enum PageEscape {
+    case words, look, card, close
+
+    /// `words`: some are selected. `look`: the page is one only looked at, with a way back to the reader's own.
+    static func first(words: Bool, look: Bool, card: Bool) -> PageEscape {
+        words ? .words : look ? .look : card ? .card : .close
+    }
+}

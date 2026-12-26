@@ -1552,6 +1552,20 @@ final class BookReaderModel {
     /// Whether something over the page has the keys.
     var keysTaken: Bool { panelOpen || selection != nil || explainSelection != nil || whoSelection != nil || openedNote != nil || tappedHighlight != nil || picture != nil }
 
+    /// The page is one only looked at, and the way back stands at its foot.
+    var canGoBack: Bool { visiting && canReturn && otherDevice == nil && ai?.endOffer != true }
+
+    /// Puts away the card at the foot of the page. Not the other device's: that one asks something, and
+    /// the book can close without an answer.
+    var cardToClose: (() -> Void)? {
+        guard otherDevice == nil else { return nil }
+        if ai?.endOffer != true, visiting || wayBack != nil { return nil }
+        if let ai, ai.shownCard != .none { return { ai.dismissCard() } }
+        if offerAsk, let asking, asking.unseen != nil { return { asking.dismissBanner() } }
+        if offerExplain, let ask, ask.unseenExplanation != nil { return { ask.dismissExplainBanner() } }
+        return nil
+    }
+
     // MARK: The end
 
     private var markedFinished = false
@@ -4436,7 +4450,7 @@ final class BookWKWebView: WKWebView {
 
     // MARK: Keyboard
 
-    enum Key { case page(Int), line(Int), chapter(Int), find, close }
+    enum Key { case page(Int), line(Int), chapter(Int), find, escape, close }
     var onKey: ((Key) -> Void)?
     var keysTaken: () -> Bool = { true }
     var rightToLeft = false
@@ -4480,7 +4494,7 @@ final class BookWKWebView: WKWebView {
             UIKeyCommand(title: "Find in Book", action: #selector(keyFind), input: "f", modifierFlags: .command),
             UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
-            UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
+            UIKeyCommand(action: #selector(keyEscape), input: UIKeyCommand.inputEscape),
         ]
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return commands
@@ -4493,6 +4507,7 @@ final class BookWKWebView: WKWebView {
     @objc private func keyNextSection() { onKey?(.chapter(1)) }
     @objc private func keyPreviousSection() { onKey?(.chapter(-1)) }
     @objc private func keyFind() { onKey?(.find) }
+    @objc private func keyEscape() { onKey?(.escape) }
     @objc private func keyClose() { onKey?(.close) }
 
     /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
@@ -5024,6 +5039,14 @@ struct BookWebView: UIViewRepresentable {
         func pressed(_ key: BookWKWebView.Key) {
             switch key {
             case .close: model.close?()
+            case .escape:
+                let card = model.cardToClose
+                switch PageEscape.first(words: hasSelection, look: model.canGoBack, card: card != nil) {
+                case .words: web?.evaluateJavaScript("window.getSelection().removeAllRanges()", completionHandler: nil)
+                case .look: model.returnFromVisit()
+                case .card: card?()
+                case .close: model.close?()
+                }
             case .find: model.findRequests += 1
             case .chapter(let dir): model.moveChapter(dir)
             case .page(let dir), .line(let dir):

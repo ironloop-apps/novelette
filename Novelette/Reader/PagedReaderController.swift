@@ -639,7 +639,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     override var dragOwner: ReaderSwipeClose.Owner { picked == nil ? .nobody : .words }
 
-    private func letGoOfWords() {
+    override func letGoOfWords() {
         picked?.view.marked = nil
         picked = nil
     }
