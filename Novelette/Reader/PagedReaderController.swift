@@ -532,8 +532,13 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// on. Where the page only hadn't loaded yet, it is made to ask again once it has.
     private func offered(after current: ReaderPageController, forward: Bool) -> ReaderPageController? {
         if let missing = unloadedNeighbour(of: current, forward: forward) {
+            // A curl asks as the finger pulls at the page: that it loads, or why it didn't, is said as
+            // for a tap. Without an animation the pager asks for every page on show, before any swipe.
+            let pulled = key?.settings.turn == .curl && model.waiting == nil
             Task { [weak self] in
-                guard await self?.model.load(missing, record: false) != nil, let self,
+                guard let model = self?.model else { return }
+                let came = pulled ? await model.loadForTurn(missing, forward: forward) : await model.load(missing, record: false) != nil
+                guard came, let self,
                       self.visible === current, !self.isTurning, let pager = self.pager, pager.dataSource != nil else { return }
                 pager.dataSource = nil
                 pager.dataSource = self
