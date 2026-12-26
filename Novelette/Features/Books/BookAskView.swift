@@ -305,7 +305,7 @@ struct BookAsking {
     private var talks: Bool { ai.on(.talk) && !talk.missing }
     private var asks: Bool { ai.on(.ask) && !ask.featureDisabled }
     var offered: Bool { talks || asks }
-    var way: AskThreadLogic.Way? { AskThreadLogic.way(talks: talks, asks: asks, full: talk.full) }
+    var way: AskThreadLogic.Way? { AskThreadLogic.way(talks: talks, asks: asks, full: talk.full, pending: talk.waiting) }
     var canRetryQuestions: Bool { asks }
 
     private var shown: (questions: [BookAnswer], held: Int) {

@@ -37,8 +37,10 @@ enum AskThreadLogic {
         case single
     }
 
-    static func way(talks: Bool, asks: Bool, full: Bool) -> Way? {
-        if talks, !full { return .conversation }
+    /// `pending`: the conversation's last question is still being answered. A new one then goes on
+    /// its own, so it need not wait; without that path it waits as before.
+    static func way(talks: Bool, asks: Bool, full: Bool, pending: Bool = false) -> Way? {
+        if talks, !full { return pending && asks ? .single : .conversation }
         return asks ? .single : nil
     }
 

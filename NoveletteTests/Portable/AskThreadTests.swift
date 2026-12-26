@@ -66,6 +66,14 @@ final class AskThreadTests: XCTestCase {
         XCTAssertNil(AskThreadLogic.way(talks: false, asks: false, full: false))
     }
 
+    func testAQuestionWhileOneIsPendingGoesOnItsOwn() {
+        XCTAssertEqual(AskThreadLogic.way(talks: true, asks: true, full: false, pending: true), .single)
+        XCTAssertEqual(AskThreadLogic.way(talks: true, asks: true, full: false, pending: false), .conversation)
+        XCTAssertEqual(AskThreadLogic.way(talks: true, asks: false, full: false, pending: true), .conversation, "no single path: it waits")
+        XCTAssertEqual(AskThreadLogic.way(talks: false, asks: true, full: false, pending: true), .single)
+        XCTAssertNil(AskThreadLogic.way(talks: true, asks: false, full: true, pending: true))
+    }
+
     func testStartersNameThePeopleOfThisChapter() {
         XCTAssertEqual(AskThreadLogic.starters(people: ["Wren", "The clerk", "Maren"], finished: false).prefix(2),
                        ["What do I know about Wren so far?", "What is there between Wren and the clerk?"])
