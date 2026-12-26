@@ -31,6 +31,9 @@ final class MenuStallTours: ScreenshotTests {
 
     private func openMenu(_ after: String) {
         sleep(3)
+        // Counted in the app: "page" its body's passes and what changed, "list.moved" the list's scroll
+        // or size, "list.header" its header shown, "list.focus" the system asking it for focus.
+        print("before \(after): \(element("app.animations").label)")
         print("SAMPLE NOW")
         let tapped = Date()
         wait("novel.more").tap()

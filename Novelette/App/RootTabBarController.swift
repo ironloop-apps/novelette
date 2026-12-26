@@ -274,7 +274,7 @@ private final class AnimationProbe: UIView {
             }
             let animations = found.isEmpty ? "none" : "\(found.count): " + groups.map { "\($0.0) ×\($0.1)" }.joined(separator: " | ")
             let counts = PerfProbe.shared.counts
-            let updates = "list.apply \(counts["list.apply"] ?? 0) list.host \(counts["list.host"] ?? 0)"
+            let updates = counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " ")
             return layoutState() + " | " + updates + " || " + animations
         }
         set {}

@@ -48,6 +48,26 @@ final class PerfProbe {
         onChange?()
     }
 
+    func count(_ name: String) {
+        guard enabled else { return }
+        counts[name, default: 0] += 1
+    }
+
+    private var shown: [String: [String: String]] = [:]
+
+    /// Counts a pass of a view's body, and under "name.value" each value that made it differ from the last.
+    func pass(_ name: String, _ values: () -> KeyValuePairs<String, Any>) {
+        guard enabled else { return }
+        count(name)
+        let last = shown[name]
+        var now: [String: String] = [:]
+        for (key, value) in values() {
+            now[key] = String(describing: value)
+            if let last, last[key] != now[key] { count("\(name).\(key)") }
+        }
+        shown[name] = now
+    }
+
     func resetStall() { maxStall = 0 }
 
     /// "name=0.123s; …; stall=0.456s" for the probe element.

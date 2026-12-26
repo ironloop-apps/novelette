@@ -44,7 +44,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
 
     func makeUIView(context: Context) -> UICollectionView {
         let coordinator = context.coordinator
-        let view = UICollectionView(frame: .zero, collectionViewLayout: coordinator.makeLayout())
+        let view = ChapterCollectionView(frame: .zero, collectionViewLayout: coordinator.makeLayout())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
@@ -484,6 +484,10 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             }
         }
 
+        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+            if indexPath.section == 0 { PerfProbe.shared.count("list.header") }
+        }
+
         func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
             guard let id = dataSource?.itemIdentifier(for: indexPath) else { return false }
             return states[id] != nil
@@ -506,6 +510,23 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                   let state = states[id], !state.selecting, let menu = parent.menu(id) else { return nil }
             return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { _ in menu }
         }
+    }
+}
+
+/// Names no row for the keyboard's focus to start on; the system then takes one on screen.
+///
+/// Left to itself a collection view names its first cell, and makes it anew when it is scrolled away:
+/// here the page header. A menu opening makes the system look for focus. The header came back to life,
+/// was measured, moved the list and went again; that made SwiftUI replace the open menu, whose new
+/// rows made the system look for focus: about 50 times a second for as long as the menu was open.
+final class ChapterCollectionView: UICollectionView {
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        PerfProbe.shared.count("list.focus")
+        return []
+    }
+
+    override var bounds: CGRect {
+        didSet { if bounds != oldValue { PerfProbe.shared.count("list.moved") } }
     }
 }
 

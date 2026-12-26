@@ -153,6 +153,12 @@ struct NovelDetailPage: View {
     }
 
     var body: some View {
+        // What passes of this page cost and why, for MenuStallTours.
+        let _ = PerfProbe.shared.pass("page") {
+            ["selecting": selecting, "said": said as Any, "check": checkShown as Any, "current": currentShown as Any,
+             "entry": libraryEntry as Any, "list": listKey, "downloads": app.downloads.revision, "busy": busy,
+             "loading": loading, "notice": notice as Any, "wide": wide, "categories": app.categories.count]
+        }
         ChapterListView(
             chapters: shownChapters,
             showChapters: novel != nil || !chapters.isEmpty,
