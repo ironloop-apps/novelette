@@ -66,7 +66,7 @@ struct PeopleView: View {
                 castMap = await ai.mapSource(label: people.label)
             }
             .task(id: "\(castMap?.relations.upto ?? -1) \(people.looks > 0)") { await draw() }
-            .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: leaving)
+            .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: leaving, onLeave: doors.onMapLeave)
         }
         .toolSheet()
     }

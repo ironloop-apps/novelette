@@ -421,8 +421,39 @@ final class AppModel {
     }
 
     /// `visit`: the place is looked up (a search result, a saved word) rather than read on from.
-    func open(book: Publication, at locator: PublicationLocator? = nil, visit: Bool = false, from source: String? = nil) {
-        bookRequest = BookRequest(book: book, jump: locator, visit: visit, zoomSource: source)
+    func open(book: Publication, at locator: PublicationLocator? = nil, visit: Bool = false, from source: String? = nil, castMap: CastMapReturn? = nil) {
+        bookRequest = BookRequest(book: book, jump: locator, visit: visit, zoomSource: source, castMap: castMap)
+    }
+
+    /// "Read", "Continue Reading" or "Read Again", matching the book's own page.
+    func readTitle(for book: Publication) -> String {
+        let again = store.read(Bool.self, key: "book-again:\(book.id)") ?? false
+        let readsAgain = PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again)
+        return BookAction.read.title(started: book.totalProgression != nil, again: readsAgain)
+    }
+
+    /// Opens a book at its saved place, or from the start when Read Again is offered.
+    func openBookReading(_ book: Publication, from source: String? = nil) {
+        let againKey = "book-again:\(book.id)"
+        let again = store.read(Bool.self, key: againKey) ?? false
+        guard PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again) else {
+            open(book: book, from: source)
+            return
+        }
+        if let first = books.package(book.id)?.content.items?.first {
+            store.write(true, key: againKey)
+            open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0), from: source)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let first = (try? await self.api.publicationManifest(book.id))?.readingOrder?.first {
+                self.store.write(true, key: againKey)
+                self.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0), from: source)
+            } else {
+                self.open(book: book, from: source)
+            }
+        }
     }
 
     var lockEnabled: Bool { didSet { defaults.set(lockEnabled, forKey: "lock.enabled") } }
