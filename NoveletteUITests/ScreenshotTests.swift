@@ -302,16 +302,21 @@ class ScreenshotTests: XCTestCase {
 }
 
 final class LibraryTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    /// The Library's way to search: a field under the title on iPhone, on iPad a magnifying glass at
+    /// the top right.
+    private var search: XCUIElement { pad ? app.navigationBars.buttons["Search"].firstMatch : app.searchFields.firstMatch }
+
     func testLibraryTour() {
         launch()
         wait("library.novel.n-ember")
         sleep(1) // covers fade in
         snap("01-library")
         // Everything under the navigation bar shares its left edge.
-        let edge = app.searchFields.firstMatch.frame.minX
+        let edge = (pad ? app.navigationBars.staticTexts["Library"].firstMatch : search).frame.minX
         for (name, x) in [("shelf picker", element("library.shelf").frame.minX),
                           ("first column of covers", leftmostCover())] {
-            XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the search field")
+            XCTAssertEqual(x, edge, accuracy: 1.5, "\(name) should line up with the \(pad ? "title" : "search field")")
         }
 
         // Categories are a menu in the row above the covers, as in Aidoku: the category on show, with a chevron.
@@ -545,13 +550,21 @@ final class LibraryTours: ScreenshotTests {
         // One data folder for both launches, so the relaunch finds what the first one saved.
         let storeSuite = UUID().uuidString
         launch(["-readerTurn", "slide", "-storeSuite", storeSuite])
+        // The value goes on after the first words with how often the page was tapped, which starts
+        // over with each opening.
+        func place() -> (page: String, top: String, shown: Bool) {
+            let e = element("book.page")
+            let value = (e.value as? String) ?? ""
+            let after = value.components(separatedBy: " top=")
+            let top = after.count > 1 ? after[after.count - 1].components(separatedBy: " taps=")[0] : ""
+            return (e.label, top, value.contains("shown=1"))
+        }
         // WebKit can take tens of seconds to start on CI; then fonts load after the first
         // layout, and the place has to survive that reflow.
         func waitForFirstWords() {
             let deadline = Date().addingTimeInterval(45)
             while Date() < deadline {
-                let value = (element("book.page").value as? String) ?? ""
-                if let top = value.components(separatedBy: " top=").last, value.contains(" top="), !top.isEmpty { break }
+                if !place().top.isEmpty { break }
                 sleep(1)
             }
             sleep(4)
@@ -566,14 +579,8 @@ final class LibraryTours: ScreenshotTests {
             XCTAssertTrue(wait("book.page", 40).exists, "the book should open")
             waitForFirstWords()
         }
-        func place() -> (page: String, top: String) {
-            let e = element("book.page")
-            let value = (e.value as? String) ?? ""
-            let top = value.components(separatedBy: " top=").last ?? ""
-            return (e.label, top)
-        }
         // A reading taken while a page or section is still loading is stale: take one that holds.
-        func steadyPlace() -> (page: String, top: String) {
+        func steadyPlace() -> (page: String, top: String, shown: Bool) {
             var last = place()
             for _ in 0..<10 {
                 sleep(2)
@@ -605,6 +612,7 @@ final class LibraryTours: ScreenshotTests {
         print("book place reopened: \(reopened) | \(element("book.page").value ?? "")")
         XCTAssertEqual(reopened.page, left.page, "reopening shows the same page")
         XCTAssertEqual(reopened.top, left.top, "reopening shows the same first words")
+        XCTAssertTrue(left.shown && reopened.shown, "the page shows")
 
         // Turn once more, leave the app straight away, and have it closed in the background.
         tapAt(0.5, 0.88) // back a page (bottom middle)
@@ -620,6 +628,7 @@ final class LibraryTours: ScreenshotTests {
         print("book place after relaunch: \(leftAgain) -> \(relaunched) | \(element("book.page").value ?? "")")
         XCTAssertEqual(relaunched.page, leftAgain.page, "after the app is closed in the background, the same page")
         XCTAssertEqual(relaunched.top, leftAgain.top, "after the app is closed in the background, the same first words")
+        XCTAssertTrue(relaunched.shown, "the page shows")
     }
 
     /// The picker moves between Novels and Books, and the Library reopens on the shelf it was left on.
@@ -671,7 +680,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertFalse(gaps.isEmpty, "Continue Reading shows after a relaunch")
         XCTAssertLessThan((gaps.max() ?? 0) - (gaps.min() ?? 0), 3, "Continue Reading moved while the shelves loaded: \(gaps)")
         snap("02c-books-reopened")
-        XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out on Books")
+        XCTAssertTrue(search.isHittable, "search is out on Books")
         XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is out on Books")
 
         // Away to another tab and back, untouched and after a small drag: the search field stays
@@ -692,7 +701,7 @@ final class LibraryTours: ScreenshotTests {
                 Thread.sleep(forTimeInterval: 0.4)
             }
             snap("02d-library-tab-return-\(round)")
-            XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out after a tab switch (\(round))")
+            XCTAssertTrue(search.isHittable, "search is out after a tab switch (\(round))")
         }
     }
 
@@ -819,7 +828,7 @@ final class LibraryTours: ScreenshotTests {
             print("metrics: loading +\(Int(Date().timeIntervalSince(start)))s | \(element("library.metrics").label)")
             Thread.sleep(forTimeInterval: 1)
         }
-        XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is still out after the server's library arrives")
+        XCTAssertTrue(search.isHittable, "search is still out after the server's library arrives")
         XCTAssertTrue(element("library.shelf").isHittable, "the shelf picker is still out after the server's library arrives")
         snap("01b-library-after-load")
     }
@@ -845,7 +854,7 @@ final class LibraryTours: ScreenshotTests {
                 Thread.sleep(forTimeInterval: 0.3)
             }
             snap("02e-library-resumed-\(shelf)")
-            XCTAssertTrue(app.searchFields.firstMatch.isHittable, "the search field is out after coming back (\(shelf))")
+            XCTAssertTrue(search.isHittable, "search is out after coming back (\(shelf))")
         }
         // Then a cold start on Books with the saved library, the server slow.
         sleep(2)
@@ -866,10 +875,9 @@ final class LibraryTours: ScreenshotTests {
         print("metrics: settled | \(element("library.metrics").label)")
         let picker = element("library.shelf")
         print("metrics: picker \(picker.frame) hittable \(picker.isHittable)")
-        let search = app.searchFields.firstMatch
         let bar = app.navigationBars.firstMatch
         XCTAssertTrue(picker.isHittable, "the shelf picker shows at the top")
-        XCTAssertTrue(search.isHittable, "the search field shows at the top")
+        XCTAssertTrue(search.isHittable, "search shows at the top")
         XCTAssertTrue(bar.staticTexts["Library"].exists, "the large title shows at the top")
         let tall = bar.frame.height
         print("header: at top, bar \(bar.frame) search \(search.frame)")
@@ -880,7 +888,8 @@ final class LibraryTours: ScreenshotTests {
         print("metrics: scrolled | \(element("library.metrics").label)")
         print("header: scrolled, bar \(bar.exists ? "\(bar.frame)" : "gone") search \(search.exists ? "\(search.frame) hittable \(search.isHittable)" : "gone")")
         XCTAssertFalse(picker.exists && picker.isHittable, "the shelf picker scrolls away with the covers")
-        XCTAssertFalse(search.exists && search.isHittable, "the search field tucks away")
+        if pad { XCTAssertTrue(search.isHittable, "the Search button stays in the bar") }
+        else { XCTAssertFalse(search.exists && search.isHittable, "the search field tucks away") }
         XCTAssertTrue(bar.exists && bar.frame.height < tall, "the large title collapses and the bar stays, at \(bar.frame)")
         XCTAssertTrue(wait("library.more").isHittable, "the More button stays in the bar")
         print("header: back to the top")
@@ -890,7 +899,7 @@ final class LibraryTours: ScreenshotTests {
         }
         sleep(2)
         XCTAssertTrue(picker.isHittable, "back at the top, the shelf picker shows")
-        XCTAssertTrue(search.isHittable, "back at the top, the search field shows")
+        XCTAssertTrue(search.isHittable, "back at the top, search shows")
         XCTAssertGreaterThanOrEqual(bar.frame.height, tall - 2, "back at the top, the large title is back, at \(bar.frame)")
         print("metrics: top again | \(element("library.metrics").label)")
         print("header: at top again, bar \(bar.frame)")
@@ -1359,10 +1368,9 @@ final class ReaderTours: ScreenshotTests {
         openFirstNovel()
         wait("novel.read").tap()
         waitForState(containing: "n-ember-c3 " + page(1))
+        // Not further: on iPad the third page is the last, and closing there finishes the chapter.
         tapAt(0.9, 0.5)
         waitForState(containing: page(2))
-        tapAt(0.9, 0.5)
-        waitForState(containing: page(3))
         let paged = place
         XCTAssertGreaterThan(paged.offset, 0, "the paged place is reported: \(element("reader.anchor").label)")
 
@@ -1370,7 +1378,7 @@ final class ReaderTours: ScreenshotTests {
         showControls()
         wait("reader.close", 3).tap()
         wait("novel.read").tap()
-        waitForState(containing: "n-ember-c3 " + page(3))
+        waitForState(containing: "n-ember-c3 " + page(2))
         XCTAssertEqual(place.offset, paged.offset, "reopening in paged keeps the place")
 
         // Aa, timed in the app.
@@ -1396,9 +1404,11 @@ final class ReaderTours: ScreenshotTests {
         }
         snap("28-scroll-same-line")
 
-        // Scroll on, close, reopen: the same line.
+        // Scroll on, close, reopen: the same line. By a slow drag: a flick can reach the chapter's
+        // end on iPad, which finishes it.
         closeReaderSettings()
-        wait("reader.scroll").swipeUp()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(2)
         let moved = place
         // At the chapter's end a swipe moves nothing, and the place stays exactly where it was.
