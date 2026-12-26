@@ -79,9 +79,8 @@ final class ReaderModel {
 
     func backToPlace() async {
         guard let home = look?.home else { return }
-        pendingEnd = nil
         // The look ends once the place is there: without a connection this one would count as read.
-        await open(home, reading: true)
+        await open(home, reading: true, back: true)
     }
     private(set) var details: [String: ChapterDetail] = [:]
     private(set) var images: [String: UIImage] = [:]
@@ -519,12 +518,13 @@ final class ReaderModel {
     private var endSeen: String?
 
     /// Leaving a chapter for another marks it if it was read to its end, or by going on to the next.
-    private func left(_ id: String, for other: String) {
+    private func left(_ id: String, for other: String, back: Bool = false) {
         // One that never came hasn't been read, whatever is gone on to.
         guard details[id] != nil else { return }
         if look != nil {
             // Read to its end and on into the next one: this is where the novel is being read now.
-            guard endSeen == id, next(after: id) == other else { pendingEnd = nil; return }
+            // Gone back to the place isn't that, even where the place is the next one.
+            guard !back, endSeen == id, next(after: id) == other else { pendingEnd = nil; return }
             endLook()
         }
         if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
@@ -554,8 +554,8 @@ final class ReaderModel {
 
     /// `startIfFinished`: a chapter already read to its end opens at the top (chrome Next/Previous),
     /// not on its last page where the saved position would put it.
-    /// `reading`: it is where reading goes on, however far that is.
-    func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false, reading: Bool = false) async {
+    /// `reading`: it is where reading goes on, however far that is. `back`: the place left for a look.
+    func open(_ id: String, atEnd: Bool = false, startIfFinished: Bool = false, reading: Bool = false, back: Bool = false) async {
         showChapters = false
         openGeneration += 1
         let generation = openGeneration
@@ -572,7 +572,7 @@ final class ReaderModel {
             else { couldNot(id, forward: ReadMarks.neighbour(of: id, forward: true, in: chapters)?.id != currentId) }
             return
         }
-        if id != currentId { left(currentId, for: id) }
+        if id != currentId { left(currentId, for: id, back: back) }
         if look?.home == id { endLook() } else if far { beginLook(from: currentId, to: id) }
         lookOffset = nil
         currentId = id

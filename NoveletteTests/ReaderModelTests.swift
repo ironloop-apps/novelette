@@ -130,4 +130,36 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(model.app.progress["n-tide"]?.resumeChapterId, "n-tide-c5")
         XCTAssertEqual(model.app.readingChapter, "n-tide-c5")
     }
+
+    /// The way back fails at the end of what was looked at: going on from there still counts.
+    func testReadingOnAfterTheWayBackFailed() async throws {
+        let server = HeldSample()
+        let model = await reader("n-iron-c12", server, of: "n-iron")
+        await model.start()
+        let home = try XCTUnwrap(model.look?.home)
+        await model.load("n-iron-c13", record: false)
+        model.reachedEnd(of: "n-iron-c12")
+        server.refuse(home)
+        await model.backToPlace()
+        XCTAssertEqual(model.look?.home, home)
+        model.crossed(into: "n-iron-c13")
+        XCTAssertNil(model.look)
+        XCTAssertTrue(model.chapters.first { $0.id == "n-iron-c12" }?.isRead ?? false)
+    }
+
+    /// Back to the place from the end of the chapter right before it: that one was only looked at.
+    func testBackToThePlaceFromTheChapterBeforeIt() async throws {
+        let model = await reader("n-moss-c3", HeldSample(), of: "n-moss")
+        await model.start()
+        await model.open("n-moss-c12", reading: true)
+        XCTAssertNil(model.look)
+        await model.open("n-moss-c6")
+        XCTAssertEqual(model.look?.home, "n-moss-c12")
+        await model.open("n-moss-c11")
+        model.reachedEnd(of: "n-moss-c11")
+        await model.backToPlace()
+        XCTAssertEqual(model.currentId, "n-moss-c12")
+        XCTAssertNil(model.look)
+        XCTAssertFalse(model.chapters.first { $0.id == "n-moss-c11" }?.isRead ?? true)
+    }
 }
