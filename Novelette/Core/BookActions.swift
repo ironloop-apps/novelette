@@ -40,10 +40,10 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
-    /// The menu's words. `started`: Read or Continue Reading.
-    func title(started: Bool) -> String {
+    /// The menu's words. `started`: Read or Continue Reading. `again`: read to its end, and begun anew.
+    func title(started: Bool, again: Bool = false) -> String {
         switch self {
-        case .read: return started ? "Continue Reading" : "Read"
+        case .read: return again ? "Read Again" : started ? "Continue Reading" : "Read"
         case .goTo: return "Go To"
         case .find: return "Find in Book"
         case .catchUp: return "Catch Up"

@@ -121,6 +121,8 @@ struct BookDetailView: View {
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
     @State private var failure: String?
+    /// Begun anew from here before (see readsAgain).
+    @State private var again = false
 
     var body: some View {
         List {
@@ -149,8 +151,8 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 HStack(spacing: 10) {
-                    Button { app.open(book: book, from: zoomSource) } label: {
-                        Label(book.totalProgression == nil ? "Read" : "Continue", systemImage: "book.fill")
+                    Button { begin() } label: {
+                        Label(readsAgain ? "Read Again" : book.totalProgression == nil ? "Read" : "Continue", systemImage: "book.fill")
                             .frame(maxWidth: .infinity).padding(.vertical, 4)
                     }
                     .glassProminentButton()
@@ -222,7 +224,7 @@ struct BookDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     BookActionsMenu(sections: BookActions.sections(facts), started: book.totalProgression != nil,
-                                    credit: ai?.menuCredit, detail: detail, perform: perform)
+                                    credit: ai?.menuCredit, detail: detail, again: readsAgain, perform: perform)
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("bookdetail.more")
@@ -265,6 +267,7 @@ struct BookDetailView: View {
                                  loadTheories: loadDetailTheories,
                                  onAskDismiss: openPendingTool))
         .onAppear {
+            again = app.store.read(Bool.self, key: againKey) ?? false
             makeSessions()
             talk?.reopen()
             theories?.reopen()
@@ -302,6 +305,21 @@ struct BookDetailView: View {
     // MARK: The book's tools
 
     private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
+
+    private var againKey: String { "book-again:\(book.id)" }
+    private var readsAgain: Bool {
+        !readingOrder.isEmpty && PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again)
+    }
+
+    /// Read, Continue or Read Again. Again is from the first page, as if it were picked in Go To: the
+    /// book stays finished.
+    private func begin() {
+        guard readsAgain, let first = readingOrder.first else { return app.open(book: book, from: zoomSource) }
+        again = true
+        app.store.write(true, key: againKey)
+        app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0),
+                 from: zoomSource)
+    }
     private var offersBefore: Bool { app.ai.on(.before) && BeforeLogic.offered(book) && before?.unsupported != true }
 
     /// The volumes before this one: what is told of them, and for an unopened book the others here.
@@ -333,7 +351,7 @@ struct BookDetailView: View {
     /// its own way for an answer still being written.
     private func perform(_ action: BookAction) {
         switch action {
-        case .read: app.open(book: book, from: zoomSource)
+        case .read: begin()
         case .goTo: showContents = true
         case .find: showFind = true
         case .catchUp: showCatchUp = true

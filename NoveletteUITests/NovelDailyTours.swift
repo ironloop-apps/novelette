@@ -341,6 +341,14 @@ final class NovelDailyTours: ScreenshotTests {
         scrollTo("reader.chapter.n-ember-c9").tap()
         waitForState(containing: "n-ember-c9", timeout: 8)
         XCTAssertTrue(wait("ask.back", 5).label.contains("Ch. 3"), element("ask.back").label)
+        let number = app.staticTexts.matching(identifier: "reader.pageNumber").allElementsBoundByIndex.first { app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        XCTAssertNotNil(number, "the page number is under the text")
+        if let number {
+            for id in ["ask.back", "ask.stay"] {
+                // The label is as wide as the page; the number is in its middle.
+                XCTAssertFalse(element(id).frame.intersects(number.frame.insetBy(dx: number.frame.width / 2 - 25, dy: 0)), "\(id) leaves the page number free")
+            }
+        }
         snap("day-16-look")
         // On by the button: still a look.
         showControls()

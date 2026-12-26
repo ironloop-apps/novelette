@@ -204,6 +204,7 @@ final class BookDiscoveryTours: ScreenshotTests {
 
         wait("mood.pick.0").tap()
         XCTAssertTrue(wait("bookdetail.title", 8).exists)
+        if app.staticTexts["Finished"].exists { XCTAssertTrue(element("bookdetail.read").label.contains("Read Again"), element("bookdetail.read").label) }
         snap("mood-04-opened-book")
     }
 

@@ -653,8 +653,65 @@ struct AskReturnPill: View {
     /// Reading here by now: only the buttons, down in the page's margin.
     var compact = false
     var backTitle = "Back to Your Page"
+    /// Over a chapter's page, whose number stands in the middle of the margin under the text: the
+    /// buttons stand on either side of it, no higher than that margin.
+    var besideNumber = false
+    @State private var room: CGFloat = 20
 
     var body: some View {
+        if besideNumber { beside } else { over }
+    }
+
+    private var beside: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                sides("Read On From Here")
+                sides("Read On")
+                sides("Read On", short: true)
+            }
+            .padding(.horizontal, 12)
+            // Their middle on the number's line, which PagedReaderController draws 19 points over the
+            // home indicator's room, or over 12 points where there is none.
+            .padding(.bottom, room > 0 ? -3 : 9)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { room = $0 }
+    }
+
+    /// Both as wide as the wider one, so what is between them is the middle.
+    private func sides(_ on: String, short: Bool = false) -> some View {
+        EvenSides(gap: 88) {
+            if let back {
+                slim(back, id: "ask.back") {
+                    if short { Image(systemName: "arrow.uturn.backward") } else { Label(backTitle, systemImage: "arrow.uturn.backward") }
+                }
+                .accessibilityLabel(backTitle)
+            } else {
+                Color.clear.frame(width: 0, height: 0)
+            }
+            slim(stay, id: "ask.stay") { Text(on) }.accessibilityLabel("Read On From Here")
+        }
+        // The margin is as high as it is at any text size.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func slim(_ action: @escaping () -> Void, id: String, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) {
+            label()
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .glassSurface(in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    private var over: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if back != nil, !compact {
@@ -690,6 +747,22 @@ struct AskReturnPill: View {
         .buttonStyle(.plain)
         .glassSurface(in: Capsule(), interactive: true)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// Two views on either side of the middle, `gap` apart, each against it.
+private struct EvenSides: Layout {
+    var gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: 2 * (sizes.map(\.width).max() ?? 0) + gap, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        subviews[0].place(at: CGPoint(x: bounds.midX - gap / 2, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: bounds.midX + gap / 2, y: bounds.midY), anchor: .leading, proposal: .unspecified)
     }
 }
 

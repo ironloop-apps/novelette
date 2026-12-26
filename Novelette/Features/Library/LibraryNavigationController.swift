@@ -50,10 +50,14 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
             .environment(\.router, router))
     }
 
-    /// Presents a SwiftUI sheet above whatever is showing (the search, another sheet).
+    /// Presents a SwiftUI sheet above whatever is showing (the search, another sheet). `page`: as large
+    /// as a page on iPad, not a small form. What the view says of its size (`pageSheet`) counts only
+    /// where SwiftUI presents it.
     @discardableResult
-    func presentSheet(_ view: some View, detents: [UISheetPresentationController.Detent] = [.large()]) -> UIViewController {
+    func presentSheet(_ view: some View, detents: [UISheetPresentationController.Detent] = [.large()], page: Bool = false) -> UIViewController {
         let sheet = UIHostingController(rootView: hosted(view))
+        // Before the sheet's controller is asked for: it is made for the style.
+        if page { sheet.modalPresentationStyle = .pageSheet }
         sheet.sheetPresentationController?.detents = detents
         var top: UIViewController = self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }

@@ -114,9 +114,19 @@ struct ReaderScreen: View {
                 ChapterProgressLine(model: model, palette: palette)
             }
             if let look = model.look, model.trouble == nil, model.waitingText == nil, !model.isLoading {
-                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.lookMoved, backTitle: "Back to \(look.label)")
+                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.lookMoved, backTitle: "Back to \(look.label)",
+                              besideNumber: model.shownMode == .paged)
                     .readerPanelScheme(palette)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            // Over the chapter's name at the top, where a page has room; the bar takes it with the controls.
+            if model.look != nil, !model.lookMoved, model.shownMode == .paged, !controlsShown {
+                Text("Just looking · your place is kept")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(palette.secondary))
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .accessibilityIdentifier("ask.looking")
+                    .transition(.opacity)
             }
             if let trouble = model.trouble { ReaderTrouble(model: model, trouble: trouble).readerPanelScheme(palette) }
             if let text = model.waitingText { ReaderWaiting(text: text).readerPanelScheme(palette) }

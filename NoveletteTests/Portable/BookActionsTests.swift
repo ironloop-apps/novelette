@@ -27,6 +27,17 @@ final class BookActionsTests: XCTestCase {
         XCTAssertEqual(actions(facts, .book), [.finish, .startOver, .download])
     }
 
+    func testAFinishedBookIsReadAgain() {
+        func again(_ finished: Bool, _ progress: Double?, _ again: Bool = false) -> Bool { PlaceLogic.readsAgain(finished: finished, progress: progress, again: again) }
+        XCTAssertTrue(again(true, 1))
+        XCTAssertTrue(again(true, 0.92), "finished before the pages after the story")
+        XCTAssertFalse(again(true, 0.3), "begun anew: read on from there")
+        XCTAssertFalse(again(true, 0.92, true), "also near the end the second time")
+        XCTAssertTrue(again(true, 1, true))
+        XCTAssertFalse(again(false, 0.98))
+        XCTAssertFalse(again(true, nil), "without a place it opens at the start anyway")
+    }
+
     func testABookNotBegunOffersOnlyWhatNeedsNoPlace() {
         var facts = page(started: false)
         facts.inSeries = true
@@ -36,6 +47,7 @@ final class BookActionsTests: XCTestCase {
         XCTAssertEqual(actions(facts, .book), [.finish, .download], "nothing to start over")
         XCTAssertEqual(BookAction.read.title(started: false), "Read")
         XCTAssertEqual(BookAction.read.title(started: true), "Continue Reading")
+        XCTAssertEqual(BookAction.read.title(started: true, again: true), "Read Again")
 
         facts.inSeries = false
         XCTAssertEqual(actions(facts, .understand), [], "nothing to catch up on before the first page")

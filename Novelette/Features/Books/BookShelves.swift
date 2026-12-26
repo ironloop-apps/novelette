@@ -567,13 +567,13 @@ private struct BookShelvesBody: View {
         if let nav = RootTabBarController.current?.library {
             switch tool {
             case .next:
-                nav.presentSheet(NextReadSheet(openBook: openBook), detents: [.large()])
+                nav.presentSheet(NextReadSheet(openBook: openBook), page: true)
             case .search:
                 nav.presentSheet(BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
-                }, detents: [.large()])
+                }, page: true)
             case .year:
-                nav.presentSheet(YearInBooksSheet(openBook: openBook), detents: [.large()])
+                nav.presentSheet(YearInBooksSheet(openBook: openBook), page: true)
             }
         } else {
             fallbackTool = tool

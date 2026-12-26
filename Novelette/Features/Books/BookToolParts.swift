@@ -61,6 +61,8 @@ struct BookActionsMenu: View {
     /// A short line under an entry: that something new waits. None is ever greyed: it opens, and
     /// what it opens says why it is empty.
     var detail: (BookAction) -> String? = { _ in nil }
+    /// Read begins a finished book anew.
+    var again = false
     let perform: (BookAction) -> Void
 
     var body: some View {
@@ -78,7 +80,7 @@ struct BookActionsMenu: View {
             Button(role: action.destructive ? .destructive : nil) {
                 perform(action)
             } label: {
-                Label(action.title(started: started), systemImage: action.icon)
+                Label(action.title(started: started, again: again), systemImage: action.icon)
                 if let line = detail(action) { Text(line) }
             }
             .accessibilityIdentifier("book.\(action.rawValue)")

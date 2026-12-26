@@ -128,6 +128,13 @@ enum PlaceLogic {
     /// last page then doesn't mean it has been read; the end card asks.
     static func skips(from: Double, to: Double) -> Bool { to - from > 0.1 }
 
+    /// Whether a finished book's button begins it anew: while its place is where the story ended, which
+    /// can be some way before the last page. `again`: begun anew here before, so a place near the end
+    /// is read on from until the end itself.
+    static func readsAgain(finished: Bool, progress: Double?, again: Bool) -> Bool {
+        finished && (progress ?? 0) >= (again ? 0.995 : 0.9)
+    }
+
     /// The progress to send. The server counts a book as finished from 99 %, which in a long one is
     /// a dozen pages before its ending; only the end itself may read as that.
     static func sent(_ total: Double, atEnd: Bool) -> Double { atEnd ? 1 : min(total, 0.989) }

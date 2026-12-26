@@ -222,7 +222,7 @@ final class LibraryViewController: UIViewController {
     private lazy var shelvesHost: UIHostingController<AnyView> = {
         let host = UIHostingController(rootView: AnyView(BookShelvesView(
             openBook: { [weak self] book in self?.openBookPage(book) },
-            openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
+            openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book), page: true) },
             openActive: { [weak self] in
                 guard let self else { return }
                 let gets = self.app.shelves.gets
@@ -253,7 +253,7 @@ final class LibraryViewController: UIViewController {
         guard let navigation else { return }
         let search = DiscoverSearch()
         let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(search: search, open: { [weak navigation] book in
-            navigation?.presentSheet(DiscoverBookSheet(book: book))
+            navigation?.presentSheet(DiscoverBookSheet(book: book), page: true)
         })))
         page.navigationItem.largeTitleDisplayMode = .never
         let field = UISearchController(searchResultsController: nil)
@@ -519,13 +519,13 @@ final class LibraryViewController: UIViewController {
             DispatchQueue.main.async {
                 navigation.presentSheet(BookFindView(session: app.shelves.find, openPassage: { BookShelvesView.look(in: $0, app: app) }, answers: true) { result in
                     BookShelvesView.look(at: result, app: app)
-                })
+                }, page: true)
             }
         case "next_read" where app.shelves.shows(.nextRead):
             guard !AnswersOnScreen.shows(event.type) else { return }
             comeForward()
             DispatchQueue.main.async { [weak self] in
-                navigation.presentSheet(NextReadSheet { [weak self] book in self?.openBookPage(book) })
+                navigation.presentSheet(NextReadSheet { [weak self] book in self?.openBookPage(book) }, page: true)
             }
         case "ask", "explain", "lost", "talk", "theory", "afterword":
             guard !AnswersOnScreen.shows(event.type), let id = event.publicationId,
