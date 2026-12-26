@@ -1,7 +1,7 @@
 import UIKit
 
 /// The keyboard for a reader's pages: arrows and the space bar move through the chapter, ⌘ with an
-/// arrow changes chapter, ⌘[ or Escape closes. iPadOS lists them when ⌘ is held.
+/// arrow changes chapter, ⌘[, ⌘W or Escape closes. iPadOS lists them when ⌘ is held.
 class ReaderKeyController: UIViewController {
     let model: ReaderModel
 
@@ -57,6 +57,7 @@ class ReaderKeyController: UIViewController {
             UIKeyCommand(title: "Previous Chapter", action: #selector(keyPreviousChapter), input: back, modifierFlags: .command),
             // Back, as in Apple's apps. Escape too, though the simulator never delivers it to the page.
             UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
+            UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
         ]
         // Otherwise the text view and iPadOS's focus movement take the arrows and the space bar.

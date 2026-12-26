@@ -110,6 +110,8 @@ struct ReaderScreen: View {
             } else if model.current == nil, let error = model.loadError {
                 errorView(error)
             }
+            // The page has the keys once there is one.
+            if model.current == nil { ReaderCloseKeys(close: leave) }
             if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ChapterProgressLine(model: model, palette: palette)
             }

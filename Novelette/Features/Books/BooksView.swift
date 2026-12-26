@@ -3703,7 +3703,11 @@ struct BookReaderView: View {
         return min(max(0, words.maxY + 20 - top), max(0, words.minY - 70))
     }
 
-    @ViewBuilder private var waiting: some View {
+    private var waiting: some View {
+        Group { loadingOrFailed }.background { ReaderCloseKeys(close: close) }
+    }
+
+    @ViewBuilder private var loadingOrFailed: some View {
         if let error = model?.error {
             ContentUnavailableView {
                 Label("Couldn't open the book", systemImage: "book.closed")
@@ -4453,6 +4457,7 @@ final class BookWKWebView: WKWebView {
             UIKeyCommand(title: "Previous Chapter", action: #selector(keyPreviousSection), input: back, modifierFlags: .command),
             UIKeyCommand(title: "Find in Book", action: #selector(keyFind), input: "f", modifierFlags: .command),
             UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
+            UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
         ]
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }

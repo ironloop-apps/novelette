@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Escape, ⌘[ and ⌘W while a chapter or a book is still loading, or couldn't be: no page has the keys yet.
+struct ReaderCloseKeys: View {
+    let close: () -> Void
+
+    var body: some View {
+        Group {
+            Button("Close", action: close).keyboardShortcut(.cancelAction)
+            Button("Close", action: close).keyboardShortcut("[", modifiers: .command)
+            Button("Close", action: close).keyboardShortcut("w", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// The reader's controls as standard bars, shared by the chapter reader and the book reader:
 /// close, contents, settings along the top with the title; previous, progress, next along
 /// the bottom, as in Apple Books. The system draws and animates the bars.

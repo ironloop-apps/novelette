@@ -1263,6 +1263,19 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again")
     }
 
+    /// The same from a keyboard. (The simulator doesn't deliver Escape, which is on the same buttons.)
+    func testKeyboardClosesWhileLoading() {
+        for key in ["[", "w"] {
+            launch(["-slowChapters"])
+            openFirstNovel()
+            wait("novel.read").tap()
+            XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
+            sleep(1)
+            app.typeKey(key, modifierFlags: .command)
+            XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "Command-\(key) closes while loading | app: \(perf)")
+        }
+    }
+
     /// Paged -> scroll -> paged lands on the same page, and a theme change neither moves
     /// the page nor hides the controls.
     func testModeSwitchKeepsPlace() {
