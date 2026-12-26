@@ -6,6 +6,7 @@ struct ReaderScreen: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: ReaderModel
+    @State private var pageSize = CGSize.zero
 
     /// iPad full screen: the settings are a popover from their button.
     /// iPad only: a Plus or Pro Max phone turned sideways is regular width too, and a sheet
@@ -71,7 +72,7 @@ struct ReaderScreen: View {
             app.novelReaderClosed()
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
-            ReaderSettingsSheet(copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
+            ReaderSettingsSheet(page: pageSize, copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
                 .readerPanelPresentation()
                 .readerPanelScheme(palette)
                 .readerSheetSurface(palette)
@@ -98,6 +99,7 @@ struct ReaderScreen: View {
                 .id(model.shownMode)
                 // A mode switch crossfades: the new view is already laid out at the same line.
                 .transition(.opacity)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
                 .ignoresSafeArea()
             }
             if model.isLoading {
@@ -160,7 +162,7 @@ struct ReaderScreen: View {
             next: { Task { await model.next() } },
             popovers: wide ? .init(
                 settingsShown: $model.showSettings,
-                settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil,
+                settings: { AnyView(ReaderSettingsSheet(page: pageSize, copyText: { [model] in model.plainText() }).environment(app)) }) : nil,
             more: model.current == nil ? nil : .init(id: "reader.more", items: { AnyView(chapterActions) }))
     }
 
@@ -210,6 +212,8 @@ struct ReaderScreen: View {
 struct ReaderSettingsSheet: View {
     /// Over a book's page, not a chapter's.
     var books = false
+    /// The size of that page.
+    var page: CGSize? = nil
     /// The chapter's text, built only when copied (it renders the whole chapter).
     var copyText: (() -> String)? = nil
     /// As a sheet (iPhone), a Done button closes it; a popover closes on a tap outside.
@@ -218,7 +222,7 @@ struct ReaderSettingsSheet: View {
     /// A standard system sheet: the system's background, corners and resizing, nothing drawn on top.
     var body: some View {
         NavigationStack {
-            ReaderSettingsForm(books: books, copyText: copyText)
+            ReaderSettingsForm(books: books, page: page, copyText: copyText)
                 .readerSurfaceInside()
                 .toolbar {
                     if let done {
@@ -244,6 +248,8 @@ struct ReaderSettingsForm: View {
     /// Over a book's page or a chapter's: only what does something there. Nil in Settings, for both.
     var books: Bool? = nil
     private var forBook: Bool { books == true }
+    /// The page it is shown over; nil in Settings.
+    var page: CGSize? = nil
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
     var copyText: (() -> String)? = nil
@@ -300,14 +306,26 @@ struct ReaderSettingsForm: View {
                     Toggle("Justify", isOn: $app.reader.justify)
                 }
                 Section("Layout") {
-                    Stepper(value: $app.reader.margin, in: 8...56, step: 4) {
-                        LabeledContent("Margins", value: "\(Int(app.reader.margin))")
+                    // The iPhone app is portrait only, and narrower than any of its lines could be.
+                    let shown = UIDevice.current.userInterfaceIdiom == .pad ? app.reader.widthControls(on: pages) : .init(margins: true, portrait: true)
+                    if shown.line {
+                        let now = app.reader.lineLength ?? ReaderSettings.comfortableLine
+                        Stepper(label: {
+                            LabeledContent("Line length", value: app.reader.fillsTheWidth(on: pages) ? "Full width" : "About \(now) characters")
+                        }, onIncrement: step(longer: true), onDecrement: step(longer: false))
+                        .accessibilityIdentifier("settings.lineLength")
                     }
-                    Stepper(value: $app.reader.widthPortrait, in: 0.5...1, step: 0.05) {
-                        LabeledContent("Text width, portrait", value: "\(Int(app.reader.widthPortrait * 100))%")
+                    if shown.margins {
+                        Stepper(value: $app.reader.margin, in: 8...56, step: 4) {
+                            LabeledContent("Margins", value: "\(Int(app.reader.margin))")
+                        }
                     }
-                    // The iPhone app is portrait only; two pages in landscape overrides landscape text width.
-                    if UIDevice.current.userInterfaceIdiom == .pad, !(app.reader.mode == .paged && app.reader.twoPages) {
+                    if shown.portrait {
+                        Stepper(value: $app.reader.widthPortrait, in: 0.5...1, step: 0.05) {
+                            LabeledContent("Text width, portrait", value: "\(Int(app.reader.widthPortrait * 100))%")
+                        }
+                    }
+                    if shown.landscape {
                         Stepper(value: $app.reader.widthLandscape, in: 0.4...1, step: 0.05) {
                             LabeledContent("Text width, landscape", value: "\(Int(app.reader.widthLandscape * 100))%")
                         }
@@ -415,6 +433,19 @@ struct ReaderSettingsForm: View {
                 }
             }
             .readerCards()
+    }
+
+    /// The page on screen, or in Settings both that the iPad can have.
+    private var pages: [CGSize] {
+        if let page, page.width > 0 { return [page] }
+        let window = RootTabBarController.current?.view.bounds.size ?? CGSize(width: 1024, height: 1366)
+        return [window, CGSize(width: window.height, height: window.width)]
+    }
+
+    /// Nil at the end, which greys the button.
+    private func step(longer: Bool) -> (() -> Void)? {
+        guard let length = app.reader.lineLength(longer: longer, on: pages) else { return nil }
+        return { app.reader.lineLength = length }
     }
 
     /// A small A and a large one, as in Apple Books: the setting changed most, so it comes first.

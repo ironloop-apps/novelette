@@ -38,7 +38,7 @@ struct SettingsView: View {
     private static let server = SettingsPage("connection", "Server", "server.rack", .blue, ["Address", "API key", "Test & Save", "Clear Credentials"]) { ConnectionSettingsView() }
     private static let reading: [SettingsPage] = [
         SettingsPage("reader", "Reading", "textformat.size", .orange,
-                     ["Paged", "Scroll", "Theme", "Font", "Size", "Line spacing", "Paragraph spacing", "Letter spacing", "Justify", "Margins", "Text width",
+                     ["Paged", "Scroll", "Theme", "Font", "Size", "Line spacing", "Paragraph spacing", "Letter spacing", "Justify", "Margins", "Text width", "Line length",
                       "Page turn", "Swipe to turn pages", "Right-to-left", "Page breaks", "Page numbers", "Progress bar", "Mark read on the last page",
                       "Load the next chapter ahead", "Two pages in landscape", "Tap zones"]) { ReaderSettingsForm() },
         SettingsPage("display", "Display & Theme", "paintpalette.fill", .purple,

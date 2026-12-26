@@ -398,4 +398,38 @@ final class PadLayoutTours: ScreenshotTests {
         }
         wait("chapters.done").tap()
     }
+
+    /// Upright one control sets how long a line is; with two pages on its side the margins do.
+    func testLineLength() throws {
+        try needsPad()
+        launch()
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state", 10)
+        func line() -> CGFloat {
+            app.descendants(matching: .any).matching(identifier: "reader.pageText").allElementsBoundByIndex.map(\.frame.width).max() ?? 0
+        }
+        let before = line()
+        showControls()
+        wait("reader.settings").tap()
+        let row = scrollTo("settings.lineLength").frame
+        let longer = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Increment' OR identifier CONTAINS 'Increment'")).allElementsBoundByIndex
+            .first { abs($0.frame.midY - row.midY) < 20 }
+        guard let longer else { return XCTFail("the control has no +") }
+        for _ in 0..<4 { longer.tap() }
+        sleep(1)
+        snap("pad-line-length-p")
+        XCTAssertGreaterThan(line(), before + 100, "four steps make the lines on the page longer")
+        dismissPopover()
+        sleep(1)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        showControls()
+        wait("reader.settings").tap()
+        scrollTo("settings.turn")
+        sleep(1)
+        XCTAssertFalse(element("settings.lineLength").exists, "two pages: the margins set the lines")
+        snap("pad-line-length-l")
+        dismissPopover()
+    }
 }

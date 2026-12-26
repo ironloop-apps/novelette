@@ -2592,9 +2592,10 @@ enum BookHTML {
         // --w is the text column: a fraction of the screen per orientation, minus margins,
         // and never wider than the readable width (an iPad line would otherwise run past 110 characters).
         let readable = Int(settings.readableWidth)
+        let upright = settings.lineLength == nil ? settings.widthPortrait : 1, flat = settings.lineLength == nil ? settings.widthLandscape : 1
         let widths = """
-        :root { --w: min(calc(\(Int(settings.widthPortrait * 100))vw - \(2 * m)px), \(readable)px); }
-        @media (orientation: landscape) { :root { --w: min(calc(\(Int(settings.widthLandscape * 100))vw - \(2 * m)px), \(readable)px); } }
+        :root { --w: min(calc(\(Int(upright * 100))vw - \(2 * m)px), \(readable)px); }
+        @media (orientation: landscape) { :root { --w: min(calc(\(Int(flat * 100))vw - \(2 * m)px), \(readable)px); } }
         """
         // Columns step exactly one screen: column + gap = 100vw. A spread puts two columns on a screen.
         let spread = settings.mode == .paged && settings.twoPages ? """
@@ -3563,7 +3564,7 @@ struct BookReaderView: View {
     @State private var leftMap: CastMapReturn?
     /// Whether the menu has the Cast Map: as it was when the controls came up, so that an open menu never changes.
     @State private var mapInMenu = false
-    @State private var pageHeight: CGFloat = 0
+    @State private var pageSize = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: the settings, a name's card and a margin note are popovers where they were asked for.
@@ -3683,7 +3684,7 @@ struct BookReaderView: View {
                     personCard(selection, model)
                 }
                 .modifier(NotePopover(model: model, wide: wide, card: noteCard))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
                 // The low sheet on iPhone comes up over the foot of the page: words there move clear of it.
                 .offset(y: -lift(model.whoSelection?.rect ?? model.openedNote?.words))
                 .ignoresSafeArea()
@@ -3770,9 +3771,9 @@ struct BookReaderView: View {
 
     private static let cardHeight: CGFloat = 340
     private func lift(_ words: CGRect?) -> CGFloat {
-        guard !wide, let words, pageHeight > 0 else { return 0 }
+        guard !wide, let words, pageSize.height > 0 else { return 0 }
         // The sheet's own height, and the strip under it by the home indicator.
-        let top = pageHeight - Self.cardHeight - 40
+        let top = pageSize.height - Self.cardHeight - 40
         // Never so far that the words go off the top.
         return min(max(0, words.maxY + 20 - top), max(0, words.minY - 70))
     }
@@ -3948,7 +3949,7 @@ struct BookReaderView: View {
                 contentsPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
-                ReaderSettingsSheet(books: true, done: { showSettings = false })
+                ReaderSettingsSheet(books: true, page: pageSize, done: { showSettings = false })
                     .readerPanelPresentation()
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
@@ -4103,7 +4104,7 @@ struct BookReaderView: View {
             chapterButtons: true,
             popovers: wide ? .init(
                 settingsShown: $showSettings,
-                settings: { AnyView(ReaderSettingsSheet(books: true).environment(app)) }) : nil,
+                settings: { AnyView(ReaderSettingsSheet(books: true, page: pageSize).environment(app)) }) : nil,
             catchUp: model?.offerCatchUp == true ? { showCatchUp = true } : nil,
             more: aiMenu)
     }

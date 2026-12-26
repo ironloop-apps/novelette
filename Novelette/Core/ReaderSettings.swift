@@ -91,6 +91,9 @@ struct ReaderSettings: Codable, Equatable {
     /// Text column width as a fraction of the screen, per orientation.
     var widthPortrait: Double = 1
     var widthLandscape: Double = 0.7
+    /// iPad: the longest line, in characters, in place of the two above. Nil until it is chosen: then those
+    /// hold, up to a comfortable line.
+    var lineLength: Int? = nil
     /// Per-theme background and text overrides (hex).
     var themeColors: [String: ThemeColors] = [:]
     /// Seconds before the controls hide themselves; 0 keeps them until tapped.
@@ -131,6 +134,7 @@ struct ReaderSettings: Codable, Equatable {
         keepAwake = v(.keepAwake, d.keepAwake); showProgress = v(.showProgress, d.showProgress)
         paragraphSpacing = v(.paragraphSpacing, d.paragraphSpacing); letterSpacing = v(.letterSpacing, d.letterSpacing)
         widthPortrait = v(.widthPortrait, d.widthPortrait); widthLandscape = v(.widthLandscape, d.widthLandscape)
+        lineLength = try? c.decodeIfPresent(Int.self, forKey: .lineLength)
         themeColors = v(.themeColors, d.themeColors); autoHide = v(.autoHide, d.autoHide)
         markReadOnNext = v(.markReadOnNext, d.markReadOnNext)
         // The single "mark read at end" switch from earlier builds seeds both of its successors.
@@ -152,7 +156,7 @@ struct ReaderSettings: Codable, Equatable {
         BookChange(page: mode != new.mode || turn != new.turn || swipe != new.swipe || rightToLeft != new.rightToLeft || wholeBook != new.wholeBook,
                    text: font != new.font || fontSize != new.fontSize || lineSpacing != new.lineSpacing || justify != new.justify
                        || paragraphSpacing != new.paragraphSpacing || letterSpacing != new.letterSpacing || margin != new.margin
-                       || widthPortrait != new.widthPortrait || widthLandscape != new.widthLandscape || twoPages != new.twoPages,
+                       || widthPortrait != new.widthPortrait || widthLandscape != new.widthLandscape || lineLength != new.lineLength || twoPages != new.twoPages,
                    colours: theme != new.theme || themeColors != new.themeColors)
     }
 
@@ -161,16 +165,61 @@ struct ReaderSettings: Codable, Equatable {
     func fontSize(stepped by: Double) -> Double { min(max(fontSize + by, Self.fontSizes.lowerBound), Self.fontSizes.upperBound) }
 
     /// The column width fraction for a view of this size.
-    func widthFraction(for size: CGSize) -> CGFloat { CGFloat(size.width > size.height ? widthLandscape : widthPortrait) }
+    func widthFraction(for size: CGSize) -> CGFloat {
+        lineLength != nil ? 1 : CGFloat(size.width > size.height ? widthLandscape : widthPortrait)
+    }
 
     /// The widest comfortable text column at this font size, about 70 characters (as
     /// Apple's readable width): on an iPad a full-width line runs past 110.
-    var readableWidth: CGFloat { CGFloat(fontSize) * 34 }
+    var readableWidth: CGFloat {
+        let comfortable = CGFloat(fontSize) * 34
+        return lineLength.map { comfortable * CGFloat($0) / CGFloat(Self.comfortableLine) } ?? comfortable
+    }
+    static let comfortableLine = 70
 
     /// The text column for a screen: the chosen fraction of the available width,
     /// never wider than the readable width.
     func columnWidth(available: CGFloat, size: CGSize) -> CGFloat {
         min(available * widthFraction(for: size), readableWidth)
+    }
+
+    // MARK: What sets the width of the text on an iPad
+
+    /// The settings that do something there. On a page wider than a comfortable line neither the margins
+    /// nor the two fractions did: the longest line decides, so that is what is offered.
+    struct WidthControls: Equatable { var line = false, margins = false, portrait = false, landscape = false }
+
+    private func facingPages(on page: CGSize) -> Bool { mode == .paged && twoPages && page.width > page.height && page.width >= 900 }
+
+    private func room(on page: CGSize) -> CGFloat { page.width - 2 * CGFloat(margin) }
+
+    /// `pages`: the size of the page on screen, or both that it can have.
+    func widthControls(on pages: [CGSize]) -> WidthControls {
+        var shown = WidthControls()
+        for page in pages {
+            let room = room(on: page)
+            if facingPages(on: page) { shown.margins = true }
+            else if lineLength != nil {
+                shown.line = true
+                if readableWidth >= room { shown.margins = true }
+            } else if room * widthFraction(for: page) > readableWidth { shown.line = true }
+            else {
+                shown.margins = true
+                if page.width > page.height { shown.landscape = true } else { shown.portrait = true }
+            }
+        }
+        return shown
+    }
+
+    /// A step up or down; nil at the end. No longer than the widest of the pages has room for.
+    func lineLength(longer: Bool, on pages: [CGSize]) -> Int? {
+        let now = lineLength ?? Self.comfortableLine
+        if longer { return fillsTheWidth(on: pages) ? nil : now + 5 }
+        return now > 40 ? now - 5 : nil
+    }
+
+    func fillsTheWidth(on pages: [CGSize]) -> Bool {
+        readableWidth >= pages.filter { !facingPages(on: $0) }.map { room(on: $0) }.max() ?? 0
     }
 
     static let storageKey = "reader.settings.v1"
