@@ -88,6 +88,7 @@ struct BookDetailView: View {
     @State private var showAfterword = false
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
+    @State private var noMap = false
     @State private var afterword: BriefSession?
     @State private var clues: ClueSession?
     /// A passage was opened from the ending: closing the book comes back to it.
@@ -236,7 +237,7 @@ struct BookDetailView: View {
             try? await Task.sleep(nanoseconds: 600_000_000)
             if !Task.isCancelled { BookWebWarm.shared.prepare(app) }
         }
-        .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors)
+        .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors, none: $noMap)
         .onChange(of: app.ai.on(.connections)) { _, on in if !on { castMap = nil } }
         .sheet(isPresented: $showAfterword) {
             EndingView(book: book, finished: book.finished == true, finish: {}, ending: afterword, start: { afterword?.startAfterword(book.id) }, clues: clues,
@@ -384,7 +385,7 @@ struct BookDetailView: View {
         if asking?.offered != true { features.subtract(AIFeature.ask.together) }
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
                                inSeries: SeriesLogic.state(earlierBooks) != .none, hasContents: !navigation.isEmpty,
-                               timelineReady: timeline?.isReady == true,
+                               timelineReady: timeline?.isReady == true, mapReady: ai?.mapped == true, mapKnown: ai?.mapKnown == true,
                                offline: BookOfflineState.of(book, in: app.books))
     }
 
@@ -409,6 +410,7 @@ struct BookDetailView: View {
         case .find: showFind = true
         case .catchUp: showCatchUp = true
         case .who: showWho = true
+        case .castMap: openCastMap()
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .theories, .timeline: tool = BookTool(action)
@@ -494,13 +496,13 @@ struct BookDetailView: View {
         })
     }
 
-    /// From a card in Catch Up; People has the map over its own list.
-    private func openCastMap(on person: String) {
+    /// From the menu and the strip, and on somebody from a card in Catch Up; People has the map over
+    /// its own list.
+    private func openCastMap(on person: String? = nil) {
         guard let ai else { return }
         Task {
-            await ai.loadRelations()
-            castMap = CastMapSource.make(relations: ai.relations, who: ai.who, start: person, label: sectionLabel)
-            if castMap != nil { showCastMap = true }
+            castMap = await ai.mapSource(start: person, label: sectionLabel)
+            if castMap == nil { noMap = true } else { showCastMap = true }
         }
     }
 
@@ -3390,6 +3392,8 @@ struct BookReaderView: View {
     @State private var timelineSection: Int?
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
+    /// Whether the menu has the Cast Map: as it was when the controls came up, so that an open menu never changes.
+    @State private var mapInMenu = false
     @State private var pageHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -3655,7 +3659,9 @@ struct BookReaderView: View {
                 }
             }
             .onChange(of: model?.userNavigated ?? false) { _, moved in if moved { model?.ai?.dismissCard() } }
+            .onChange(of: model?.ai?.mapped ?? false) { _, there in if model?.chrome != true { mapInMenu = there } }
             .onChange(of: model?.chrome ?? false) { _, shown in
+                mapInMenu = model?.ai?.mapped ?? false
                 guard shown, let model else { return }
                 model.ai?.retryIfFailed()
                 // Who is on this page, so that People opens with them in place.
@@ -3672,7 +3678,7 @@ struct BookReaderView: View {
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
                 ScreenAwake.release()
-                // Only covered (the Cast Map is full screen): what is open here goes on.
+                // Only covered (a picture is full screen): what is open here goes on.
                 if ReaderHostingController.isOpen(request.id) { model?.save(); return }
                 model?.ask?.close()
                 model?.talk?.close()
@@ -3932,7 +3938,7 @@ struct BookReaderView: View {
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
-                               timelineReady: model.offerTimeline, newExplanation: model.offerExplain && model.ask?.newExplanation != nil,
+                               timelineReady: model.offerTimeline, mapReady: mapInMenu, newExplanation: model.offerExplain && model.ask?.newExplanation != nil,
                                offline: BookOfflineState.of(model.book, in: app.books))
     }
 
@@ -3950,6 +3956,7 @@ struct BookReaderView: View {
         case .find: showFind = true
         case .catchUp: showCatchUp = true
         case .who: showWho = true
+        case .castMap: openCastMap()
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .theories, .timeline: tool = BookTool(action)
@@ -3963,13 +3970,13 @@ struct BookReaderView: View {
         }
     }
 
-    private func openCastMap(on person: String) {
+    private func openCastMap(on person: String? = nil) {
         guard let model, let ai = model.ai else { return }
         Task {
-            await ai.loadRelations()
-            guard let who = ai.who, !panelOpen else { return }
-            castMap = CastMapSource.make(relations: ai.relations, who: who, start: person, label: { model.sectionLabel(position: $0) })
-            if castMap == nil { model.say("No connections to map so far") } else { showCastMap = true }
+            let source = await ai.mapSource(start: person, label: { model.sectionLabel(position: $0) })
+            guard !panelOpen else { return }
+            castMap = source
+            if source == nil { model.say("No connections to map so far") } else { showCastMap = true }
         }
     }
 

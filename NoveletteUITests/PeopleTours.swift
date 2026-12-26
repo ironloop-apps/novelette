@@ -188,7 +188,7 @@ final class PeopleTours: ScreenshotTests {
 
     // MARK: People
 
-    /// Who is on this page first, then in this chapter; places on their own side; the map one tap away.
+    /// Who is on this page first, then in this chapter; places on their own side.
     func testPeopleOnThisPageFirst() {
         launch(["-castDemo", "-readerTheme", "sepia"])
         openBookPage()
@@ -224,7 +224,7 @@ final class PeopleTours: ScreenshotTests {
         sleep(1)
         snap("people-23-eighty-dark")
         wait("people.map").tap()
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20), "the map, on whoever this page is about")
+        waitForTheMap()
         wait("castmap.done").tap()
         XCTAssertTrue(wait("who.list", 6).exists, "over the list, which is still there")
     }
@@ -340,213 +340,505 @@ final class PeopleTours: ScreenshotTests {
 
     // MARK: The Cast Map
 
-    private func openMap(_ more: [String] = []) {
-        launch(["-cast", "25"] + more)
-        openBookPage()
-        openReader()
-        openMapFromPeople()
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        super.tearDown()
     }
 
-    /// One tap from the People list, over it.
+    /// The iPad upright and on its side; an iPhone is read upright.
+    private var sides: [UIDeviceOrientation] { pad ? [.portrait, .landscapeLeft] : [.portrait] }
+    private func turn(_ side: UIDeviceOrientation) {
+        guard XCUIDevice.shared.orientation != side else { return }
+        XCUIDevice.shared.orientation = side
+        sleep(3)
+    }
+    private func called(_ side: UIDeviceOrientation) -> String { side == .portrait ? "upright" : "side" }
+
+    /// Taps and holds since a walk began: what it costs a reader.
+    private var taps = 0
+    private func tap(_ what: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(what.waitForExistence(timeout: 10), "\(what) is there", file: file, line: line)
+        what.tap()
+        taps += 1
+        sleep(1)
+    }
+
+    private func openTheBook(_ args: [String]) {
+        launch(args)
+        openBookPage()
+        openReader()
+    }
+
+    /// From the menu, right beside People.
+    private func openMapFromMenu() {
+        pick("book.castMap", "Cast Map")
+        waitForTheMap()
+    }
+
     private func openMapFromPeople() {
         pick("book.who", "People")
         wait("people.map", 12).tap()
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 25), "somebody is in the middle")
-        sleep(1)
+        waitForTheMap()
     }
 
-    /// Back through the list to the page.
+    private func waitForTheMap() {
+        wait("castmap.everyone", 25)
+        XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 15), "with people on it")
+        sleep(2)
+    }
+
+    /// From the map to the page, or to the list it was opened over.
     private func closeMap() {
         wait("castmap.done").tap()
         XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
-        wait("who.done", 6).tap()
-        XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+        sleep(1)
+        if element("who.done").exists {
+            element("who.done").tap()
+            XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+        }
     }
 
-    private var around: Int {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.person.'")).count
-    }
+    private var onTheMap: Int { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.name.'")).count }
+    private func name(_ who: String) -> XCUIElement { element("castmap.name.\(who)") }
+    private func middle(_ what: XCUIElement) -> XCUICoordinate { what.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
 
-    private func tapName(_ name: String) {
-        wait("castmap.person.\(name)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(wait("castmap.centre.\(name)").exists, "\(name) comes to the middle")
+    private func choose(_ who: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(name(who).waitForExistence(timeout: 8), "\(who) is on the map", file: file, line: line)
+        middle(name(who)).tap()
+        taps += 1
+        XCTAssertTrue(element("castmap.card").waitForExistence(timeout: 5), "a tap says who \(who) is", file: file, line: line)
         sleep(1)
     }
 
-    private func showEveryone() {
-        let side = app.segmentedControls.buttons["Everyone"].firstMatch
-        XCTAssertTrue(side.waitForExistence(timeout: 5), "the map has its second side")
-        side.tap()
+    /// The system's Back, on whichever page is on top.
+    private func back(file: StaticString = #filePath, line: UInt = #line) {
+        let button = backButton
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "there is a way back", file: file, line: line)
+        XCTAssertLessThan(button.frame.midX, app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame.midX, "top left", file: file, line: line)
+        button.tap()
+        taps += 1
+        sleep(1)
+    }
+    private var backButton: XCUIElement {
+        let named = app.navigationBars.buttons.matching(identifier: "BackButton")
+        return named.count > 0 ? named.element(boundBy: named.count - 1) : app.navigationBars.element(boundBy: app.navigationBars.count - 1).buttons.element(boundBy: 0)
     }
 
-    /// One person, the people around them, a tap to go on and the way back.
-    func testCastMapOnePerson() {
-        openMap()
-        let start = first("castmap.centre.").label
-        XCTAssertGreaterThan(around, 3, "with the people around")
-        XCTAssertFalse(element("castmap.person.The cold city").exists, "places stay off the map")
-        XCTAssertFalse(first("castmap.kind.").exists, "the words are on the lines, so there is no legend")
-        XCTAssertTrue(element("castmap.card").exists || pad, "and a card about them")
-        snap("cast-01-one-person")
-        for i in 0..<app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.person.'")).count {
-            let name = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.person.'")).element(boundBy: i)
-            XCTAssertTrue(app.frame.contains(name.frame), "\(name.label) is on the screen")
-        }
-
-        if start != "Wren Halloway" { tapName("Wren Halloway") }
-        if element("castmap.more").exists {
-            wait("castmap.more").tap()
-            XCTAssertTrue(first("castmap.rest.").waitForExistence(timeout: 5), "who had no room is a tap away")
-            sleep(1)
-            snap("cast-02-more")
-            wait("castmap.rest.done").tap()
-            sleep(1)
-        }
-        tapName("The harbour master")
-        snap("cast-03-moved")
-        wait("castmap.step.Wren Halloway").tap()
-        XCTAssertTrue(wait("castmap.centre.Wren Halloway").exists, "the trail leads back")
-        XCTAssertFalse(element("castmap.step.The harbour master").exists)
-        sleep(1)
-
-        // The middle opens the whole card, and its last place the page.
-        wait("castmap.centre.Wren Halloway").tap()
-        if element("castmap.card.close").waitForExistence(timeout: 3) {
-            sleep(1)
-            snap("cast-04-card")
-            element("castmap.card.close").tap()
-            sleep(1)
-        }
-        wait("person.last", 15).tap()
-        XCTAssertTrue(wait("ask.back", 25).exists, "the page opens, with the way back")
-        XCTAssertFalse(element("castmap.done").exists)
-        snap("cast-05-page")
+    private func drag(from: CGPoint, to: CGPoint) {
+        let screen = app.coordinate(withNormalizedOffset: .zero)
+        screen.withOffset(CGVector(dx: from.x, dy: from.y))
+            .press(forDuration: 0.05, thenDragTo: screen.withOffset(CGVector(dx: to.x, dy: to.y)), withVelocity: XCUIGestureVelocity(rawValue: 900), thenHoldForDuration: 0)
     }
 
-    /// Holding a name; and what is between two people, from their line.
-    func testCastMapLinesAndMenu() {
-        openMap()
-        if !element("castmap.centre.Wren Halloway").exists { tapName("Wren Halloway") }
-        let clerk = wait("castmap.person.The clerk").frame, middle = element("castmap.centre.Wren Halloway").frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: (clerk.midX + middle.midX) / 2, dy: (clerk.midY + middle.midY) / 2)).tap()
-        XCTAssertTrue(wait("person.tie.The clerk", 5).exists, "a tap on the line says what is between them")
+    // The whole map
+
+    /// All of it at once: everybody, near, chosen, one kind of tie, the list, a search.
+    private func everybody(_ people: Int, _ tag: String) {
+        XCTAssertEqual(onTheMap, people, "everybody is on the map, and on the screen")
+        XCTAssertFalse(element("castmap.tile.The Halloways").exists, "no groups in place of people")
+        snap("cast-\(tag)-fitted")
+        let whole = name("Wren Halloway").frame
+
+        choose("Wren Halloway")
+        XCTAssertTrue(name("Wren Halloway").isSelected)
+        snap("cast-\(tag)-chosen")
+        wait("castmap.fit").tap()
         sleep(1)
-        snap("cast-06-line")
-        element("castmap.person.The clerk").press(forDuration: 1.2)
+        XCTAssertFalse(element("castmap.card").exists, "the whole map again, and nobody chosen")
+        XCTAssertEqual(name("Wren Halloway").frame.midX, whole.midX, accuracy: 2)
+
+        wait("castmap.kind.family").tap()
+        sleep(1)
+        XCTAssertTrue(element("castmap.kind.family").isSelected)
+        snap("cast-\(tag)-family")
+        element("castmap.kind.family").tap()
+
+        wait("castmap.everyone").pinch(withScale: 2.6, velocity: 2)
+        sleep(1)
+        XCTAssertTrue(element("castmap.everyone").exists)
+        snap("cast-\(tag)-near")
+        wait("castmap.fit").tap()
+        sleep(1)
+    }
+
+    func testCastMapOfTwentyFive() {
+        for (side, theme) in zip([UIDeviceOrientation.portrait, .landscapeLeft], ["sepia", "dark"]) where sides.contains(side) {
+            openTheBook(["-cast", "25", "-readerTheme", theme])
+            turn(side)
+            openMapFromMenu()
+            if theme == "sepia" { assertSepia(under: app.navigationBars["Cast Map"], "the map") }
+            everybody(25, "25-\(called(side))")
+            app.terminate()
+        }
+    }
+
+    func testCastMapOfEighty() {
+        for (side, theme) in zip([UIDeviceOrientation.portrait, .landscapeLeft], ["dark", "sepia"]) where sides.contains(side) {
+            openTheBook(["-cast", "80", "-readerTheme", theme])
+            turn(side)
+            openMapFromPeople()
+            // One of the first eighty is a place, and two are nothing to anybody yet.
+            everybody(onTheMap, "80-\(called(side))")
+            XCTAssertGreaterThan(onTheMap, 74)
+            wait("castmap.group.The Halloways").tap()
+            sleep(2)
+            XCTAssertTrue(name("Corin Halloway").exists, "a group's name goes nearer to its people")
+            XCTAssertLessThan(onTheMap, 75)
+            snap("cast-80-\(called(side))-group")
+            app.terminate()
+        }
+    }
+
+    func testCastMapOfTwoHundred() {
+        for (side, theme) in zip([UIDeviceOrientation.portrait, .landscapeLeft], ["sepia", "dark"]) where sides.contains(side) {
+            openTheBook(["-cast", "200", "-readerTheme", theme])
+            turn(side)
+            openMapFromMenu()
+            XCTAssertGreaterThan(onTheMap, 190)
+            everybody(onTheMap, "200-\(called(side))")
+            app.terminate()
+        }
+    }
+
+    /// Opened again it is the same picture.
+    func testCastMapIsTheSameEveryTime() {
+        openTheBook(["-cast", "25"])
+        openMapFromMenu()
+        let people = ["Wren Halloway", "The clerk", "Lucian Ashdown", "Davit Moss"], before = people.map { name($0).frame }
+        closeMap()
+        openMapFromMenu()
+        for (who, frame) in zip(people, before) {
+            XCTAssertEqual(name(who).frame.midX, frame.midX, accuracy: 2, who)
+            XCTAssertEqual(name(who).frame.midY, frame.midY, accuracy: 2, who)
+        }
+    }
+
+    func testCastMapSmallDarkAndLargeText() {
+        openTheBook(["-cast", "8", "-readerTheme", "dark"])
+        openMapFromMenu()
+        XCTAssertEqual(onTheMap, 8)
+        snap("cast-30-eight-dark")
+        app.terminate()
+        openTheBook(["-cast", "25", "-readerTheme", "sepia", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        openMapFromMenu()
+        XCTAssertEqual(onTheMap, 25)
+        snap("cast-31-large-text")
+        choose("Wren Halloway")
+        snap("cast-32-large-text-chosen")
+        wait("castmap.closeup").tap()
+        XCTAssertTrue(wait("castmap.centre.Wren Halloway", 8).exists)
+        sleep(1)
+        snap("cast-33-large-text-close-up")
+    }
+
+    // What a finger means
+
+    func testEveryTapMeansOneThing() {
+        openTheBook(["-cast", "25", "-readerTheme", "sepia"])
+        openMapFromMenu()
+        choose("The clerk")
+        choose("Teodor Venn")
+        XCTAssertFalse(name("The clerk").isSelected, "another tap, another person")
+        // On nothing.
+        let picture = element("castmap.everyone").frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: picture.minX + 5, dy: picture.minY + 5)).tap()
+        XCTAssertTrue(element("castmap.card").waitForNonExistence(timeout: 5), "a tap on nothing: nobody is chosen")
+        if !pad {
+            choose("Wren Halloway")
+            let card = element("castmap.card").frame
+            drag(from: CGPoint(x: card.midX, y: card.minY + 14), to: CGPoint(x: card.midX, y: card.minY + 200))
+            XCTAssertTrue(element("castmap.card").waitForNonExistence(timeout: 5), "swiped down: nobody is chosen")
+            XCTAssertTrue(element("castmap.everyone").exists, "and the map stays")
+        }
+        // The line between two people, from near.
+        wait("castmap.group.The Venns").tap()
+        sleep(2)
+        let a = name("Odalys Venn").frame, b = name("Teodor Venn").frame
+        // It bends a little to one side.
+        for bow in [0.12, -0.12] where !element("castmap.tie").exists {
+            let x = (a.midX + b.midX) / 2 - (b.midY - a.midY) * bow, y = (a.midY + b.midY) / 2 + (b.midX - a.midX) * bow
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+            sleep(1)
+        }
+        XCTAssertTrue(wait("castmap.tie").label.lowercased().contains("family"), "what is between the two")
+        snap("cast-34-line")
+        wait("castmap.tie.Teodor Venn").tap()
+        sleep(1)
+        XCTAssertTrue(name("Teodor Venn").isSelected)
+        wait("castmap.card.close").tap()
+        sleep(1)
+        // Holding somebody: as in People.
+        middle(name("Odalys Venn")).press(forDuration: 1.2)
         let mentions = menuItem(nil, "Find Every Mention")
-        XCTAssertTrue(mentions.waitForExistence(timeout: 5), "holding a name offers more")
+        XCTAssertTrue(mentions.waitForExistence(timeout: 5), "holding somebody offers more")
+        XCTAssertTrue(menuItem(nil, "Show Only Their People").exists)
         sleep(1)
-        snap("cast-07-menu")
+        snap("cast-35-menu")
         mentions.tap()
         XCTAssertTrue(wait("find.mentions", 20).exists, "and the map makes way for it")
     }
 
-    func testCastMapFromACard() {
-        openTheCard(of: "Wren")
-        wait("person.map").tap()
-        XCTAssertTrue(wait("castmap.centre.Wren Halloway", 20).exists, "the map opens on them")
-        wait("castmap.done").tap()
-        XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(wait("book.web").exists, "back on the page")
-        // And from their page in People, over it.
+    // Walks through it, with what they cost
+
+    /// (a) Who is this on my page, who is their brother, and back to reading.
+    func testWalkFromAPersonToTheirBrother() {
+        openTheCard(of: "Wren", ["-readerTheme", "sepia"])
+        taps = 1 // Holding the name.
+        snap("walk-a-1-card")
+        tap(wait("person.map"))
+        XCTAssertTrue(wait("castmap.centre.Wren Halloway", 20).exists, "it opens on them")
+        sleep(1)
+        snap("walk-a-2-their-people")
+        tap(wait("castmap.person.Corin Halloway"))
+        XCTAssertTrue(wait("person.tie.Wren Halloway").label.contains("brother and sister"), "who he is, and what to her")
+        XCTAssertTrue(element("castmap.centre.Wren Halloway").exists, "nothing else moved")
+        snap("walk-a-3-brother")
+        back()
+        XCTAssertTrue(wait("castmap.everyone").exists, "Back is the whole map")
+        XCTAssertTrue(wait("castmap.name.Wren Halloway").isSelected, "with her still chosen")
+        snap("walk-a-4-whole-map")
+        tap(wait("castmap.done"))
+        XCTAssertTrue(wait("book.web").exists)
+        XCTAssertFalse(element("person.card").exists, "and the page is as it was")
+        snap("walk-a-5-reading")
+        // Without the look at the whole map, one less.
+        XCTAssertEqual(taps, 5, "hold, See on Map, the brother, Back, Done")
+    }
+
+    /// (b) Look at everybody, go near, choose, only their people, two people on, back to the same place.
+    func testWalkTwoPeopleOnAndBack() {
+        openTheBook(["-cast", "80", "-readerTheme", "dark"])
+        taps = 0
+        showBookControls()
+        tap(wait("book.more"))
+        tap(menuItem("book.castMap", "Cast Map"))
+        waitForTheMap()
+        snap("walk-b-1-everybody")
+        element("castmap.everyone").pinch(withScale: 2.2, velocity: 2)
+        sleep(1)
+        snap("walk-b-2-near")
+        choose("Wren Halloway")
+        let before = name("Wren Halloway").frame, there = onTheMap
+        snap("walk-b-3-chosen")
+        tap(wait("castmap.closeup"))
+        wait("castmap.centre.Wren Halloway")
+        snap("walk-b-4-close-up")
+        var way = ["Wren Halloway"]
+        for step in 5...6 {
+            let next = first("castmap.person.").label
+            tap(first("castmap.person."))
+            tap(wait("castmap.closeup"))
+            XCTAssertTrue(wait("castmap.centre.\(next)").exists, "\(next) in the middle, on a page of their own")
+            way.append(next)
+            snap("walk-b-\(step)-on")
+        }
+        back()
+        XCTAssertTrue(wait("castmap.centre.\(way[1])").exists)
+        back()
+        XCTAssertTrue(wait("castmap.centre.\(way[0])").exists)
+        back()
+        wait("castmap.everyone")
+        sleep(1)
+        XCTAssertEqual(name("Wren Halloway").frame.midX, before.midX, accuracy: 2, "the same place")
+        XCTAssertEqual(name("Wren Halloway").frame.midY, before.midY, accuracy: 2)
+        XCTAssertEqual(onTheMap, there, "at the same zoom")
+        XCTAssertTrue(name("Wren Halloway").isSelected, "with the same one chosen")
+        snap("walk-b-7-back")
+        XCTAssertEqual(taps, 11, "menu, Cast Map, choose, only their people, twice two, three times Back")
+        // Holding Back shows the way here.
+        tap(wait("castmap.closeup"))
+        tap(first("castmap.person."))
+        tap(wait("castmap.closeup"))
+        backButton.press(forDuration: 1.2)
+        sleep(1)
+        snap("walk-b-8-the-way-here")
+        let home = app.buttons.matching(NSPredicate(format: "label == 'Cast Map'")).allElementsBoundByIndex.last
+        home?.tap()
+        XCTAssertTrue(wait("castmap.everyone").exists, "and leads home at once")
+    }
+
+    /// (c) Search somebody, then look around; and everybody as a list.
+    func testWalkSearchThenLookAround() {
+        openTheBook(["-cast", "80", "-readerTheme", "sepia"])
+        openMapFromPeople()
+        let field = wait("castmap.search"), place = field.frame
+        field.tap()
+        field.typeText("hob")
+        XCTAssertTrue(wait("castmap.row.The clerk").exists, "found by another name")
+        snap("walk-c-1-search")
+        element("castmap.row.The clerk").tap()
+        sleep(2)
+        XCTAssertTrue(wait("castmap.name.The clerk").isSelected, "found, and the map goes there")
+        XCTAssertTrue(app.frame.contains(name("The clerk").frame))
+        XCTAssertEqual(field.frame.midY, place.midY, accuracy: 4, "the search is where it was")
+        snap("walk-c-2-found")
+        let picture = element("castmap.everyone").frame, before = name("The clerk").frame
+        drag(from: CGPoint(x: picture.midX, y: picture.midY - 60), to: CGPoint(x: picture.midX + 60, y: picture.midY + 60))
+        sleep(2)
+        XCTAssertTrue(element("castmap.everyone").exists, "a drag down moves the map, not the sheet")
+        XCTAssertNotEqual(name("The clerk").frame.midY, before.midY, accuracy: 10)
+        snap("walk-c-3-around")
+        wait("castmap.kind.enemy").tap()
+        wait("castmap.list.open").tap()
+        sleep(1)
+        XCTAssertFalse(element("castmap.row.Pim Aldergate").exists, "the list keeps the filter")
+        snap("walk-c-4-list-enemies")
+        wait("castmap.kind.enemy").tap()
+        XCTAssertTrue(wait("castmap.tile.The Halloways").exists)
+        sleep(1)
+        snap("walk-c-5-list")
+        element("castmap.tile.The Halloways").tap()
+        XCTAssertTrue(wait("castmap.row.Corin Halloway").exists)
+        sleep(1)
+        snap("walk-c-6-group")
+        element("castmap.row.Corin Halloway").tap()
+        XCTAssertTrue(wait("castmap.centre.Corin Halloway").exists)
+        back()
+        XCTAssertTrue(wait("castmap.row.Corin Halloway").exists, "back in the group")
+        wait("castmap.group.show").tap()
+        sleep(2)
+        XCTAssertTrue(wait("castmap.name.Corin Halloway").exists, "and from there to its place on the map")
+        snap("walk-c-7-group-on-the-map")
+    }
+
+    /// (d) and (e) The iPad on its side and turned; and the app left and come back to.
+    func testWalkTurnedAndLeft() {
+        openTheBook(["-cast", "25", "-readerTheme", "dark"])
+        openMapFromMenu()
+        choose("Wren Halloway")
+        let before = onTheMap
+        if pad {
+            turn(.landscapeLeft)
+            XCTAssertTrue(name("Wren Halloway").isSelected, "turned, she is still chosen")
+            XCTAssertGreaterThan(element("castmap.card").frame.midX, app.frame.midX, "her card at the side")
+            snap("walk-d-1-on-its-side")
+            wait("castmap.closeup").tap()
+            wait("castmap.centre.Wren Halloway")
+            sleep(1)
+            snap("walk-d-2-close-up")
+            first("castmap.person.").tap()
+            sleep(1)
+            snap("walk-d-3-somebody-of-hers")
+            back()
+            wait("castmap.fit").tap()
+            sleep(1)
+            snap("walk-d-4-everybody")
+            turn(.portrait)
+            XCTAssertEqual(onTheMap, 25, "the whole map stays whole")
+            snap("walk-e-1-turned-back")
+            choose("Wren Halloway")
+        }
+        wait("castmap.closeup").tap()
+        wait("castmap.centre.Wren Halloway")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(wait("castmap.centre.Wren Halloway", 10).exists, "left and come back to: the same page")
+        snap("walk-e-2-left-and-back")
+        back()
+        XCTAssertTrue(wait("castmap.name.Wren Halloway").isSelected)
+        XCTAssertGreaterThanOrEqual(onTheMap, before - 1)
+    }
+
+    // The sheet
+
+    /// Dragged down by its bar it closes, whichever page of it is on top; the map itself never closes it.
+    func testCastMapClosesWithADrag() {
+        openTheBook(["-cast", "25", "-readerTheme", "sepia"])
+        for side in sides {
+            turn(side)
+            for step in ["the map", "close-up", "card", "list"] {
+                openMapFromMenu()
+                let picture = element("castmap.everyone").frame
+                drag(from: CGPoint(x: picture.midX, y: picture.minY + 30), to: CGPoint(x: picture.midX, y: picture.maxY - 20))
+                sleep(1)
+                XCTAssertTrue(element("castmap.everyone").exists, "\(step), \(called(side)): moving the map leaves it open")
+                switch step {
+                case "close-up", "card":
+                    wait("castmap.fit").tap()
+                    sleep(1)
+                    choose("Wren Halloway")
+                    wait("castmap.closeup").tap()
+                    wait("castmap.centre.Wren Halloway")
+                    sleep(1)
+                    let area = element("castmap.map").frame
+                    drag(from: CGPoint(x: area.minX + 12, y: area.minY + 20), to: CGPoint(x: area.minX + 12, y: area.maxY - 10))
+                    sleep(1)
+                    XCTAssertTrue(element("castmap.centre.Wren Halloway").exists, "nor does a drag on the close-up")
+                    if step == "card", element("castmap.card.more").exists {
+                        element("castmap.card.more").tap()
+                        wait("castmap.fullcard")
+                        sleep(1)
+                    }
+                case "list":
+                    wait("castmap.list.open").tap()
+                    wait("castmap.list")
+                    sleep(1)
+                default: break
+                }
+                let bar = app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame
+                drag(from: CGPoint(x: bar.minX + bar.width * 0.3, y: bar.midY), to: CGPoint(x: bar.minX + bar.width * 0.3, y: app.frame.height * 0.97))
+                XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5), "\(step), \(called(side)): a drag on its bar closes it")
+                XCTAssertTrue(wait("book.web").exists, "to the page")
+                sleep(1)
+            }
+            guard pad else { continue }
+            openMapFromMenu()
+            XCTAssertGreaterThan(app.navigationBars["Cast Map"].frame.width, app.frame.width * 0.8, "as large as a sheet gets")
+            tapAt(0.012, 0.5)
+            XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5), "a tap beside it, \(called(side))")
+            sleep(1)
+        }
+    }
+
+    func testCastMapFromPeoplesPages() {
+        openTheBook(["-castDemo"])
         pick("book.who", "People")
         wait("who.list", 10)
         scrollTo("who.item.The clerk").tap()
         wait("person.map", 10).tap()
-        XCTAssertTrue(wait("castmap.centre.The clerk", 20).exists)
+        XCTAssertTrue(wait("castmap.centre.The clerk", 20).exists, "from their page in People, over it")
         wait("castmap.done").tap()
         XCTAssertTrue(wait("person.card", 8).exists, "back on their page")
     }
 
-    /// Everybody: one picture for a middling cast, with search and the list.
-    func testCastMapEveryone() {
-        openMap()
-        showEveryone()
-        XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 20))
-        sleep(1)
-        snap("cast-10-everyone")
-        wait("castmap.fit").tap()
-        sleep(1)
-        snap("cast-11-everyone-fitted")
-        wait("castmap.name.Wren Halloway").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(wait("castmap.card.more").exists, "a tap says who it is")
-        sleep(1)
-        snap("cast-12-everyone-card")
-        wait("castmap.card.close").tap()
-        wait("castmap.kind.family").tap()
-        sleep(1)
-        XCTAssertTrue(element("castmap.kind.family").isSelected)
-        snap("cast-13-family")
-        wait("castmap.mode").tap()
-        XCTAssertTrue(wait("castmap.row.Wren Halloway").exists, "the same in words")
-        XCTAssertFalse(element("castmap.row.Pim Aldergate").exists, "with the same filter")
-        wait("castmap.kind.family").tap()
-        sleep(1)
-        snap("cast-14-list")
-        let field = wait("castmap.search")
-        field.tap()
-        field.typeText("hob")
-        XCTAssertTrue(wait("castmap.row.The clerk").exists, "found by another name")
-        snap("cast-15-search")
-        element("castmap.row.The clerk").tap()
-        XCTAssertTrue(wait("castmap.centre.The clerk", 8).exists, "a name found goes to the middle")
+    /// The card over the names: there at once, not while searching, and the same row's place after.
+    func testTheMapStandsOverPeople() {
+        openTheBook(["-castDemo", "-readerTheme", "sepia"])
+        for side in sides {
+            turn(side)
+            pick("book.who", "People")
+            let card = wait("people.map", 12)
+            XCTAssertEqual(card.label, "Cast Map", "it says what it is")
+            let row = first("who.item.").frame
+            sleep(2)
+            XCTAssertEqual(first("who.item.").frame.minY, row.minY, accuracy: 2, "nothing moves as it is drawn")
+            XCTAssertLessThan(card.frame.minY, row.minY, "over the names")
+            snap("cast-01-in-people-\(called(side))")
+            let search = app.searchFields.firstMatch
+            search.tap()
+            search.typeText("hob")
+            XCTAssertTrue(wait("who.item.The clerk").exists)
+            XCTAssertFalse(element("people.map").exists, "not while searching")
+            let clear = search.buttons.firstMatch
+            if clear.exists { clear.tap() }
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close', 'close'}")).firstMatch
+            if cancel.exists { cancel.tap(); sleep(1) }
+            if !element("who.list").exists { continue }
+            element("who.item.Wren Halloway").press(forDuration: 1.2)
+            XCTAssertTrue(menuItem(nil, "See on Map").waitForExistence(timeout: 5), "holding a row offers what holding somebody on the map does")
+            sleep(1)
+            snap("cast-02-held-in-people-\(called(side))")
+            menuItem(nil, "See on Map").tap()
+            XCTAssertTrue(wait("castmap.centre.Wren Halloway", 15).exists)
+            closeMap()
+        }
     }
 
-    /// Eighty people: groups with their number instead of a tangle.
-    func testCastMapOfEighty() {
-        launch(["-cast", "80", "-readerTheme", "sepia"])
-        openBookPage()
-        openReader()
-        openMapFromPeople()
-        assertSepia(under: app.navigationBars[first("castmap.centre.").label], "the map")
-        snap("cast-20-eighty-one-person")
-        showEveryone()
-        XCTAssertTrue(wait("castmap.group.The Halloways", 10).exists, "families have their name")
-        XCTAssertFalse(element("castmap.more").exists)
-        sleep(1)
-        snap("cast-21-eighty-groups")
-        element("castmap.group.The Halloways").tap()
-        XCTAssertTrue(wait("castmap.name.Corin Halloway", 15).exists, "and open into their people")
-        sleep(1)
-        snap("cast-22-eighty-one-group")
-        wait("castmap.groups.back").tap()
-        wait("castmap.mode").tap()
-        XCTAssertTrue(first("castmap.row.").waitForExistence(timeout: 5))
-        sleep(1)
-        snap("cast-23-eighty-list")
-        let field = wait("castmap.search")
-        field.tap()
-        field.typeText("Locke")
-        XCTAssertTrue(first("castmap.row.").waitForExistence(timeout: 5))
-        first("castmap.row.").tap()
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 8))
-        sleep(1)
-        snap("cast-24-eighty-found")
-    }
-
-    /// Eight people, in the dark; and with large text, where fewer stand around.
-    func testCastMapSmallDarkAndLargeText() {
-        launch(["-cast", "8", "-readerTheme", "dark"])
-        openBookPage()
-        openReader()
-        openMapFromPeople()
-        snap("cast-30-eight-dark")
-        showEveryone()
-        XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 15))
-        sleep(1)
-        snap("cast-31-eight-everyone-dark")
-        app.terminate()
-        openMap(["-readerTheme", "sepia", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
-        snap("cast-32-large-text-sepia")
-        XCTAssertGreaterThan(around, 0)
-        showEveryone()
-        sleep(3)
-        snap("cast-33-large-text-everyone")
-    }
-
-    /// The map covers the whole reader: the book's other tools must still answer afterwards.
+    /// The map covers the reader: the book's other tools must still answer afterwards.
     func testAskingAfterTheCastMap() {
-        openMap()
+        openTheBook(["-cast", "25"])
+        openMapFromPeople()
         closeMap()
         pick("book.ask", "Ask")
         let field = wait("ask.field")
@@ -559,23 +851,36 @@ final class PeopleTours: ScreenshotTests {
         wait("ask.done").tap()
     }
 
-    /// From the book's page too. Started over, that forgets everyone the reader hasn't met again;
-    /// and there is no way to the map with it switched off.
-    func testCastMapGoesWhenNotWanted() {
+    /// From the card on the map to the book, with the way back to the page.
+    func testFromTheMapToThePage() {
+        openTheBook(["-cast", "25"])
+        openMapFromMenu()
+        choose("Wren Halloway")
+        wait("person.last", 15).tap()
+        XCTAssertTrue(wait("ask.back", 25).exists, "the page opens, with the way back")
+        XCTAssertFalse(element("castmap.done").exists)
+        snap("cast-36-page")
+    }
+
+    /// From the book's page too, by name. Started over, that forgets everyone the reader hasn't met
+    /// again; and there is no way to the map with it switched off.
+    func testCastMapOnTheBooksPage() {
         launch(["-castDemo"])
         openBookPage()
-        wait("bookdetail.who").tap()
-        wait("people.map", 15).tap()
-        XCTAssertTrue(first("castmap.centre.").waitForExistence(timeout: 20), "from the book's page too")
-        sleep(1)
+        scrollStripTo("bookdetail.castMap").tap()
+        waitForTheMap()
         snap("cast-40-from-book-page")
         closeMap()
         wait("bookdetail.more").tap()
+        XCTAssertTrue(menuItem("book.castMap", "Cast Map").waitForExistence(timeout: 4), "and in its menu")
+        sleep(1)
+        snap("cast-41-book-page-menu")
         menuItem(nil, "Start From Beginning").tap()
         let sure = app.buttons["Start Over"].firstMatch
         XCTAssertTrue(sure.waitForExistence(timeout: 4))
         sure.tap()
         XCTAssertTrue(element("bookdetail.who").waitForNonExistence(timeout: 10), "People goes with the old place")
+        XCTAssertFalse(element("bookdetail.castMap").exists, "and the map")
         app.terminate()
         launch(["-castDemo", "-aiOff", "connections"])
         openBookPage()
@@ -583,6 +888,15 @@ final class PeopleTours: ScreenshotTests {
         wait("who.item.Wren Halloway", 15)
         sleep(2)
         XCTAssertFalse(element("people.map").exists, "it goes with its switch")
+        wait("who.done").tap()
+        XCTAssertFalse(element("bookdetail.castMap").exists)
+    }
+
+    /// The strip runs sideways where it is wider than the screen.
+    private func scrollStripTo(_ id: String) -> XCUIElement {
+        let entry = wait(id, 15), ask = element("bookdetail.who")
+        for _ in 0..<4 where !(entry.isHittable && app.frame.contains(entry.frame)) { ask.exists && ask.isHittable ? ask.swipeLeft() : app.swipeLeft() }
+        return entry
     }
 
     // MARK: The menus
@@ -594,12 +908,12 @@ final class PeopleTours: ScreenshotTests {
         sleep(1)
         snap("menu-01-book-page")
         func check(_ place: String) {
-            for (id, title) in [("book.catchUp", "Catch Up"), ("book.who", "People"), ("book.ask", "Ask"), ("book.theories", "My Theories")] {
+            for (id, title) in [("book.catchUp", "Catch Up"), ("book.who", "People"), ("book.castMap", "Cast Map"), ("book.ask", "Ask"), ("book.theories", "My Theories")] {
                 let entry = menuItem(id, title)
                 XCTAssertTrue(entry.waitForExistence(timeout: 4), "\(title) in \(place)")
                 XCTAssertTrue(entry.isEnabled, "\(title) opens")
             }
-            for gone in ["Previously On", "I'm Lost", "Who's Who", "Cast Map", "Story So Far", "Ask the Book", "Talk About the Book"] {
+            for gone in ["Previously On", "I'm Lost", "Who's Who", "Story So Far", "Ask the Book", "Talk About the Book"] {
                 XCTAssertFalse(menuItem(nil, gone).exists, "\(gone) is part of another in \(place)")
             }
         }

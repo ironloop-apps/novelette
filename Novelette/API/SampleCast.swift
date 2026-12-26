@@ -1,7 +1,7 @@
 import Foundation
 
 /// `-castDemo`: a big cast for the first sample book, for the person card and the Cast Map, and a
-/// text that names them. `-cast 8`, `-cast 25` and `-cast 80` are casts of that size. All names
+/// text that names them. `-cast 8`, `-cast 25`, `-cast 80` and `-cast 200` are casts of that size. All names
 /// are made up.
 enum SampleCast {
     private static let size: Int? = {
@@ -140,10 +140,22 @@ enum SampleCast {
         ("Locke", ["Ottilie", "Casper", "Vera", "Magnus"], "Dean Hargrave"),
     ]
 
+    /// Thirty more behind those, for a cast of two hundred: each knows a house that was there before.
+    private static let far: [(String, [String], String)] = {
+        let surnames = ["Abbot", "Bexley", "Cobb", "Dunmore", "Elling", "Farthing", "Garrick", "Hollis", "Ivory", "Jessop", "Kettle", "Larkin", "Mundy", "Norcross", "Oakden",
+                        "Pruitt", "Quarles", "Rudge", "Selby", "Tolland", "Usher", "Varley", "Wexcombe", "Yarrow", "Zeller", "Amory", "Blythe", "Cardew", "Denham", "Everard"]
+        let given = ["Alma", "Bruno", "Carys", "Dorian", "Effie", "Florian", "Greta", "Hugo"]
+        return surnames.enumerated().map { i, surname in
+            let friend = houses[i % houses.count]
+            return (surname, (0..<4).map { given[(i + $0 * 3) % given.count] }, "\(friend.1[i % 4]) \(friend.0)")
+        }
+    }()
+    private static let allHouses = (size ?? 0) > 82 ? houses + far : houses
+
     private static let people: [(String, String, String, Int)] = {
         guard let size else { return [] }
         if size <= few.count { return base.filter { few.contains($0.0) } }
-        let more = houses.flatMap { house, names, friend in
+        let more = allHouses.flatMap { house, names, friend in
             names.enumerated().map { i, name in ("\(name) \(house)", "person", i == 0 ? "Head of the \(house) household, and known to \(friend)." : "Of the \(house) household.", 3 - min(i, 2)) }
         }
         return Array((base + more).prefix(size))
@@ -151,9 +163,9 @@ enum SampleCast {
 
     private static let ties: [(String, String, String, String)] = {
         let names = Set(people.map(\.0))
-        let more = houses.enumerated().flatMap { n, house -> [(String, String, String, String)] in
+        let more = allHouses.enumerated().flatMap { n, house -> [(String, String, String, String)] in
             let own = house.1.map { "\($0) \(house.0)" }
-            let next = houses[(n + 1) % houses.count]
+            let next = allHouses[(n + 1) % allHouses.count]
             return [(own[0], house.2, ["ally", "works-for", "rival"][n % 3], ["old friends", "does their books", "never forgave them"][n % 3]),
                     (own[0], own[1], "romance", "married"), (own[0], own[2], "family", "parent and child"), (own[1], own[2], "family", "parent and child"),
                     (own[2], own[3], "family", "siblings"), (own[3], "\(next.1[3]) \(next.0)", n % 2 == 0 ? "ally" : "enemy", n % 2 == 0 ? "school friends" : "a duel")]

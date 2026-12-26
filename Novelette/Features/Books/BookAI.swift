@@ -155,6 +155,12 @@ final class BookAISession {
     /// They have been at the end while the book was open, so the menu has it too.
     private(set) var reachedEnd = false
 
+    /// Somebody met so far is something to somebody: the menus and People offer the Cast Map. Found out
+    /// in the background, and kept with the book, so that it is mostly known as the book opens.
+    private(set) var mapped = false
+    /// It was known then.
+    private(set) var mapKnown = false
+
     /// The ties as the server told them; `relations` has everybody under one name.
     @ObservationIgnored private var told: PublicationRelations?
     @ObservationIgnored private var position: Int?
@@ -206,6 +212,10 @@ final class BookAISession {
             who = nil
             told = nil
             relations = nil
+            // True as long as the reader only went on since.
+            let there = store.read(Cached<Bool>.self, key: "cast-map-there:\(bookId)")
+            mapped = there.map { $0.value && RecapLogic.cacheUsable(cachedBoundary: $0.boundary, cachedRevision: $0.revision, wanted: position - 1, revision: revision) } ?? false
+            mapKnown = mapped
         }
         self.position = position
         self.revision = revision
@@ -286,6 +296,8 @@ final class BookAISession {
             break
         }
 
+        if !mapped, who != nil, service.on(.connections) { Task { [weak self] in await self?.loadRelations() } }
+
         if wantsWho, let series, !earlierAsked {
             earlierAsked = true
             Task { [weak self] in await self?.loadEarlier(series) }
@@ -343,6 +355,7 @@ final class BookAISession {
         if let existing = told, let who, existing.upto == who.upto {
             // The names may have come in after the ties.
             relations = RelationsLogic.canonical(existing, who: who)
+            if !mapped { await lookForMap(position) }
             return
         }
         let asked = position, revision = self.revision, key = "ai-relations:\(bookId)"
@@ -354,13 +367,34 @@ final class BookAISession {
             told = fetched
             relations = RelationsLogic.canonical(fetched, who: who)
             store.write(Cached(revision: revision, boundary: fetched.upto, value: fetched), key: key)
+            await lookForMap(asked)
         } catch {
             guard asked == position, let asked, let saved = store.read(Cached<PublicationRelations>.self, key: key),
                   RecapLogic.cacheUsable(cachedBoundary: saved.boundary, cachedRevision: saved.revision, wanted: asked - 1, revision: revision)
             else { return }
             told = saved.value
             relations = RelationsLogic.canonical(saved.value, who: who)
+            await lookForMap(asked)
         }
+    }
+
+    private func lookForMap(_ asked: Int?) async {
+        guard let relations, let who else { return }
+        let found = await Task.detached(priority: .utility) { CastMapLogic.worthAMap(CastMapLogic.cast(relations: relations, who: who)) }.value
+        guard asked == position else { return }
+        if found != mapped { mapped = found }
+        store.write(Cached(revision: revision, boundary: relations.upto, value: found), key: "cast-map-there:\(bookId)")
+    }
+
+    /// What the Cast Map is drawn from at this place; nil without one. A tap can come before the names.
+    func mapSource(start: String? = nil, label: @escaping (Int) -> String?) async -> CastMapSource? {
+        for _ in 0..<50 where who == nil && loading { try? await Task.sleep(nanoseconds: 100_000_000) }
+        await loadRelations()
+        guard who != nil, var source = CastMapSource.make(relations: relations, who: who, start: start, label: label) else { return nil }
+        let key = "cast-map:\(bookId)", store = self.store
+        source.homes = { store.read([String: WholeMap.Home].self, key: key) ?? [:] }
+        source.keep = { store.write($0, key: key) }
+        return source
     }
 
     /// A request that failed (server down, no network) is tried again, as when the reader

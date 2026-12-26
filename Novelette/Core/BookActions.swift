@@ -12,7 +12,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case catchUp, who, timeline, ask, explanation, theories, afterword
+    case catchUp, who, castMap, timeline, ask, explanation, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -24,6 +24,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .catchUp: return CatchUpLogic.features
         case .who: return [.who]
+        case .castMap: return [.connections]
         case .timeline: return [.timeline]
         case .ask: return AIFeature.ask.together
         case .explanation: return [.explain]
@@ -36,7 +37,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     /// Asks about the book as far as it has been read: only once it has been begun.
     var needsPlace: Bool {
         switch self {
-        case .find, .who, .timeline, .ask, .theories: return true
+        case .find, .who, .castMap, .timeline, .ask, .theories: return true
         default: return false
         }
     }
@@ -49,6 +50,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .find: return "Find in Book"
         case .catchUp: return "Catch Up"
         case .who: return "People"
+        case .castMap: return "Cast Map"
         case .timeline: return "Timeline"
         case .ask: return "Ask"
         case .explanation: return "Explanation"
@@ -73,6 +75,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .find: return "text.magnifyingglass"
         case .catchUp: return "signpost.right"
         case .who: return "person.2"
+        case .castMap: return "point.3.connected.trianglepath.dotted"
         case .timeline: return "calendar.day.timeline.left"
         case .ask: return "bubble.left.and.bubble.right"
         case .explanation: return "text.bubble"
@@ -143,6 +146,10 @@ struct BookActionFacts: Equatable {
     var hasContents = false
     /// The book jumps in time and has a Timeline; a book told in order has none.
     var timelineReady = false
+    /// Somebody met so far is something to somebody: there is a Cast Map.
+    var mapReady = false
+    /// It was known as the page opened, so that the strip can have it beside People without moving anything.
+    var mapKnown = false
     /// An explanation asked for in the reader came with its sheet closed, and nobody has opened it.
     var newExplanation = false
     var offline: BookOfflineState = .none
@@ -150,7 +157,7 @@ struct BookActionFacts: Equatable {
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.catchUp, .who, .timeline, .ask, .explanation, .theories, .afterword]
+    static let understanding: [BookAction] = [.catchUp, .who, .castMap, .timeline, .ask, .explanation, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -192,8 +199,9 @@ enum BookActions {
     /// Nothing before the book is begun, and nothing in the reader.
     static func strip(_ facts: BookActionFacts) -> [BookAction] {
         guard facts.context == .bookPage, facts.started else { return [] }
-        // The timeline last: only the server's answer says whether there is one.
-        return [.catchUp, .who, .ask, .theories, .timeline].filter { shows($0, facts) }
+        // What only an answer from the server says there is comes last, or it would push the others aside.
+        let order: [BookAction] = facts.mapKnown ? [.catchUp, .who, .castMap, .ask, .theories, .timeline] : [.catchUp, .who, .ask, .theories, .timeline, .castMap]
+        return order.filter { shows($0, facts) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {
@@ -207,6 +215,7 @@ enum BookActions {
         // An unopened later volume has the ones before it to catch up on.
         case .catchUp: return isBegun(facts) ? facts.inSeries || !facts.ai.isDisjoint(with: [.previously, .lost]) : facts.inSeries && facts.ai.contains(.series)
         case .timeline: return facts.timelineReady
+        case .castMap: return facts.mapReady
         case .explanation: return facts.newExplanation
         case .afterword: return facts.finished || facts.atEnd
         default: return true

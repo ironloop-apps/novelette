@@ -1,7 +1,7 @@
 import SwiftUI
 
-// People: everyone met so far, the ones on this page first. A row opens the person's card, the map
-// is one tap away, places and things have their own side, and in a new volume the people of the
+// People: everyone met so far, the ones on this page first. The Cast Map stands over them in small, a
+// row opens the person's card, places and things have their own side, and in a new volume the people of the
 // books before are there from the first page. Which part somebody is in is decided in
 // Core/PeopleList.swift.
 
@@ -16,7 +16,12 @@ struct PeopleView: View {
     @State private var things = false
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
+    @State private var sketch: MapSketch?
+    /// Whether there was a map when the names first showed. One found later is offered under them, so
+    /// that nothing moves under a finger.
+    @State private var mapFirst: Bool?
 
+    private var hasMap: Bool { mapped && ai.mapped }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
@@ -28,12 +33,14 @@ struct PeopleView: View {
                     if searching {
                         Section { ForEach(found, id: \.name) { row($0) } }
                     } else {
+                        if hasMap, mapFirst ?? true, !people.known.isEmpty { Section { mapCard } }
                         if !places.isEmpty { Section { side }.listSectionSpacing(.compact) }
                         if things, !places.isEmpty {
                             Section { ForEach(places, id: \.name) { row($0) } } footer: { footnote }
                         } else {
                             sections
                         }
+                        if hasMap, mapFirst == false { Section { mapCard } }
                     }
                 }
                 .readerCards()
@@ -48,12 +55,6 @@ struct PeopleView: View {
             .modifier(Subtitle(text: ai.who.flatMap { people.label($0.upto) }.map { "Up to \($0)" }))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if castMap != nil {
-                        Button { castMap?.start = nil; showCastMap = true } label: { Label("Cast Map", systemImage: "point.3.connected.trianglepath.dotted") }
-                            .accessibilityIdentifier("people.map")
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.accessibilityIdentifier("who.done")
                 }
@@ -61,15 +62,46 @@ struct PeopleView: View {
             .task(id: people.known.count) { await people.look() }
             .task(id: ai.who?.upto) {
                 guard mapped else { return }
-                await ai.loadRelations()
-                castMap = CastMapSource.make(relations: ai.relations, who: ai.who, label: people.label)
+                if mapFirst == nil, ai.who != nil { mapFirst = ai.mapped }
+                castMap = await ai.mapSource(label: people.label)
             }
+            .task(id: "\(castMap?.relations.upto ?? -1) \(people.looks > 0)") { await draw() }
             .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: leaving)
         }
         .presentationDetents([.medium, .large])
     }
 
     // MARK: Parts
+
+    private var mapCard: some View {
+        Button { openMap() } label: { CastMapRow(sketch: sketch) }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Cast Map")
+            .accessibilityValue("Everyone met so far, and what they are to each other")
+            .accessibilityIdentifier("people.map")
+    }
+
+    private func draw() async {
+        guard let castMap, people.looks > 0 else { return }
+        let relations = castMap.relations, who = castMap.who, here = people.here, upto = people.upto
+        let made = await Task.detached(priority: .userInitiated) { () -> MapSketch? in
+            let map = MapCast(CastMapLogic.cast(relations: relations, who: who))
+            return MapSketch.make(map.cast, groups: map.groupOf, relations: relations, here: here, upto: upto)
+        }.value
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.2)) { sketch = made }
+    }
+
+    private func openMap(on name: String? = nil) {
+        Task {
+            // Tapped before the ties are here.
+            if castMap == nil { castMap = await ai.mapSource(label: people.label) }
+            guard castMap != nil else { return }
+            castMap?.start = name
+            showCastMap = true
+        }
+    }
 
     private var side: some View {
         Picker("Shows", selection: $things) {
@@ -138,7 +170,18 @@ struct PeopleView: View {
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
         }
+        .contextMenu { MapMenuItems(menu: menu(item)) }
         .accessibilityIdentifier("who.item.\(item.name)")
+    }
+
+    /// Holding a row: the same as holding somebody on the map.
+    private func menu(_ item: PublicationWho.Item) -> MapMenu {
+        let card = people.card(item)
+        var menu = MapMenu.ways(card, people: people, doors: doors) { doors.jump(nil, item.firstAppearance?.position) }
+        if castMap != nil, TieLogic.hasTies(item.name, in: ai.relations) {
+            menu.items.insert(.init(title: "See on Map", icon: "point.3.connected.trianglepath.dotted") { openMap(on: item.name) }, at: 0)
+        }
+        return menu
     }
 
     // MARK: Ways out
@@ -146,7 +189,7 @@ struct PeopleView: View {
     /// The map comes up over this list, so the list is there again after it.
     private var opening: PersonDoors {
         var doors = self.doors
-        doors.map = castMap == nil ? nil : { name in castMap?.start = name; showCastMap = true }
+        doors.map = castMap == nil ? nil : { name in openMap(on: name) }
         return doors
     }
 
@@ -170,5 +213,54 @@ struct PeopleView: View {
         func body(content: Content) -> some View {
             if #available(iOS 26, *), let text { content.navigationSubtitle(text) } else { content }
         }
+    }
+}
+
+/// The Cast Map in small: somebody of this page and the ones nearest to them. As high before it is drawn.
+private struct CastMapRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let sketch: MapSketch?
+
+    var body: some View {
+        let way = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
+        way {
+            ZStack { if let sketch { MapSketchView(sketch: sketch).transition(.opacity) } }.frame(width: 124, height: 84)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cast Map").font(.headline)
+                    Text("Who is what to whom, so far").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A few people and their lines, in the map's colours, without a word.
+private struct MapSketchView: View {
+    @Environment(\.readerCard) private var paper
+    let sketch: MapSketch
+
+    var body: some View {
+        Canvas { context, size in
+            func at(_ dot: MapSketch.Dot) -> CGPoint { CGPoint(x: 8 + dot.x * (size.width - 16), y: 8 + dot.y * (size.height - 16)) }
+            for line in sketch.lines {
+                var path = Path()
+                path.move(to: at(sketch.dots[line.from]))
+                path.addLine(to: at(sketch.dots[line.to]))
+                let own = line.from == 0
+                context.stroke(path, with: .color(line.kind.color.opacity(own ? 0.75 : 0.3)), style: CastDrawingStyle.stroke(line.kind, width: own ? 1.6 : 1))
+            }
+            for (i, dot) in sketch.dots.enumerated() {
+                let p = at(dot), r: CGFloat = i == 0 ? 8.5 : 5.5
+                let box = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
+                context.fill(Path(ellipseIn: box.insetBy(dx: -1.5, dy: -1.5)), with: .color(paper ?? Color(.secondarySystemGroupedBackground)))
+                context.fill(Path(ellipseIn: box), with: .color(i == 0 ? .accentColor : dot.group.map(CastDrawingStyle.shade) ?? .gray))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
