@@ -19,7 +19,8 @@ struct ReaderCloseKeys: View {
 
 /// The reader's controls as standard bars, shared by the chapter reader and the book reader:
 /// close, contents, settings along the top with the title; previous, progress, next along
-/// the bottom, as in Apple Books. The system draws and animates the bars.
+/// the bottom, as in Apple Books. On a wide iPad only Close stays at the top (see ReaderBar).
+/// The system draws and animates the bars.
 struct ReaderToolbar: ToolbarContent {
     struct IDs {
         var close: String
@@ -63,7 +64,11 @@ struct ReaderToolbar: ToolbarContent {
     var popovers: Popovers?
     /// Catch Up in the book reader: the way back in is one tap away, not in a menu.
     var catchUp: (() -> Void)?
+    /// The book's people, on iPad: one tap too.
+    var people: (() -> Void)?
     var more: More?
+    /// On a wide iPad, whose top corners no thumb reaches: all but Close stand along the bottom.
+    var thumb: ReaderBar.Fit?
 
     private var tint: Color { Color(palette.text) }
 
@@ -74,73 +79,109 @@ struct ReaderToolbar: ToolbarContent {
                 .tint(tint)
                 .accessibilityIdentifier(ids.close)
         }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button(action: contents) {
-                Label(contentsLabel, systemImage: "list.bullet")
+        if let thumb {
+            ToolbarItemGroup(placement: .bottomBar) {
+                previousButton(words: thumb.words)
+                readout
+                nextButton(words: thumb.words)
+                Spacer()
+                tools
             }
-            .tint(tint)
-            .disabled(contentsDisabled)
-            .accessibilityIdentifier(ids.contents)
-            if let copy {
-                Button(action: copy) {
-                    Label("Copy Text", systemImage: "doc.on.doc")
-                }
-                .tint(tint)
-                .accessibilityIdentifier("reader.copy")
-            }
-            Button(action: settings) {
-                Label("Reading Settings", systemImage: "textformat.size")
-            }
-            .tint(tint)
-            .accessibilityIdentifier(ids.settings)
-            .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.settings().closesByDrag(fromBar: true).frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
-            }
-            if let catchUp {
-                Button(action: catchUp) {
-                    Label("Catch Up", systemImage: "signpost.right")
-                }
-                .tint(tint)
-                .accessibilityIdentifier("book.catchup")
-            }
-            if let more {
-                Menu {
-                    more.items()
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .tint(tint)
-                .accessibilityIdentifier(more.id)
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) { tools }
+            ToolbarItemGroup(placement: .bottomBar) {
+                previousButton(words: narrowPad)
+                Spacer()
+                readout
+                Spacer()
+                nextButton(words: narrowPad)
             }
         }
-        ToolbarItemGroup(placement: .bottomBar) {
-            Button(action: previous) {
-                if chapterButtons { ChapterButtonLabel(title: "Previous Chapter", icon: "chevron.left.to.line", leading: true) } else { Label("Previous", systemImage: "chevron.left") }
-            }
-            .tint(tint)
-            .disabled(!canGoPrevious)
-            .accessibilityIdentifier(ids.previous)
-            Spacer()
-            readout
-            Spacer()
-            Button(action: next) {
-                if chapterButtons { ChapterButtonLabel(title: "Next Chapter", icon: "chevron.right.to.line", leading: false) } else { Label("Next", systemImage: "chevron.right") }
-            }
-            .tint(tint)
-            .disabled(!canGoNext)
-            .accessibilityIdentifier(ids.next)
+    }
+
+    /// An iPad's narrow window, where nothing but the readout stands between the two.
+    private var narrowPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// How many there are, for the room they take.
+    static func toolCount(copy: Bool = false, catchUp: Bool = false, people: Bool = false, more: Bool) -> Int {
+        2 + [copy, catchUp, people, more].filter { $0 }.count
+    }
+
+    @ViewBuilder private var tools: some View {
+        Button(action: contents) {
+            Label(contentsLabel, systemImage: "list.bullet")
         }
+        .tint(tint)
+        .disabled(contentsDisabled)
+        .accessibilityIdentifier(ids.contents)
+        if let copy {
+            Button(action: copy) {
+                Label("Copy Text", systemImage: "doc.on.doc")
+            }
+            .tint(tint)
+            .accessibilityIdentifier("reader.copy")
+        }
+        Button(action: settings) {
+            Label("Reading Settings", systemImage: "textformat.size")
+        }
+        .tint(tint)
+        .accessibilityIdentifier(ids.settings)
+        .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
+            popovers?.settings().closesByDrag(fromBar: true).frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
+        }
+        if let catchUp {
+            Button(action: catchUp) {
+                Label("Catch Up", systemImage: "signpost.right")
+            }
+            .tint(tint)
+            .accessibilityIdentifier("book.catchup")
+        }
+        if let people {
+            Button(action: people) {
+                Label("People", systemImage: BookAction.who.icon)
+            }
+            .tint(tint)
+            .accessibilityIdentifier("book.people")
+        }
+        if let more {
+            Menu {
+                more.items()
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .tint(tint)
+            .accessibilityIdentifier(more.id)
+        }
+    }
+
+    private func previousButton(words: Bool) -> some View {
+        Button(action: previous) {
+            if chapterButtons { ChapterButtonLabel(title: "Previous Chapter", icon: "chevron.left.to.line", leading: true, words: words) } else { Label("Previous", systemImage: "chevron.left") }
+        }
+        .tint(tint)
+        .disabled(!canGoPrevious)
+        .accessibilityIdentifier(ids.previous)
+    }
+
+    private func nextButton(words: Bool) -> some View {
+        Button(action: next) {
+            if chapterButtons { ChapterButtonLabel(title: "Next Chapter", icon: "chevron.right.to.line", leading: false, words: words) } else { Label("Next", systemImage: "chevron.right") }
+        }
+        .tint(tint)
+        .disabled(!canGoNext)
+        .accessibilityIdentifier(ids.next)
     }
 }
 
-/// In words on iPad, where there is room; on iPhone the arrows stop at a line, as at a chapter's edge.
+/// In words on iPad, where there is room; else the arrows stop at a line, as at a chapter's edge.
 private struct ChapterButtonLabel: View {
     let title: String
     let icon: String
     let leading: Bool
+    let words: Bool
 
     var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if words {
             HStack(spacing: 5) {
                 if leading { Image(systemName: icon) }
                 Text(title).font(.footnote.weight(.medium))

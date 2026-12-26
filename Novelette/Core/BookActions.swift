@@ -195,6 +195,8 @@ enum BookActions {
                 BookActionSection(group: .book, actions: book)].filter { !$0.actions.isEmpty }
     }
 
+    static func offers(_ action: BookAction, _ facts: BookActionFacts) -> Bool { sections(facts).contains { $0.actions.contains(action) } }
+
     /// The book page's strip: the three most used first.
     /// Nothing before the book is begun, and nothing in the reader.
     static func strip(_ facts: BookActionFacts) -> [BookAction] {

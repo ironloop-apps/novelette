@@ -7,6 +7,7 @@ struct ReaderScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: ReaderModel
     @State private var pageSize = CGSize.zero
+    @State private var barWidth: CGFloat = 0
 
     /// iPad full screen: the settings are a popover from their button.
     /// iPad only: a Plus or Pro Max phone turned sideways is regular width too, and a sheet
@@ -34,6 +35,7 @@ struct ReaderScreen: View {
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
         .statusBarHidden(!controlsShown)
@@ -139,6 +141,12 @@ struct ReaderScreen: View {
         }
     }
 
+    /// iPad: the tools are at the thumb, and the scrubber takes what they leave.
+    private var thumb: ReaderBar.Fit? {
+        guard wide else { return nil }
+        return ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(copy: app.reader.showCopyButton, more: model.current != nil))
+    }
+
     private var toolbar: ReaderToolbar {
         ReaderToolbar(
             palette: palette,
@@ -147,7 +155,8 @@ struct ReaderScreen: View {
             contentsLabel: "Chapters",
             copy: app.reader.showCopyButton ? copyChapter : nil,
             readout: AnyView(ChapterReadout(model: model, palette: palette, paged: app.reader.mode == .paged,
-                                            rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft)),
+                                            rightToLeft: app.reader.mode == .paged && app.reader.rightToLeft,
+                                            room: thumb.map { CGFloat($0.readout) })),
             // Also with a chapter that won't load: they lead past it.
             canGoPrevious: model.previous(before: model.currentId) != nil,
             canGoNext: model.next(after: model.currentId) != nil,
@@ -162,10 +171,13 @@ struct ReaderScreen: View {
             },
             previous: { Task { await model.previous() } },
             next: { Task { await model.next() } },
+            // Beside the tools, plain arrows would look like page buttons.
+            chapterButtons: wide,
             popovers: wide ? .init(
                 settingsShown: $model.showSettings,
                 settings: { AnyView(ReaderSettingsSheet(page: pageSize, copyText: { [model] in model.plainText() }).environment(app)) }) : nil,
-            more: model.current == nil ? nil : .init(id: "reader.more", items: { AnyView(chapterActions) }))
+            more: model.current == nil ? nil : .init(id: "reader.more", items: { AnyView(chapterActions) }),
+            thumb: thumb)
     }
 
     /// For a chapter whose text is garbled or cut short, or read better at its source.
@@ -751,6 +763,8 @@ private struct ChapterReadout: View {
     let palette: ReaderPalette
     let paged: Bool
     let rightToLeft: Bool
+    /// What the bar has for it, where other controls share it.
+    var room: CGFloat?
     /// Where the scrubber is held; nil when it is not.
     @State private var held: Double?
     // Read so a rotation measures the bar again.
@@ -772,6 +786,7 @@ private struct ChapterReadout: View {
     /// The bar sizes its items to what they ask for: all the room between previous and next, up to
     /// a length that is still a short drag on iPad.
     private var barWidth: CGFloat {
+        if let room { return room }
         _ = (height, width)
         let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.bounds.width ?? 390
         return min(max(window - 190, 160), 420)

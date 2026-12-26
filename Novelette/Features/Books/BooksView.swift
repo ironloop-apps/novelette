@@ -3647,6 +3647,7 @@ struct BookReaderView: View {
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
     }
@@ -4122,6 +4123,9 @@ struct BookReaderView: View {
         let noContents: Bool = model?.navigation.isEmpty ?? true
         let canPrevious: Bool = model?.canMoveChapter(-1) ?? false
         let canNext: Bool = model?.canMoveChapter(1) ?? false
+        let catchUp: Bool = model?.offerCatchUp == true
+        let people: Bool = wide && model.map { BookActions.offers(.who, readerFacts($0)) } == true
+        let thumb: ReaderBar.Fit? = wide ? ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(catchUp: catchUp, people: people, more: model != nil)) : nil
         return ReaderToolbar(
             palette: palette, ids: ids, contentsDisabled: noContents,
             readout: AnyView(BookReadout(model: model, palette: palette, readout: app.reader.readout, tap: cycleReadout)),
@@ -4135,8 +4139,9 @@ struct BookReaderView: View {
             popovers: wide ? .init(
                 settingsShown: $showSettings,
                 settings: { AnyView(ReaderSettingsSheet(books: true, page: pageSize).environment(app)) }) : nil,
-            catchUp: model?.offerCatchUp == true ? { showCatchUp = true } : nil,
-            more: aiMenu)
+            catchUp: catchUp ? { showCatchUp = true } : nil,
+            people: people ? { showWho = true } : nil,
+            more: aiMenu, thumb: thumb)
     }
 
     /// The book's ••• menu after the settings: the same as on its page (BookActions), for the

@@ -26,6 +26,8 @@ final class PeopleTours: ScreenshotTests {
 
     private func pick(_ id: String, _ title: String) {
         showBookControls()
+        // On iPad they have a button of their own.
+        if id == "book.who", element("book.people").exists { element("book.people").tap(); return }
         wait("book.more").tap()
         let entry = menuItem(id, title)
         XCTAssertTrue(entry.waitForExistence(timeout: 4), "the menu has \(title)")

@@ -473,4 +473,61 @@ final class PadLayoutTours: ScreenshotTests {
             sleep(1)
         }
     }
+
+    /// Held in two hands, everything but Close is where the thumbs are, in both readers.
+    func testControlsAtTheThumb() throws {
+        try needsPad()
+        launch(["-aiBooks", "-castDemo"])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        func check(_ reader: String, tools: [String], chapter: [String], show: () -> Void) {
+            for side in sides {
+                XCUIDevice.shared.orientation = side
+                sleep(2)
+                show()
+                let named = "\(reader), \(side == .landscapeLeft ? "on its side" : "upright")"
+                snap("pad-thumb-\(reader)-\(side == .landscapeLeft ? "l" : "p")")
+                XCTAssertLessThan(wait("\(reader).close").frame.midY, 120, "\(named): Close stays at the top")
+                var last: CGRect?
+                for id in chapter + tools {
+                    let button = wait(id)
+                    let frame = button.frame
+                    XCTAssertTrue(button.isHittable, "\(named): \(id)")
+                    XCTAssertGreaterThan(frame.midY, app.frame.height - 90, "\(named): \(id) is at the foot")
+                    XCTAssertLessThanOrEqual(frame.maxX, width, "\(named): \(id) is on the screen")
+                    if let last { XCTAssertGreaterThanOrEqual(frame.minX, last.maxX - 1, "\(named): \(id) stands clear of the one before") }
+                    last = frame
+                }
+                XCTAssertGreaterThan(wait(tools[0]).frame.minX, width / 2, "\(named): the tools are at the right")
+                wait("\(reader).settings").tap()
+                XCTAssertTrue(wait("settings.mode", 6).isHittable)
+                XCTAssertLessThan(app.popovers.firstMatch.frame.maxY, app.frame.height - 40, "\(named): the settings open over their button")
+                dismissPopover()
+                XCTAssertTrue(element("settings.mode").waitForNonExistence(timeout: 5))
+            }
+        }
+        check("book", tools: ["book.contents", "book.settings", "book.people", "book.more"], chapter: ["book.prev", "book.progress", "book.next"]) {
+            if !element("book.close").exists { tapAt(0.5, 0.4) }
+        }
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.people").tap()
+        XCTAssertTrue(wait("who.list", 15).exists, "People is one tap away")
+        element("who.done").tap()
+        XCTAssertTrue(element("who.list").waitForNonExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.close").tap()
+        wait("bookdetail.title")
+        app.navigationBars.buttons.firstMatch.tap()
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Novels"].tap()
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state", 10)
+        check("reader", tools: ["reader.chapters", "reader.settings", "reader.more"], chapter: ["reader.prev", "reader.progress", "reader.next"]) { showControls() }
+    }
 }
