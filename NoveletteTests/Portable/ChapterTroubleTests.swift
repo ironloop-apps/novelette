@@ -59,4 +59,25 @@ final class ChapterTroubleTests: XCTestCase {
             XCTAssertEqual(error as? APIError, .status(502), "a tunnel's own page says nothing")
         }
     }
+
+    private struct Failing: Transport {
+        let code: URLError.Code
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(code) }
+    }
+
+    /// Without a connection a chapter's pictures wait; as any other error, they counted as not to be had.
+    func testAPictureWithoutAConnectionIsNotLost() async throws {
+        func ask(_ code: URLError.Code) async -> Error? {
+            let api = APIClient(transport: Failing(code: code), credentials: Credentials(baseURL: "https://x.invalid", apiKey: "k"))
+            do { _ = try await api.imageData(try XCTUnwrap(api.coverRequest(for: "https://x.invalid/a.png"))); return nil } catch { return error }
+        }
+        for code in [URLError.Code.notConnectedToInternet, .networkConnectionLost, .cannotFindHost] {
+            let error = await ask(code)
+            XCTAssertEqual((error as? APIError)?.isUnreachable, true, "\(code)")
+        }
+        let slow = await ask(.timedOut)
+        XCTAssertEqual(slow as? APIError, .timedOut)
+        let stopped = await ask(.cancelled)
+        XCTAssertTrue(stopped is CancellationError)
+    }
 }

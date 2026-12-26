@@ -145,16 +145,12 @@ final class APIClient: @unchecked Sendable {
         let response: HTTPURLResponse
         do {
             (data, response) = try await transport.send(request)
-        } catch let error as APIError {
-            throw error
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError where error.code == .cancelled {
-            throw CancellationError()
         } catch {
-            DiagnosticLog.shared.record("\(method) \(path) failed: \(error.localizedDescription)", level: "error")
-            if (error as? URLError)?.code == .timedOut { throw APIError.timedOut }
-            throw APIError.network(error.localizedDescription)
+            let told = Self.failure(error)
+            if !(error is APIError), !(told is CancellationError) {
+                DiagnosticLog.shared.record("\(method) \(path) failed: \(error.localizedDescription)", level: "error")
+            }
+            throw told
         }
         if etag != nil, response.statusCode == 304 { return (Data(), etag, true) }
         guard (200..<300).contains(response.statusCode) else {
@@ -167,6 +163,16 @@ final class APIClient: @unchecked Sendable {
             throw APIError.status(response.statusCode)
         }
         return (data, response.value(forHTTPHeaderField: "ETag"), false)
+    }
+
+    /// What no answer at all means: stopped, too slow, or no connection.
+    private static func failure(_ error: Error) -> Error {
+        if error is APIError || error is CancellationError { return error }
+        switch (error as? URLError)?.code {
+        case .cancelled?: return CancellationError()
+        case .timedOut?: return APIError.timedOut
+        default: return APIError.network(error.localizedDescription)
+        }
     }
 
     func get<T: Decodable>(_ path: String, query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
@@ -587,7 +593,8 @@ final class APIClient: @unchecked Sendable {
     }
 
     func imageData(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await transport.send(request)
+        let data: Data, response: HTTPURLResponse
+        do { (data, response) = try await transport.send(request) } catch { throw Self.failure(error) }
         guard (200..<300).contains(response.statusCode) else { throw APIError.status(response.statusCode) }
         return data
     }
