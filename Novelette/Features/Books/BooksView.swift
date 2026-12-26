@@ -406,9 +406,10 @@ struct BookDetailView: View {
         if offersBefore, let opened, let before {
             let late = opened.late(before.before), working = before.working && before.before?.isReady != true
             if working || late.written || !late.facts.isEmpty {
-                let lines = BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working)
+                let lines = BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working,
+                                            halves: room.besides(hasText: true))
                 if wide {
-                    Section { DetailColumnsRow(title: "What Kind of Read", hasText: hasText) { lines }.listRowInsets(rowInsets).listRowSeparator(.hidden) }
+                    Section { DetailColumnsRow(title: "What Kind of Read") { lines }.listRowInsets(rowInsets).listRowSeparator(.hidden) }
                 } else {
                     Section("What Kind of Read") { lines.listRowSeparator(.hidden) }
                 }

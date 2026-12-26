@@ -110,18 +110,20 @@ private struct DetailColumnsLayout: Layout {
     }
 }
 
-/// A heading and what belongs to it further down a wide page, in the columns of its top.
+/// A heading and what belongs to it further down a wide page, from one edge to the other: the heading over
+/// it where the page has two halves, else under the cover, with the rest in line with the title.
 struct DetailColumnsRow<Content: View>: View {
     @Room private var room: PageRoom
     let title: String
-    let hasText: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
-        let halves = room.besides(hasText: hasText)
-        HStack(alignment: .top, spacing: halves ? CGFloat(PageShape.gap) : DetailPage.gap(wide: true)) {
+        let over = room.besides(hasText: true)
+        let shape = over ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: DetailPage.gap(wide: true)))
+        shape {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                .frame(minWidth: halves ? nil : DetailPage.cover(wide: true).width, maxWidth: halves ? .infinity : DetailPage.cover(wide: true).width, alignment: .leading)
+                .frame(width: over ? nil : DetailPage.cover(wide: true).width, alignment: .leading)
             content.frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
