@@ -165,4 +165,31 @@ final class ReaderCloseTours: ScreenshotTests {
             sleep(1)
         }
     }
+
+    /// A mouse or trackpad held down and drawn over the lines selects them: the page stays.
+    func testPointerDragSelectsAndDoesNotClose() throws {
+        try XCTSkipUnless(pad && XCUIDevice.shared.supportsPointerInteraction, "no pointer here")
+        launch([])
+        wait("library.novel.n-ember")
+        app.segmentedControls.buttons["Books"].tap()
+        wait("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        let web = wait("book.web", 40)
+        waitForBookPage()
+        bare("book.close")
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3))
+        from.click(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        sleep(2)
+        XCTAssertTrue(web.exists, "a pointer's drag down doesn't close the book")
+        snap("pointer-selects")
+        app.terminate()
+
+        launch(["-readerMode", "scroll"])
+        openFirstNovel()
+        openChapter("reader.scroll")
+        from.click(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        sleep(2)
+        XCTAssertTrue(element("reader.scroll").exists, "nor a chapter at its top")
+        snap("pointer-selects-chapter")
+    }
 }

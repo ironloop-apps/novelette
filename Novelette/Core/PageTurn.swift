@@ -22,6 +22,14 @@ enum PageClose {
         return dy > 0 && dy > abs(dx) * 1.2
     }
 
+    /// Whether a drag over an open reader closes it. `free`: what is under it has no use for a drag down.
+    /// A pointer's drag is for selecting words, which only shows once it is under way; it closes from
+    /// the bar alone, as a window is held by its bar.
+    static func begins(dx: Double, dy: Double, onBar: Bool, pointer: Bool, free: @autoclosure () -> Bool) -> Bool {
+        guard isDown(dx: dx, dy: dy) else { return false }
+        return onBar || !pointer && free()
+    }
+
     /// Let go of a popover dragged down: far enough on, or thrown; not when it was brought back up.
     static func commits(dy: Double, velocity: Double) -> Bool { velocity > 600 && dy > 20 || dy > 90 && velocity > -100 }
 }

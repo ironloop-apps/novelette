@@ -38,6 +38,14 @@ final class PageTurnTests: XCTestCase {
         XCTAssertTrue(PageClose.isDown(dx: 0, dy: 0), "a pinch has no direction")
     }
 
+    func testAPointerSelectsWordsAndClosesOnlyFromTheBar() {
+        XCTAssertTrue(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: false, free: true), "a finger, from anywhere")
+        XCTAssertFalse(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: false, free: false), "but not over words it holds")
+        XCTAssertFalse(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: true, free: true), "it is selecting, whether or not that is known yet")
+        XCTAssertTrue(PageClose.begins(dx: 0, dy: 300, onBar: true, pointer: true, free: false))
+        XCTAssertFalse(PageClose.begins(dx: 300, dy: 0, onBar: true, pointer: false, free: true), "sideways never")
+    }
+
     func testAPopoverClosesByALongDragOrAThrow() {
         XCTAssertTrue(PageClose.commits(dy: 120, velocity: 0))
         XCTAssertTrue(PageClose.commits(dy: 40, velocity: 900))

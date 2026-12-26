@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import Observation
 
 /// Presents the chapter reader and the book reader full screen when the app model asks for them
@@ -193,13 +194,28 @@ enum ReaderSwipeClose {
     static var barsShown = true
     /// Asked of the page on show.
     static var owner: () -> Owner = { .nobody }
+    /// The last touch on the reader was a mouse's or a trackpad's.
+    fileprivate(set) static var pointer = false
 
     /// `willBegin`: the system's own view, which is no over text scrolled down from its top.
     static func begins(willBegin: Bool, at point: CGPoint, velocity: CGVector, barBottom: CGFloat) -> Bool {
-        guard PageClose.isDown(dx: velocity.dx, dy: velocity.dy) else { return false }
         // The bar scrolls nothing.
-        if barsShown, point.y < barBottom { return true }
-        return willBegin && owner() == .nobody
+        PageClose.begins(dx: velocity.dx, dy: velocity.dy, onBar: barsShown && point.y < barBottom, pointer: pointer,
+                         free: willBegin && owner() == .nobody)
+    }
+}
+
+/// Only looks at what touches the reader, and leaves every touch to the others.
+private final class TouchKind: UIGestureRecognizer {
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        ReaderSwipeClose.pointer = touches.contains { $0.type == .indirectPointer }
+        state = .failed
     }
 }
 
@@ -245,6 +261,7 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         super.viewDidLoad()
         // The probe for UI tests: the full-screen reader covers the one on the app's root.
         PerfProbeView.install(in: view)
+        view.addGestureRecognizer(TouchKind(target: nil, action: nil))
     }
 
     override func viewDidAppear(_ animated: Bool) {
