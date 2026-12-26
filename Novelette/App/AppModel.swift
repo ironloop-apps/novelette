@@ -922,13 +922,14 @@ final class AppModel {
         keeping = Task {
             await before?.value
             for novel in library where keptNovels.contains(novel.id) {
-                let place = progress[novel.id]?.resumeChapterId ?? ""
-                let state = "\(novel.unreadCount ?? -1)|\(novel.latestChapter ?? "")|\(place)"
+                let place = progress[novel.id]?.resumeChapterId
+                let state = "\(novel.unreadCount ?? -1)|\(novel.latestChapter ?? "")|\(place ?? "")"
                 guard keptSeen[novel.id] != state else { continue }
-                // Chapters have come out that the list kept here doesn't have.
                 var list = novelEntry(novel.id).chapters
-                if list.isEmpty || (novel.unreadCount ?? 0) > ReadMarks.unread(in: list) {
+                if ReadMarks.isBehind(list, unread: novel.unreadCount, place: place) {
                     await loadNovel(novel.id, force: true)
+                    // By the old list the wrong ones would be fetched: looked at again next time.
+                    guard novelEntry(novel.id).error == nil else { continue }
                     list = novelEntry(novel.id).chapters
                 }
                 guard !list.isEmpty, keptNovels.contains(novel.id) else { continue }

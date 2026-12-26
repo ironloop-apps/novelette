@@ -425,4 +425,19 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(ReadMarks.from("b", in: list).map(\.id), ["b", "c", "d"])
         XCTAssertEqual(ReadMarks.upTo("gone", in: list), [])
     }
+
+    /// Chapters 6 to 20 read on another device: the next five are not the ones this list says.
+    func testAListIsBehindWhatWasReadElsewhere() {
+        let l = list(30, read: Set(1...5))
+        XCTAssertFalse(ReadMarks.isBehind(l, unread: 25, place: "c6"))
+        XCTAssertTrue(ReadMarks.isBehind(l, unread: 10, place: "c21"), "read elsewhere")
+        XCTAssertTrue(ReadMarks.isBehind(l, unread: 27, place: "c6"), "two came out")
+        XCTAssertTrue(ReadMarks.isBehind(l, unread: 25, place: "c8"), "two read elsewhere, and two came out")
+        XCTAssertTrue(ReadMarks.isBehind(l, unread: 25, place: "c31"), "not listed yet")
+        XCTAssertFalse(ReadMarks.isBehind(l, unread: 25, place: "c2"), "an old chapter opened again")
+        XCTAssertFalse(ReadMarks.isBehind(l, unread: nil, place: nil))
+        XCTAssertTrue(ReadMarks.isBehind([], unread: 0, place: nil))
+        XCTAssertFalse(ReadMarks.isBehind(list(3), unread: 3, place: "c1"), "nothing read yet")
+        XCTAssertFalse(ReadMarks.isBehind(list(3, read: [3]), unread: 0, place: "c3"), "all read")
+    }
 }

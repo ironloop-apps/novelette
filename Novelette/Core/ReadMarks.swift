@@ -99,6 +99,18 @@ enum ReadMarks {
         return list.filter { order($0) > last }.count
     }
 
+    /// Whether the list kept here is older than what the Library says of the novel: chapters came out,
+    /// or were read on another device. `place`: the chapter reading goes on at.
+    static func isBehind(_ list: [ChapterSummary], unread: Int?, place: String?) -> Bool {
+        if list.isEmpty { return true }
+        if let unread, unread != self.unread(in: list) { return true }
+        // As many read elsewhere as came out leave the count alone.
+        guard let place else { return false }
+        let order = serverOrder(list)
+        guard let there = list.first(where: { $0.id == place }).map(order) else { return true }
+        return there > (resume(in: list).map(order) ?? list.map(order).min() ?? there)
+    }
+
     /// Where reading goes on: the chapter after the furthest one read, or that one at the end.
     static func resume(in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)
