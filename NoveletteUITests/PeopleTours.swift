@@ -946,6 +946,44 @@ final class PeopleTours: ScreenshotTests {
         snap("cast-36-page")
     }
 
+    /// A look at a page from the map, and the way back: the map as it was left, to the point. Reading on
+    /// from there instead forgets it.
+    func testBackToTheMapAsItWas() {
+        openTheBook(["-cast", "25"])
+        openMapFromMenu()
+        let field = wait("castmap.search")
+        field.tap()
+        field.typeText("wren")
+        wait("castmap.row.Wren Halloway").tap()
+        sleep(2)
+        XCTAssertTrue(wait("castmap.name.Wren Halloway").isSelected)
+        let picture = element("castmap.everyone").frame
+        drag(from: CGPoint(x: picture.midX, y: picture.minY + 150), to: CGPoint(x: picture.midX + 40, y: picture.minY + 210))
+        sleep(2)
+        let left = name("Wren Halloway").frame
+        snap("cast-37-left")
+        wait("person.last", 15).tap()
+        wait("ask.back", 25).tap()
+        XCTAssertTrue(wait("castmap.everyone", 20).exists, "back on the page, and the map with it")
+        XCTAssertTrue(name("Wren Halloway").waitForExistence(timeout: 10))
+        sleep(1)
+        snap("cast-38-as-it-was")
+        XCTAssertTrue(name("Wren Halloway").isSelected, "she is still chosen")
+        let now = name("Wren Halloway").frame
+        XCTAssertEqual(now.midX, left.midX, accuracy: 1.5, "where she was")
+        XCTAssertEqual(now.midY, left.midY, accuracy: 1.5, "where she was")
+        XCTAssertEqual(now.width, left.width, accuracy: 1.5, "and as near")
+
+        wait("person.last", 15).tap()
+        wait("ask.stay", 25).tap()
+        sleep(3)
+        XCTAssertFalse(element("castmap.everyone").exists, "reading on from here, no map comes")
+        if !element("book.more").exists { showBookControls() }
+        openMapFromMenu()
+        XCTAssertFalse(element("castmap.card").exists, "and the next one starts afresh")
+        wait("castmap.done").tap()
+    }
+
     /// From the book's page too, by name. Started over, that forgets everyone the reader hasn't met
     /// again; and there is no way to the map with it switched off.
     func testCastMapOnTheBooksPage() {

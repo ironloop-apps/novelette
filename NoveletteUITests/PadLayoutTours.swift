@@ -127,6 +127,33 @@ final class PadLayoutTours: ScreenshotTests {
         bothSides("related") { _, _ in }
     }
 
+    /// Deep in a long list of chapters: turned, the same chapters are there, however much taller or lower
+    /// the page's top has become.
+    func testTurnedDeepInTheChapters() throws {
+        try needsPad()
+        launch()
+        openFirstNovel()
+        sleep(2)
+        app.swipeUp()
+        app.swipeUp()
+        sleep(1)
+        func shown() -> [String] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chapter.'")).allElementsBoundByIndex
+                .filter { $0.frame.minY > 100 && $0.frame.maxY < app.frame.height - 60 }.map(\.identifier)
+        }
+        let before = shown()
+        XCTAssertGreaterThan(before.count, 4)
+        snap("pad-chapters-deep-p")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        snap("pad-chapters-deep-l")
+        XCTAssertFalse(Set(before).isDisjoint(with: shown()), "on its side: \(before) and then \(shown())")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(3)
+        snap("pad-chapters-deep-back")
+        XCTAssertFalse(Set(before).isDisjoint(with: shown()), "upright again")
+    }
+
     /// An unopened book: what there is to read about it is there at once, and nothing of it moves when the
     /// slower answers come.
     func testUnopenedBookDoesNotMove() throws {
@@ -153,7 +180,7 @@ final class PadLayoutTours: ScreenshotTests {
     func testNarrowWindow() throws {
         try needsPad()
         for size: CGFloat in [678, 507] {
-            launch(["-aiBooks", "-longText", "-windowWidth", "\(Int(size))"])
+            launch(["-aiBooks", "-longText", "-cast", "25", "-windowWidth", "\(Int(size))"])
             wait("library.shelf", 10)
             app.segmentedControls.buttons["Books"].tap()
             wait("shelf.continue", 15)
@@ -171,6 +198,15 @@ final class PadLayoutTours: ScreenshotTests {
                 XCTAssertGreaterThan(wait("bookdetail.read").frame.minY, element("bookdetail.cover").frame.maxY - 4, "\(size): and the buttons under it")
             }
             XCTAssertLessThan(wait("bookdetail.goto").frame.maxX, size, "\(size): both buttons are in the window")
+            wait("bookdetail.more").tap()
+            let entry = menuItem("book.castMap", "Cast Map")
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            XCTAssertTrue(wait("castmap.everyone", 25).exists)
+            sleep(2)
+            snap("pad-window-\(Int(size))-map")
+            XCTAssertLessThan(element("castmap.everyone").frame.maxX, size + 1, "\(size): the map is in the window")
+            XCTAssertLessThan(wait("castmap.done").frame.maxX, size, "\(size): and its Done")
             app.terminate()
         }
     }
