@@ -266,12 +266,14 @@ final class BookAIFeatureTours: ScreenshotTests {
     // MARK: Switches
 
     private func flip(_ id: String, to on: Bool) {
-        let row = scrollTo(id)
-        let inner = row.switches.firstMatch
-        if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
-        let want = on ? "1" : "0"
-        let deadline = Date().addingTimeInterval(4)
-        while (element(id).value as? String) != want, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        let row = scrollTo(id), want = on ? "1" : "0"
+        // A tap can get lost on a busy simulator, with nothing on the screen moving: once more, as a person would.
+        for _ in 0..<2 where (element(id).value as? String) != want {
+            let inner = row.switches.firstMatch
+            if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+            let deadline = Date().addingTimeInterval(4)
+            while (element(id).value as? String) != want, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        }
         XCTAssertEqual(element(id).value as? String, want, "\(id) is \(on ? "on" : "off")")
     }
 
