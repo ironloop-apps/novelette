@@ -16,6 +16,13 @@ enum ScreenAwake {
 
     static func release() { touched(on: false) }
 
+    /// The app lock came up or was opened. What the reader wants stays known meanwhile.
+    static func locked(_ on: Bool) {
+        watchFront()
+        rule.locked = on
+        apply()
+    }
+
     private static func apply() {
         let hold = rule.holds
         if UIApplication.shared.isIdleTimerDisabled != hold { UIApplication.shared.isIdleTimerDisabled = hold }

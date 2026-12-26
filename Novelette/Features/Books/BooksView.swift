@@ -3771,9 +3771,9 @@ struct BookReaderView: View {
             }
             // Closed by the button or by the system's swipe down: either way the place is kept here.
             .onDisappear {
-                ScreenAwake.release()
                 // Only covered (a picture is full screen): what is open here goes on.
                 if ReaderHostingController.isOpen(request.id) { model?.save(); return }
+                ScreenAwake.release()
                 model?.ask?.close()
                 model?.talk?.close()
                 model?.theories?.close()

@@ -163,9 +163,9 @@ struct LockState: Equatable {
 final class LockCover {
     static let shared = LockCover()
     private var window: UIWindow?
-    /// Set while the locked screen is up: the window that was key and the keep-awake setting before it.
+    /// The locked screen is up, and the window that was key before it.
+    private var locking = false
     private var previousKey: UIWindow?
-    private var previousIdleDisabled: Bool?
 
     /// `scene`: the scene to cover; without one, the first connected scene.
     func update(_ state: LockState, scene: UIWindowScene? = nil, unlock: @escaping () -> Void) {
@@ -178,13 +178,13 @@ final class LockCover {
             }
             return
         }
-        if state.locked, previousIdleDisabled == nil {
+        if state.locked, !locking {
+            locking = true
             // Drop the keyboard (it would stay above the lock) and let the phone auto-lock meanwhile.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             previousKey = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 .flatMap(\.windows).first { $0.isKeyWindow && $0 !== window }
-            previousIdleDisabled = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.locked(true)
         } else if !state.locked {
             restoreAfterLock()
         }
@@ -206,9 +206,9 @@ final class LockCover {
     }
 
     private func restoreAfterLock() {
-        if let idle = previousIdleDisabled {
-            ScreenAwake.touched(on: idle)
-            previousIdleDisabled = nil
+        if locking {
+            locking = false
+            ScreenAwake.locked(false)
         }
         if let key = previousKey { key.makeKey(); previousKey = nil }
     }
