@@ -74,23 +74,31 @@ extension View {
     func closesByEscape() -> some View { modifier(EscapeCloses()) }
 
     /// In a popover: a drag down from the top of what it shows closes it, as it closes a sheet.
-    func closesByDrag(_ on: Bool = true) -> some View { modifier(DragCloses(on: on)) }
+    /// `fromBar`: it comes out of a button in a bar.
+    func closesByDrag(_ on: Bool = true, fromBar: Bool = false) -> some View { modifier(DragCloses(on: on, fromBar: fromBar)) }
 }
 
 private struct DragCloses: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     let on: Bool
+    let fromBar: Bool
+
+    /// From iPadOS 26 on, one out of a bar's button follows the finger and closes by itself.
+    private var bySystem: Bool {
+        if fromBar, #available(iOS 26, *) { return true }
+        return false
+    }
 
     func body(content: Content) -> some View {
         if on {
-            content.background { PopoverDrag(close: { dismiss() }).accessibilityHidden(true) }.closesByEscape()
+            content.background { if !bySystem { PopoverDrag(close: { dismiss() }).accessibilityHidden(true) } }.closesByEscape()
         } else {
             content
         }
     }
 }
 
-/// The drag itself, on the popover's own view: a popover has none. Whatever scrolls under the finger
+/// The drag itself, on the popover's own view. The system has none for one that hangs from a word. Whatever scrolls under the finger
 /// has to be at its top, so that further down a drag only scrolls.
 private struct PopoverDrag: UIViewRepresentable {
     let close: () -> Void
@@ -118,20 +126,23 @@ private struct PopoverDrag: UIViewRepresentable {
             super.didMoveToWindow()
             letGo()
             guard window != nil else { return }
-            // The popover's own view: the outermost that belongs to a controller something presented.
-            var found: UIView?
-            var above: UIView? = self
-            while let view = above {
-                if let owner = view.next as? UIViewController, owner.presentingViewController != nil { found = view }
-                above = view.superview
-            }
-            found?.addGestureRecognizer(pan)
+            // The view of the controller this is shown by, which is all of the popover's content. Not asked
+            // whether something presented it: while it is on its way in, that isn't certain yet.
+            var root = superview
+            while let view = root, !(view.next is UIViewController) { root = view.superview }
+            root?.addGestureRecognizer(pan)
         }
 
         func letGo() { pan.view?.removeGestureRecognizer(pan) }
 
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === pan, let root = pan.view else { return super.gestureRecognizerShouldBegin(g) }
+            let closing = isClosing(in: root)
+            PerfProbe.shared.record("popover.drag", closing ? 1 : 0)
+            return closing
+        }
+
+        private func isClosing(in root: UIView) -> Bool {
             let speed = pan.velocity(in: root)
             guard PageClose.isDown(dx: speed.x, dy: speed.y) else { return false }
             var under = root.hitTest(pan.location(in: root), with: nil)
@@ -149,7 +160,9 @@ private struct PopoverDrag: UIViewRepresentable {
 
         @objc private func dragged(_ g: UIPanGestureRecognizer) {
             guard g.state == .ended, let root = g.view else { return }
-            if PageClose.commits(dy: g.translation(in: root).y, velocity: g.velocity(in: root).y) { close() }
+            let closes = PageClose.commits(dy: g.translation(in: root).y, velocity: g.velocity(in: root).y)
+            PerfProbe.shared.record("popover.close", closes ? 1 : 0)
+            if closes { close() }
         }
     }
 }

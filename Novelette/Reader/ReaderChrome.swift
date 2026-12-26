@@ -94,7 +94,7 @@ struct ReaderToolbar: ToolbarContent {
             .tint(tint)
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.settings().closesByDrag().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
+                popovers?.settings().closesByDrag(fromBar: true).frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             if let catchUp {
                 Button(action: catchUp) {
