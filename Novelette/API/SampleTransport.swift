@@ -288,6 +288,15 @@ struct SampleTransport: Transport {
                 return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0.4, "totalProgression": 0.8,
                                        "updatedAt": Sample.iso(hoursAgo: -1)] as J])
             }
+            // `-readElsewhere`: read on elsewhere once the book is open here.
+            if method == "GET", ProcessInfo.processInfo.arguments.contains("-readElsewhere") {
+                let first = Sample.firstPlace
+                Sample.firstPlace = false
+                if !first {
+                    return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0, "totalProgression": 0.8,
+                                           "updatedAt": Sample.iso(hoursAgo: -1)] as J])
+                }
+            }
             return ok(["locator": ["revisionId": "r1", "resourceId": "res-1", "progression": 0.3, "totalProgression": 0.42] as J])
         case path.hasPrefix("/api/v1/publications/") && path.contains("/assets/"):
             return (Sample.coverPNG(for: "sample://b-1"), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)

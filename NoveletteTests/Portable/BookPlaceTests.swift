@@ -289,9 +289,37 @@ final class BookPlaceTests: XCTestCase {
 
     func testComingBackToAnOpenBookGoesToTheLaterPlace() {
         let mine = place(at: "2026-12-24T10:00:00Z"), theirs = place("res-2", 0.1, at: "2026-12-24T11:00:00Z")
-        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: 5, within: 6), .adopt)
-        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: 7, within: 6), .offer, "reading by now")
-        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: true, shownFor: 1, within: 6), .offer)
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: false, shownFor: nil), .adopt, "however slow the server is")
+        XCTAssertEqual(PlaceLogic.remote(theirs, local: mine, known: mine, moved: true, shownFor: nil), .offer, "a page was turned meanwhile")
+    }
+
+    /// Every order of reading here, going away, coming back and the server's answer.
+    func testComingBackInEveryOrder() {
+        let known = place(at: "2026-12-24T10:00:00Z"), theirs = place("res-2", 0.1, at: "2026-12-24T11:00:00Z")
+        let start = Date(timeIntervalSince1970: 1000)
+        func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+        func answer(_ page: ComingBack, _ remote: PublicationLocator, local: PublicationLocator) -> PlaceLogic.Remote {
+            PlaceLogic.remote(remote, local: local, known: known, moved: !page.asFound, shownFor: nil)
+        }
+        var page = ComingBack()
+        XCTAssertFalse(page.asFound, "never left")
+        page.touched(at(0)); page.cameBack(at(600))
+        XCTAssertEqual(answer(page, theirs, local: known), .adopt, "turned, saved, away, back")
+        XCTAssertEqual(answer(page, theirs, local: place("res-1", 0.6, at: "2026-12-24T10:30:00Z")), .offer,
+                       "read here while the server couldn't be reached: that isn't dropped unasked")
+        XCTAssertEqual(answer(page, known, local: known), .ignore, "nothing was read elsewhere")
+        XCTAssertEqual(answer(page, place("res-0", at: "2026-12-24T09:00:00Z"), local: known), .ignore, "nor anything later")
+        page.touched(at(601))
+        XCTAssertEqual(answer(page, theirs, local: known), .offer, "back, turned, and only then the answer")
+        page.cameBack(at(1200))
+        XCTAssertEqual(answer(page, theirs, local: known), .adopt, "away and back once more")
+        page.touched(at(1200))
+        XCTAssertEqual(answer(page, theirs, local: known), .offer, "in the very same moment: asked")
+    }
+
+    func testAPlaceFurtherBackIsAskedAbout() {
+        XCTAssertTrue(PlaceLogic.mayAdopt(remote: 0.5, local: 0.4))
+        XCTAssertFalse(PlaceLogic.mayAdopt(remote: 0.3, local: 0.4), "an old page looked at again, or somebody else's")
     }
 
     func testPagesLeft() {

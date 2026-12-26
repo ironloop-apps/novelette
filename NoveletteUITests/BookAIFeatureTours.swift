@@ -400,6 +400,26 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertFalse(element("otherdevice.card").exists)
     }
 
+    /// Read on elsewhere while the book stood open here: come back to it, the page goes there by itself,
+    /// and the way back is there for a moment.
+    func testComingBackGoesOnWhereItWasReadElsewhere() {
+        launch(["-readElsewhere"])
+        openBookPage()
+        wait("bookdetail.read").tap()
+        waitForBookPage("Part 2", timeout: 50)
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 3"].waitForExistence(timeout: 20), "no page was turned here: no question")
+        XCTAssertFalse(element("otherdevice.card").exists)
+        let back = wait("ask.back", 12)
+        XCTAssertTrue(back.label.contains(pad ? "This iPad" : "This iPhone"), back.label)
+        snap("five-27-read-elsewhere")
+        back.tap()
+        XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 2"].waitForExistence(timeout: 20), "and back to where it was")
+    }
+
     /// On iPad, which is where a keyboard is. Only page numbers are compared: the count can still
     /// follow the fonts by a page while the words on screen stay where they are.
     func testKeyboardInABook() throws {

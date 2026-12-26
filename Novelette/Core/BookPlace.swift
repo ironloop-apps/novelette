@@ -100,6 +100,21 @@ struct PlaceNote: Codable, Equatable {
     var unsure: [PublicationLocator] = []
 }
 
+/// The book was open while the reader was away, and may have been read on elsewhere meanwhile.
+struct ComingBack: Equatable {
+    /// When the reader last came back to it. Nil: it has been on the screen since it was opened.
+    private(set) var at: Date?
+    private var moved = Date.distantPast
+
+    mutating func cameBack(_ now: Date) { at = now }
+    /// A page turned, a scroll, a jump: whatever the reader does to the page.
+    mutating func touched(_ now: Date) { moved = now }
+
+    /// The page is as it was come back to. What was turned before going away doesn't count: that is in
+    /// this device's place, which is compared by itself.
+    var asFound: Bool { at.map { moved < $0 } ?? false }
+}
+
 enum PlaceLogic {
     /// What to do with the place the server has when the book opens on this device's own.
     enum Remote: Equatable {
@@ -111,21 +126,21 @@ enum PlaceLogic {
         case offer
     }
 
-    /// `shownFor`: seconds since the first page appeared, or since the reader came back to it; nil
-    /// while it hasn't. Up to `within` of them the page may still move by itself.
+    /// `shownFor`: seconds since the first page appeared; nil while it hasn't, and where the reader has come
+    /// back to a page left open: that one may move by itself for as long as nobody has touched it.
     /// `known`: the server's place when this device last heard it (this device's own when nil).
     /// Only a place saved later than that counts: it is another device's. One of `unsure` is this
     /// device's own save that arrived without its answer, and would pull the reader back.
     /// What was read here since is never dropped unasked.
     static func remote(_ remote: PublicationLocator, local: PublicationLocator, known: PublicationLocator? = nil,
-                       unsure: [PublicationLocator] = [], moved: Bool, shownFor: TimeInterval?, near: Double = 0.02, within: TimeInterval = 3) -> Remote {
+                       unsure: [PublicationLocator] = [], moved: Bool, shownFor: TimeInterval?, near: Double = 0.02) -> Remote {
         let base = known ?? local
         if same(remote, local, near: near) || same(remote, base, near: near) { return .ignore }
         if unsure.contains(where: { same(remote, $0, near: 0.0005) }) { return .ignore }
         if let heard = date(base.updatedAt) {
             guard let theirs = date(remote.updatedAt), theirs > heard else { return .ignore }
         }
-        return !moved && (shownFor ?? 0) < within && same(local, base, near: near) ? .adopt : .offer
+        return !moved && (shownFor ?? 0) < 3 && same(local, base, near: near) ? .adopt : .offer
     }
 
     /// Whether a jump left out a good part of the book: more than a tenth of it, going forward. Its
@@ -168,6 +183,9 @@ enum PlaceLogic {
         guard let remote, let local else { return true }
         return remote >= local
     }
+
+    /// What the way back is called after the page moved on to another device's place.
+    static func backTitle(device: String) -> String { "Back to This \(device)’s Page" }
 
     /// Whether the server's answer means it holds no place. A server restarting (502, 503), a key
     /// it refuses or a Wi-Fi's sign-in page says nothing about the place it holds.
