@@ -17,8 +17,15 @@ final class NovelDailyTours: ScreenshotTests {
         launch()
         openChapter()
         let before = readerState
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.42)).press(forDuration: 1)
-        XCTAssertTrue(wait("lookup.save", 6).exists, "the definition opens")
+        // Near the start of a line, where the short last line of a paragraph has words too. Between
+        // two paragraphs there is none to hold: then a little lower.
+        var height: CGFloat = 0.42
+        for y: CGFloat in [0.42, 0.44, 0.46] where !element("lookup.save").exists {
+            height = y
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y)).press(forDuration: 1)
+            _ = element("lookup.save").waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(element("lookup.save").exists, "the definition opens")
         sleep(1)
         snap("day-01-held-word")
         wait("lookup.save").tap()
@@ -27,8 +34,8 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertEqual(readerState, before, "the page has not turned")
         XCTAssertFalse(element("reader.close").exists, "nor have the controls come up")
         // Held and dragged on: the words up to there, and still no page turn.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.42))
-            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.42)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: height))
+            .press(forDuration: 1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: height + 0.06)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(wait("lookup.phrase", 6).exists, "several words are taken together")
         snap("day-02-held-words")
         app.navigationBars["Definition"].buttons["Done"].tap()

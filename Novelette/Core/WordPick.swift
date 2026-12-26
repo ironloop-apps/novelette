@@ -29,9 +29,10 @@ enum WordPick {
         return NSRange(location: start, length: end - start)
     }
 
-    /// From the word held to the one the finger has gone on to, both whole.
-    static func range(in text: NSString, from held: NSRange, to index: Int) -> NSRange {
-        guard let other = range(in: text, at: index) else { return held }
+    /// From the word held to the one the finger has gone on to, both whole. Between words it stays
+    /// at what was marked by then, `marked`.
+    static func range(in text: NSString, from held: NSRange, marked: NSRange, to index: Int) -> NSRange {
+        guard let other = range(in: text, at: index) else { return marked }
         return NSUnionRange(held, other)
     }
 
