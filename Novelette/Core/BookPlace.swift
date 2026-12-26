@@ -185,7 +185,7 @@ enum PlaceLogic {
     }
 
     /// What the way back is called after the page moved on to another device's place.
-    static func backTitle(device: String) -> String { "Back to This \(device)’s Page" }
+    static func backTitle(device: String) -> String { "Back to This \(device)'s Page" }
 
     /// Whether the server's answer means it holds no place. A server restarting (502, 503), a key
     /// it refuses or a Wi-Fi's sign-in page says nothing about the place it holds.

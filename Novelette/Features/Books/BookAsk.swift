@@ -694,6 +694,9 @@ struct AskReturnPill: View {
     /// Over a chapter's page, whose number stands in the middle of the margin under the text: the
     /// buttons stand on either side of it, no higher than that margin.
     var besideNumber = false
+    /// The page is one of several found: the others are a tap away, on iPad.
+    var found: FindSteps? = nil
+    var step: (Int) -> Void = { _ in }
     @State private var room: CGFloat = 20
     @Environment(\.dynamicTypeSize) private var size
 
@@ -785,7 +788,32 @@ struct AskReturnPill: View {
         if let back {
             pill(back, id: "ask.back") { Label(backTitle, systemImage: "arrow.uturn.backward") }
         }
+        if let found { steps(found) }
         pill(stay, id: "ask.stay") { Text("Read On From Here") }
+    }
+
+    private func steps(_ found: FindSteps) -> some View {
+        HStack(spacing: 0) {
+            stepButton("chevron.up", "Previous Result", id: "find.previous", to: found.result(-1), by: -1)
+            Text(found.title).font(.footnote.weight(.semibold).monospacedDigit()).lineLimit(1).fixedSize()
+                .accessibilityLabel("Result \(found.title)")
+                .accessibilityIdentifier("find.at")
+            stepButton("chevron.down", "Next Result", id: "find.next", to: found.result(1), by: 1)
+        }
+        .glassSurface(in: Capsule(), interactive: true)
+    }
+
+    private func stepButton(_ icon: String, _ title: String, id: String, to: Int?, by direction: Int) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: icon).font(.footnote.weight(.semibold))
+                .opacity(to == nil ? 0.3 : 1)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(to == nil)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
     }
 
     private func pill(_ action: @escaping () -> Void, id: String, @ViewBuilder label: () -> some View) -> some View {

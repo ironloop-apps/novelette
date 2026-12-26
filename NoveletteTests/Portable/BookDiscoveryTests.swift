@@ -310,4 +310,19 @@ final class BookDiscoveryTests: XCTestCase {
         XCTAssertEqual(WrappedLogic.dayRange(from: "2026-08-10", to: nil), "10 Aug")
         XCTAssertNil(WrappedLogic.dayRange(from: "soon", to: nil))
     }
+
+    // MARK: Stepping through what was found
+
+    func testStepsThroughResults() {
+        XCTAssertNil(FindSteps(at: nil, count: 5), "nothing gone to yet")
+        XCTAssertNil(FindSteps(at: 0, count: 1), "one result has no next")
+        XCTAssertNil(FindSteps(at: 5, count: 5), "a new search has fewer")
+        let first = FindSteps(at: 0, count: 3)
+        XCTAssertEqual(first?.title, "1 of 3")
+        XCTAssertNil(first?.result(-1))
+        XCTAssertEqual(first?.result(1), 1)
+        let last = FindSteps(at: 2, count: 3)
+        XCTAssertEqual(last?.result(-1), 1)
+        XCTAssertNil(last?.result(1))
+    }
 }

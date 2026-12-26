@@ -432,4 +432,45 @@ final class PadLayoutTours: ScreenshotTests {
         snap("pad-line-length-l")
         dismissPopover()
     }
+
+    /// Find stands beside the text, and the pages found are gone through without it.
+    func testFindBesideThePage() throws {
+        try needsPad()
+        launch()
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        for side in sides {
+            XCUIDevice.shared.orientation = side
+            sleep(2)
+            let named = side == .landscapeLeft ? "on its side" : "upright"
+            app.typeKey("f", modifierFlags: .command)
+            let field = wait("find.field", 6)
+            if !element("find.result.0").exists {
+                field.tap()
+                field.typeText("warm map\n")
+            }
+            wait("find.result.0", 10)
+            sleep(1)
+            snap("pad-find-\(side == .landscapeLeft ? "l" : "p")")
+            let card = app.popovers.firstMatch.frame
+            XCTAssertLessThan(card.width, width * 0.6, "\(named): the page is seen beside it")
+            XCTAssertGreaterThan(card.midX, width / 2, "\(named): at the side")
+            element("find.result.0").tap()
+            XCTAssertTrue(wait("find.at", 15).label.contains("1 of"), "\(named): it says which one this is")
+            XCTAssertFalse(element("find.previous").isEnabled, "nothing before the first")
+            snap("pad-find-step-\(side == .landscapeLeft ? "l" : "p")")
+            wait("find.next").tap()
+            sleep(2)
+            XCTAssertTrue(wait("find.at").label.contains("2 of"), "\(named): the next one")
+            app.typeKey("g", modifierFlags: [.command, .shift])
+            sleep(2)
+            XCTAssertTrue(wait("find.at").label.contains("1 of"), "\(named): and back with the keyboard")
+            wait("ask.back").tap()
+            XCTAssertTrue(element("find.at").waitForNonExistence(timeout: 5), "\(named): the page being read has no steps")
+            sleep(1)
+        }
+    }
 }

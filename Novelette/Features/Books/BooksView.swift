@@ -1134,8 +1134,38 @@ final class BookReaderModel {
         }
     }
 
+    /// A passage named by what found it. False: this book has no such section.
+    @discardableResult
+    func look(up locator: PublicationLocator?, position: Int?, from map: CastMapReturn? = nil) -> Bool {
+        let order = readingOrder.map(\.resource)
+        // Imported again since: the section has a new id, and its file name finds it.
+        let resource = order.first { $0.id == locator?.resourceId }?.id
+            ?? locator?.href.flatMap { href in order.first { $0.href == href }?.id }
+            ?? position.flatMap { pos in readingOrder.first { $0.position == pos }?.resource.id }
+        guard let resource else { return false }
+        look(at: resource, fragment: locator?.fragment, progression: locator?.progression ?? 0, quote: locator?.highlight, from: map)
+        return true
+    }
+
+    /// Goes to one of the passages found, remembered for the steps on from it.
+    func openFound(_ index: Int, from map: CastMapReturn? = nil) {
+        guard let find, find.results.indices.contains(index) else { return }
+        let result = find.results[index]
+        if look(up: result.locator, position: result.position, from: map) { find.at = index }
+    }
+
+    /// Where the page is among the passages found, while it is one of them.
+    var found: FindSteps? { visiting ? FindSteps(at: find?.at, count: find?.results.count ?? 0) : nil }
+
+    /// The next passage found, or the one before; also after going back to the page being read.
+    func stepFound(_ direction: Int) {
+        guard let to = FindSteps(at: find?.at, count: find?.results.count ?? 0)?.result(direction) else { return }
+        openFound(to)
+    }
+
     /// Goes to a place to look something up, keeping the one the book is being read at.
     func look(at resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil, from map: CastMapReturn? = nil) {
+        find?.at = nil
         if map != nil { mapOnPage = false }
         if visit != nil {
             visit?.jumped(from: map)
@@ -3644,7 +3674,8 @@ struct BookReaderView: View {
         } else if let model, model.visiting || (model.wayBack != nil && model.notice == nil), model.ai?.endOffer != true {
             // Before the other cards: it is what says this page isn't being kept.
             AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
-                          compact: model.visitTurned || !model.visiting, backTitle: model.backTitle)
+                          compact: model.visitTurned || !model.visiting, backTitle: model.backTitle,
+                          found: wide ? model.found : nil, step: { model.stepFound($0) })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let notice = model?.notice {
@@ -3688,6 +3719,7 @@ struct BookReaderView: View {
                 }
                 .modifier(NotePopover(model: model, wide: wide, card: noteCard))
                 .modifier(LookupPopover(words: Binding(get: { model.selection }, set: { model.selection = $0 }), wide: wide, palette: palette, model: model))
+                .modifier(FindPopover(shown: $showFind, wide: wide, page: pageSize) { findPanel })
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
                 // The low sheet on iPhone comes up over the foot of the page: words there move clear of it.
                 .offset(y: -lift(model.whoSelection?.rect ?? model.openedNote?.words))
@@ -3979,15 +4011,8 @@ struct BookReaderView: View {
                     .onAppear { model?.save() }
                 }
             }
-            .sheet(isPresented: $showFind, onDismiss: { leftMap = nil; model?.presentPending() }) {
-                if let find = model?.find {
-                    BookFindView(session: find, sectionLabel: { model?.sectionLabel(position: $0) }) { result in
-                        jumpTo(locator: result.locator, position: result.position)
-                    }
-                    .readerPanelScheme(palette)
-                    .readerSheetSurface(palette)
-                }
-            }
+            .onChange(of: showFind) { _, open in if !open, wide { leftMap = nil } }
+            .sheet(isPresented: Binding(get: { showFind && !wide }, set: { showFind = $0 }), onDismiss: { leftMap = nil; model?.presentPending() }) { findPanel }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
                     ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition, people: model?.people,
@@ -4190,19 +4215,24 @@ struct BookReaderView: View {
     private func jumpTo(locator: PublicationLocator?, position: Int?) {
         let map = leftMap
         leftMap = nil
-        guard let model else { return }
-        let order = model.readingOrder.map(\.resource)
-        // Imported again since: the section has a new id, and its file name finds it.
-        let resource = order.first { $0.id == locator?.resourceId }?.id
-            ?? locator?.href.flatMap { href in order.first { $0.href == href }?.id }
-            ?? position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
-        guard let resource else { return }
-        model.look(at: resource, fragment: locator?.fragment, progression: locator?.progression ?? 0, quote: locator?.highlight, from: map)
+        model?.look(up: locator, position: position, from: map)
     }
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let people = model.people {
             PeopleView(ai: ai, people: people, doors: panelDoors(model) { showWho = false }, mapped: app.ai.on(.connections))
+        }
+    }
+
+    @ViewBuilder private var findPanel: some View {
+        if let model, let find = model.find {
+            BookFindView(session: find, sectionLabel: { model.sectionLabel(position: $0) }, popover: wide) { result in
+                let map = leftMap
+                leftMap = nil
+                if let index = find.results.firstIndex(of: result) { model.openFound(index, from: map) }
+            }
+            .readerPanelScheme(palette)
+            .readerSheetSurface(palette)
         }
     }
 
@@ -4500,9 +4530,11 @@ final class BookWKWebView: WKWebView {
 
     // MARK: Keyboard
 
-    enum Key { case page(Int), line(Int), chapter(Int), find, escape, close }
+    enum Key { case page(Int), line(Int), chapter(Int), find, found(Int), escape, close }
     var onKey: ((Key) -> Void)?
     var keysTaken: () -> Bool = { true }
+    /// There are passages found to step through.
+    var stepsFound: () -> Bool = { false }
     var rightToLeft = false
     var onWindowOrSize: (() -> Void)?
 
@@ -4530,7 +4562,7 @@ final class BookWKWebView: WKWebView {
         guard !keysTaken() else { return nil }
         let forward = rightToLeft ? UIKeyCommand.inputLeftArrow : UIKeyCommand.inputRightArrow
         let back = rightToLeft ? UIKeyCommand.inputRightArrow : UIKeyCommand.inputLeftArrow
-        let commands = [
+        var commands = [
             UIKeyCommand(title: "Next Page", action: #selector(keyNextPage), input: forward),
             UIKeyCommand(title: "Previous Page", action: #selector(keyPreviousPage), input: back),
             UIKeyCommand(action: #selector(keyNextPage), input: " "),
@@ -4546,10 +4578,16 @@ final class BookWKWebView: WKWebView {
             UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyEscape), input: UIKeyCommand.inputEscape),
         ]
+        if stepsFound() {
+            commands += [UIKeyCommand(title: "Next Result", action: #selector(keyNextFound), input: "g", modifierFlags: .command),
+                         UIKeyCommand(title: "Previous Result", action: #selector(keyPreviousFound), input: "g", modifierFlags: [.command, .shift])]
+        }
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return commands
     }
 
+    @objc private func keyNextFound() { onKey?(.found(1)) }
+    @objc private func keyPreviousFound() { onKey?(.found(-1)) }
     @objc private func keyNextPage() { onKey?(.page(1)) }
     @objc private func keyPreviousPage() { onKey?(.page(-1)) }
     @objc private func keyDown() { onKey?(.line(1)) }
@@ -4657,6 +4695,7 @@ struct BookWebView: UIViewRepresentable {
         }
         web.rightToLeft = paged && settings.rightToLeft
         web.keysTaken = { [weak model = self.model] in model?.keysTaken ?? true }
+        web.stepsFound = { [weak model = self.model] in model?.find.map { FindSteps(at: $0.at, count: $0.results.count) != nil } ?? false }
         web.onKey = { [weak coordinator] in coordinator?.pressed($0) }
         web.onWindowOrSize = { [weak coordinator, weak web] in
             guard let web else { return }
@@ -5103,6 +5142,7 @@ struct BookWebView: UIViewRepresentable {
                 case .close: model.close?()
                 }
             case .find: model.findRequests += 1
+            case .found(let dir): model.stepFound(dir)
             case .chapter(let dir): model.moveChapter(dir)
             case .page(let dir), .line(let dir):
                 guard loaded, !model.switching else { return }

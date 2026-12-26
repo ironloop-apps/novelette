@@ -162,7 +162,7 @@ final class SheetTours: ScreenshotTests {
             Thing(title: "My Theories", marker: "theories.field", done: "theories.done") { self.pick("book.theories", "My Theories") },
             // It opens where the reader is, which may be further down.
             Thing(title: "Timeline", marker: "timeline.list", done: "timeline.done", top: false) { self.pick("book.timeline", "Timeline") },
-            Thing(title: "Find in Book", marker: "find.done", done: "find.done") { self.pick("book.find", "Find in Book") },
+            Thing(title: "Find in Book", marker: "find.field", done: nil) { self.pick("book.find", "Find in Book") },
         ]
     }
 

@@ -23,6 +23,26 @@ struct BookFindResult: Codable, Hashable {
     var locator: PublicationLocator?
 }
 
+/// Going through what was found on the page itself, one after the other, in the order of the list.
+struct FindSteps: Equatable {
+    var at: Int
+    var count: Int
+
+    /// nil where there is nowhere to step to.
+    init?(at: Int?, count: Int) {
+        guard let at, count > 1, (0..<count).contains(at) else { return nil }
+        (self.at, self.count) = (at, count)
+    }
+
+    /// The result that way; nil at either end, so it is plain when all of them have been seen.
+    func result(_ direction: Int) -> Int? {
+        let to = at + (direction < 0 ? -1 : 1)
+        return (0..<count).contains(to) ? to : nil
+    }
+
+    var title: String { "\(at + 1) of \(count)" }
+}
+
 struct BookFindResponse: Codable, Hashable {
     var query: String?
     var mode: String?

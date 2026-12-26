@@ -12,7 +12,9 @@ final class BookFindSession {
 
     var query = ""
     private(set) var lastQuery = ""
-    private(set) var results: [BookFindResult] = []
+    private(set) var results: [BookFindResult] = [] { didSet { at = nil } }
+    /// The one the page has gone to, for stepping on from it.
+    var at: Int?
     private(set) var index: BookFindIndex? = nil
     private(set) var searching = false
     private(set) var hasSearched = false
@@ -145,6 +147,8 @@ struct BookFindView: View {
     var openPassage: ((LibraryAnswer.Citation) -> Void)? = nil
     /// Opens at the answers, from the notification of one.
     var answers = false
+    /// Beside the page's text on iPad, instead of a sheet over it: no bar, a tap beside it closes it.
+    var popover = false
     let onSelect: (BookFindResult) -> Void
 
     @FocusState private var fieldFocused: Bool
@@ -212,6 +216,7 @@ struct BookFindView: View {
                         .accessibilityIdentifier("find.done")
                 }
             }
+            .toolbar(popover ? .hidden : .automatic, for: .navigationBar)
             .navigationDestination(for: Page.self) { _ in
                 LibraryAnswersView(done: { dismiss() }) { cite in
                     dismiss()
@@ -231,7 +236,7 @@ struct BookFindView: View {
         .modifier(AnswersKept(session: asks))
         // The notification of an answer, tapped with the search open.
         .onChange(of: asks?.focus) { _, id in if id != nil { path = [.answers] } }
-        .toolSheet(half: !isCrossBook)
+        .modifier(FindFrame(popover: popover, half: !isCrossBook, filled: !session.results.isEmpty))
     }
 
     // MARK: Written answers
@@ -543,6 +548,43 @@ struct BookFindView: View {
             }
         }
     }
+}
+
+/// A sheet, or on iPad in a book a popover as tall as it has something to show; the keyboard may take
+/// some of that.
+private struct FindFrame: ViewModifier {
+    let popover: Bool
+    let half: Bool
+    let filled: Bool
+
+    func body(content: Content) -> some View {
+        if popover {
+            content
+                .frame(width: 420)
+                .frame(minHeight: 200, idealHeight: filled ? 640 : 380, maxHeight: .infinity)
+                .closesByDrag()
+        } else {
+            content.toolSheet(half: half)
+        }
+    }
+}
+
+/// Find in Book on iPad: from the page's top corner, clear of what it finds as far as the window lets
+/// it. It hangs from a layer of its own: a view has one popover.
+struct FindPopover<Panel: View>: ViewModifier {
+    @Binding var shown: Bool
+    let wide: Bool
+    /// The page's size, bars and all.
+    let page: CGSize
+    @ViewBuilder let panel: () -> Panel
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear.popover(isPresented: Binding(get: { wide && shown }, set: { shown = $0 }), attachmentAnchor: .rect(.rect(corner)), content: panel)
+        }
+    }
+
+    private var corner: CGRect { CGRect(x: max(page.width - 64, 0), y: 48, width: 24, height: 24) }
 }
 
 /// The written answers are followed while the sheet is open, whichever of its pages shows.
