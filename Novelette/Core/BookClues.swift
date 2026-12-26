@@ -75,9 +75,10 @@ enum EndingLogic {
     }
 
     /// Whether the card keeps a row for that door. In a series the next volume may only turn up
-    /// when the library has loaded, and the card must not grow or push "Close the Book" down then.
-    static func reservesNextDoor(inSeries: Bool, hasNextVolume: Bool, picks: Bool) -> Bool {
-        inSeries || hasNextVolume || picks
+    /// when the library has loaded, and the card must not grow or push "Close the Book" down then;
+    /// once it has, the last volume keeps no empty row.
+    static func reservesNextDoor(inSeries: Bool, hasNextVolume: Bool, picks: Bool, loaded: Bool) -> Bool {
+        inSeries && !loaded || hasNextVolume || picks
     }
 
     /// As many clues as stand on the screen itself; the others are a tap away.

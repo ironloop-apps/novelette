@@ -3575,7 +3575,7 @@ struct BookReaderView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, let ai = model.ai, ai.endOffer {
             EndCard(model: model, more: model.hasEnding, next: SeriesLogic.nextVolume(after: model.book, in: app.publications),
-                    picks: app.shelves.shows(.nextRead), openNext: { endingDoors(model).open($0) }, openPicks: { showNextRead = true }, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
+                    picks: app.shelves.shows(.nextRead), loaded: app.publicationsLoaded, openNext: { endingDoors(model).open($0) }, openPicks: { showNextRead = true }, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if askOffered, let asking = model?.asking, let unseen = asking.unseen {

@@ -42,9 +42,10 @@ final class EndingTests: XCTestCase {
     }
 
     func testTheEndCardKeepsRoomForWhatMayComeLate() {
-        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: true, hasNextVolume: false, picks: false), "the library may not have loaded")
-        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: true))
-        XCTAssertFalse(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: false), "a lone book with nothing to offer")
+        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: true, hasNextVolume: false, picks: false, loaded: false), "the library may not have loaded")
+        XCTAssertFalse(EndingLogic.reservesNextDoor(inSeries: true, hasNextVolume: false, picks: false, loaded: true), "the last volume")
+        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: true, loaded: true))
+        XCTAssertFalse(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: false, loaded: false), "a lone book with nothing to offer")
     }
 
     func testHintsHaveTheirPlaces() throws {

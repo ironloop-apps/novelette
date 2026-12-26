@@ -401,6 +401,8 @@ struct EndCard: View {
     /// The next volume, if the library has it, and whether What to Read Next is on.
     var next: SeriesLogic.NextVolume? = nil
     var picks = false
+    /// The library is here: no next volume means that there is none.
+    var loaded = true
     var openNext: (Publication) -> Void = { _ in }
     var openPicks: () -> Void = {}
     let read: () -> Void
@@ -454,19 +456,20 @@ struct EndCard: View {
         let inSeries = model.book.seriesIndex != nil && !(model.book.seriesTitle ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         switch EndingLogic.nextDoor(hasNextVolume: next != nil, picks: picks) {
         case .volume?:
-            if let next { wide(next.buttonTitle, id: "endcard.next") { openNext(next.book) }.glassButton() }
+            if let next { wide(next.buttonTitle, id: "endcard.next", lines: 2) { openNext(next.book) }.glassButton() }
         case .picks?:
             wide(BriefKind.nextRead.title, id: "endcard.picks", action: openPicks).glassButton()
         case nil:
-            if EndingLogic.reservesNextDoor(inSeries: inSeries, hasNextVolume: false, picks: false) {
+            if EndingLogic.reservesNextDoor(inSeries: inSeries, hasNextVolume: false, picks: false, loaded: loaded) {
                 wide(BriefKind.nextRead.title, id: "endcard.next.later") {}.glassButton().hidden().accessibilityHidden(true)
             }
         }
     }
 
-    private func wide(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+    /// `lines`: a book's title may need a second one.
+    private func wide(_ title: String, id: String, lines: Int = 1, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 2)
+            Text(title).lineLimit(lines).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 2)
         }
         .accessibilityIdentifier(id)
     }
