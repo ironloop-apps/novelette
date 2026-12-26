@@ -34,5 +34,5 @@ struct Room: DynamicProperty {
 
     init() {}
 
-    var wrappedValue: PageRoom { PageRoom(width: app.isPad ? Double(app.windowWidth) : 0, scale: Double(scale)) }
+    @MainActor var wrappedValue: PageRoom { PageRoom(width: app.isPad ? Double(app.windowWidth) : 0, scale: Double(scale)) }
 }
