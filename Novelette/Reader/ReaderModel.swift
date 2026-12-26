@@ -546,13 +546,7 @@ final class ReaderModel {
 
     private func flushPending() {
         savePositions()
-        if let done = ReadMarks.closing(readToEnd: pendingEnd, open: currentId, looking: look != nil) {
-            markRead(done.mark)
-            // Marking moves the place on past the chapter; a look leaves it where it was.
-            if done.keepPlace, let home = look?.home, let place = chapters.first(where: { $0.id == home }) {
-                app.noteResume(novel: novelId, chapter: place)
-            }
-        }
+        if let id = pendingEnd, id == currentId, look == nil { markRead(id) }
         app.store.flush()
     }
 

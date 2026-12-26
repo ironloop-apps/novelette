@@ -78,18 +78,6 @@ final class ReadMarksTests: XCTestCase {
         XCTAssertEqual(ReadMarks.ahead(50, in: l, held: { _ in false }).count, 26)
     }
 
-    func testClosingMarksTheChapterReadToItsEnd() {
-        XCTAssertEqual(ReadMarks.closing(readToEnd: "c3", open: "c3", looking: false)?.mark, "c3")
-        XCTAssertEqual(ReadMarks.closing(readToEnd: "c3", open: "c3", looking: false)?.keepPlace, false)
-        // A look read to its end: that one chapter counts, the place stays.
-        let look = ReadMarks.closing(readToEnd: "c40", open: "c40", looking: true)
-        XCTAssertEqual(look?.mark, "c40")
-        XCTAssertEqual(look?.keepPlace, true)
-        // Not read to its end, or another chapter by now: nothing.
-        XCTAssertNil(ReadMarks.closing(readToEnd: nil, open: "c40", looking: true))
-        XCTAssertNil(ReadMarks.closing(readToEnd: "c39", open: "c40", looking: true))
-    }
-
     func testFewestMarks() {
         let l = list(5)
         XCTAssertEqual(ReadMarks.marks(for: Array(l[0...2]), of: l, novel: "n", read: true).map(\.throughId), ["c3"])
