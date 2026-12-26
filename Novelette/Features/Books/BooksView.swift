@@ -4659,6 +4659,8 @@ struct BookWebView: UIViewRepresentable {
         /// A finger came down on a picture; a tap there waits to see whether it is the first of two.
         private var pictureTouched = Date.distantPast
         private var pictureOpened = Date.distantPast
+        /// A tap on a picture has turned the page: a second one right after it is another turn.
+        private var turnedOnPicture = Date.distantPast
         private var pictureTap: Task<Void, Never>?
         /// Kept from the page's selection reports so taps and drags can be decided without a JS round trip.
         private var hasSelection = false
@@ -4764,7 +4766,8 @@ struct BookWebView: UIViewRepresentable {
             case "pictureTouch":
                 pictureTouched = Date()
             case "picture":
-                guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String else { return }
+                guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String,
+                      Date().timeIntervalSince(turnedOnPicture) > 0.55 else { return }
                 pictureTap?.cancel()
                 pictureOpened = Date()
                 model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
@@ -5452,7 +5455,12 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private func tapped(at point: CGPoint, picture: Bool) {
-            guard picture else { return act(at: point) }
+            let answer = answerTo(point)
+            let turns = !model.panelOpen && (answer.then == .next || answer.then == .previous)
+            guard picture, PageTap.waits(onPictureAt: point.x, turns: turns) else {
+                if picture { turnedOnPicture = Date() }
+                return act(at: point)
+            }
             pictureTap?.cancel()
             pictureTap = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 480_000_000)
@@ -5460,11 +5468,15 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
-        private func act(at point: CGPoint) {
+        private func answerTo(_ point: CGPoint) -> PageTap.Answer {
             let settings = model.app.reader
-            if model.panelOpen { model.closePanels += 1; return }
             let zone: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
-            let answer = PageTap.answer(zone, card: model.ai?.shownCard ?? .none, controls: model.chrome)
+            return PageTap.answer(zone, card: model.ai?.shownCard ?? .none, controls: model.chrome)
+        }
+
+        private func act(at point: CGPoint) {
+            if model.panelOpen { model.closePanels += 1; return }
+            let answer = answerTo(point)
             if answer.closesCard { model.ai?.dismissCard() }
             // The bars animate themselves (the reader's .animation), as the chapter reader's do.
             switch answer.then {

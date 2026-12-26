@@ -24,4 +24,11 @@ final class PageTapTests: XCTestCase {
             XCTAssertEqual(PageTap.answer(zone, controls: true), Answer(then: .chrome), "it puts the controls away")
         }
     }
+
+    func testATurnAtTheEdgeDoesNotWaitForASecondTapOnThePicture() {
+        XCTAssertFalse(PageTap.waits(onPictureAt: 0.95, turns: true))
+        XCTAssertFalse(PageTap.waits(onPictureAt: 0.1, turns: true))
+        XCTAssertTrue(PageTap.waits(onPictureAt: 0.5, turns: true), "in the middle column below, or two taps there would turn back")
+        XCTAssertTrue(PageTap.waits(onPictureAt: 0.95, turns: false), "the controls going away can wait")
+    }
 }

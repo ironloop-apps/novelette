@@ -19,4 +19,9 @@ enum PageTap {
         let turns = zone == .previous || (zone == .next && card != .end)
         return Answer(closesCard: true, then: turns && !controls ? zone : nil)
     }
+
+    /// Whether a tap on a picture waits, to see if it is the first of the two that open it. One that turns
+    /// the page doesn't, in the outer quarters: the page would hang under every turn. A full-page picture
+    /// opens by two taps nearer its middle, or held.
+    static func waits(onPictureAt x: CGFloat, turns: Bool) -> Bool { !turns || (0.25...0.75).contains(x) }
 }

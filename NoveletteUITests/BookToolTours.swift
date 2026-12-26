@@ -420,6 +420,13 @@ final class BookToolTours: ScreenshotTests {
         wait("picture.close").tap()
         XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5))
         XCTAssertEqual(element("book.page").label, page, "and the page has not turned")
+        // At the page's edge a tap on it is a turn.
+        let at = picture.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: min(at.maxX - 6, app.frame.width * 0.95), dy: at.midY)).tap()
+        let turned = expectation(for: NSPredicate(format: "label != %@", page), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [turned], timeout: 5), .completed, "a tap at the edge turns the page")
+        sleep(1)
+        XCTAssertFalse(element("picture.view").exists)
     }
 
     /// Two taps in quick succession are two pages, though the first is still turning.
