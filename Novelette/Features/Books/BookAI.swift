@@ -392,8 +392,9 @@ final class BookAISession {
         await loadRelations()
         guard who != nil, var source = CastMapSource.make(relations: relations, who: who, start: start, label: label) else { return nil }
         let key = "cast-map:\(bookId)", store = self.store
-        source.homes = { store.read([String: WholeMap.Home].self, key: key) ?? [:] }
-        source.keep = { store.write($0, key: key) }
+        let upto = source.relations.upto, revision = self.revision
+        source.homes = { store.read(WholeMap.Kept.self, key: key)?.homes(revision: revision, upto: upto) ?? [:] }
+        source.keep = { store.write(WholeMap.Kept(revision: revision, upto: upto, homes: $0), key: key) }
         return source
     }
 

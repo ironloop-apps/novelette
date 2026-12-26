@@ -17,6 +17,16 @@ struct WholeMap: Sendable {
         var groupX: Int, groupY: Int
     }
 
+    /// The places as they are kept, with how far the reader was. Gone back in the book since, they are
+    /// not used: people who only come together later would already stand together.
+    struct Kept: Codable, Sendable {
+        var revision: String
+        var upto: Int
+        var homes: [String: Home]
+
+        func homes(revision: String, upto: Int) -> [String: Home] { self.revision == revision && self.upto <= upto ? homes : [:] }
+    }
+
     struct Area: Hashable, Sendable {
         /// Its place in the list of groups.
         var group: Int

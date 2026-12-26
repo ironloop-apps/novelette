@@ -88,6 +88,14 @@ final class WholeMapTests: XCTestCase {
         XCTAssertEqual(again.homes, once.homes)
     }
 
+    func testPlacesFromFurtherOnAreNotUsed() {
+        let homes = place(cast(80)).homes, kept = WholeMap.Kept(revision: "r1", upto: 12, homes: homes)
+        XCTAssertEqual(kept.homes(revision: "r1", upto: 12), homes)
+        XCTAssertEqual(kept.homes(revision: "r1", upto: 20), homes, "reading on only adds")
+        XCTAssertTrue(kept.homes(revision: "r1", upto: 11).isEmpty, "gone back: nothing hints at what comes")
+        XCTAssertTrue(kept.homes(revision: "r2", upto: 20).isEmpty)
+    }
+
     /// The story goes on: the ones on the map stay where they were, and the new ones find a place.
     func testReadingOnOnlyAdds() {
         var kept = place(cast(120, sections: 3)).homes, stayed = 0, seen = 0
