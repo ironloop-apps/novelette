@@ -48,8 +48,8 @@ extension View {
 }
 
 /// A large sheet: it closes with a drag down on its bar, a tap beside it, Done, and Esc once nothing
-/// else is open on it. A drag on the
-/// map is the map's own (CastScrollView, `mapDrag`).
+/// else is open on it. A drag on
+/// what is under the bar is never the sheet's (CastScrollView, `mapDrag`, SheetHold).
 private struct CastMapPresenter: ViewModifier {
     @Environment(\.readerSurface) private var surface
     @Environment(\.readerCard) private var card
@@ -404,6 +404,7 @@ private struct MapPage<Content: View>: View {
     var body: some View {
         content
             .themedBackground()
+            .background { SheetHold().accessibilityHidden(true) }
             // The map is no list: without a colour of its own the navigation stack paints white.
             .background { (surface ?? Color(.systemGroupedBackground)).ignoresSafeArea() }
             .navigationTitle(title)

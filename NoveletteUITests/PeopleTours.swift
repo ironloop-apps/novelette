@@ -630,6 +630,35 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("find.mentions", 20).exists, "and the map makes way for it")
     }
 
+    /// Lists and cards at their top: elsewhere a drag there closes a sheet, here only the bar does.
+    func testOnlyTheBarClosesTheMap() {
+        openTheBook(["-cast", "25", "-readerTheme", "sepia"])
+        openMapFromMenu()
+        func pull(_ id: String, _ what: String) {
+            let frame = wait(id).frame, y = frame.minY + min(frame.height / 2, 60)
+            drag(from: CGPoint(x: frame.midX, y: y), to: CGPoint(x: frame.midX, y: min(y + 400, app.frame.maxY - 20)))
+            sleep(1)
+            XCTAssertTrue(element(id).exists, "a drag down on \(what) leaves the map open")
+        }
+        if pad {
+            choose("Wren Halloway")
+            pull("castmap.card", "the card")
+        }
+        wait("castmap.list.open").tap()
+        sleep(1)
+        pull("castmap.tile.The Halloways", "the list")
+        element("castmap.tile.The Halloways").tap()
+        sleep(1)
+        pull("castmap.row.Corin Halloway", "a group")
+        back()
+        back()
+        wait("castmap.everyone")
+        sleep(1)
+        let bar = app.navigationBars["Cast Map"].frame
+        drag(from: CGPoint(x: bar.minX + bar.width * 0.3, y: bar.midY), to: CGPoint(x: bar.minX + bar.width * 0.3, y: app.frame.height * 0.95))
+        XCTAssertTrue(element("castmap.everyone").waitForNonExistence(timeout: 5), "and from the bar it closes")
+    }
+
     // Walks through it, with what they cost
 
     /// (a) Who is this on my page, who is their brother, and back to reading.

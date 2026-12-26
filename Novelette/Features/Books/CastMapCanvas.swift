@@ -729,6 +729,58 @@ extension View {
     }
 }
 
+/// On what a page of the map shows under its bar: no drag on it pulls the sheet, also where a list or a
+/// card has nothing more to scroll. The bar is left to the sheet.
+struct SheetHold: UIViewRepresentable {
+    func makeUIView(context: Context) -> Holder { Holder() }
+    func updateUIView(_ view: Holder, context: Context) {}
+    static func dismantleUIView(_ view: Holder, coordinator: ()) { view.letGo() }
+
+    final class Holder: UIView, UIGestureRecognizerDelegate {
+        private let pan = UIPanGestureRecognizer()
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            pan.delegate = self
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesEnded = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            letGo()
+            guard window != nil else { return }
+            // The page's own view: the bar is not in it.
+            var above: UIView? = superview
+            while let view = above, !(view.next is UIViewController) { above = view.superview }
+            above?.addGestureRecognizer(pan)
+        }
+
+        func letGo() { pan.view?.removeGestureRecognizer(pan) }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { touch.location(in: self).y >= 0 }
+
+        /// Sideways is the way back.
+        override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === pan else { return super.gestureRecognizerShouldBegin(g) }
+            let speed = pan.velocity(in: pan.view)
+            return abs(speed.y) > abs(speed.x)
+        }
+
+        /// What drags something further out: the sheet.
+        private func isOutside(_ other: UIGestureRecognizer) -> Bool {
+            guard other is UIPanGestureRecognizer, !(other is UIScreenEdgePanGestureRecognizer), let page = pan.view, let owner = other.view else { return false }
+            return owner !== page && page.isDescendant(of: owner)
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { isOutside(other) }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !isOutside(other) }
+    }
+}
+
 private struct MapDrag: ViewModifier {
     let moved: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
