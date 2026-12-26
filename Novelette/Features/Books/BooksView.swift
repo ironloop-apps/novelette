@@ -3386,6 +3386,8 @@ struct BookReaderView: View {
     @State private var showAsk = false
     @State private var showFind = false
     @State private var showAfterword = false
+    /// What to Read Next, from the end card.
+    @State private var showNextRead = false
     @State private var tool: BookTool?
     @State private var timelineSection: Int?
     @State private var castMap: CastMapSource?
@@ -3478,7 +3480,8 @@ struct BookReaderView: View {
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, let ai = model.ai, ai.endOffer {
-            EndCard(model: model, more: model.hasEnding, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
+            EndCard(model: model, more: model.hasEnding, next: SeriesLogic.nextVolume(after: model.book, in: app.publications),
+                    picks: app.shelves.shows(.nextRead), openNext: { endingDoors(model).open($0) }, openPicks: { showNextRead = true }, read: { _ = ai.dismissCard(); showAfterword = true }, leave: close, close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if askOffered, let asking = model?.asking, let unseen = asking.unseen {
@@ -3563,7 +3566,7 @@ struct BookReaderView: View {
             jumpTo(locator: place, position: position)
             model.leaveEnding()
         }, open: { next in
-            showAfterword = false
+            (showAfterword, showNextRead) = (false, false)
             model.save()
             // The other book can't come up while this sheet is still going.
             Task { try? await Task.sleep(nanoseconds: 600_000_000); app.open(book: next) }
@@ -3696,6 +3699,7 @@ struct BookReaderView: View {
             if panelOpen {
                 (showSettings, showContents, showWho, showCatchUp, showAsk) = (false, false, false, false, false)
                 (showFind, showAfterword, tool) = (false, false, nil)
+                showNextRead = false
                 showCastMap = false
                 (model.selection, model.explainSelection, model.whoSelection, model.tappedHighlight) = (nil, nil, nil, nil)
                 model.openedNote = nil
@@ -3732,7 +3736,7 @@ struct BookReaderView: View {
     }
 
     private var bookPanelOpen: Bool {
-        showSettings || showContents || showWho || showCatchUp || showAsk || showFind || showAfterword || showCastMap || tool != nil
+        showSettings || showContents || showWho || showCatchUp || showAsk || showFind || showAfterword || showNextRead || showCastMap || tool != nil
     }
 
     private var panelOpen: Bool {
@@ -3800,6 +3804,14 @@ struct BookReaderView: View {
             }
             .modifier(BriefSheets(model: model, palette: palette, showCatchUp: $showCatchUp, showAfterword: $showAfterword,
                                   doors: model.map { panelDoors($0) { showCatchUp = false } }, ending: model.map(endingDoors)))
+            .sheet(isPresented: $showNextRead, onDismiss: { model?.presentPending() }) {
+                if let model {
+                    NextReadSheet(openBook: { endingDoors(model).open($0) })
+                        .environment(app)
+                        .readerPanelScheme(palette)
+                        .readerSheetSurface(palette)
+                }
+            }
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(NoteSheet(model: model, wide: wide, height: Self.cardHeight, on: app.ai.on(.marginNotes), card: noteCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
