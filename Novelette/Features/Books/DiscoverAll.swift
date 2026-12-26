@@ -42,6 +42,13 @@ struct DiscoverAllView: View {
                 DiscoverIdeas(sections: sections, rest: rest, attribution: attribution(picks)) { book, note, whole in
                     row(book, note: note, whole: whole)
                 }
+            } else if app.isPad {
+                // In columns too: one long row to a book left most of an iPad's width empty.
+                DiscoverIdeas(sections: filtering || picks.isEmpty ? [] : [DiscoverSection(id: "picks", title: "Top Picks", groups: [.init(idea: nil, books: picks)])],
+                              rest: rest, restTitle: restTitle(rest), refresh: !filtering,
+                              attribution: filtering || picks.isEmpty ? "" : attribution(picks)) { book, note, whole in
+                    row(book, note: note, whole: whole)
+                }
             } else {
                 list(picks: picks, rest: rest)
             }
@@ -99,10 +106,14 @@ struct DiscoverAllView: View {
                 Section {
                     ForEach(rest, id: \.hardcoverId) { book in row(book, note: note(book), whole: book.reason != nil) }
                 } header: {
-                    Text(filtering ? "\(rest.count) \(rest.count == 1 ? "Book" : "Books")" : "More to Explore")
+                    Text(restTitle(rest))
                 }
             }
         }
+    }
+
+    private func restTitle(_ rest: [DiscoverBook]) -> String {
+        filtering ? "\(rest.count) \(rest.count == 1 ? "Book" : "Books")" : "More to Explore"
     }
 
     private func attribution(_ picks: [DiscoverBook]) -> String {
@@ -188,6 +199,8 @@ private struct DiscoverIdeas<Row: View>: View {
     @Environment(AppModel.self) private var app
     let sections: [DiscoverSection]
     let rest: [DiscoverBook]
+    var restTitle = "More to Explore"
+    var refresh = true
     let attribution: String
     /// A book, what to say about it, and whether all of that shows.
     let row: (DiscoverBook, String?, Bool) -> Row
@@ -197,7 +210,7 @@ private struct DiscoverIdeas<Row: View>: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 32) {
-                RecommendationsRefreshRow(refresher: app.shelves.refresher)
+                if refresh { RecommendationsRefreshRow(refresher: app.shelves.refresher) }
                 ForEach(sections) { section in
                     VStack(alignment: .leading, spacing: 14) {
                         heading(section.title).accessibilityIdentifier("discover.section.\(section.id)")
@@ -211,10 +224,10 @@ private struct DiscoverIdeas<Row: View>: View {
                         }
                     }
                 }
-                Text(attribution).font(.footnote).foregroundStyle(.secondary)
+                if !attribution.isEmpty { Text(attribution).font(.footnote).foregroundStyle(.secondary) }
                 if !rest.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        heading("More to Explore")
+                        heading(restTitle)
                         grid(rest) { row($0, $0.vibe ?? $0.source.flatMap(DiscoverSource.init(rawValue:))?.label, false) }
                     }
                 }

@@ -142,8 +142,18 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         if selectedViewController === library, library.topViewController === library.library {
             commands.append(UIKeyCommand(title: "Search Library", action: #selector(findInLibrary), input: "f", modifierFlags: .command))
         }
+        if let stack = selectedStack, stack.viewControllers.count > 1 {
+            commands.append(UIKeyCommand(title: "Back", action: #selector(goBack), input: "[", modifierFlags: .command))
+        }
         return commands
     }
+
+    private var selectedStack: UINavigationController? {
+        guard let selected = selectedViewController else { return nil }
+        return selected as? UINavigationController ?? Self.navigationController(in: selected)
+    }
+
+    @objc private func goBack() { selectedStack?.popViewController(animated: true) }
 
     @objc private func findInLibrary() { library.library?.findInLibrary() }
 

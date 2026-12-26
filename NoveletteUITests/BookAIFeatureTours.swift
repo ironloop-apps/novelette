@@ -425,5 +425,9 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertEqual(page(), first, "the page has the keys again after a panel")
         app.typeKey("[", modifierFlags: .command)
         XCTAssertTrue(element("book.web").waitForNonExistence(timeout: 5), "Command-[ closes the book")
+        sleep(2)
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("bookdetail.title").waitForNonExistence(timeout: 5), "and once more goes back to the Library")
+        XCTAssertTrue(wait("library.shelf", 5).exists)
     }
 }

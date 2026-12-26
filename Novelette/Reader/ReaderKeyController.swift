@@ -49,6 +49,8 @@ class ReaderKeyController: UIViewController {
             UIKeyCommand(title: "Previous Page", action: #selector(keyPreviousPage), input: back),
             UIKeyCommand(action: #selector(keyNextPage), input: " "),
             UIKeyCommand(action: #selector(keyPreviousPage), input: " ", modifierFlags: .shift),
+            UIKeyCommand(action: #selector(keyNextPage), input: UIKeyCommand.inputPageDown),
+            UIKeyCommand(action: #selector(keyPreviousPage), input: UIKeyCommand.inputPageUp),
             UIKeyCommand(action: #selector(keyDown), input: UIKeyCommand.inputDownArrow),
             UIKeyCommand(action: #selector(keyUp), input: UIKeyCommand.inputUpArrow),
             UIKeyCommand(title: "Next Chapter", action: #selector(keyNextChapter), input: forward, modifierFlags: .command),

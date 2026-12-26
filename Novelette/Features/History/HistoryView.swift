@@ -27,7 +27,7 @@ struct HistoryView: View {
         RoutedStack {
             List {
                 ForEach(days, id: \.0) { day, items in
-                    Section(dayLabel(day)) {
+                    Section {
                         ForEach(items) { g in
                             row(g)
                             if expanded.contains(g.id) {
@@ -38,7 +38,10 @@ struct HistoryView: View {
                                 }
                             }
                         }
+                    } header: {
+                        if app.isPad { Text(dayLabel(day)).font(.headline).foregroundStyle(.primary) } else { Text(dayLabel(day)) }
                     }
+                    .listSectionSeparator(app.isPad ? .hidden : .automatic)
                 }
                 if hasMore {
                     ProgressView().frame(maxWidth: .infinity)
@@ -46,7 +49,7 @@ struct HistoryView: View {
                         .task(id: page) { await load(page: page + 1) }
                 }
             }
-            .listStyle(.insetGrouped)
+            .modifier(HistoryStyle(pad: app.isPad))
             .overlay {
                 if !loaded { ProgressView() }
                 else if groups.isEmpty {
@@ -121,7 +124,7 @@ struct HistoryView: View {
         HStack(spacing: 12) {
             RowLink(route: .novel(id: g.novelId, title: g.novelTitle)) {
                 HStack(spacing: 12) {
-                    Color.clear.frame(width: 40, height: 60)
+                    Color.clear.frame(width: app.isPad ? 48 : 40, height: app.isPad ? 72 : 60)
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         // Resuming, or a chapter of this day, opens the reader out of this cover.
@@ -259,5 +262,14 @@ struct HistoryView: View {
             hasMore = false
         }
         loaded = true
+    }
+}
+
+/// On iPad as Updates beside it: rows from edge to edge under the day.
+private struct HistoryStyle: ViewModifier {
+    let pad: Bool
+
+    func body(content: Content) -> some View {
+        if pad { content.listStyle(.plain) } else { content.listStyle(.insetGrouped) }
     }
 }
