@@ -33,4 +33,24 @@ final class RecentChaptersTests: XCTestCase {
         store.clearReadingCache()
         XCTAssertFalse(store.hasRecent("c0"), "cleared with the reading cache")
     }
+
+    func testWhichOfTheListOpenOffline() {
+        store.keepRecent(chapter("a"))
+        store.keepRecent(chapter("b", "Two"))
+        store.flush()
+        let list = ["a": "One", "b": "Another by now", "c": "Three"].map { ChapterSummary(id: $0.key, novelId: "n", title: $0.value, number: 1) }
+        XCTAssertEqual(store.recentOnes(in: list), ["a"], "not under a title that is another chapter's")
+        XCTAssertEqual(store.recentOnes(in: []), [])
+    }
+
+    func testTheNearestChapterOnThisDevice() {
+        let list = (1...9).map { ChapterSummary(id: "c\($0)", novelId: "n", title: "\($0)", number: Double($0)) }.shuffled()
+        let held: Set<String> = ["c2", "c3", "c7", "c9"]
+        func next(_ id: String, _ forward: Bool) -> String? { ReadMarks.nearest(to: id, forward: forward, in: list) { held.contains($0) }?.id }
+        XCTAssertEqual(next("c4", true), "c7", "past the missing ones")
+        XCTAssertEqual(next("c6", false), "c3")
+        XCTAssertNil(next("c9", true))
+        XCTAssertNil(next("c2", false))
+        XCTAssertNil(next("x", true), "not in the list")
+    }
 }

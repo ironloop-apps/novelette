@@ -135,6 +135,13 @@ final class NovelDailyTours: ScreenshotTests {
     func testReadLatelyOpensOffline() {
         let suite = "recent-\(UUID().uuidString.prefix(8))"
         launch(["-storeSuite", suite])
+        openFirstNovel()
+        scrollTo("chapter.n-ember-c9").swipeLeft()
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 3))
+        download.tap()
+        sleep(2)
+        app.navigationBars.buttons.firstMatch.tap()
         openChapter()
         sleep(4) // the ones after it are fetched meanwhile
         app.terminate()
@@ -151,6 +158,19 @@ final class NovelDailyTours: ScreenshotTests {
         wait("reader.next").tap()
         XCTAssertTrue(wait("reader.trouble.reason", 8).label.contains("offline"), "beyond those, why not is said")
         snap("day-10-offline-end")
+        // Not into the next missing one, but to the next that is here; the place stays.
+        let there = wait("reader.trouble.held")
+        XCTAssertTrue(there.label.contains("9"), there.label)
+        there.tap()
+        waitForState(containing: "n-ember-c9", timeout: 6)
+        XCTAssertTrue(wait("ask.back", 5).label.contains("6"), "only looked at, until read on from")
+        showControls()
+        wait("reader.chapters").tap()
+        XCTAssertTrue(wait("reader.chapter.n-ember-c9", 8).exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Downloaded"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Opens offline"].firstMatch.waitForExistence(timeout: 5), "those read lately are marked too")
+        snap("day-10b-chapters-offline")
+        wait("chapters.done").tap()
     }
 
     /// A downloaded chapter's picture is there without a connection.

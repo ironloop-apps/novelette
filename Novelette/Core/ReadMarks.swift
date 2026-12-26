@@ -157,6 +157,14 @@ enum ReadMarks {
             : list.filter { order($0) < here }.max { order($0) < order($1) }
     }
 
+    /// The nearest chapter that way that is on this device.
+    static func nearest(to id: String, forward: Bool, in list: [ChapterSummary], held: (String) -> Bool) -> ChapterSummary? {
+        let order = serverOrder(list)
+        guard let here = list.first(where: { $0.id == id }).map(order) else { return nil }
+        let that = list.filter { forward ? order($0) > here : order($0) < here }.sorted { order($0) < order($1) }
+        return forward ? that.first { held($0.id) } : that.last { held($0.id) }
+    }
+
     /// The next chapters to read, from where reading goes on, leaving out those `held` already:
     /// asking twice for ten gets twenty.
     static func ahead(_ count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {

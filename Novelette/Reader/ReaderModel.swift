@@ -371,6 +371,21 @@ final class ReaderModel {
     }
     func canSkip(_ id: String, forward: Bool = true) -> Bool { ReadMarks.neighbour(of: id, forward: forward, in: chapters) != nil }
 
+    /// Without a connection: the next chapter that way which is on this device.
+    func held(past id: String, forward: Bool = true) -> ChapterSummary? {
+        ReadMarks.nearest(to: id, forward: forward, in: chapters) { details[$0] != nil || app.store.hasChapter($0) || app.store.hasRecent($0) }
+    }
+
+    /// Goes there. Past chapters that weren't read it is a look: they would count as read, or it would
+    /// be the place to go on from.
+    func goToHeld(past id: String, forward: Bool = true) async {
+        guard let other = held(past: id, forward: forward) else { return }
+        trouble = nil
+        let near = ReadMarks.neighbour(of: id, forward: forward, in: chapters)?.id == other.id
+        if !near, current == nil { beginLook(from: look?.home ?? id, to: other.id) }
+        await open(other.id, startIfFinished: true, reading: near)
+    }
+
     private func recordOpen(_ id: String) {
         guard !recorded.contains(id) else { return }
         recorded.insert(id)

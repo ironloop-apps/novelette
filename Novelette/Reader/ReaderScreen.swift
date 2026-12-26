@@ -197,7 +197,12 @@ struct ReaderScreen: View {
         } actions: {
             // No text colour for all of it: on the filled button it could hardly be read.
             Button("Try Again") { Task { await model.retry() } }.glassProminentButton().accessibilityIdentifier("reader.retry")
-            if model.canSkip(model.currentId) {
+            if error == ChapterTrouble.offline {
+                if model.held(past: model.currentId) != nil {
+                    Button("Go to the Next Downloaded Chapter") { Task { await model.goToHeld(past: model.currentId) } }
+                        .tint(Color(palette.text)).accessibilityIdentifier("reader.held")
+                }
+            } else if model.canSkip(model.currentId) {
                 Button("Skip to the Next Chapter") { Task { await model.skip(model.currentId) } }
                     .tint(Color(palette.text)).accessibilityIdentifier("reader.skip")
             }
@@ -550,11 +555,14 @@ struct ChapterListSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.readerSurface) private var surface
+    /// Read lately or fetched ahead: these open without a connection too.
+    @State private var recent: Set<String> = []
 
     var body: some View {
         NavigationStack {
             ReaderChapterList(chapters: model.chapters, currentId: model.currentId,
                               downloaded: { app.downloads.isDownloaded($0) },
+                              recent: recent,
                               downloadsRevision: app.downloads.revision,
                               clear: surface != nil,
                               onTap: { id in Task { await model.open(id) } })
@@ -580,6 +588,10 @@ struct ChapterListSheet: View {
                 }
         }
         .toolSheet(half: false)
+        .task(id: model.chapters.count) {
+            let store = app.store, list = model.chapters
+            recent = await Task.detached(priority: .userInitiated) { store.recentOnes(in: list) }.value
+        }
     }
 }
 
@@ -589,12 +601,13 @@ struct ReaderChapterList: UIViewRepresentable {
     var chapters: [ChapterSummary]
     var currentId: String
     var downloaded: (String) -> Bool
+    var recent: Set<String> = []
     var downloadsRevision: Int
     /// Over the page's colour the list draws no background of its own.
     var clear = false
     var onTap: (String) -> Void
 
-    struct Row: Hashable { var chapter: ChapterSummary; var current: Bool; var downloaded: Bool }
+    struct Row: Hashable { var chapter: ChapterSummary; var current: Bool; var downloaded: Bool; var recent: Bool }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -650,7 +663,7 @@ struct ReaderChapterList: UIViewRepresentable {
             next.reserveCapacity(p.chapters.count)
             var changed: [String] = []
             for chapter in p.chapters {
-                let row = Row(chapter: chapter, current: chapter.id == p.currentId, downloaded: p.downloaded(chapter.id))
+                let row = Row(chapter: chapter, current: chapter.id == p.currentId, downloaded: p.downloaded(chapter.id), recent: p.recent.contains(chapter.id))
                 if let old = rows[chapter.id], old != row { changed.append(chapter.id) }
                 next[chapter.id] = row
             }
@@ -701,6 +714,8 @@ struct ReaderChapterList: UIViewRepresentable {
             var accessories: [UICellAccessory] = []
             if row.downloaded {
                 accessories.append(Self.symbol("arrow.down.circle.fill", .secondaryLabel, label: "Downloaded"))
+            } else if row.recent {
+                accessories.append(Self.symbol("checkmark.circle", .tertiaryLabel, label: "Opens offline"))
             }
             if row.current {
                 accessories.append(Self.symbol("book.fill", .tintColor, label: "Reading"))
@@ -714,6 +729,7 @@ struct ReaderChapterList: UIViewRepresentable {
             let image = UIImageView(image: UIImage(systemName: name))
             image.tintColor = tint
             image.preferredSymbolConfiguration = .init(textStyle: .caption1)
+            image.isAccessibilityElement = true
             image.accessibilityLabel = label
             return .customView(configuration: .init(customView: image, placement: .trailing(), reservedLayoutWidth: .actual))
         }
@@ -815,11 +831,17 @@ private struct ReaderTrouble: View {
                 HStack(spacing: 10) {
                     Button("Try Again") { Task { await model.open(trouble.chapter, atEnd: !trouble.forward, startIfFinished: true) } }
                         .glassProminentButton().accessibilityIdentifier("reader.trouble.retry")
-                    if model.canSkip(trouble.chapter, forward: trouble.forward) {
+                    if trouble.reason == ChapterTrouble.offline {
+                        // The one after it is most likely missing too, and so is the web.
+                        if let held = model.held(past: trouble.chapter, forward: trouble.forward) {
+                            Button("Go to Ch. \(held.number.chapterLabel), on This Device") { Task { await model.goToHeld(past: trouble.chapter, forward: trouble.forward) } }
+                                .glassButton().accessibilityIdentifier("reader.trouble.held")
+                        }
+                    } else if model.canSkip(trouble.chapter, forward: trouble.forward) {
                         Button("Skip It") { Task { await model.skip(trouble.chapter, forward: trouble.forward) } }
                             .glassButton().accessibilityIdentifier("reader.trouble.skip")
                     }
-                    if let url = model.original(of: trouble.chapter) {
+                    if trouble.reason != ChapterTrouble.offline, let url = model.original(of: trouble.chapter) {
                         Link(destination: url) { Label("Original", systemImage: "safari") }
                             .glassButton().accessibilityIdentifier("reader.trouble.original")
                     }

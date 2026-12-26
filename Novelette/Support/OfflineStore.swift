@@ -144,6 +144,14 @@ final class OfflineStore: @unchecked Sendable {
         guard let kept = read(ChapterDetail.self, folder: "recent", key: id) else { return nil }
         return listed == nil || listed == kept.title ? kept : nil
     }
+    /// Those of a list that open without a connection though they aren't downloaded. Looks into each
+    /// copy, so not on the main thread.
+    func recentOnes(in list: [ChapterSummary]) -> Set<String> {
+        let files = Set(recentFiles().map(\.lastPathComponent))
+        guard !files.isEmpty else { return [] }
+        return Set(list.filter { files.contains(url("recent", $0.id).lastPathComponent) && recent($0.id, listed: $0.title) != nil }.map(\.id))
+    }
+
     func hasRecent(_ id: String) -> Bool { FileManager.default.fileExists(atPath: url("recent", id).path) }
 
     /// Cached novel pages, chapter lists and chapters read lately (what the reader re-fetches anyway),
