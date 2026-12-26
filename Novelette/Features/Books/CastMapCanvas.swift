@@ -83,13 +83,13 @@ enum MapChoice: Hashable {
 /// How the picture looks with somebody chosen, or some kinds of tie: worked out when that changes, not
 /// for every frame.
 struct MapLook {
-    struct Lines { var kind: RelationKind; var path: Path }
+    struct Lines { var kind: RelationKind; var path: MapStrokes }
     struct Word { var tie: Int; var text: String; var kind: RelationKind; var size: MapShape.Size }
 
     var bright: [Bool]
     /// Nobody is chosen: the lines between groups are lighter than the ones inside.
     var calm = true
-    var faint = Path()
+    var faint = MapStrokes()
     var between: [Lines] = []
     var inside: [Lines] = []
     var strong: [Lines] = []
@@ -121,7 +121,7 @@ struct MapLook {
             if own, !everybody { bright[tie.a] = true; bright[tie.b] = true }
             let path = picture.line(i)
             if !own {
-                faint.addPath(path)
+                faint.add(path)
             } else if chosen != nil {
                 lines.append((2, kind, path))
                 mine.append(i)
@@ -144,8 +144,8 @@ struct MapLook {
         calm = chosen == nil
         func gathered(_ front: Int) -> [Lines] {
             RelationKind.allCases.compactMap { kind in
-                var all = Path()
-                for line in lines where line.front == front && line.kind == kind { all.addPath(line.path) }
+                var all = MapStrokes()
+                for line in lines where line.front == front && line.kind == kind { all.add(line.path) }
                 return all.isEmpty ? nil : Lines(kind: kind, path: all)
             }
         }
@@ -168,6 +168,32 @@ struct MapLook {
         var tops = [Double?](repeating: nil, count: picture.labels.count)
         for (i, level) in zip(labelled, levels.labels) { tops[i] = level }
         labels = tops
+    }
+}
+
+/// Lines drawn alike. Near by most of a large map is off the screen, and stroking it all the same for
+/// every frame is what a map of hundreds of people would stutter on.
+struct MapStrokes {
+    private var all = Path()
+    private var parts: [(box: CGRect, path: Path)] = []
+    private var box = CGRect.null
+
+    var isEmpty: Bool { parts.isEmpty }
+
+    mutating func add(_ path: Path) {
+        // A straight line has a box without a height.
+        let around = path.boundingRect.insetBy(dx: -2, dy: -2)
+        all.addPath(path)
+        parts.append((around, path))
+        box = box.union(around)
+    }
+
+    /// The ones that touch a part of the map.
+    func seen(in view: CGRect) -> Path {
+        if view.contains(box) { return all }
+        var some = Path()
+        for part in parts where part.box.intersects(view) { some.addPath(part.path) }
+        return some
     }
 }
 
@@ -209,15 +235,16 @@ struct WholeCanvas: View {
             var map = context
             map.translateBy(x: origin.x, y: origin.y)
             map.scaleBy(x: scale, y: scale)
-            for (i, ground) in picture.grounds.enumerated() {
+            let seen = CGRect(x: -origin.x / scale, y: -origin.y / scale, width: size.width / scale, height: size.height / scale)
+            for (i, ground) in picture.grounds.enumerated() where ground.boundingRect.intersects(seen) {
                 let group = picture.map.areas[i].group
                 map.fill(ground, with: .color(CastDrawingStyle.shade(group).opacity(look.calm ? 0.16 : 0.09)))
             }
             // The meant lines last, over the others.
-            map.stroke(look.faint, with: .color(.secondary.opacity(0.13)), lineWidth: 1 / scale)
-            for lines in look.between { map.stroke(lines.path, with: .color(lines.kind.color.opacity(0.3)), style: CastDrawingStyle.stroke(lines.kind, width: 1.2, zoom: scale)) }
-            for lines in look.inside { map.stroke(lines.path, with: .color(lines.kind.color.opacity(0.8)), style: CastDrawingStyle.stroke(lines.kind, width: 1.8, zoom: scale)) }
-            for lines in look.strong { map.stroke(lines.path, with: .color(lines.kind.color), style: CastDrawingStyle.stroke(lines.kind, width: 2.6, zoom: scale)) }
+            map.stroke(look.faint.seen(in: seen), with: .color(.secondary.opacity(0.13)), lineWidth: 1 / scale)
+            for lines in look.between { map.stroke(lines.path.seen(in: seen), with: .color(lines.kind.color.opacity(0.3)), style: CastDrawingStyle.stroke(lines.kind, width: 1.2, zoom: scale)) }
+            for lines in look.inside { map.stroke(lines.path.seen(in: seen), with: .color(lines.kind.color.opacity(0.8)), style: CastDrawingStyle.stroke(lines.kind, width: 1.8, zoom: scale)) }
+            for lines in look.strong { map.stroke(lines.path.seen(in: seen), with: .color(lines.kind.color), style: CastDrawingStyle.stroke(lines.kind, width: 2.6, zoom: scale)) }
 
             let screen = CGRect(origin: .zero, size: size).insetBy(dx: -90, dy: -50), zoom = Double(scale)
             for (i, person) in picture.cast.people.enumerated() {
