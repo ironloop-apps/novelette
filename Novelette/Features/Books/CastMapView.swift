@@ -220,7 +220,7 @@ struct CastMapView: View {
         NavigationStack(path: $path) {
             MapPage(title: "Cast Map", upto: upto, done: { dismiss() }) {
                 if let map, let picture {
-                    WholeMapPage(map: map, picture: picture, hands: hands, wide: wide, camera: camera, chosen: $chosen, kinds: $kinds,
+                    WholeMapPage(map: map, picture: picture, hands: hands, camera: camera, chosen: $chosen, kinds: $kinds,
                                  query: $query, typing: $typing)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -485,6 +485,7 @@ struct MapChosenCard: View {
     @State private var pulled: CGFloat = 0
 
     static let width: CGFloat = 320
+    static func goesBeside(_ width: CGFloat) -> Bool { PageShape.cardBeside(width: Double(width), card: Double(Self.width) + 12) }
 
     var body: some View {
         if beside {
@@ -592,7 +593,7 @@ private struct CloseUpPage: View {
 
     var body: some View {
         GeometryReader { space in
-            let beside = wide && space.size.width >= 700
+            let beside = MapChosenCard.goesBeside(space.size.width)
             if let at = map.place(of: name) {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {

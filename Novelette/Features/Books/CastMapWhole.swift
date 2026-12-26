@@ -13,7 +13,6 @@ struct WholeMapPage: View {
     let map: MapCast
     let picture: WholePicture
     let hands: MapHands
-    let wide: Bool
     let camera: CastCamera
     @Binding var chosen: MapChoice?
     @Binding var kinds: Set<RelationKind>
@@ -31,7 +30,7 @@ struct WholeMapPage: View {
 
     var body: some View {
         GeometryReader { space in
-            let beside = wide && space.size.width >= 700
+            let beside = MapChosenCard.goesBeside(space.size.width)
             ZStack(alignment: .bottom) {
                 // The keyboard comes up over the map, not into it.
                 VStack(spacing: 0) {
@@ -335,7 +334,6 @@ struct MapBar: View {
                 if let list { button("Everyone as a List", "list.bullet", "castmap.list.open", list).keyboardShortcut("l", modifiers: .command) }
                 if let whole { button("Whole Map", "arrow.up.left.and.down.right.magnifyingglass", "castmap.fit", whole).keyboardShortcut("0", modifiers: .command) }
             }
-            .frame(maxWidth: 640)
             .padding(.horizontal, 16)
         }
         .padding(.bottom, 8)

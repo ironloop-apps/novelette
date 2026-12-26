@@ -642,7 +642,8 @@ final class PeopleTours: ScreenshotTests {
         }
         if pad {
             choose("Wren Halloway")
-            pull("castmap.card", "the card")
+            // At the foot (11 inch upright) a drag down puts the card away.
+            if element("castmap.card").frame.minX > app.frame.midX { pull("castmap.card", "the card") }
         }
         wait("castmap.list.open").tap()
         sleep(1)

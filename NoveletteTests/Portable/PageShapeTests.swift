@@ -27,6 +27,15 @@ final class PageShapeTests: XCTestCase {
         XCTAssertFalse(PageShape.besides(width: 1336, scale: 1, hasText: false))
     }
 
+    /// The map's sheet is a little narrower than the window (see MapSheetSize).
+    func testTheMapKeepsRoomBesideItsCard() {
+        func beside(_ window: Double) -> Bool { PageShape.cardBeside(width: min(window - 72, 1240), card: 332) }
+        XCTAssertTrue(beside(1376)); XCTAssertTrue(beside(1210))
+        XCTAssertTrue(beside(1032), "13 inch upright")
+        XCTAssertFalse(beside(834), "11 inch upright: the map would be narrower than on its side")
+        XCTAssertFalse(PageShape.cardBeside(width: 402, card: 332), "iPhone")
+    }
+
     func testRunningText() {
         XCTAssertEqual(PageShape.text(width: 992, scale: 1), 760)
         XCTAssertEqual(PageShape.text(width: 600, scale: 1), 600)

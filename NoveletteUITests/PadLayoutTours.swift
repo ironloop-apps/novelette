@@ -160,6 +160,47 @@ final class PadLayoutTours: ScreenshotTests {
         bothSides("settings") { _, _ in }
     }
 
+    /// The map keeps room for itself, with the card beside it or, where there is too little, at its foot;
+    /// what is in the bar starts and ends together.
+    func testCastMap() throws {
+        try needsPad()
+        launch(["-cast", "25"])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.more").tap()
+        let entry = menuItem("book.castMap", "Cast Map")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        wait("castmap.everyone", 25)
+        XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 15))
+        sleep(2)
+        let who = element("castmap.name.Wren Halloway").frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: who.midX, dy: who.midY)).tap()
+        wait("castmap.card", 5)
+        func measure(_ named: String) {
+            let sheet = app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame, card = wait("castmap.card", 5).frame
+            if card.minX > sheet.midX {
+                XCTAssertGreaterThan(card.minX - sheet.minX, 510, "\(named): the map beside the card is no strip")
+            } else {
+                XCTAssertGreaterThan(card.minY, app.frame.midY, "\(named): the card is at the foot")
+            }
+        }
+        bothSides("cast-map") { _, named in
+            measure(named)
+            let search = wait("castmap.search").frame, whole = wait("castmap.fit").frame, map = element("castmap.everyone").frame
+            XCTAssertLessThan(search.minX - map.minX, 80, "\(named): the search starts where the kinds of tie do")
+            XCTAssertLessThan(map.maxX - whole.maxX, 40, "\(named): and its row goes to the other edge")
+        }
+        wait("castmap.closeup").tap()
+        wait("castmap.centre.Wren Halloway", 8)
+        bothSides("cast-map-close-up") { _, named in measure(named) }
+        wait("castmap.done").tap()
+    }
+
     func testDownloadsAndWordbank() throws {
         try needsPad()
         launch()

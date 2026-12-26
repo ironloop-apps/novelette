@@ -17,6 +17,12 @@ enum PageShape {
         hasText && width >= half * 2 * max(1, scale) + gap
     }
 
+    /// The least a map keeps beside the card of whoever is chosen on it.
+    static let map: Double = 520
+
+    /// Whether that card goes beside the map; on less it lies over its foot, as on iPhone.
+    static func cardBeside(width: Double, card: Double) -> Bool { width - card >= map }
+
     /// How wide running text is set where it has the page's width to itself.
     static func text(width: Double, scale: Double) -> Double {
         min(width, line * max(1, scale))
