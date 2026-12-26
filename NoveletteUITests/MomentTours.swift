@@ -278,6 +278,8 @@ final class MomentTours: ScreenshotTests {
             wait("next.verdict", 10)
             wait("next.done").tap()
             openBookPage("b-3")
+            // It comes at the foot of the page.
+            app.swipeUp()
             wait("before.kind", 30)
             sleep(1)
             snap("next-22-unopened-book-\(look)")

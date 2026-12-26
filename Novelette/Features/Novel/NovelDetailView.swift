@@ -47,6 +47,7 @@ struct NovelDetailPage: View {
     /// Only once the server was asked and didn't answer: every page opens from its saved copy.
     private var fromCache: Bool { entry.detail != nil && entry.error != nil }
     private var error: String? { entry.error }
+    private var hasPage: Bool { novel != nil || !chapters.isEmpty }
     @State private var loading = true
     @AppStorage("novel.newestFirst") private var newestFirst = true
     // Kept for each novel: one shown as Unread only must not hide the chapters of the next.
@@ -62,9 +63,9 @@ struct NovelDetailPage: View {
     @State private var migrating = false
     @State private var showCover = false
     @Namespace private var coverZoom
-    @State private var linked: [LinkedNovel] = []
-    @State private var related: [NovelSummary] = []
-    @State private var similar: [NovelSummary] = []
+    @State private var shelved = NovelShelves()
+    /// Where their row goes. Until that is known, for a moment, the chapters wait.
+    @State private var shelfPlace: NovelShelves.Place?
     @State private var notice: String?
     @AppStorage("novel.sort") private var sortMode = SortMode.number
     @AppStorage("novel.titles") private var titleMode = TitleMode.source
@@ -161,7 +162,7 @@ struct NovelDetailPage: View {
         }
         ChapterListView(
             chapters: shownChapters,
-            showChapters: novel != nil || !chapters.isEmpty,
+            showChapters: hasPage && shelfPlace != nil,
             resumeId: resume?.resumeChapterId,
             selecting: selecting,
             selected: selected,
@@ -177,11 +178,12 @@ struct NovelDetailPage: View {
             headerKey: HeaderKey(novel: novel, inLibrary: libraryEntry != nil, libraryCover: libraryEntry?.cover, title: title,
                                  chapterCount: chapters.count, fromCache: fromCache, readLabel: readLabel,
                                  continueId: continueTarget?.id, busy: busy, expanded: expanded, error: error,
-                                 linked: linked, related: related, similar: similar, wide: wide, downloads: hasDownloads),
+                                 shelved: shelved, shelfPlace: shelfPlace, wide: wide, downloads: hasDownloads),
             barKey: [AnyHashable(shownChapters.count), AnyHashable(chapters.count), AnyHashable(activeFilterCount), AnyHashable(selecting),
                      AnyHashable(searching), AnyHashable(term), AnyHashable(currentShown)],
             footerKey: FooterKey(hasNovel: novel != nil, noChapters: chapters.isEmpty, loading: loading,
-                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch, term: noMatch ? term : ""),
+                                 hydrated: novel?.chaptersHydrated, awaiting: awaitingList, noMatch: noMatch, term: noMatch ? term : "",
+                                 shelved: shelved, shelfPlace: shelfPlace),
             orderKey: [AnyHashable(readFilter), AnyHashable(downloadFilter), AnyHashable(cacheFilter),
                        AnyHashable(sortMode), AnyHashable(newestFirst), AnyHashable(term)],
             jump: jump,
@@ -265,6 +267,13 @@ struct NovelDetailPage: View {
             await load()
             await awaitList()
         }
+        // The first time a novel is looked at its related ones are asked for with it, and the chapters
+        // wait this long for them at most.
+        .task(id: hasPage) {
+            guard hasPage, shelfPlace == nil else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if !Task.isCancelled, shelfPlace == nil { shelfPlace = NovelShelves.place(known: shelved) }
+        }
     }
 
     /// Adding is one tap. Removing asks first, in a menu that opens at the button itself
@@ -300,10 +309,11 @@ struct NovelDetailPage: View {
         var novel: NovelDetail?; var inLibrary: Bool; var libraryCover: String?; var title: String
         var chapterCount: Int; var fromCache: Bool; var readLabel: String; var continueId: String?
         var busy: Bool; var expanded: Bool; var error: String?
-        var linked: [LinkedNovel]; var related: [NovelSummary]; var similar: [NovelSummary]; var wide: Bool; var downloads: Bool
+        var shelved: NovelShelves; var shelfPlace: NovelShelves.Place?; var wide: Bool; var downloads: Bool
     }
     private struct FooterKey: Hashable {
         var hasNovel: Bool; var noChapters: Bool; var loading: Bool; var hydrated: Bool?; var awaiting: Bool; var noMatch: Bool; var term: String
+        var shelved: NovelShelves; var shelfPlace: NovelShelves.Place?
     }
 
     private var pageHeader: some View {
@@ -316,7 +326,7 @@ struct NovelDetailPage: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 8)
             }
-            shelves
+            if shelfPlace == .top { shelves }
         }
     }
 
@@ -324,12 +334,9 @@ struct NovelDetailPage: View {
     /// them. Below a long chapter list they were hundreds of rows away; as shelves above
     /// it they pushed the chapters off screen.
     @ViewBuilder private var shelves: some View {
-        let covers = (linked.map(\.cover) + related.map(\.cover) + similar.map(\.cover)).compactMap { $0 }.prefix(3)
-        let count = linked.count + related.count + similar.count
-        if count > 0 {
-            Button {
-                router?.push(.related(RelatedNovels(title: title, linked: linked, related: related, similar: similar)))
-            } label: {
+        let covers = (shelved.linked.map(\.cover) + shelved.related.map(\.cover) + shelved.similar.map(\.cover)).compactMap { $0 }.prefix(3)
+        if !shelved.isEmpty {
+            Button(action: showShelves) {
                 HStack(spacing: 12) {
                     ZStack(alignment: .leading) {
                         ForEach(Array(covers.enumerated()), id: \.offset) { i, cover in
@@ -342,7 +349,7 @@ struct NovelDetailPage: View {
                     }
                     .frame(width: 26 + CGFloat(max(covers.count - 1, 0)) * 16, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(linked.isEmpty ? "Related Novels" : "Other Sources & Related").font(.subheadline.weight(.semibold))
+                        Text(shelvesTitle).font(.subheadline.weight(.semibold))
                         Text(relatedSummary).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -356,15 +363,28 @@ struct NovelDetailPage: View {
         }
     }
 
+    private var shelvesTitle: String { shelved.linked.isEmpty ? "Related Novels" : "Other Sources & Related" }
+    private func showShelves() {
+        router?.push(.related(RelatedNovels(title: title, linked: shelved.linked, related: shelved.related, similar: shelved.similar)))
+    }
+
     private var relatedSummary: String {
         var parts: [String] = []
-        if !linked.isEmpty { parts.append("\(linked.count) on other \(linked.count == 1 ? "source" : "sources")") }
-        let more = related.count + similar.count
+        let copies = shelved.linked.count
+        if copies > 0 { parts.append("\(copies) on other \(copies == 1 ? "source" : "sources")") }
+        let more = shelved.related.count + shelved.similar.count
         if more > 0 { parts.append("\(more) related") }
         return parts.joined(separator: " · ")
     }
 
     private var pageFooter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            footerNote
+            if shelfPlace == .foot { shelves.padding(.bottom, 24) }
+        }
+    }
+
+    private var footerNote: some View {
         VStack(alignment: .leading, spacing: 16) {
             if noMatch {
                 Text(term.isEmpty ? "No chapters match the filters." : "No chapters found for “\(term)”.").foregroundStyle(.secondary)
@@ -717,6 +737,9 @@ struct NovelDetailPage: View {
                     if let url = novel?.url, let link = URL(string: url) {
                         ShareLink(item: link, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
+                    if shelfPlace == .foot, !shelved.isEmpty {
+                        Button(action: showShelves) { Label(shelvesTitle, systemImage: "books.vertical") }
+                    }
                 }
                 if let entry = libraryEntry {
                     Section {
@@ -788,13 +811,23 @@ struct NovelDetailPage: View {
     // MARK: Data
 
     private func load(force: Bool = false) async {
+        if shelfPlace == nil, let kept = app.store.read(NovelShelves.self, key: shelvesKey) {
+            shelved = kept
+            shelfPlace = NovelShelves.place(known: kept)
+        }
         app.prepareNovel(novelId)
+        let asked: Task<Void, Never>? = shelfPlace == nil ? Task { await loadShelves() } : nil
         loading = true
         defer { loading = false }
         PerfProbe.shared.begin("novel.load")
         await app.loadNovel(novelId, force: force)
         PerfProbe.shared.end("novel.load")
-        if entry.fetchedAt != nil { Task { await loadShelves() } }
+        // Again, where the server knew nothing of the novel before this.
+        guard entry.fetchedAt != nil else { return }
+        Task {
+            await asked?.value
+            if asked == nil || shelved.isEmpty { await loadShelves() }
+        }
     }
 
     /// A novel new to the server: its chapter list is fetched from the source only now that someone
@@ -864,10 +897,13 @@ struct NovelDetailPage: View {
         async let r = try? app.api.related(novelId)
         async let y = try? app.api.youMayLike(novelId)
         let (linkedItems, relatedItems, similarItems) = await (l, r, y)
-        linked = (linkedItems?.items ?? []).filter { $0.id != novelId && $0.disabled != true }
-        related = (relatedItems ?? []).filter { $0.id != novelId }
-        similar = (similarItems ?? []).filter { $0.id != novelId }
+        guard linkedItems != nil || relatedItems != nil || similarItems != nil else { return }
+        let fresh = shelved.heard(linked: linkedItems.map { $0.items ?? [] }, related: relatedItems, similar: similarItems, of: novelId)
+        app.store.write(fresh, key: shelvesKey)
+        if shelfPlace == nil, !fresh.isEmpty { shelfPlace = .top }
+        shelved = shelved.shown(after: fresh, at: shelfPlace)
     }
+    private var shelvesKey: String { "shelves:\(novelId)" }
 
     private func setRead(_ list: [ChapterSummary], read: Bool) {
         let changed = list.filter { $0.isRead != read }.count

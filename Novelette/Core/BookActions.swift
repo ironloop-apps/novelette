@@ -192,7 +192,8 @@ enum BookActions {
     /// Nothing before the book is begun, and nothing in the reader.
     static func strip(_ facts: BookActionFacts) -> [BookAction] {
         guard facts.context == .bookPage, facts.started else { return [] }
-        return [.catchUp, .who, .ask, .timeline, .theories].filter { shows($0, facts) }
+        // The timeline last: only the server's answer says whether there is one.
+        return [.catchUp, .who, .ask, .theories, .timeline].filter { shows($0, facts) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {

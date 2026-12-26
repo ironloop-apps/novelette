@@ -150,7 +150,7 @@ final class OfflineStore: @unchecked Sendable {
     /// never downloads, positions, the wordbank or the saved Library.
     private func readingCacheFiles() -> [URL] {
         let dir = root.appendingPathComponent("cache")
-        return keys(in: "cache").filter { $0.key.hasPrefix("novel:") || $0.key.hasPrefix("chapters:") }
+        return keys(in: "cache").filter { $0.key.hasPrefix("novel:") || $0.key.hasPrefix("chapters:") || $0.key.hasPrefix("shelves:") }
             .map { dir.appendingPathComponent($0.file) } + recentFiles()
     }
 

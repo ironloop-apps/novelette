@@ -204,6 +204,40 @@ final class BookToolsTests: XCTestCase {
         XCTAssertEqual(BeforeLogic.order(read), "An earlier book isn't in your library.")
     }
 
+    /// What comes after the page has opened goes to its foot, and nothing over the rows changes.
+    func testWhatComesLateGoesToTheFootOfTheBooksPage() throws {
+        let first = try decode(BookBefore.self, #"{"status":"none","hours":6.5}"#)
+        let ready = try decode(BookBefore.self, #"{"status":"ready","kind":"k","demand":"easy","hours":7}"#)
+        let opened = BeforeLogic.Opened(first)
+        XCTAssertTrue(opened.hasLines)
+        XCTAssertEqual(opened.late(first).facts, [])
+        XCTAssertFalse(opened.late(first).written)
+        XCTAssertEqual(opened.late(ready).facts, [.demand("Easy Going")], "the hours are at the top already")
+        XCTAssertTrue(opened.late(ready).written)
+        let known = BeforeLogic.Opened(ready)
+        XCTAssertTrue(known.written)
+        XCTAssertEqual(known.late(ready).facts, [], "nothing twice")
+        XCTAssertFalse(known.late(ready).written)
+        let slow = BeforeLogic.Opened()
+        XCTAssertFalse(slow.hasLines, "nothing known: no line, and no hole")
+        XCTAssertEqual(slow.late(ready).facts.count, 2)
+        XCTAssertFalse(slow.late(nil).written)
+    }
+
+    func testRelatedNovelsKeepTheChaptersInPlace() throws {
+        let copy = try decode(LinkedNovel.self, #"{"id":"n-2","source":"s","title":"T"}"#)
+        let own = try decode(LinkedNovel.self, #"{"id":"n-1","source":"s","title":"T"}"#)
+        let some = NovelShelves().heard(linked: [copy, own], related: nil, similar: [], of: "n-1")
+        XCTAssertEqual(some.linked.map(\.id), ["n-2"], "never the novel itself")
+        XCTAssertEqual(some.count, 1)
+        XCTAssertEqual(some.heard(linked: nil, related: [], similar: nil, of: "n-1"), some, "a part not heard stays")
+        XCTAssertEqual(NovelShelves.place(known: some), .top)
+        XCTAssertEqual(NovelShelves.place(known: NovelShelves()), .foot, "none known: one that comes doesn't push the chapters")
+        XCTAssertEqual(NovelShelves.place(known: nil), .foot)
+        XCTAssertEqual(some.shown(after: NovelShelves(), at: .top), some, "a row isn't taken from over the chapters")
+        XCTAssertTrue(some.shown(after: NovelShelves(), at: .foot).isEmpty)
+    }
+
     func testContentNotesStandOnce() throws {
         let before = try decode(BookBefore.self, #"{"status":"ready","contentNotes":["Grief","a storm at sea"," "]}"#)
         XCTAssertEqual(BeforeLogic.notes(["grief"], before), ["grief", "a storm at sea"])

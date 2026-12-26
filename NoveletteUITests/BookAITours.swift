@@ -63,14 +63,14 @@ final class BookAITours: ScreenshotTests {
     func testPreviouslyOnAndWhosWho() {
         launch(["-aiGap"])
         openBookPage()
-        XCTAssertTrue(wait("bookdetail.tags").exists, "the book page shows its AI tags")
+        XCTAssertTrue(scrollTo("bookdetail.tags").exists, "the book page shows its AI tags")
         XCTAssertFalse(element("bookdetail.notes").exists, "its content notes wait for a tap")
-        wait("bookdetail.notes.show").tap()
+        scrollTo("bookdetail.notes.show").tap()
         XCTAssertTrue(wait("bookdetail.notes").label.contains("Shipwreck"), "and are there after one")
         XCTAssertTrue(anyText(containing: "Tagged by AI").exists, "the tags say they are AI-written")
         snap("ai-01-book-page-tags")
 
-        wait("bookdetail.goto").tap()
+        scrollTo("bookdetail.goto", up: true).tap()
         let recap = wait("contents.recap.nav-0")
         XCTAssertFalse(element("contents.recap.nav-1").exists, "the section being read has no recap")
         XCTAssertFalse(element("contents.recaptext.nav-0").exists, "recaps start folded")
@@ -375,6 +375,9 @@ final class BookAITours: ScreenshotTests {
         openBook("b-3")
         let row = wait("bookdetail.story")
         XCTAssertTrue(row.label.contains("Summarized by AI"), "the row says it is AI-written: \(row.label)")
+        let place = row.frame
+        sleep(3)
+        XCTAssertEqual(row.frame, place, "what comes later about the book doesn't move the row")
         snap("x-01-book-page-story-row")
         row.tap()
         XCTAssertTrue(wait("story.text").label.contains("Gull Rock"), "the combined story so far shows first")

@@ -110,7 +110,7 @@ final class BookActionsTests: XCTestCase {
     func testTheStripLeadsWithTheThreeMostUsed() {
         var facts = page()
         facts.timelineReady = true
-        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .timeline, .theories])
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories, .timeline], "it comes late, and moves none of the others")
         facts.timelineReady = false
         XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories], "a book told in order has no Timeline")
         XCTAssertTrue(BookActions.strip(page(started: false)).isEmpty, "nothing before the first page")

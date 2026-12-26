@@ -121,6 +121,11 @@ struct BookDetailView: View {
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
     @State private var failure: String?
+    /// What the page of an unopened book came up with; nil until its first answers are in.
+    @State private var opened: BeforeLogic.Opened?
+    @State private var seriesTried = false
+    @State private var beforeTried = false
+    @State private var reloaded = false
     /// Begun anew from here before (see readsAgain).
     @State private var again = false
 
@@ -166,17 +171,8 @@ struct BookDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 // What kind of read it is, while it is unopened.
-                if offersBefore, let before, before.hasLines {
-                    BookBeforeLines(session: before).listRowSeparator(.hidden)
-                }
-                let tagged = app.ai.on(.tags), tags = tagged ? book.tags ?? [] : []
-                let notes = BeforeLogic.notes(tagged ? book.contentNotes : nil, offersBefore ? before?.before : nil)
-                if !tags.isEmpty || !notes.isEmpty {
-                    BookTagsRow(tags: tags, notes: notes, model: tagged ? book.tagsModel : before?.before?.model,
-                                bookId: book.id, books: app.publications) { tag in
-                        router?.push(.bookTag(tag))
-                    }
-                    .listRowSeparator(.hidden)
+                if offersBefore, let opened, opened.hasLines {
+                    BookBeforeLines(before: before?.before, facts: opened.facts, written: opened.written).listRowSeparator(.hidden)
                 }
             }
             if !strip.isEmpty {
@@ -184,33 +180,12 @@ struct BookDetailView: View {
             }
             // Before the description: on a later volume, catching up comes before reading about it.
             // Once begun, Catch Up is in the strip above.
-            if !started, app.ai.on(.series), let earlier = earlierBooks, SeriesLogic.state(earlier) != .none {
-                Section {
-                    EarlierBooksRow(recap: earlier) { showCatchUp = true }
-                }
-            }
+            if opened?.series == true { earlierRow }
             if book.finished == true, app.ai.on(.afterword) || app.ai.on(.clues) {
                 Section { EndingRow { showAfterword = true } }
             }
-            if let description = book.description, !description.isEmpty {
-                Section("Description") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(DescriptionText.attributed(description)).font(.subheadline)
-                            .lineLimit(expanded ? nil : 6)
-                        // No line count is available, so a long description is the signal.
-                        if description.count > 300 {
-                            Button { withAnimation { expanded.toggle() } } label: {
-                                Text(expanded ? "Less" : "More")
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                                .buttonStyle(.borderless)
-                                .font(.subheadline.weight(.semibold))
-                                .accessibilityIdentifier("bookdetail.description.more")
-                        }
-                    }
-                }
-            }
+            // An unopened book's comes with the lines over it, not to be pushed down by them.
+            if started || opened != nil { lower }
         }
         .listStyle(.plain)
         // Before the sheets: added after them it reaches into each, and their lists would pull to
@@ -243,8 +218,19 @@ struct BookDetailView: View {
         .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await placeReset() } }
         .task { await loadNavigation() }
         // The detail carries what the shelf's list leaves out (the AI tags).
-        .task { await reload(); await app.ai.refreshStatus() }
+        .task {
+            await reload()
+            reloaded = true
+            comeUp()
+            await app.ai.refreshStatus()
+        }
         .task { await loadSeries() }
+        // A slow server isn't waited for: what it says later comes in at the foot.
+        .task(id: started) {
+            comeUp()
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if !Task.isCancelled { comeUp(waited: true) }
+        }
         // Most likely to be read next. Not while the page is still sliding in.
         .task {
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -270,6 +256,8 @@ struct BookDetailView: View {
         .onAppear {
             again = app.store.read(Bool.self, key: againKey) ?? false
             makeSessions()
+            if series == nil, app.ai.on(.series) { series = app.store.read(SeriesRecap.self, key: "series:\(book.id)") }
+            comeUp()
             talk?.reopen()
             theories?.reopen()
             ask?.reopen()
@@ -289,6 +277,8 @@ struct BookDetailView: View {
             makeSessions()
             guard offersBefore, let before else { return }
             await before.look()
+            beforeTried = true
+            comeUp()
             // Not for a page only passed through.
             guard before.before?.isMissing == true || before.before?.isWriting == true else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -301,6 +291,68 @@ struct BookDetailView: View {
             Task { try? await Task.sleep(nanoseconds: 700_000_000); showAfterword = book.finished == true }
         }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadTimeline() } }
+    }
+
+    /// Under everything that opens something: what comes late comes in here, and at the end what comes last.
+    @ViewBuilder private var lower: some View {
+        if let description = book.description, !description.isEmpty {
+            Section("Description") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(DescriptionText.attributed(description)).font(.subheadline)
+                        .lineLimit(expanded ? nil : 6)
+                    // No line count is available, so a long description is the signal.
+                    if description.count > 300 {
+                        Button { withAnimation { expanded.toggle() } } label: {
+                            Text(expanded ? "Less" : "More")
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                            .buttonStyle(.borderless)
+                            .font(.subheadline.weight(.semibold))
+                            .accessibilityIdentifier("bookdetail.description.more")
+                    }
+                }
+            }
+        }
+        let tagged = app.ai.on(.tags), tags = tagged ? book.tags ?? [] : []
+        let notes = BeforeLogic.notes(tagged ? book.contentNotes : nil, offersBefore ? before?.before : nil)
+        if !tags.isEmpty || !notes.isEmpty {
+            Section {
+                BookTagsRow(tags: tags, notes: notes, model: tagged ? book.tagsModel : before?.before?.model,
+                            bookId: book.id, books: app.publications) { tag in
+                    router?.push(.bookTag(tag))
+                }
+                .listRowSeparator(.hidden)
+            }
+        }
+        if let opened, !opened.series { earlierRow }
+        if offersBefore, let opened, let before {
+            let late = opened.late(before.before), working = before.working && before.before?.isReady != true
+            if working || late.written || !late.facts.isEmpty {
+                Section("What Kind of Read") {
+                    BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working).listRowSeparator(.hidden)
+                }
+            }
+        }
+    }
+
+    /// What an unopened later volume has before it.
+    @ViewBuilder private var earlierRow: some View {
+        if !started, app.ai.on(.series), let earlier = earlierBooks, SeriesLogic.state(earlier) != .none {
+            Section {
+                EarlierBooksRow(recap: earlier) { showCatchUp = true }
+            }
+        }
+    }
+
+    /// The first answers about an unopened book, or that they aren't coming: the page comes up with them
+    /// at once. `waited`: long enough.
+    private func comeUp(waited: Bool = false) {
+        guard opened == nil, !started else { return }
+        let knowsSeries = series != nil || seriesTried || !app.ai.on(.series) || (book.seriesTitle == nil && book.seriesKey == nil)
+        let knowsBefore = before?.before != nil || beforeTried || !offersBefore
+        guard waited || (knowsSeries && knowsBefore && (reloaded || book.tags != nil)) else { return }
+        opened = BeforeLogic.Opened(offersBefore ? before?.before : nil, series: SeriesLogic.state(earlierBooks) != .none)
     }
 
     // MARK: The book's tools
@@ -565,17 +617,21 @@ struct BookDetailView: View {
         Task { try? await Task.sleep(nanoseconds: 500_000_000); router?.push(.book(earlier)) }
     }
 
+    /// One line from the start, whichever it is: the buttons under it stay where they are.
     @ViewBuilder private var offlineStatus: some View {
         if let job = app.books.jobs[book.id] {
             if let failed = job.failed {
                 Label(failed, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
             } else {
-                ProgressView(value: Double(job.done), total: Double(max(job.total, 1))) { Text("Downloading…").font(.caption) }
+                Label("Downloading… \(100 * min(job.done, job.total) / max(job.total, 1))%", systemImage: "arrow.down.circle")
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
         } else if let installed = app.books.installed[book.id] {
             Label("On this device · " + ByteCountFormatter.string(fromByteCount: installed.bytes, countStyle: .file),
                   systemImage: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("bookdetail.offline")
+        } else {
+            Label("Not on this device", systemImage: "icloud").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -602,6 +658,7 @@ struct BookDetailView: View {
 
     /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
     private func loadSeries() async {
+        defer { seriesTried = true; comeUp() }
         guard app.ai.on(.series) else { return }
         if series == nil { series = app.store.read(SeriesRecap.self, key: "series:\(book.id)") }
         if let fresh = try? await app.api.seriesRecap(book.id) {

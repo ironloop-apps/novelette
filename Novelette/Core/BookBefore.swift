@@ -71,6 +71,30 @@ enum BeforeLogic {
         [BriefLogic.readingTime(before.hours).map(Fact.time), demand(before.demand).map(Fact.demand), order(before).map(Fact.order)].compactMap { $0 }
     }
 
+    /// What an unopened book's page came up with, over what can be tapped. It stays as it was then:
+    /// what comes later goes to the foot of the page, so that no row moves under a finger.
+    struct Opened: Equatable {
+        var facts: [Fact] = []
+        /// What kind of read it is was written already.
+        var written = false
+        /// The volumes before it were known.
+        var series = false
+
+        init(_ before: BookBefore? = nil, series: Bool = false) {
+            facts = before.map(BeforeLogic.facts) ?? []
+            written = before?.isReady == true
+            self.series = series
+        }
+
+        var hasLines: Bool { written || !facts.isEmpty }
+
+        /// What has come since, for the foot of the page.
+        func late(_ now: BookBefore?) -> (facts: [Fact], written: Bool) {
+            let shown = Set(facts.map(\.icon))
+            return (now.map(BeforeLogic.facts)?.filter { !shown.contains($0.icon) } ?? [], now?.isReady == true && !written)
+        }
+    }
+
     /// The content notes known of a book, each once, behind their one button: from its tags, and
     /// from its opening while it is unopened.
     static func notes(_ tagged: [String]?, _ before: BookBefore?) -> [String] {
