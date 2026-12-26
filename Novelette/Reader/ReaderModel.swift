@@ -261,6 +261,9 @@ final class ReaderModel {
         }
         if let running = loading[id] {
             let result = await running.value
+            // Of all who wait for the one answer, this may be the first to go on: a page turn that
+            // did found no chapter here yet, and was dropped.
+            if let result, details[id] == nil { details[id] = result }
             // A preload that was already in flight didn't record; the real open still has to.
             if record, result != nil { recordOpen(id) }
             return result
