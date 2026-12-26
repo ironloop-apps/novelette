@@ -288,6 +288,14 @@ final class NovelDailyTours: ScreenshotTests {
     func testMigrateSaysWhatWasLost() {
         launch(["-migrateLoss"])
         openFirstNovel()
+        moveToTheOtherSource()
+        XCTAssertTrue(app.alerts["Moved"].waitForExistence(timeout: 5))
+        snap("day-19-moved")
+        app.alerts["Moved"].buttons.firstMatch.tap()
+        XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
+    }
+
+    private func moveToTheOtherSource() {
         wait("novel.more").tap()
         let migrate = app.buttons.matching(NSPredicate(format: "identifier == 'novel.migrate' OR label == 'Migrate Source'")).firstMatch
         for _ in 0..<4 where !(migrate.exists && migrate.isHittable) {
@@ -298,10 +306,28 @@ final class NovelDailyTours: ScreenshotTests {
         wait("migrate.n-ember-qp").tap()
         XCTAssertTrue(app.alerts.buttons["Migrate"].waitForExistence(timeout: 3))
         app.alerts.buttons["Migrate"].tap()
-        XCTAssertTrue(app.alerts["Moved"].waitForExistence(timeout: 5))
-        snap("day-19-moved")
-        app.alerts["Moved"].buttons.firstMatch.tap()
+    }
+
+    /// A downloaded chapter is fetched from the new source when asked for.
+    func testMigrateDownloadsAgain() {
+        launch()
+        openFirstNovel()
+        scrollTo("novel.select").tap()
+        app.swipeUp()
+        wait("chapter.n-ember-c18").tap()
+        wait("novel.selection.download").tap()
+        app.buttons["Download"].firstMatch.tap()
+        sleep(3)
+        moveToTheOtherSource()
+        let again = app.alerts["Moved"].buttons["Download Them Again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        snap("day-24-download-again")
+        again.tap()
         XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
+        let row = scrollTo("chapter.n-ember-qp-c18")
+        let here = expectation(for: NSPredicate(format: "label CONTAINS[c] 'downloaded'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 10), .completed, row.label)
+        snap("day-25-downloaded-again")
     }
 
     // MARK: Looking at another chapter
