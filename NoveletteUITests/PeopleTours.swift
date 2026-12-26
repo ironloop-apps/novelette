@@ -323,6 +323,8 @@ final class PeopleTours: ScreenshotTests {
         openBookPage()
         openReader()
         openCatchUp()
+        // The scene comes while one looks, and moves what is under it.
+        wait("brief.part.0", 20)
         XCTAssertTrue(scrollTo("catchup.chapters.waiting").exists, "it opens, and says why there is no recap")
         sleep(1)
         snap("catch-20-nothing-yet")

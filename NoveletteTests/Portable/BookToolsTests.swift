@@ -65,6 +65,20 @@ final class BookToolsTests: XCTestCase {
         XCTAssertEqual(patience.wait(3, now: start.addingTimeInterval(601)), 60, "after ten minutes, once a minute")
     }
 
+    func testAnAnswerThatCameAsItsSheetClosedIsStillToldOf() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var glance = AnswerGlance()
+        XCTAssertNil(glance.closed(now: now), "none came")
+        glance.came("a", now: now)
+        XCTAssertEqual(glance.closed(now: now.addingTimeInterval(0.4)), "a", "it came while the sheet slid away")
+        XCTAssertNil(glance.closed(now: now.addingTimeInterval(0.5)), "told of once")
+        glance.came("a", now: now)
+        XCTAssertNil(glance.closed(now: now.addingTimeInterval(5)), "read in the sheet")
+        glance.came("a", now: now)
+        glance.came("b", now: now.addingTimeInterval(4))
+        XCTAssertEqual(glance.closed(now: now.addingTimeInterval(5)), "b", "only the latest")
+    }
+
     func testAnAnswersTimeCanBeDropped() {
         var state = PracticeState()
         state.unsent = [.init(id: "a", wordId: "w", answer: .good, at: "2026-12-24T10:00:00Z")]

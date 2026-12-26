@@ -38,6 +38,7 @@ final class TalkSession {
     @ObservationIgnored private var sent: Set<String> = []
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private var bannerTimer: Task<Void, Never>?
+    @ObservationIgnored private var glance = AnswerGlance()
 
     init(bookId: String, api: APIClient, store: OfflineStore, place: @escaping () -> (position: Int?, finished: Bool)) {
         self.bookId = bookId
@@ -87,7 +88,14 @@ final class TalkSession {
 
     func setOpen(_ now: Bool) {
         open = now
-        guard now else { return draft.closed() }
+        guard now else {
+            draft.closed()
+            if let id = glance.closed(), !closed, let turn = turns.first(where: { $0.id == id && $0.isDone }) {
+                markUnread { if !$0.contains(id) { $0.append(id) } }
+                announce(turn)
+            }
+            return
+        }
         missing = false
         dismissBanner()
         markSeen()
@@ -137,12 +145,15 @@ final class TalkSession {
     /// `sentBefore`: what had been said when the list was asked for. One of those missing from it
     /// is held back or gone, not late.
     private func apply(_ thread: TalkThread, sentBefore: Set<String>) {
+        let awaited = Set(turns.filter(\.isPending).map(\.id))
         turns = TalkLogic.merge(thread.turns ?? [], here: turns, sentSince: sent.subtracting(sentBefore))
         hidden = thread.hidden ?? 0
         finished = thread.finished ?? false
         full = TalkLogic.full(thread)
         keep()
         markSeen()
+        // The list brought it before the next look at the question did.
+        if let answered = turns.last(where: { awaited.contains($0.id) && $0.isDone }) { came(answered) }
     }
 
     private func keep() { store.write(Saved(turns: turns, finished: finished), key: "talk:\(bookId)") }
@@ -255,7 +266,7 @@ final class TalkSession {
                     guard !Task.isCancelled else { return }
                     patience.reached()
                     if latest != turn { self.replace(latest) }
-                    if latest.isDone, !self.open { self.announce(latest) }
+                    if latest.isDone { self.came(latest) }
                 } catch APIError.status(let code) where code == 409 || code == 404 {
                     // Put away (the book was started over) or deleted on another device.
                     self.sent.remove(turn.id)
@@ -265,6 +276,12 @@ final class TalkSession {
             }
             if !Task.isCancelled { self?.poller = nil }
         }
+    }
+
+    /// The answer waited for is in: told of over the page, unless the conversation shows it.
+    private func came(_ turn: TalkTurn) {
+        guard !closed else { return }
+        if open { glance.came(turn.id) } else { announce(turn) }
     }
 
     private func announce(_ turn: TalkTurn) {

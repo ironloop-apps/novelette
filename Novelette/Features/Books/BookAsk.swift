@@ -40,6 +40,8 @@ final class BookAskSession {
     @ObservationIgnored private var poller: Task<Void, Never>?
     @ObservationIgnored private var bannerTimer: Task<Void, Never>?
     @ObservationIgnored private var explainBannerTimer: Task<Void, Never>?
+    @ObservationIgnored private var glance = AnswerGlance()
+    @ObservationIgnored private var explainGlance = AnswerGlance()
     @ObservationIgnored private var explanationTasks: [String: Task<Void, Never>] = [:]
 
     init(bookId: String, service: BookAIService, api: APIClient, store: OfflineStore) {
@@ -103,7 +105,16 @@ final class BookAskSession {
                 poller = nil
                 ensurePolling()
             }
+        } else if let id = glance.closed(), !closed, let answer = items.first(where: { $0.id == id }) {
+            if !unread.contains(id) { setUnread(unread + [id]) }
+            showBanner(for: answer)
         }
+    }
+
+    /// The answer waited for is in: told of over the page, unless the sheet shows it.
+    private func came(_ answer: BookAnswer) {
+        guard !closed else { return }
+        if sheetOpen { glance.came(answer.id) } else { showBanner(for: answer) }
     }
 
     func loadHistoryIfNeeded() {
@@ -236,6 +247,7 @@ final class BookAskSession {
             }
         } else if openExplainKey == key {
             openExplainKey = nil
+            if explainGlance.closed() == key, !closed, let explanation = explanations[key] { showExplainBanner(for: selection, explanation: explanation) }
         }
     }
 
@@ -296,6 +308,7 @@ final class BookAskSession {
             var current = try await api.explain(publicationId: bookId, text: text, resourceId: resource, progression: progression)
             guard !Task.isCancelled, !closed else { return }
             explanations[key] = current
+            let waited = AskLogic.isPending(current.status)
             while AskLogic.isPending(current.status), !Task.isCancelled, !closed {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled, !closed else { break }
@@ -312,8 +325,8 @@ final class BookAskSession {
                     // Keep polling after a transient failure.
                 }
             }
-            if !Task.isCancelled, !closed, current.status.lowercased() == "done", openExplainKey != key {
-                showExplainBanner(for: selection, explanation: current)
+            if !Task.isCancelled, !closed, current.status.lowercased() == "done" {
+                if openExplainKey != key { showExplainBanner(for: selection, explanation: current) } else if waited { explainGlance.came(key) }
             }
         } catch is CancellationError {
         } catch APIError.status(501) {
@@ -334,6 +347,7 @@ final class BookAskSession {
     }
 
     private func mergeFetched(_ fetched: [BookAnswer]) {
+        let awaited = Set(items.filter { AskLogic.isPending($0.status) }.map(\.id))
         var byId: [String: BookAnswer] = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         for item in fetched {
             if let existing = byId[item.id], !AskLogic.isPending(existing.status), AskLogic.isPending(item.status) {
@@ -344,6 +358,7 @@ final class BookAskSession {
         items = AskLogic.sorted(Array(byId.values))
         store.write(items, key: keptKey)
         markSeen()
+        if let answered = items.last(where: { awaited.contains($0.id) && $0.status.lowercased() == "done" }) { came(answered) }
     }
 
     private func upsert(_ answer: BookAnswer) {
@@ -375,9 +390,7 @@ final class BookAskSession {
                         patience.reached()
                         let wasPending = AskLogic.isPending(item.status)
                         self.upsert(updated)
-                        if wasPending && updated.status.lowercased() == "done" && !self.sheetOpen {
-                            self.showBanner(for: updated)
-                        }
+                        if wasPending && updated.status.lowercased() == "done" { self.came(updated) }
                     } catch is CancellationError {
                         return
                     } catch APIError.status(501) {
