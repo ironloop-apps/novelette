@@ -125,6 +125,32 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
     /// are not pages to turn once it is there.
     func forgetWaiting() { waiting.clear() }
 
+    /// The page goes somewhere else by itself: a turn under way or being prepared doesn't count any
+    /// more, nor do those that wait.
+    func drop() {
+        round += 1
+        waiting.clear()
+        preparing = false
+        endedVelocity = nil
+        guard let turn else { return }
+        landing += 1
+        land = nil
+        turn.moving.layer.removeAllAnimations()
+        dim.layer.removeAllAnimations()
+        dim.removeFromSuperview()
+        self.turn = nil
+        turn.done(false)
+    }
+    /// Tells a turn whose preparation was overtaken by `drop`.
+    private var round = 0
+
+    /// The page is about to be laid out anew: a turn that is settling is there at once, one still
+    /// under the finger falls back.
+    func finish() {
+        guard turn != nil else { return }
+        if let land { land() } else { drop() }
+    }
+
     private func playWaiting() {
         guard !isBusy, !waiting.isEmpty else { return }
         preparing = true
@@ -138,8 +164,10 @@ final class PageStack: NSObject, UIGestureRecognizerDelegate {
     private func start(forward: Bool, ready: @escaping () -> Void) {
         guard let begin else { return }
         preparing = true
+        let mine = round
         Task { @MainActor in
             let prepared = await begin(forward)
+            guard mine == round else { prepared?.done(false); return }
             preparing = false
             guard let prepared, let host else { playWaiting(); return }
             turn = prepared

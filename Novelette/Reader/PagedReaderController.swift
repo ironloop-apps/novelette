@@ -200,6 +200,8 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     private func applyPendingJump() {
         guard let jump = pendingJump, view.bounds.width > 0, model.details[jump.chapterId] != nil else { return }
         pendingJump = nil
+        // A page still sliding would take the reader back as it lands.
+        stack?.drop()
         layouts = [:]
         show(chapter: jump.chapterId, offset: jump.offset, animated: false, hidesControls: jump.hidesControls)
         PerfProbe.shared.end("mode.switch")
@@ -449,6 +451,8 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     private func relayoutKeepingPosition() {
         guard model.details[model.currentId] != nil else { return }
+        // Its page was counted in the layout that goes now.
+        stack?.finish()
         let id = visible?.chapterId ?? model.currentId
         let offset: Int
         if let a = anchor, a.chapter == id { offset = a.offset }
@@ -475,6 +479,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// The scrubber was let go at a fraction of the chapter: its page, the controls left showing.
     private func scrub(to fraction: Double) {
         guard let visible, !isTurning else { return }
+        stack?.drop()
         let page = Int((fraction * Double(visible.layout.pageCount - 1)).rounded())
         guard page != visible.page else { return }
         show(chapter: visible.chapterId, offset: visible.layout.startOffset(ofPage: page), animated: false)
@@ -699,10 +704,11 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         let direction: UIPageViewController.NavigationDirection = forward != rtl ? .forward : .reverse
         isTurning = true
         pager.setViewControllers([target], direction: direction, animated: animated) { [weak self] _ in
-            self?.isTurning = false
-            guard animated else { return }
-            self?.report(target)
-            self?.turnWaiting()
+            guard let self else { return }
+            self.isTurning = false
+            // What is on show counts: a jump during a curl has taken the page elsewhere.
+            if animated { self.report(self.visible ?? target, turned: self.visible === target) }
+            self.turnWaiting()
         }
         if !animated { report(target) }
     }
