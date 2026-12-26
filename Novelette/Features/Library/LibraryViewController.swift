@@ -1562,8 +1562,8 @@ final class LibraryViewController: UIViewController {
     }
 
     private func menu(for book: Publication) -> UIMenu {
-        let read = UIAction(title: book.totalProgression == nil ? "Read" : "Continue Reading", image: UIImage(systemName: "book")) { [weak self] _ in
-            self?.app.open(book: book)
+        let read = UIAction(title: app.readTitle(for: book), image: UIImage(systemName: "book")) { [weak self] _ in
+            self?.app.openBookReading(book)
         }
         var state: [UIMenuElement] = []
         if book.finished == true {

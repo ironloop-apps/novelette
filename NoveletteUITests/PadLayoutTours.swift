@@ -160,6 +160,58 @@ final class PadLayoutTours: ScreenshotTests {
         bothSides("settings") { _, _ in }
     }
 
+    func testDownloadsAndWordbank() throws {
+        try needsPad()
+        launch()
+        openFirstNovel()
+        let chapter = scrollTo("chapter.n-ember-c18")
+        chapter.swipeLeft()
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 3))
+        download.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        tab("Settings").tap()
+        wait("settings.connection", 10)
+        scrollTo("settings.downloads").tap()
+        wait("downloads.novel.n-ember", 10)
+        wait("downloads.keepReading", 5)
+        bothSides("downloads") { _, named in
+            assertRow("downloads.novel.", named)
+            assertRow("downloads.keepReading", named)
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+
+        scrollTo("settings.dictionaries").tap()
+        wait("dictionaries.install.sample-en").tap()
+        wait("dictionaries.installed.sample-en", 10)
+        let field = wait("dictionaries.lookup")
+        for term in ["burning", "warm ink"] {
+            XCTAssertTrue(waitHittable(field))
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true {
+                sleep(1)
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            }
+            let existing = (field.value as? String) ?? ""
+            if !existing.isEmpty, existing != "Look up a word" {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+            }
+            field.typeText(term + "\n")
+            if term == "burning" { wait("lookup.word") } else { wait("lookup.phrase") }
+            wait("lookup.save").tap()
+            wait("lookup.done").tap()
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.entry.burning", 10)
+        bothSides("wordbank-words") { _, named in assertRow("wordbank.entry.", named) }
+        wait("wordbank.kind").buttons["Highlights"].tap()
+        wait("wordbank.entry.warm ink", 10)
+        bothSides("wordbank-highlights") { _, named in assertRow("wordbank.entry.", named) }
+    }
+
     private func assertRow(_ prefix: String, _ named: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = first(prefix).frame
         XCTAssertLessThan(row.minX, 60, "\(named): its rows start at the left", file: file, line: line)
@@ -176,5 +228,40 @@ final class PadLayoutTours: ScreenshotTests {
         wait("bookdetail.read").tap()
         waitForBookPage(timeout: 60)
         bothSides("reader-book") { _, _ in }
+
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.close").tap()
+        wait("bookdetail.title")
+        app.navigationBars.buttons.firstMatch.tap()
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Novels"].tap()
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state", 10)
+        bothSides("reader-novel") { flat, named in
+            let pages = app.descendants(matching: .any).matching(identifier: "reader.pageText").allElementsBoundByIndex
+                .map(\.frame).filter { $0.width > 100 && $0.height > 100 && $0.minX >= -2 && $0.maxX <= self.width + 2 }
+            XCTAssertFalse(pages.isEmpty, "\(named): the page text renders")
+            let left = pages.map(\.minX).min() ?? self.width, right = pages.map(\.maxX).max() ?? 0
+            if flat {
+                XCTAssertGreaterThan(pages.count, 1, "\(named): two pages side by side")
+                XCTAssertLessThan(left, self.width * 0.25, "\(named): left page starts near the left")
+                XCTAssertGreaterThan(right, self.width * 0.75, "\(named): right page reaches near the right")
+            } else {
+                XCTAssertGreaterThan(right - left, min(self.width - 120, 500), "\(named): uses the iPad's width")
+            }
+        }
+        showControls()
+        wait("reader.chapters").tap()
+        XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 5))
+        wait("reader.chapter.n-ember-c5", 10)
+        bothSides("reader-chapters") { _, named in
+            let bar = app.navigationBars["Chapters"].frame
+            let row = self.first("reader.chapter.").frame
+            XCTAssertGreaterThan(bar.width, min(self.width - 80, 680), "\(named): the chapter sheet fills its iPad width")
+            XCTAssertLessThan(row.minX - bar.minX, 60, "\(named): its rows start at the sheet's left")
+            XCTAssertGreaterThan(row.maxX, bar.maxX - 80, "\(named): and go to the sheet's right")
+        }
+        wait("chapters.done").tap()
     }
 }

@@ -117,6 +117,8 @@ struct PersonDoors {
     var ask: ((String) -> Void)? = nil
     /// Only for words held in the text.
     var explain: (() -> Void)? = nil
+    /// Captures the Cast Map's state when a door leaves the map for the book.
+    var onMapLeave: ((CastMapReturn) -> Void)? = nil
 }
 
 /// The card itself, without what it stands in.

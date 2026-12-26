@@ -12,6 +12,8 @@ struct CastMapSource {
     var who: PublicationWho?
     /// Who it opens on; nil: the whole map.
     var start: String? = nil
+    /// Where the map was left on a look-up visit, to open again as it was.
+    var restore: CastMapReturn? = nil
     /// The contents' name for a spine position.
     var label: (Int) -> String?
     /// Where everybody stood the last time, and how that is kept.
@@ -31,8 +33,9 @@ struct CastMapSource {
 extension View {
     /// Presents the map over a reader's panel or a page, in the same colours. `doors`: where the
     /// cards on it lead; each closes the map first. `none`: asked for, and there is none yet.
-    func castMap(isPresented: Binding<Bool>, source: CastMapSource?, people: BookPeople?, doors: PersonDoors?, none: Binding<Bool> = .constant(false)) -> some View {
-        modifier(CastMapPresenter(shown: isPresented, source: source, people: people, doors: doors, none: none))
+    func castMap(isPresented: Binding<Bool>, source: CastMapSource?, people: BookPeople?, doors: PersonDoors?,
+                 none: Binding<Bool> = .constant(false), onLeave: ((CastMapReturn) -> Void)? = nil) -> some View {
+        modifier(CastMapPresenter(shown: isPresented, source: source, people: people, doors: doors, none: none, onLeave: onLeave))
     }
 
     /// A sheet over the map, in the page's colours.
@@ -55,6 +58,7 @@ private struct CastMapPresenter: ViewModifier {
     let people: BookPeople?
     let doors: PersonDoors?
     @Binding var none: Bool
+    let onLeave: ((CastMapReturn) -> Void)?
 
     func body(content: Content) -> some View {
         content.alert("No Cast Map Yet", isPresented: $none) { Button("OK") {} } message: {
@@ -63,7 +67,7 @@ private struct CastMapPresenter: ViewModifier {
         .sheet(isPresented: $shown) {
             Group {
                 if let source, let people, let doors {
-                    CastMapView(source: source, people: people, doors: doors)
+                    CastMapView(source: source, people: people, doors: doors, onLeave: onLeave)
                 } else {
                     // The Cast Map went off, here or on another device, with the map open.
                     NavigationStack {
@@ -150,6 +154,24 @@ enum MapStep: Hashable {
     case list
     case group(String)
     case card(String)
+
+    init(_ step: CastMapReturn.Step) {
+        switch step {
+        case .closeUp(let name): self = .closeUp(name)
+        case .list: self = .list
+        case .group(let name): self = .group(name)
+        case .card(let name): self = .card(name)
+        }
+    }
+
+    var coreStep: CastMapReturn.Step {
+        switch self {
+        case .closeUp(let name): return .closeUp(name)
+        case .list: return .list
+        case .group(let name): return .group(name)
+        case .card(let name): return .card(name)
+        }
+    }
 }
 
 struct CastMapView: View {
@@ -161,6 +183,7 @@ struct CastMapView: View {
     let source: CastMapSource
     let people: BookPeople
     let doors: PersonDoors
+    var onLeave: ((CastMapReturn) -> Void)? = nil
 
     @State private var map: MapCast?
     @State private var picture: WholePicture?
@@ -168,24 +191,38 @@ struct CastMapView: View {
     @State private var path: [MapStep]
     @State private var camera = CastCamera()
     @State private var chosen: MapChoice?
-    @State private var kinds: Set<RelationKind> = []
+    @State private var closeUpChosen: String?
+    @State private var kinds: Set<RelationKind>
+    @State private var viewport: CGSize = .zero
+    @State private var pendingSpot: CastMapReturn.Spot?
 
-    init(source: CastMapSource, people: BookPeople, doors: PersonDoors) {
+    init(source: CastMapSource, people: BookPeople, doors: PersonDoors, onLeave: ((CastMapReturn) -> Void)? = nil) {
         self.source = source
         self.people = people
         self.doors = doors
-        // The list says to VoiceOver all that the map shows.
-        _path = State(initialValue: source.start.map { [.closeUp($0)] } ?? (UIAccessibility.isVoiceOverRunning ? [.list] : []))
+        self.onLeave = onLeave
+        if let restore = source.restore {
+            _path = State(initialValue: restore.path.map(MapStep.init))
+            _closeUpChosen = State(initialValue: restore.closeUpChosen)
+            _kinds = State(initialValue: restore.kinds)
+            _pendingSpot = State(initialValue: restore.spot)
+        } else {
+            // The list says to VoiceOver all that the map shows.
+            _path = State(initialValue: source.start.map { [.closeUp($0)] } ?? (UIAccessibility.isVoiceOverRunning ? [.list] : []))
+            _closeUpChosen = State(initialValue: nil)
+            _kinds = State(initialValue: [])
+            _pendingSpot = State(initialValue: nil)
+        }
     }
 
     private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
-    private var hands: MapHands { MapHands(source: source, people: people, doors: doors, path: $path) }
+    private var hands: MapHands { MapHands(source: source, people: people, doors: wrappedDoors, path: $path) }
 
     var body: some View {
         NavigationStack(path: $path) {
             MapPage(title: "Cast Map", upto: upto, done: { dismiss() }) {
                 if let map, let picture {
-                    WholeMapPage(map: map, picture: picture, hands: hands, wide: wide, camera: camera, chosen: $chosen, kinds: $kinds)
+                    WholeMapPage(map: map, picture: picture, hands: hands, wide: wide, camera: camera, chosen: $chosen, kinds: $kinds, viewport: $viewport)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -194,6 +231,8 @@ struct CastMapView: View {
         }
         .background { keys }
         .task { await open() }
+        .task(id: "\(map != nil)-\(viewport.width > 0)-\(path.isEmpty)") { await restoreCameraIfNeeded() }
+        .onChange(of: path) { old, new in if old != new { closeUpChosen = nil } }
         .onChange(of: typeSize) { draw() }
     }
 
@@ -201,7 +240,7 @@ struct CastMapView: View {
         MapPage(title: title(step), upto: upto, done: { dismiss() }) {
             if let map {
                 switch step {
-                case .closeUp(let name): CloseUpPage(map: map, name: name, hands: hands, wide: wide)
+                case .closeUp(let name): CloseUpPage(map: map, name: name, hands: hands, wide: wide, chosen: $closeUpChosen)
                 case .list: MapListPage(map: map, hands: hands, wide: wide, kinds: $kinds)
                 case .group(let name): MapGroupPage(map: map, name: name, hands: hands) { show(group: $0) }
                 case .card(let name): MapCardPage(name: name, map: map, hands: hands)
@@ -244,11 +283,69 @@ struct CastMapView: View {
         }.value
         guard !Task.isCancelled else { return }
         source.keep(picture.map.homes)
-        // The one asked for stands out on the whole map too, when Back leads there.
-        if let start = source.start {
+        if let restore = source.restore {
+            if let choice = restore.chosen {
+                switch choice {
+                case .person(let name):
+                    if let i = restore.personIndex(named: name, in: made.cast) { chosen = .person(i) }
+                case .tie(let a, let b):
+                    if let i = restore.tieIndex(between: a, and: b, in: made.cast) { chosen = .tie(i) }
+                }
+            }
+            closeUpChosen = restore.resolvedCloseUpChosen(in: made.cast)
+        } else if let start = source.start {
+            // The one asked for stands out on the whole map too, when Back leads there.
             if let i = made.place(of: start) { chosen = .person(i) } else { path = [] }
         }
         withAnimation(.easeOut(duration: 0.2)) { map = made; self.picture = picture }
+    }
+
+    private func restoreCameraIfNeeded() async {
+        guard map != nil, viewport.width > 0, path.isEmpty, let spot = pendingSpot, let rect = spot.visibleRect else { return }
+        pendingSpot = nil
+        // Once the whole map has fitted itself on screen.
+        try? await Task.sleep(nanoseconds: 450_000_000)
+        guard !Task.isCancelled else { return }
+        camera.fly(to: rect)
+    }
+
+    private var wrappedDoors: PersonDoors {
+        var out = doors
+        let jump = doors.jump
+        out.jump = { place, position in
+            onLeave?(snapshot())
+            jump(place, position)
+        }
+        if let mentions = doors.mentions {
+            out.mentions = { card in
+                onLeave?(snapshot())
+                mentions(card)
+            }
+        }
+        return out
+    }
+
+    private func snapshot() -> CastMapReturn {
+        let choice: CastMapReturn.Choice? = chosen.flatMap { c in
+            guard let cast = map?.cast else { return nil }
+            switch c {
+            case .person(let i):
+                return cast.people.indices.contains(i) ? .person(cast.people[i].name) : nil
+            case .tie(let i):
+                guard cast.ties.indices.contains(i) else { return nil }
+                let tie = cast.ties[i]
+                return .tie(cast.people[tie.a].name, cast.people[tie.b].name)
+            }
+        }
+        let spot: CastMapReturn.Spot? = camera.settled.flatMap { settled in
+            guard viewport.width > 0, viewport.height > 0 else { return nil }
+            return CastMapReturn.Spot(scale: Double(settled.scale),
+                                      originX: Double(settled.origin.x),
+                                      originY: Double(settled.origin.y),
+                                      viewWidth: Double(viewport.width),
+                                      viewHeight: Double(viewport.height))
+        }
+        return CastMapReturn(spot: spot, chosen: choice, path: path.map(\.coreStep), closeUpChosen: closeUpChosen, kinds: kinds)
     }
 
     /// The same places with the names in another size.
@@ -264,6 +361,7 @@ struct CastMapView: View {
     /// From a group's page to its place on the whole map.
     private func show(group name: String) {
         guard let picture, let area = picture.map.areas.first(where: { picture.groups[$0.group].name == name }) else { return }
+        pendingSpot = nil
         chosen = nil
         path = []
         Task {
@@ -464,7 +562,7 @@ private struct CloseUpPage: View {
     let hands: MapHands
     let wide: Bool
     /// Somebody around the middle.
-    @State private var chosen: String?
+    @Binding var chosen: String?
     @State private var rest: [MapSpoke] = []
     @State private var showRest = false
     /// Room for the card with what is between two people as well, so that choosing somebody moves nobody.
