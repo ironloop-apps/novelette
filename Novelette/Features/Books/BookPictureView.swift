@@ -87,6 +87,8 @@ private struct ZoomableImage: UIViewRepresentable {
         let picture: UIImageView
         var close: () -> Void = {}
         private var fitted: CGSize = .zero
+        /// The point of the picture in the middle of the screen, in its own points.
+        private var middle: CGPoint = .zero
 
         init(image: UIImage) {
             picture = UIImageView(image: image)
@@ -119,21 +121,29 @@ private struct ZoomableImage: UIViewRepresentable {
             centre()
         }
 
-        /// The whole picture on the screen, again when the screen turns.
+        /// The whole picture on the screen, again when the screen turns; looked at closely, the same part of it as closely.
         private func fit() {
             let size = picture.image?.size ?? .zero
             guard bounds.size != fitted, bounds.width > 0, bounds.height > 0, size.width > 0, size.height > 0 else { return }
-            fitted = bounds.size
-            let scale = min(bounds.width / size.width, bounds.height / size.height)
-            minimumZoomScale = scale
-            maximumZoomScale = max(scale * 5, 1)
-            zoomScale = scale
+            let close = fitted != .zero && !isWhole
+            let zoom = PictureZoom.on(bounds.size, picture: size, looking: close ? (zoomScale, middle) : nil)
+            minimumZoomScale = zoom.least
+            maximumZoomScale = zoom.most
+            zoomScale = zoom.scale
             centre()
-            contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+            contentOffset = zoom.offset
+            fitted = bounds.size
+            noteMiddle()
+        }
+
+        private func noteMiddle() {
+            // While the screen turns the offset is still the old one's.
+            guard bounds.size == fitted, zoomScale > 0 else { return }
+            middle = CGPoint(x: bounds.midX / zoomScale, y: bounds.midY / zoomScale)
         }
 
         private func centre() {
-            let x = max(0, (bounds.width - contentSize.width) / 2), y = max(0, (bounds.height - contentSize.height) / 2)
+            let x = PictureZoom.room(contentSize.width, in: bounds.width), y = PictureZoom.room(contentSize.height, in: bounds.height)
             let inset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
             if contentInset != inset { contentInset = inset }
         }
@@ -141,7 +151,8 @@ private struct ZoomableImage: UIViewRepresentable {
         private var isWhole: Bool { zoomScale <= minimumZoomScale * 1.01 }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
-        func scrollViewDidZoom(_ scrollView: UIScrollView) { centre() }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centre(); noteMiddle() }
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { noteMiddle() }
 
         @objc private func tappedTwice(_ tap: UITapGestureRecognizer) {
             guard isWhole else { setZoomScale(minimumZoomScale, animated: true); return }

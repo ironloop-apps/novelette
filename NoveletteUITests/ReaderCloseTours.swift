@@ -179,6 +179,25 @@ final class ReaderCloseTours: ScreenshotTests {
             XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5), speed == 0 ? "its button" : "a drag at \(speed)")
             sleep(1)
         }
+        guard pad else { return }
+        // Looked at closely it stays so when the iPad is turned, and whole it fills the turned screen.
+        picture.press(forDuration: 1.2)
+        let shown = wait("picture.view", 10)
+        sleep(1)
+        let whole = shown.frame.width
+        shown.doubleTap()
+        sleep(1)
+        let close = shown.frame
+        XCTAssertGreaterThan(close.width, whole * 1.5, "two taps look closer")
+        let at = CGPoint(x: (app.frame.midX - close.minX) / close.width, y: (app.frame.midY - close.minY) / close.height)
+        turn(.landscapeLeft)
+        snap("close-picture-l")
+        XCTAssertEqual(shown.frame.width, close.width, accuracy: 4, "turned, it is as close")
+        XCTAssertEqual((app.frame.midX - shown.frame.minX) / shown.frame.width, at.x, accuracy: 0.06, "and at the same part of it")
+        turn(.portrait)
+        XCTAssertEqual(shown.frame.width, close.width, accuracy: 4)
+        snap("close-picture-p")
+        wait("picture.close").tap()
     }
 
     /// A mouse or trackpad held down and drawn over the lines selects them: the page stays.
