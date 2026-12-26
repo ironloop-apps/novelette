@@ -38,12 +38,44 @@ final class PageTurnTests: XCTestCase {
         XCTAssertTrue(PageClose.isDown(dx: 0, dy: 0), "a pinch has no direction")
     }
 
+    private func begins(_ dx: Double = 0, _ dy: Double = 300, onBar: Bool = false, pointer: Bool = false,
+                        under: PageClose.Under = .page, system: Bool = false, free: Bool = true) -> Bool {
+        PageClose.begins(dx: dx, dy: dy, onBar: onBar, pointer: pointer, under: under, system: system, free: free)
+    }
+
     func testAPointerSelectsWordsAndClosesOnlyFromTheBar() {
-        XCTAssertTrue(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: false, free: true), "a finger, from anywhere")
-        XCTAssertFalse(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: false, free: false), "but not over words it holds")
-        XCTAssertFalse(PageClose.begins(dx: 0, dy: 300, onBar: false, pointer: true, free: true), "it is selecting, whether or not that is known yet")
-        XCTAssertTrue(PageClose.begins(dx: 0, dy: 300, onBar: true, pointer: true, free: false))
-        XCTAssertFalse(PageClose.begins(dx: 300, dy: 0, onBar: true, pointer: false, free: true), "sideways never")
+        XCTAssertTrue(begins(), "a finger, from anywhere")
+        XCTAssertFalse(begins(free: false), "but not over words it holds")
+        XCTAssertFalse(begins(pointer: true, system: true), "it is selecting, whether or not that is known yet")
+        XCTAssertTrue(begins(onBar: true, pointer: true, free: false))
+        XCTAssertFalse(begins(300, 0, onBar: true), "sideways never")
+    }
+
+    func testWhatLiesUnderTheFingerDecides() {
+        XCTAssertTrue(begins(20, 350), "a page closes though the system would not, slowly and a little aslant")
+        XCTAssertTrue(begins(40, 2500), "and quickly")
+        XCTAssertFalse(begins(-700, 60, system: true), "a page turn")
+        XCTAssertFalse(begins(under: .scrolledText, system: true), "text to scroll back goes first")
+        XCTAssertTrue(begins(onBar: true, under: .scrolledText), "but not under the bar")
+        XCTAssertFalse(begins(under: .other), "a card is dragged by itself")
+        XCTAssertTrue(begins(under: .other, system: true))
+        XCTAssertFalse(begins(0, 0), "a pinch is the system's to judge")
+        XCTAssertTrue(begins(0, 0, system: true))
+    }
+
+    func testADragTheSystemLeftClosesWhenLetGoOf() {
+        let drag = UntakenDrag(begins: true, rested: 0.05)
+        XCTAssertTrue(drag.closes(dx: 8, dy: 500, velocity: 350), "slow and long")
+        XCTAssertTrue(drag.closes(dx: 8, dy: 500, velocity: 0), "and held still at the end")
+        XCTAssertTrue(drag.closes(dx: 4, dy: 60, velocity: 1500), "short and quick")
+        XCTAssertFalse(drag.closes(dx: 0, dy: 55, velocity: 0), "let go of early")
+        XCTAssertFalse(drag.closes(dx: 0, dy: 300, velocity: -400), "brought back up")
+        XCTAssertFalse(drag.closes(dx: 300, dy: 200, velocity: 700), "off to the side")
+        XCTAssertFalse(UntakenDrag(begins: false, rested: 0).closes(dx: 0, dy: 500, velocity: 350))
+        XCTAssertFalse(UntakenDrag(begins: true, rested: 0.6).closes(dx: 0, dy: 500, velocity: 350), "held first: words")
+        var taken = drag
+        taken.taken()
+        XCTAssertFalse(taken.closes(dx: 8, dy: 500, velocity: 350), "the system's to close or spring back")
     }
 
     func testAPopoverClosesByALongDragOrAThrow() {

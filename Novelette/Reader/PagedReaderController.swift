@@ -313,7 +313,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         // Curl adds its own tap recognisers that turn pages on edge taps; ours own taps.
         for g in created.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
         // A curl doesn't start under a finger that goes down: that one closes the reader.
-        for g in created.gestureRecognizers where g is UIPanGestureRecognizer { g.require(toFail: down) }
+        for g in created.gestureRecognizers where g is UIPanGestureRecognizer { down.goesBefore(g) }
         // In Slide the page stack does the moving; the pager's scroll view stays put.
         // Its insets stay fixed too: the toolbars coming and going change the safe area, and the page must not move.
         for case let scroll as UIScrollView in created.view.subviews {

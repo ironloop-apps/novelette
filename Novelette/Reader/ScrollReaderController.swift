@@ -38,6 +38,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         tap.addTarget(self, action: #selector(handleTap))
         tap.delegate = self
         textView.addGestureRecognizer(tap)
+        textView.addGestureRecognizer(DownDrag.make())
         nextButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             Task { await self.model.next() }

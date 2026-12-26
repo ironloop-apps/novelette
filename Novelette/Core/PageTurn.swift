@@ -22,16 +22,53 @@ enum PageClose {
         return dy > 0 && dy > abs(dx) * 1.2
     }
 
-    /// Whether a drag over an open reader closes it. `free`: what is under it has no use for a drag down.
+    /// What the finger came down on, told as it does: a moment later the text has moved under it.
+    enum Under {
+        /// The page, with nothing over what it shows.
+        case page
+        /// Text scrolled down from its top, which a drag down scrolls back.
+        case scrolledText
+        /// Something of its own on the page, a card or a control.
+        case other
+    }
+
+    /// Whether a drag over an open reader closes it. `system`: whether the system would let it. On the page
+    /// that isn't asked, as its answer there depends on what the page is made of: a curl's own drag, or a
+    /// text that has given a little already. `free`: the page has no other use for a drag down.
     /// A pointer's drag is for selecting words, which only shows once it is under way; it closes from
     /// the bar alone, as a window is held by its bar.
-    static func begins(dx: Double, dy: Double, onBar: Bool, pointer: Bool, free: @autoclosure () -> Bool) -> Bool {
+    static func begins(dx: Double, dy: Double, onBar: Bool, pointer: Bool, under: Under, system: Bool, free: @autoclosure () -> Bool) -> Bool {
         guard isDown(dx: dx, dy: dy) else { return false }
-        return onBar || !pointer && free()
+        if onBar { return true }
+        guard !pointer, free() else { return false }
+        switch under {
+        case .page: return dx == 0 && dy == 0 ? system : true
+        case .scrolledText: return false
+        case .other: return system
+        }
     }
 
     /// Let go of a popover dragged down: far enough on, or thrown; not when it was brought back up.
     static func commits(dy: Double, velocity: Double) -> Bool { velocity > 600 && dy > 20 || dy > 90 && velocity > -100 }
+}
+
+/// A drag down on the page, from its first movement on: it closes the reader by itself where the system's
+/// own drag, which takes the page along with the finger, was kept from beginning.
+struct UntakenDrag: Equatable {
+    /// Longer than this on one spot is a hold, for the words under it.
+    static let hold: TimeInterval = 0.45
+
+    private var closes: Bool
+    /// `begins`: as PageClose has it. `rested`: how long the finger lay still first.
+    init(begins: Bool, rested: TimeInterval) { closes = begins && rested < Self.hold }
+
+    /// The system has it: whether it closes or springs back is decided there.
+    mutating func taken() { closes = false }
+
+    /// Let go of: how far it has gone, and how fast it was going.
+    func closes(dx: Double, dy: Double, velocity: Double) -> Bool {
+        closes && PageClose.isDown(dx: dx, dy: dy) && PageClose.commits(dy: dy, velocity: velocity)
+    }
 }
 
 /// A page turn is told only once it has settled, a moment after it was made: closing the reader in

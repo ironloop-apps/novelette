@@ -1,21 +1,65 @@
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-/// Recognises a drag down and does nothing with it: UIKit's page curl waits for it to fail, as its own
-/// drag asks no direction that can be relied on. The system's drag that closes the reader runs beside it.
+/// The page's own look at a drag down, beside everybody else's. UIKit's page curl waits for it to fail and is
+/// out of the way once it begins, as the curl's drag asks no direction that can be relied on. The system's
+/// drag closes the reader, taking the page along; where it was kept from beginning (the curl, or a text
+/// that already gives under a quick finger) this one closes it as the finger lifts.
 final class DownDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    private let curls = NSHashTable<UIGestureRecognizer>.weakObjects()
+    private var drag: UntakenDrag?
+    private weak var reader: ReaderHostingController?
+    private var touchedAt: TimeInterval = 0
+    private var movedAt: TimeInterval = 0
+
     static func make() -> DownDrag {
         let made = DownDrag(target: nil, action: nil)
+        made.addTarget(made, action: #selector(DownDrag.moved))
         made.delegate = made
         made.cancelsTouchesInView = false
+        made.maximumNumberOfTouches = 1
         return made
+    }
+
+    /// `curl`: a drag of UIKit's page curl.
+    func goesBefore(_ curl: UIGestureRecognizer) {
+        curl.require(toFail: self)
+        curls.add(curl)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if numberOfTouches == 0 { touchedAt = event.timestamp; movedAt = event.timestamp }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        movedAt = event.timestamp
+        super.touchesMoved(touches, with: event)
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         let v = velocity(in: view)
-        return PageClose.isDown(dx: v.x, dy: v.y)
+        guard PageClose.isDown(dx: v.x, dy: v.y) else { return false }
+        reader = ReaderHostingController.around(view)
+        drag = UntakenDrag(begins: reader?.closes(by: self) ?? false, rested: movedAt - touchedAt)
+        return true
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func moved() {
+        if state == .began {
+            // Off and on again is a failure for the touch under way: nothing goes on waiting for the curl.
+            for curl in curls.allObjects where curl.isEnabled { curl.isEnabled = false; curl.isEnabled = true }
+        }
+        if reader?.isLeaving == true { drag?.taken() }
+        guard state == .ended, let drag, let reader else { return }
+        self.drag = nil
+        let way = translation(in: view?.window), speed = velocity(in: view?.window)
+        let closes = drag.closes(dx: way.x, dy: way.y, velocity: speed.y) && ReaderSwipeClose.owner() != .words
+        PerfProbe.shared.record("close.byPage", closes ? 1 : 0)
+        if closes { reader.close?() }
+    }
 }
 
 /// The Slide page turn, as in Apple Books: pages lie in a stack. Turning forward, the

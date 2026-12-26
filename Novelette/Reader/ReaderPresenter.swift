@@ -151,8 +151,13 @@ final class ReaderPresenter {
             options.interactiveDismissShouldBegin = { [weak controller] drag in
                 // Not under a panel that leaves the page live behind it.
                 guard let controller, controller.presentedViewController == nil else { return false }
-                let bar = (controller.view.window?.safeAreaInsets.top ?? 0) + 60
-                return ReaderSwipeClose.begins(willBegin: drag.willBegin, at: drag.location, velocity: drag.velocity, barBottom: bar)
+                let begins = ReaderSwipeClose.begins(willBegin: drag.willBegin, at: drag.location, velocity: drag.velocity, barBottom: controller.barBottom)
+                PerfProbe.shared.record("close.bySystem", begins ? 1 : 0)
+                return begins
+            }
+            controller.close = { [weak self] in
+                guard let self, self.requestId(kind) == id else { return }
+                self.clear(kind)
             }
             controller.preferredTransition = .zoom(options: options) { [weak self] _ in
                 ReaderZoomSources.shared.view(for: source) ?? self?.libraryCover(kind, item)
@@ -196,12 +201,14 @@ enum ReaderSwipeClose {
     static var owner: () -> Owner = { .nobody }
     /// The last touch on the reader was a mouse's or a trackpad's.
     fileprivate(set) static var pointer = false
+    /// And what it came down on.
+    fileprivate(set) static var under = PageClose.Under.other
 
-    /// `willBegin`: the system's own view, which is no over text scrolled down from its top.
+    /// `willBegin`: the system's own view.
     static func begins(willBegin: Bool, at point: CGPoint, velocity: CGVector, barBottom: CGFloat) -> Bool {
         // The bar scrolls nothing.
         PageClose.begins(dx: velocity.dx, dy: velocity.dy, onBar: barsShown && point.y < barBottom, pointer: pointer,
-                         free: willBegin && owner() == .nobody)
+                         under: under, system: willBegin, free: owner() == .nobody)
     }
 }
 
@@ -215,7 +222,22 @@ private final class TouchKind: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         ReaderSwipeClose.pointer = touches.contains { $0.type == .indirectPointer }
+        ReaderSwipeClose.under = under(touches.first?.view)
         state = .failed
+    }
+
+    /// A page is the view with a DownDrag; what lies over it in the reader isn't in it.
+    private func under(_ touched: UIView?) -> PageClose.Under {
+        var next = touched, scrolled = false
+        while let now = next, now !== view {
+            if let text = now as? UIScrollView, text.isScrollEnabled, text.contentOffset.y > 1 - text.adjustedContentInset.top { scrolled = true }
+            if now.gestureRecognizers?.contains(where: { $0 is DownDrag }) == true {
+                // The page of a book has its scroll view inside it, that of a chapter is one.
+                return scrolled ? .scrolledText : .page
+            }
+            next = now.superview
+        }
+        return .other
     }
 }
 
@@ -223,6 +245,31 @@ private final class TouchKind: UIGestureRecognizer {
 final class ReaderHostingController: UIHostingController<AnyView> {
     let requestId: String
     var onClosed: (() -> Void)?
+    /// Closes it as the system's drag does, for a drag on the page that the system left (DownDrag).
+    /// Nil before iOS 18, where it closes with its button.
+    var close: (() -> Void)?
+    /// On its way out, also under the finger; no longer once it has sprung back.
+    var isLeaving: Bool { isBeingDismissed || leaving }
+    private var leaving = false
+
+    var barBottom: CGFloat { (view.window?.safeAreaInsets.top ?? 0) + 60 }
+
+    /// Whether a drag on its page is to close it.
+    func closes(by drag: UIPanGestureRecognizer) -> Bool {
+        guard close != nil, presentedViewController == nil, !isBeingPresented, !isLeaving else { return false }
+        let speed = drag.velocity(in: view.window)
+        return ReaderSwipeClose.begins(willBegin: true, at: drag.location(in: view.window), velocity: CGVector(dx: speed.x, dy: speed.y), barBottom: barBottom)
+    }
+
+    /// The reader a page is in.
+    static func around(_ page: UIView?) -> ReaderHostingController? {
+        var next: UIResponder? = page
+        while let now = next {
+            if let reader = now as? ReaderHostingController { return reader }
+            next = now.next
+        }
+        return nil
+    }
 
     private struct Weak { weak var controller: ReaderHostingController? }
     private static var made: [Weak] = []
@@ -264,8 +311,14 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         view.addGestureRecognizer(TouchKind(target: nil, action: nil))
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        leaving = true
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        leaving = false
         if removeFindMenu { UIMenuSystem.main.setNeedsRebuild() }
     }
 

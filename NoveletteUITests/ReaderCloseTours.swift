@@ -25,6 +25,12 @@ final class ReaderCloseTours: ScreenshotTests {
                    withVelocity: slow ? XCUIGestureVelocity(rawValue: 350) : .fast, thenHoldForDuration: hold)
     }
 
+    /// Into the log, whether the system's drag closed it, with the page under the finger, or the page's own.
+    private func closed(_ named: String) {
+        let how = perf.components(separatedBy: "; ").filter { $0.hasPrefix("close.") }.joined(separator: ", ")
+        XCTContext.runActivity(named: "closed: \(named): \(how)") { _ in }
+    }
+
     /// The bare page: whatever was tapped to get here has gone.
     private func bare(_ close: String) {
         if element(close).exists { tapAt(0.5, 0.5) }
@@ -70,11 +76,13 @@ final class ReaderCloseTours: ScreenshotTests {
             drag()
             XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a slow drag down closes: \(named) | app: \(perf)")
             XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
+            closed("\(named), slow")
             openChapter(page)
             if name != "scroll" { XCTAssertEqual(readerState, kept, "the place was kept: \(named)") }
             drag(slow: false)
             XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a quick drag down closes: \(named) | app: \(perf)")
             XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
+            closed("\(named), quick")
         }
         turn(.portrait)
         app.terminate()
@@ -130,6 +138,7 @@ final class ReaderCloseTours: ScreenshotTests {
                     drag(slow: slow)
                     XCTAssertTrue(web.waitForNonExistence(timeout: 5), "a \(slow ? "slow" : "quick") drag down closes: \(named), was \(kept) | app: \(perf)")
                     XCTAssertTrue(waitHittable(wait("bookdetail.read")), "the book's page shows again: \(named)")
+                    closed("book, \(named), \(slow ? "slow" : "quick")")
                 }
             }
             turn(.portrait)

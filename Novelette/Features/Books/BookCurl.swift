@@ -14,8 +14,6 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     private weak var web: WKWebView?
     /// The drag recognizers moved onto the web view.
     private var drags: [UIGestureRecognizer] = []
-    /// A finger that goes down curls nothing: it closes the book.
-    private let down = DownDrag.make()
     private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
     var rightToLeft = false
     /// The page colour behind a picture.
@@ -46,7 +44,8 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     private var pendingStep = 0
     private var refreshScheduled = false
 
-    init(web: WKWebView, gestures: Bool) {
+    /// `down`: the page's look at a drag down. A finger that goes down curls nothing: it closes the book.
+    init(web: WKWebView, gestures: Bool, down: DownDrag) {
         self.web = web
         super.init()
         pager.isDoubleSided = false
@@ -55,12 +54,11 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
         pager.view.isHidden = true
         // The pictures never take touches; the drag lives on the web view.
         pager.view.isUserInteractionEnabled = false
-        web.addGestureRecognizer(down)
         for g in pager.gestureRecognizers {
             if g is UITapGestureRecognizer || !gestures { g.isEnabled = false; continue }
             g.addTarget(self, action: #selector(dragged(_:)))
             web.addGestureRecognizer(g)
-            g.require(toFail: down)
+            down.goesBefore(g)
             drags.append(g)
         }
     }
