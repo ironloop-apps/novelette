@@ -1,5 +1,23 @@
 import UIKit
 
+/// Recognises a drag down and does nothing with it: UIKit's page curl waits for it to fail, as its own
+/// drag asks no direction that can be relied on. The system's drag that closes the reader runs beside it.
+final class DownDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    static func make() -> DownDrag {
+        let made = DownDrag(target: nil, action: nil)
+        made.delegate = made
+        made.cancelsTouchesInView = false
+        return made
+    }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        let v = velocity(in: view)
+        return PageClose.isDown(dx: v.x, dy: v.y)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 /// The Slide page turn, as in Apple Books: pages lie in a stack. Turning forward, the
 /// page on top slides off and uncovers the next one, which stays still and brightens as
 /// it is uncovered. Turning back, the previous page slides in over this one. A drag

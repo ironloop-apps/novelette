@@ -50,15 +50,20 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
             .environment(\.router, router))
     }
 
-    /// Presents a SwiftUI sheet above whatever is showing (the search, another sheet). `page`: as large
-    /// as a page on iPad, not a small form. What the view says of its size (`pageSheet`) counts only
-    /// where SwiftUI presents it.
+    /// Presents a SwiftUI sheet above whatever is showing (the search, another sheet). What the view
+    /// says of its size (`toolSheet`, `smallSheet`) counts only where SwiftUI presents it, so the same
+    /// two shapes are given here. `detents` are for iPhone.
     @discardableResult
-    func presentSheet(_ view: some View, detents: [UISheetPresentationController.Detent] = [.large()], page: Bool = false) -> UIViewController {
+    func presentSheet(_ view: some View, detents: [UISheetPresentationController.Detent] = [.large()], small: Bool = false) -> UIViewController {
         let sheet = UIHostingController(rootView: hosted(view))
-        // Before the sheet's controller is asked for: it is made for the style.
-        if page { sheet.modalPresentationStyle = .pageSheet }
-        sheet.sheetPresentationController?.detents = detents
+        if traitCollection.userInterfaceIdiom == .pad {
+            // Before the sheet's controller is asked for: it is made for the style.
+            sheet.modalPresentationStyle = .formSheet
+            if !small { sheet.preferredContentSize = CGSize(width: ToolSheetSize.width, height: ToolSheetSize.height) }
+            sheet.sheetPresentationController?.prefersGrabberVisible = true
+        } else {
+            sheet.sheetPresentationController?.detents = detents
+        }
         var top: UIViewController = self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         top.present(sheet, animated: true)

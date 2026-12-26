@@ -533,7 +533,7 @@ private struct CloseUpPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showRest = false }.accessibilityIdentifier("castmap.rest.done") } }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
     }
 }
 

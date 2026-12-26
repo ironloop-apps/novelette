@@ -7,7 +7,7 @@ struct ReaderScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: ReaderModel
 
-    /// iPad full screen: contents and settings are popovers from their buttons.
+    /// iPad full screen: the settings are a popover from their button.
     /// iPad only: a Plus or Pro Max phone turned sideways is regular width too, and a sheet
     /// open while it turned would have to become a popover mid-presentation.
     private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
@@ -20,9 +20,9 @@ struct ReaderScreen: View {
     private var key: ReaderLayoutKey { ReaderLayoutKey(settings: app.reader, palette: palette, renderVersion: model.renderVersion) }
 
     /// The controls show while asked for, while there is no page yet (loading, an error),
-    /// and while one of their popovers is open, since the popover hangs from them.
+    /// and while the settings' popover is open, since it hangs from them.
     private var controlsShown: Bool {
-        model.chromeVisible || model.current == nil || (wide && (model.showSettings || model.showChapters))
+        model.chromeVisible || model.current == nil || (wide && model.showSettings)
     }
 
     var body: some View {
@@ -36,7 +36,7 @@ struct ReaderScreen: View {
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
         .statusBarHidden(!controlsShown)
-        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
+        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.barsShown = shown }
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
         .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {
@@ -76,7 +76,7 @@ struct ReaderScreen: View {
                 .readerPanelScheme(palette)
                 .readerSheetSurface(palette)
         }
-        .sheet(isPresented: Binding(get: { model.showChapters && !wide }, set: { model.showChapters = $0 })) {
+        .sheet(isPresented: $model.showChapters) {
             ChapterListSheet(model: model).readerPanelScheme(palette).readerSheetSurface(palette)
         }
         .sheet(item: $model.lookup, onDismiss: { model.lookupClosed?() }) { words in
@@ -157,8 +157,6 @@ struct ReaderScreen: View {
             previous: { Task { await model.previous() } },
             next: { Task { await model.next() } },
             popovers: wide ? .init(
-                contentsShown: $model.showChapters,
-                contents: { AnyView(ChapterListSheet(model: model).environment(app)) },
                 settingsShown: $model.showSettings,
                 settings: { AnyView(ReaderSettingsSheet(copyText: { [model] in model.plainText() }).environment(app)) }) : nil,
             more: model.current == nil ? nil : .init(id: "reader.more", items: { AnyView(chapterActions) }))
@@ -548,7 +546,7 @@ struct ChapterListSheet: View {
                     }
                 }
         }
-        .presentationDetents([.large])
+        .toolSheet(half: false)
     }
 }
 

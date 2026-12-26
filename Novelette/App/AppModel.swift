@@ -445,17 +445,20 @@ final class AppModel {
 
     var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
-    var gridColumnCount: Int {
-        switch gridDensity {
-        case .standard: return isPad ? 4 : 2
-        case .compact: return isPad ? 5 : 3
-        case .custom: return isPad ? customColumnsPad : customColumnsPhone
+    /// The columns of the novel grids in SwiftUI (Browse, search, listings, related novels). On iPad as
+    /// many as the window has room for, near enough the Library's own number (CoverLayout.columns).
+    /// `narrow`: the window is no wider than a phone, where the number chosen for the whole screen would
+    /// leave covers too small to look at.
+    func gridItems(narrow: Bool) -> [GridItem] {
+        func fixed(_ count: Int) -> [GridItem] {
+            Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
         }
-    }
-
-    /// Fixed columns for every novel and book grid (Library, Books, Browse, search, listings).
-    var gridItems: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: gridColumnCount)
+        func fitting(_ least: CGFloat) -> [GridItem] { [GridItem(.adaptive(minimum: least), spacing: 14, alignment: .top)] }
+        switch gridDensity {
+        case .standard: return isPad ? fitting(160) : fixed(2)
+        case .compact: return isPad ? fitting(132) : fixed(3)
+        case .custom: return isPad ? fixed(narrow ? min(customColumnsPad, 4) : customColumnsPad) : fixed(customColumnsPhone)
+        }
     }
 
     let defaults: UserDefaults
@@ -865,7 +868,7 @@ final class AppModel {
             let entry = novelEntry(id)
             guard !entry.chapters.isEmpty else { plan.without += 1; plan.error = entry.error; continue }
             let held = Set(entry.chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-            let wanted = ahead.map { ReadMarks.ahead($0, in: entry.chapters, held: held.contains) } ?? entry.chapters
+            let wanted = ahead.map { ReadMarks.wanted(ahead: $0, in: entry.chapters, held: held.contains) } ?? entry.chapters
             plan.novels.append((inLibrary(id)?.title ?? entry.detail?.title ?? "", wanted.filter { !held.contains($0.id) }))
         }
         return plan

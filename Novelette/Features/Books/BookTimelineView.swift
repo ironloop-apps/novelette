@@ -139,7 +139,7 @@ struct BookTimelineView: View {
             }
             .task { await reload() }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
     }
 
     private var visiblePeople: [PublicationWho.Item] {

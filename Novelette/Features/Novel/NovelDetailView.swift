@@ -411,75 +411,91 @@ struct NovelDetailPage: View {
     /// instead of a phone-width button stretched across the screen.
     private var wide: Bool { sizeClass == .regular }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: wide ? 24 : 16) {
-                Color.clear
-                    .frame(width: wide ? 160 : 112, height: wide ? 240 : 168)
-                    .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .readerZoomSource(zoomSource)
-                    .coverZoomSource(coverZoom)
-                    .onTapGesture { showCover = true }
-                    .accessibilityIdentifier("novel.cover")
-                    .accessibilityLabel("View cover image")
-                    .accessibilityAddTraits(.isButton)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(wide ? .title2.weight(.bold) : .title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("novel.title")
-                    if let author = novel?.author, !author.isEmpty {
-                        Text(author).font(wide ? .body : .subheadline).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        if let status = novel?.status, !status.isEmpty {
-                            Text(status.capitalized)
-                        }
-                        if let source = novel?.source { Text("· \(app.sourceName(source))") }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    // Not "0 chapters" while the list is on its way.
-                    if !chapters.isEmpty {
-                        Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if fromCache {
-                        Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if wide {
-                        Spacer(minLength: 12)
-                        actions
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
+    @ViewBuilder private var header: some View {
+        if wide {
+            DetailColumns(hasText: !(novel?.description ?? "").isEmpty, margin: ShelfMetrics.margin) { about } tools: {} text: { description }
+                .padding(.top, 16).padding(.bottom, 12)
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                about
+                actions
+                description
             }
-            .fixedSize(horizontal: false, vertical: true)
-            if !wide { actions }
-            if let description = novel?.description, !description.isEmpty {
-                // More opens the text in place at once, as the App Store and Books do. Animated,
-                // the header inside the list's cell and the cell itself moved out of step.
-                NovelDescription(text: DescriptionText.attributed(description), expanded: expanded) {
-                    var instant = Transaction()
-                    instant.disablesAnimations = true
-                    withTransaction(instant) { expanded.toggle() }
+            .padding()
+        }
+    }
+
+    /// The cover, the title and what is known of the novel; on a wide page the buttons with them.
+    private var about: some View {
+        HStack(alignment: .top, spacing: DetailPage.gap(wide: wide)) {
+            let cover = DetailPage.cover(wide: wide)
+            Color.clear
+                .frame(width: cover.width, height: cover.height)
+                .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .readerZoomSource(zoomSource)
+                .coverZoomSource(coverZoom)
+                .onTapGesture { showCover = true }
+                .accessibilityIdentifier("novel.cover")
+                .accessibilityLabel("View cover image")
+                .accessibilityAddTraits(.isButton)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(wide ? .title.weight(.bold) : .title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("novel.title")
+                if let author = novel?.author, !author.isEmpty {
+                    Text(author).font(wide ? .title3 : .subheadline).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 6) {
+                    if let status = novel?.status, !status.isEmpty {
+                        Text(status.capitalized)
+                    }
+                    if let source = novel?.source { Text("· \(app.sourceName(source))") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                // Not "0 chapters" while the list is on its way.
+                if !chapters.isEmpty {
+                    Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
+                }
+                if fromCache {
+                    Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
+                }
+                if wide {
+                    Spacer(minLength: 12)
+                    actions
                 }
             }
-            if let tags = novel?.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags, id: \.self) { tag in
-                            // A genre opens that genre in this novel's source, as the old app did.
-                            Button { router?.push(.genre(tag, source: novel?.source ?? "")) } label: {
-                                Text(tag).font(.caption)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Color(.secondarySystemFill), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("novel.genre.\(tag)")
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The description and the genres.
+    @ViewBuilder private var description: some View {
+        if let description = novel?.description, !description.isEmpty {
+            // More opens the text in place at once, as the App Store and Books do. Animated,
+            // the header inside the list's cell and the cell itself moved out of step.
+            NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: wide) {
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { expanded.toggle() }
+            }
+        }
+        if let tags = novel?.tags, !tags.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tags, id: \.self) { tag in
+                        // A genre opens that genre in this novel's source, as the old app did.
+                        Button { router?.push(.genre(tag, source: novel?.source ?? "")) } label: {
+                            Text(tag).font(.caption)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Color(.secondarySystemFill), in: Capsule())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("novel.genre.\(tag)")
                     }
                 }
             }
         }
-        .padding()
     }
 
     private var actions: some View {
@@ -487,10 +503,7 @@ struct NovelDetailPage: View {
             Button {
                 if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id, from: zoomSource) }
             } label: {
-                Label(readLabel, systemImage: "book.fill")
-                    .frame(maxWidth: wide ? nil : .infinity)
-                    .frame(minWidth: wide ? 220 : nil)
-                    .padding(.vertical, 4)
+                ReadButtonLabel(title: readLabel, wide: wide)
             }
             .glassProminentButton()
             .disabled(continueTarget == nil)
@@ -875,7 +888,7 @@ struct NovelDetailPage: View {
     @State private var said: String?
 
     private func downloadAhead(_ count: Int) {
-        download(ReadMarks.ahead(count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
+        download(ReadMarks.wanted(ahead: count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
     }
 
     private func download(_ list: [ChapterSummary]) {
@@ -1068,6 +1081,7 @@ private struct CoverPreview: ViewModifier {
                     }
                 }
         }
+        .closesByEscape()
     }
 }
 
@@ -1075,6 +1089,7 @@ private struct CoverPreview: ViewModifier {
 /// just one row for these so the chapter list starts near the top.
 struct RelatedNovelsPage: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     let linked: [LinkedNovel]
     let related: [NovelSummary]
@@ -1096,11 +1111,16 @@ struct RelatedNovelsPage: View {
         .themedBackground()
     }
 
+    /// On iPad the grid's own covers, as in Browse; on iPhone small ones, three or four to a row.
+    private var columns: [GridItem] {
+        app.isPad ? app.gridItems(narrow: sizeClass != .regular) : [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)]
+    }
+
     @ViewBuilder private func section(_ heading: String, _ items: [Item]) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text(heading).font(.title3.weight(.semibold))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                     ForEach(items) { item in
                         RouteLink(.novel(id: item.id, title: item.title), zoom: true) {
                             NovelCard(title: item.title, cover: item.cover, subtitle: item.subtitle)
@@ -1114,32 +1134,38 @@ struct RelatedNovelsPage: View {
 }
 
 /// A novel's description: five lines, and More only when the text runs past them, as the
-/// App Store and Books show it.
+/// App Store and Books show it. A wide page has room for more of it, in the size of a text to read.
 struct NovelDescription: View {
     let text: AttributedString
     let expanded: Bool
+    var wide = false
+    /// Its identifier, and with ".more" the button's.
+    var id = "novel.description"
     let toggle: () -> Void
     @State private var fullHeight: CGFloat = 0
     @State private var shortHeight: CGFloat = 0
 
     private var cut: Bool { fullHeight > shortHeight + 1 }
+    private var lines: Int { wide ? 8 : 5 }
+    private var font: Font { wide ? .body : .subheadline }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(text)
-                .font(.subheadline)
-                .lineLimit(expanded ? nil : 5)
+                .font(font)
+                .lineLimit(expanded ? nil : lines)
                 .fixedSize(horizontal: false, vertical: true)
                 .background {
-                    // The text's full and five-line heights, measured out of sight.
+                    // The text's full and short heights, measured out of sight.
                     ZStack {
-                        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        Text(text).font(font).fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        Text(text).font(.subheadline).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                        Text(text).font(font).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
                     }
                     .hidden()
                 }
+                .accessibilityIdentifier(id)
             if cut || expanded {
                 Button(action: toggle) {
                     Text(expanded ? "Less" : "More")
@@ -1147,7 +1173,7 @@ struct NovelDescription: View {
                         .contentShape(Rectangle())
                 }
                 .font(.subheadline.weight(.semibold))
-                .accessibilityIdentifier("novel.description.more")
+                .accessibilityIdentifier(id + ".more")
             }
         }
     }

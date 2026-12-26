@@ -191,6 +191,16 @@ private final class SelectionCheck: UIImageView {
     }
 }
 
+/// The pointer over a cover: the cover lifts and the pointer becomes it, as apps do on the Home Screen.
+private final class CoverPointer: NSObject, UIPointerInteractionDelegate {
+    static let shared = CoverPointer()
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        guard let view = interaction.view, view.window != nil else { return nil }
+        return UIPointerStyle(effect: .lift(UITargetedPreview(view: view)))
+    }
+}
+
 /// A cover in the grid, as Aidoku draws one: the art fills the cell, the title sits over its foot
 /// on a dark gradient, the unread count is a badge in the corner, and reading progress is a bar
 /// along the bottom edge.
@@ -286,6 +296,7 @@ final class CoverCell: UICollectionViewCell {
             check.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
         ])
         isAccessibilityElement = true
+        contentView.addInteraction(UIPointerInteraction(delegate: CoverPointer.shared))
     }
 
     required init?(coder: NSCoder) { fatalError() }

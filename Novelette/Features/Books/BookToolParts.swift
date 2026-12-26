@@ -28,6 +28,7 @@ struct BookToolStrip: View {
                     }
                     .buttonStyle(.plain)
                     .glassSurface(in: Capsule())
+                    .contentShape(.hoverEffect, Capsule()).hoverEffect(.highlight)
                     .accessibilityIdentifier("bookdetail.\(action.rawValue)")
                 }
             }

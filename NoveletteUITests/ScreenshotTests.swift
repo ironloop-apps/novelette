@@ -400,13 +400,7 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 3), "a tap on the page hides the bars")
         let web = wait("book.web")
         if swipeDownCloses {
-            // Over the bare page a stray downward drag leaves the book open, as it does a chapter.
-            swipeDownFromUpperScreen()
-            sleep(1)
-            XCTAssertTrue(web.exists, "a swipe down over the bare page doesn't close the book")
-            if !element("book.close").exists { tapAt(0.5, 0.4) }
-            wait("book.close")
-            // With the bars up it closes, as in Books: the system's zoom dismissal, back into the cover.
+            // From the bare page, as in Books: the system's zoom dismissal, back into the cover.
             swipeDownFromUpperScreen()
             XCTAssertTrue(web.waitForNonExistence(timeout: 5), "swiping down closes the book | app: \(perf)")
         } else {
@@ -1585,12 +1579,7 @@ final class ReaderTours: ScreenshotTests {
         app.swipeLeft()
         waitForState(containing: page(2))
         XCTAssertTrue(element("reader.state").exists, "a sideways swipe turns the page and leaves the reader open")
-        // Over the bare page a stray downward drag leaves the chapter open; with the bars up it closes.
-        swipeDownFromUpperScreen()
-        sleep(1)
-        XCTAssertTrue(element("reader.state").exists, "a swipe down over the bare page doesn't close the reader")
-        showControls()
-        wait("reader.close", 3)
+        XCTAssertFalse(element("reader.close").exists, "the page is bare")
         swipeDownFromUpperScreen()
         XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "swiping the page down closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "the novel shows again after the reader closes")
@@ -1752,12 +1741,10 @@ final class ReaderTours: ScreenshotTests {
                        "next chapter should load, text starts with \"\(String(((text.value as? String) ?? "").prefix(40)))\"")
         sleep(1)
         snap("23-reader-scroll-next-chapter")
-        // At the top of the chapter, with the bars up, a swipe down closes the reader, as a sheet
-        // closes from its list (the system's zoom dismissal, iOS 18+).
+        // At the top of the chapter a swipe down closes the reader, as a sheet closes from its list
+        // (the system's zoom dismissal, iOS 18+).
         // The next chapter opens at its start, so the text is already at its top.
         guard swipeDownCloses else { return }
-        showControls()
-        wait("reader.close", 3)
         swipeDownFromUpperScreen()
         XCTAssertTrue(text.waitForNonExistence(timeout: 5), "swiping down at the top closes the reader | app: \(perf)")
         XCTAssertTrue(wait("novel.title").exists, "swiping down at the top closes the reader")

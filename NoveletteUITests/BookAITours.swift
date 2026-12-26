@@ -136,6 +136,8 @@ final class BookAITours: ScreenshotTests {
         sleep(2)
         print("who: half \(list.frame)")
         snap("ai-08-whos-who-half")
+        // On iPad it has one height, and a drag down closes it (see SheetTours).
+        if UIDevice.current.userInterfaceIdiom == .pad { return }
         let grabber = app.navigationBars["People"]
         grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
         sleep(2)
@@ -166,10 +168,15 @@ final class BookAITours: ScreenshotTests {
             sheet.open()
             let bar = app.navigationBars[sheet.title]
             XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(sheet.title) opens")
-            try XCTSkipIf(app.popovers.firstMatch.exists, "iPad shows popovers, which have one height")
             sleep(1)
             snap("sepia-\(i)-half")
             assertSepia(under: bar, "\(sheet.title) at half height")
+            // One height on iPad: the settings in a popover, everything else in a sheet.
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                if app.popovers.firstMatch.exists { dismissPopover() } else { bar.buttons["Done"].tap() }
+                XCTAssertTrue(bar.waitForNonExistence(timeout: 4), "\(sheet.title) closes")
+                continue
+            }
             bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.04)))
             sleep(2)
@@ -193,15 +200,14 @@ final class BookAITours: ScreenshotTests {
             wait(sheet.0).tap()
             let bar = app.navigationBars[sheet.1]
             XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(sheet.1) opens")
-            try XCTSkipIf(app.popovers.firstMatch.exists, "iPad shows popovers")
-            if bar.frame.minY > app.frame.height * 0.2 {
+            if UIDevice.current.userInterfaceIdiom != .pad, bar.frame.minY > app.frame.height * 0.2 {
                 bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
                     .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.04)))
             }
             sleep(2)
             snap("sepia-novel-\(i)")
             assertSepia(under: bar, sheet.1)
-            bar.buttons["Done"].tap()
+            if app.popovers.firstMatch.exists { dismissPopover() } else { bar.buttons["Done"].tap() }
             XCTAssertTrue(bar.waitForNonExistence(timeout: 4), "\(sheet.1) closes")
         }
     }

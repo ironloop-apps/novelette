@@ -64,6 +64,22 @@ enum EndingLogic {
         on.contains(.afterword) || on.contains(.clues) || (on.contains(.theories) && theories > 0) || hasNext
     }
 
+    /// What the end card offers besides finishing, one tap away: the next volume, or where there is
+    /// none the library's picks. Titles only; nothing of this book's ending is in either.
+    enum NextDoor: Equatable {
+        case volume, picks
+    }
+
+    static func nextDoor(hasNextVolume: Bool, picks: Bool) -> NextDoor? {
+        hasNextVolume ? .volume : (picks ? .picks : nil)
+    }
+
+    /// Whether the card keeps a row for that door. In a series the next volume may only turn up
+    /// when the library has loaded, and the card must not grow or push "Close the Book" down then.
+    static func reservesNextDoor(inSeries: Bool, hasNextVolume: Bool, picks: Bool) -> Bool {
+        inSeries || hasNextVolume || picks
+    }
+
     /// As many clues as stand on the screen itself; the others are a tap away.
     static let first = 3
 }

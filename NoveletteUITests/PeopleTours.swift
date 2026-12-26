@@ -214,6 +214,58 @@ final class PeopleTours: ScreenshotTests {
         snap("people-22-search")
     }
 
+    /// The iPad on its side, with two pages open: the card beside its word, People, somebody's page, the
+    /// places, a way into the book and back, Catch Up and the menus.
+    func testPeopleOnItsSide() throws {
+        try XCTSkipUnless(pad, "an iPhone is read upright")
+        openTheCard(of: "Wren", ["-readerTheme", "sepia"])
+        turn(.landscapeLeft)
+        if !element("person.card").exists {
+            // Turned, what hung from a word on the page has gone with it.
+            app.terminate()
+            launch(["-castDemo", "-whoDemo", "Wren", "-readerTheme", "sepia"])
+            turn(.landscapeLeft)
+            openBookPage()
+            wait("bookdetail.read").tap()
+            wait("person.card", 60)
+            sleep(2)
+        }
+        XCTAssertTrue(app.popovers.firstMatch.exists, "beside the word")
+        XCTAssertTrue(app.frame.contains(element("person.card").frame), "all of it on the screen")
+        snap("people-30-side-card")
+        dismissPopover()
+        XCTAssertTrue(element("person.card").waitForNonExistence(timeout: 5))
+        sleep(1)
+        pick("book.who", "People")
+        wait("people.part.page", 12)
+        sleep(1)
+        snap("people-31-side-list")
+        assertSepia(under: app.navigationBars["People"], "People on its side")
+        scrollTo("people.side", up: true)
+        app.segmentedControls.buttons["Places and Things"].firstMatch.tap()
+        XCTAssertTrue(wait("who.item.The cold city").exists)
+        app.segmentedControls.buttons["People"].firstMatch.tap()
+        scrollTo("who.item.The clerk").tap()
+        wait("person.card", 8)
+        XCTAssertTrue(wait("person.last", 15).exists)
+        sleep(1)
+        snap("people-32-side-person")
+        wait("person.last").tap()
+        wait("ask.back", 20).tap()
+        waitForBookPage()
+        openCatchUp()
+        sleep(1)
+        snap("people-33-side-catch-up")
+        app.navigationBars["Catch Up"].buttons["Done"].tap()
+        XCTAssertTrue(element("catchup.list").waitForNonExistence(timeout: 5))
+        showBookControls()
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("book.castMap", "Cast Map").waitForExistence(timeout: 4))
+        XCTAssertTrue(menuItem("book.finish", "Mark as Finished").isHittable, "the whole menu fits the screen")
+        sleep(1)
+        snap("people-34-side-menu")
+    }
+
     /// Eighty people: the ones here are still the first.
     func testPeopleOfEighty() {
         launch(["-cast", "80", "-readerTheme", "dark"])

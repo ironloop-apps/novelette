@@ -106,6 +106,7 @@ final class BookAIFeatureTours: ScreenshotTests {
         for _ in 0..<25 where !element("afterword.offer").exists { pageForward() }
         XCTAssertTrue(wait("afterword.offer").exists, "turning past the last page offers it")
         XCTAssertFalse(element("afterword.read").exists, "nothing of the ending until the book is finished")
+        XCTAssertTrue(element("endcard.next").exists || element("endcard.picks").exists, "the next book is one tap away, finished or not")
         sleep(1)
         snap("five-06-the-end")
         wait("end.finish").tap()
@@ -425,5 +426,9 @@ final class BookAIFeatureTours: ScreenshotTests {
         XCTAssertEqual(page(), first, "the page has the keys again after a panel")
         app.typeKey("[", modifierFlags: .command)
         XCTAssertTrue(element("book.web").waitForNonExistence(timeout: 5), "Command-[ closes the book")
+        sleep(2)
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("bookdetail.title").waitForNonExistence(timeout: 5), "and once more goes back to the Library")
+        XCTAssertTrue(wait("library.shelf", 5).exists)
     }
 }

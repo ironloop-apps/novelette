@@ -58,6 +58,7 @@ struct BookPictureView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .task { await open() }
+        .closesByEscape()
     }
 
     private func open() async {
@@ -103,10 +104,9 @@ private struct ZoomableImage: UIViewRepresentable {
             let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice(_:)))
             twice.numberOfTapsRequired = 2
             addGestureRecognizer(twice)
-            let down = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
-            down.direction = .down
-            down.delegate = self
-            addGestureRecognizer(down)
+            pull.addTarget(self, action: #selector(pulled(_:)))
+            pull.delegate = self
+            addGestureRecognizer(pull)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -150,9 +150,29 @@ private struct ZoomableImage: UIViewRepresentable {
 
         /// Beside the scrolling, which has nothing to do while the whole picture shows.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            g is UISwipeGestureRecognizer
+            g === pull
         }
 
-        @objc private func swipedDown() { if isWhole { close() } }
+        private let pull = UIPanGestureRecognizer()
+
+        override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === pull else { return super.gestureRecognizerShouldBegin(g) }
+            let speed = pull.velocity(in: self)
+            return isWhole && PageClose.isDown(dx: speed.x, dy: speed.y)
+        }
+
+        /// The whole picture goes with the finger, as in Photos; let go of early it comes back.
+        @objc private func pulled(_ g: UIPanGestureRecognizer) {
+            let moved = g.translation(in: superview)
+            switch g.state {
+            case .changed:
+                transform = CGAffineTransform(translationX: moved.x, y: max(0, moved.y))
+            case .ended where PageClose.commits(dy: moved.y, velocity: g.velocity(in: superview).y):
+                close()
+            case .ended, .cancelled, .failed:
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) { self.transform = .identity }
+            default: break
+            }
+        }
     }
 }

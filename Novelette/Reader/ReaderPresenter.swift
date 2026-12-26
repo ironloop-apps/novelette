@@ -147,7 +147,12 @@ final class ReaderPresenter {
             // Out of the cover that opened it: a SwiftUI screen's marked cover, else the Library
             // grid's cell; with neither on screen the system's fallback. Asked again on closing.
             let options = UIViewController.Transition.ZoomOptions()
-            options.interactiveDismissShouldBegin = { $0.willBegin && ReaderSwipeClose.allowed }
+            options.interactiveDismissShouldBegin = { [weak controller] drag in
+                // Not under a panel that leaves the page live behind it.
+                guard let controller, controller.presentedViewController == nil else { return false }
+                let bar = (controller.view.window?.safeAreaInsets.top ?? 0) + 60
+                return ReaderSwipeClose.begins(willBegin: drag.willBegin, at: drag.location, velocity: drag.velocity, barBottom: bar)
+            }
             controller.preferredTransition = .zoom(options: options) { [weak self] _ in
                 ReaderZoomSources.shared.view(for: source) ?? self?.libraryCover(kind, item)
             }
@@ -172,20 +177,30 @@ final class ReaderPresenter {
     }
 }
 
-/// Swiping a chapter or a book down closes it only while its bars show, as a photo or video closes
-/// from its own: over the bare page a stray downward drag in bed threw one out of the text.
+/// Dragging a chapter or a book down closes it, bars or not. The system's zoom moves the page with
+/// the finger and springs back when it is let go of early; here only whether a drag is meant so.
 @MainActor
 enum ReaderSwipeClose {
-    private static var shown = true
-    private static var hiddenAt = Date.distantPast
-
-    static func bars(_ now: Bool) {
-        if shown, !now { hiddenAt = Date() }
-        shown = now
+    /// What else a drag down on the page would be.
+    enum Owner {
+        case nobody
+        /// Words are selected: the drag is theirs, as it is no page turn then either.
+        case words
+        /// The top of a section with one before it, in scrolling mode: pulling brings that one.
+        case earlierText
     }
 
-    /// The swipe itself hides the bars over scrolled text, perhaps just before it is asked about.
-    static var allowed: Bool { shown || Date().timeIntervalSince(hiddenAt) < 0.4 }
+    static var barsShown = true
+    /// Asked of the page on show.
+    static var owner: () -> Owner = { .nobody }
+
+    /// `willBegin`: the system's own view, which is no over text scrolled down from its top.
+    static func begins(willBegin: Bool, at point: CGPoint, velocity: CGVector, barBottom: CGFloat) -> Bool {
+        guard PageClose.isDown(dx: velocity.dx, dy: velocity.dy) else { return false }
+        // The bar scrolls nothing.
+        if barsShown, point.y < barBottom { return true }
+        return willBegin && owner() == .nobody
+    }
 }
 
 /// A reader's hosting controller, which reports when it has gone, however it was closed.

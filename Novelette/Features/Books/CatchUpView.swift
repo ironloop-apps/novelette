@@ -59,7 +59,7 @@ struct CatchUpView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
         .answersOnScreen(BriefKind.lost.serverName)
         .onAppear { if parts.contains(.scene) { ask() } }
         // Who is around, for the cards of the names here.

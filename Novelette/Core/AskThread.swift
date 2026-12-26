@@ -37,8 +37,10 @@ enum AskThreadLogic {
         case single
     }
 
-    static func way(talks: Bool, asks: Bool, full: Bool) -> Way? {
-        if talks, !full { return .conversation }
+    /// `pending`: the conversation's last question is still being answered. A new one then goes on
+    /// its own, so it need not wait; without that path it waits as before.
+    static func way(talks: Bool, asks: Bool, full: Bool, pending: Bool = false) -> Way? {
+        if talks, !full { return pending && asks ? .single : .conversation }
         return asks ? .single : nil
     }
 
@@ -84,6 +86,16 @@ enum AskThreadLogic {
             out.append(AskEntry(turn))
         }
         return out + rest.map { AskEntry($0.item) }
+    }
+
+    /// The words of an answer to select from: without the [1] marks, which only open passages.
+    static func selectable(answer: String, citations: [BookAnswer.Citation]) -> String {
+        var text = AskLogic.segments(answer: answer, citations: citations).reduce("") { all, segment in
+            if case .text(let words) = segment { return all + words }
+            return all
+        }
+        while text.contains("  ") { text = text.replacingOccurrences(of: "  ", with: " ") }
+        return text.replacingOccurrences(of: " .", with: ".").replacingOccurrences(of: " ,", with: ",")
     }
 
     /// Ways to begin, about the people of this chapter as the book names them there: `people`,

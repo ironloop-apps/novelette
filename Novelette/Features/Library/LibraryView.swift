@@ -29,6 +29,7 @@ struct NovelCard: View {
                 .overlay { CoverImage(url: cover, title: title, nsfw: nsfw, mode: mode) }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .routeZoomSource(cornerRadius: 8)
+                .coverHover(cornerRadius: 8)
                 .overlay(alignment: .topTrailing) {
                     if let badge, badge > 0 {
                         Text(badge > 99 ? "99+" : "\(badge)")
@@ -135,7 +136,7 @@ struct CategoryPicker: View {
                 if case .novel(let novel) = target { chosen = Set(novel.categoryIds ?? []) }
             }
         }
-        .presentationDetents([.medium, .large])
+        .smallSheet()
     }
 
     private func addCategory() {
@@ -182,4 +183,8 @@ struct CategoryPicker: View {
 }
 
 /// One margin for everything on the shelf, matching the navigation bar's search field and buttons.
-enum ShelfMetrics { static let margin: CGFloat = 20 }
+enum ShelfMetrics {
+    static let margin: CGFloat = 20
+    /// Around the other pages' grids: on iPad the Library's, so that covers start at one edge everywhere.
+    static func page(pad: Bool) -> CGFloat { pad ? margin : 16 }
+}

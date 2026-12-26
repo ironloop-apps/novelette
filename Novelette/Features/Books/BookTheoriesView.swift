@@ -17,6 +17,8 @@ final class TheorySession {
     private(set) var checking = false
     private(set) var error: String?
     var draft = "" { didSet { if draft != oldValue { store.write(draft, key: "theory-draft:\(bookId)") } } }
+    /// Changes to a theory typed but neither saved nor cancelled, by its id.
+    @ObservationIgnored var edits: [String: String] = [:]
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var poller: Task<Void, Never>?
 
@@ -212,11 +214,12 @@ struct BookTheoriesView: View {
             // Opened to write one down: the keyboard is up already.
             .onAppear { if !session.finished { typing = true } }
             .sheet(item: $editing) { theory in
-                TheoryEditor(theory: theory) { text in Task { await session.edit(theory, to: text) } }
+                TheoryEditor(theory: theory, save: { text in Task { await session.edit(theory, to: text) } },
+                             kept: Binding(get: { session.edits[theory.id] }, set: { session.edits[theory.id] = $0 }))
                     .modifier(SheetOverPage(surface: surface, card: card, scheme: scheme))
             }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
         .answersOnScreen("theory")
     }
 
@@ -367,6 +370,9 @@ private struct TheoryEditor: View {
     @Environment(\.dismiss) private var dismiss
     let theory: BookTheory
     let save: (String) -> Void
+    /// Typed before and neither saved nor cancelled.
+    @Binding var kept: String?
+    @State private var decided = false
     @State private var text = ""
     @FocusState private var typing: Bool
 
@@ -383,16 +389,18 @@ private struct TheoryEditor: View {
             .navigationTitle("Edit Theory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { decided = true; dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save(text); dismiss() }
+                    Button("Save") { decided = true; save(text); dismiss() }
                         .disabled(TheoryLogic.validate(text) == nil)
                         .accessibilityIdentifier("theory.edit.save")
                 }
             }
-            .onAppear { text = theory.text; typing = true }
+            .onAppear { text = kept ?? theory.text; typing = true }
         }
-        .presentationDetents([.medium, .large])
+        .smallSheet()
+        // Dragged away, or closed by a tap beside it: what was typed is there again the next time.
+        .onDisappear { kept = decided || text == theory.text ? nil : text }
     }
 }
 

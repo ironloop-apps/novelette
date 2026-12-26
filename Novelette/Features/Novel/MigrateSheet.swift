@@ -103,6 +103,7 @@ struct MigrateSheet: View {
                 }
             } message: { Text($0.text) }
         }
+        .toolSheet(half: false)
     }
 
     private func search() async {

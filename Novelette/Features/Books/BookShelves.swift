@@ -330,7 +330,7 @@ final class BookShelves {
 /// Fixed base sizes, scaled with Dynamic Type up to `.xxxLarge` so the Library's header row
 /// (UIKit) can make room before SwiftUI lays the shelves out without clipping.
 enum ShelfLayout {
-    static func coverWidth(pad: Bool) -> CGFloat { pad ? 120 : 96 }
+    static func coverWidth(pad: Bool) -> CGFloat { pad ? 160 : 96 }
     static let titleRow: CGFloat = 50
     static let textBlock: CGFloat = 62
     static let gap: CGFloat = 22
@@ -567,13 +567,13 @@ private struct BookShelvesBody: View {
         if let nav = RootTabBarController.current?.library {
             switch tool {
             case .next:
-                nav.presentSheet(NextReadSheet(openBook: openBook), page: true)
+                nav.presentSheet(NextReadSheet(openBook: openBook))
             case .search:
                 nav.presentSheet(BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
-                }, page: true)
+                })
             case .year:
-                nav.presentSheet(YearInBooksSheet(openBook: openBook), page: true)
+                nav.presentSheet(YearInBooksSheet(openBook: openBook))
             }
         } else {
             fallbackTool = tool
@@ -666,6 +666,7 @@ struct ShelfCover: View {
             Color.clear.frame(width: width, height: width * 1.5)
                 .overlay { CoverImage(url: cover, title: title) }
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .coverHover(cornerRadius: 6)
                 .shadow(color: .black.opacity(0.22), radius: 5, y: 3)
                 .padding(.bottom, 5)
             Text(title).font(.footnote.weight(.semibold)).lineLimit(1)
@@ -821,8 +822,7 @@ struct DiscoverBookSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .pageSheet()
+        .toolSheet(half: false)
         .onAppear { app.shelves.watching = true; app.shelves.opened(discover: book.hardcoverId) }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")
@@ -1048,6 +1048,7 @@ struct ActiveGetSheet: View {
         .onAppear { app.shelves.watching = true }
         .onDisappear { app.shelves.watching = false }
         .onChange(of: app.shelves.gets.isEmpty) { _, empty in if empty { dismiss() } }
+        .closesByEscape()
         .accessibilityIdentifier("getstatus")
     }
 

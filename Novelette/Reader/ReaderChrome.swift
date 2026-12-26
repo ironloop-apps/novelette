@@ -12,22 +12,17 @@ struct ReaderToolbar: ToolbarContent {
         var next: String
     }
 
-    /// On iPad (regular width) the contents and settings open as popovers from their
-    /// buttons, as in Apple Books; on iPhone each screen shows them as sheets instead.
+    /// On iPad (regular width) the settings open as a popover from their button: the page they
+    /// change stays in view. On iPhone each screen shows them as a sheet instead.
     struct Popovers {
-        var contentsShown: Binding<Bool>
-        var contents: () -> AnyView
         var settingsShown: Binding<Bool>
         var settings: () -> AnyView
     }
 
-    /// More tools in a menu after the settings button (the book's AI tools), with a popover
-    /// that hangs from it on iPad.
+    /// More tools in a menu after the settings button (the book's AI tools).
     struct More {
         var id: String
         var items: () -> AnyView
-        var popoverShown: Binding<Bool>?
-        var popover: () -> AnyView = { AnyView(EmptyView()) }
     }
 
     let palette: ReaderPalette
@@ -69,9 +64,6 @@ struct ReaderToolbar: ToolbarContent {
             .tint(tint)
             .disabled(contentsDisabled)
             .accessibilityIdentifier(ids.contents)
-            .popover(isPresented: popovers?.contentsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.contents().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette).readerSheetSurface(palette)
-            }
             if let copy {
                 Button(action: copy) {
                     Label("Copy Text", systemImage: "doc.on.doc")
@@ -85,7 +77,7 @@ struct ReaderToolbar: ToolbarContent {
             .tint(tint)
             .accessibilityIdentifier(ids.settings)
             .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: .top) {
-                popovers?.settings().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
+                popovers?.settings().closesByDrag().frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
             }
             if let catchUp {
                 Button(action: catchUp) {
@@ -102,9 +94,6 @@ struct ReaderToolbar: ToolbarContent {
                 }
                 .tint(tint)
                 .accessibilityIdentifier(more.id)
-                .popover(isPresented: more.popoverShown ?? .constant(false), arrowEdge: .top) {
-                    more.popover().frame(idealWidth: 420, idealHeight: 640).readerPanelScheme(palette).readerSheetSurface(palette)
-                }
             }
         }
         ToolbarItemGroup(placement: .bottomBar) {
@@ -351,11 +340,6 @@ extension View {
 
     /// The rows of a list a reader presents, on the page's own shade; the system's elsewhere.
     func readerCards() -> some View { modifier(ReaderCards()) }
-
-    /// A sheet with a page's worth in it is as large as a page on iPad, not a small form.
-    @ViewBuilder func pageSheet(_ on: Bool = true) -> some View {
-        if #available(iOS 18, *), on { presentationSizing(.page) } else { self }
-    }
 
     /// The bar behind a field pinned to a sheet's edge: the page's colour, or the system's bar.
     func readerFieldBar() -> some View { modifier(ReaderFieldBar()) }

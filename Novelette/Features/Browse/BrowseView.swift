@@ -29,7 +29,8 @@ struct BrowseView: View {
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
-    private var columns: [GridItem] { app.gridItems }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
 
     var body: some View {
         RoutedStack {
@@ -185,7 +186,7 @@ struct BrowseView: View {
                     .contextMenu { AddToLibraryButton(novel: novel) }
                 }
             }
-            .padding()
+            .padding(ShelfMetrics.page(pad: app.isPad))
             if searchHasMore && !results.isEmpty {
                 // Lazy, so it only runs once scrolled to; keyed to the page, so each next page is fetched in turn.
                 LazyVStack {
@@ -281,7 +282,8 @@ struct SourceListingView: View {
     /// The search the items are for; empty while showing a listing.
     @State private var term = ""
 
-    private var columns: [GridItem] { app.gridItems }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
 
     var body: some View {
         ScrollView {
@@ -300,7 +302,7 @@ struct SourceListingView: View {
                     ProgressView().task(id: page) { await load(page: page + 1) }
                 }
             }
-            .padding()
+            .padding(ShelfMetrics.page(pad: app.isPad))
         }
         .topBar {
             if term.isEmpty, let listings = source.supportedListings, listings.count > 1 {
@@ -408,7 +410,8 @@ struct NovelFeed: View {
     @State private var loading = false
     @State private var error: String?
 
-    private var columns: [GridItem] { app.gridItems }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
 
     var body: some View {
         ScrollView {
@@ -423,7 +426,7 @@ struct NovelFeed: View {
                     .contextMenu { AddToLibraryButton(novel: novel) }
                 }
             }
-            .padding()
+            .padding(ShelfMetrics.page(pad: app.isPad))
             if hasMore && !items.isEmpty {
                 // Lazy, so it only runs once scrolled to; keyed to the page, so each next page is fetched in turn.
                 LazyVStack {

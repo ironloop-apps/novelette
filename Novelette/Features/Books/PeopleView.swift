@@ -68,7 +68,7 @@ struct PeopleView: View {
             .task(id: "\(castMap?.relations.upto ?? -1) \(people.looks > 0)") { await draw() }
             .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: leaving)
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
     }
 
     // MARK: Parts

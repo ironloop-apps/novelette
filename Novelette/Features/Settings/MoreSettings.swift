@@ -278,7 +278,7 @@ struct WordbankView: View {
             await app.wordbankSync.sync()
             if app.ai.on(.wordPractice) { await app.practice.sync() }
         }
-        .sheet(isPresented: $practising) { WordPracticeView().environment(app) }
+        .sheet(isPresented: $practising) { WordPracticeView().environment(app).smallSheet([.large]) }
         .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)
@@ -474,7 +474,7 @@ struct DisplaySettingsView: View {
             } header: { Text("Library Grid") } footer: {
                 Text(app.gridDensity == .custom
                      ? "The other device class keeps its own custom value."
-                     : "Standard is 2 columns on iPhone and 4 on iPad; Compact is 3 and 5. Applies to Library, Books, Browse and search.")
+                     : "Standard is 2 columns on iPhone, Compact 3; on iPad as many as the window has room for, with larger or smaller covers. Applies to Library, Books, Browse and search.")
             }
             Section {
                 Picker("Appearance", selection: $appearance) {

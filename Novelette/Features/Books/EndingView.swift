@@ -114,8 +114,7 @@ struct EndingView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("brief.done") }
             }
         }
-        .presentationDetents([.large])
-        .pageSheet()
+        .toolSheet(half: false)
         .answersOnScreen(BriefKind.afterword.serverName)
         .task(id: finished) {
             guard finished else { return }
@@ -399,6 +398,11 @@ struct EndCard: View {
     let model: BookReaderModel
     /// Whether there is a last screen to open.
     let more: Bool
+    /// The next volume, if the library has it, and whether What to Read Next is on.
+    var next: SeriesLogic.NextVolume? = nil
+    var picks = false
+    var openNext: (Publication) -> Void = { _ in }
+    var openPicks: () -> Void = {}
     let read: () -> Void
     let leave: () -> Void
     let close: () -> Void
@@ -429,6 +433,7 @@ struct EndCard: View {
                         Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.error")
                     }
                 }
+                nextDoor
                 wide("Close the Book", id: "end.close", action: leave).glassButton()
             }
             .padding(.leading, 20)
@@ -442,6 +447,21 @@ struct EndCard: View {
             .accessibilityIdentifier("afterword.offer")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// One row of the same height whatever is in it, so that a volume found late changes nothing.
+    @ViewBuilder private var nextDoor: some View {
+        let inSeries = model.book.seriesIndex != nil && !(model.book.seriesTitle ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        switch EndingLogic.nextDoor(hasNextVolume: next != nil, picks: picks) {
+        case .volume?:
+            if let next { wide(next.buttonTitle, id: "endcard.next") { openNext(next.book) }.glassButton() }
+        case .picks?:
+            wide(BriefKind.nextRead.title, id: "endcard.picks", action: openPicks).glassButton()
+        case nil:
+            if EndingLogic.reservesNextDoor(inSeries: inSeries, hasNextVolume: false, picks: false) {
+                wide(BriefKind.nextRead.title, id: "endcard.next.later") {}.glassButton().hidden().accessibilityHidden(true)
+            }
+        }
     }
 
     private func wide(_ title: String, id: String, action: @escaping () -> Void) -> some View {

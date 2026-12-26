@@ -165,6 +165,14 @@ enum ReadMarks {
         return Array(list.filter { order($0) > last && !held($0.id) }.sorted { order($0) < order($1) }.prefix(count))
     }
 
+    /// "Next N" is `ahead`; `Int.max` is "Unread Chapters": every one not read, those skipped earlier
+    /// too, leaving out those `held` already.
+    static func wanted(ahead count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {
+        guard count == .max else { return ahead(count, in: list, held: held) }
+        let order = serverOrder(list)
+        return list.filter { !$0.isRead && !held($0.id) }.sorted { order($0) < order($1) }
+    }
+
     /// What is missing of the next `count` chapters to read. Unlike `ahead`, asking again adds nothing
     /// until some have been read.
     static func missing(ofNext count: Int, in list: [ChapterSummary], held: (String) -> Bool) -> [ChapterSummary] {
