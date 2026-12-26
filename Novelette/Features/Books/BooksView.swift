@@ -748,9 +748,9 @@ struct ContentsSheet: View {
             .navigationTitle("Contents")
             .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("contents.done") } }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
     }
 }
 
@@ -3395,14 +3395,14 @@ struct BookReaderView: View {
     @State private var pageHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// iPad full screen: contents and settings are popovers from their buttons.
+    /// iPad full screen: the settings, a name's card and a margin note are popovers where they were asked for.
     private var wide: Bool { sizeClass == .regular }
 
     private var palette: ReaderPalette { app.reader.palette(systemDark: scheme == .dark) }
 
     private var controlsShown: Bool {
-        // The controls stay while one of their popovers is open, since the popover hangs from them.
-        (model?.chrome ?? true) || model?.html == nil || (wide && (showSettings || showContents || showWho))
+        // The controls stay while the settings are open, since their popover hangs from them.
+        (model?.chrome ?? true) || model?.html == nil || (wide && showSettings)
     }
 
     private var showsProgressLine: Bool {
@@ -3522,7 +3522,7 @@ struct BookReaderView: View {
     private func personCard(_ selection: BookSelection, _ model: BookReaderModel) -> some View {
         Group {
             if let people = model.people {
-                WhoIsThisCard(words: selection.text, people: people, doors: heldDoors(selection, model), popover: wide)
+                WhoIsThisCard(words: selection.text, people: people, doors: heldDoors(selection, model), popover: wide).closesByDrag(wide)
             }
         }
         .readerPanelScheme(palette)
@@ -3533,6 +3533,7 @@ struct BookReaderView: View {
         MarginNoteCard(open: open, label: { model.sectionLabel(position: $0) }, popover: wide,
                        jump: { place, position in model.openedNote = nil; jumpTo(locator: place, position: position) },
                        hide: { model.openedNote = nil; model.margin?.hide(open.note); model.notesChanged() })
+            .closesByDrag(wide)
             .readerPanelScheme(palette)
             .readerSheetSurface(palette)
     }
@@ -3635,7 +3636,7 @@ struct BookReaderView: View {
             .task(id: [chromeOn, panelOpen, model?.html != nil]) { await autoHide() }
             .onChange(of: bookPanelOpen) { _, open in
                 model?.panelOpen = open
-                // iPad panels are popovers with no sheet dismissal callback: give them a moment to go.
+                // The settings on iPad are a popover, which doesn't say when it has gone: a moment for that.
                 if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
             }
             .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false; showWho = false }
@@ -3752,7 +3753,7 @@ struct BookReaderView: View {
 
     private func sheets(_ content: some View) -> some View {
         content
-            .sheet(isPresented: Binding(get: { showContents && !wide }, set: { showContents = $0 }), onDismiss: { model?.presentPending() }) {
+            .sheet(isPresented: $showContents, onDismiss: { model?.presentPending() }) {
                 contentsPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: Binding(get: { showSettings && !wide }, set: { showSettings = $0 }), onDismiss: { model?.presentPending() }) {
@@ -3761,7 +3762,7 @@ struct BookReaderView: View {
                     .readerPanelScheme(palette)
                     .readerSheetSurface(palette)
             }
-            .sheet(isPresented: Binding(get: { showWho && !wide }, set: { showWho = $0 }), onDismiss: { model?.presentPending() }) {
+            .sheet(isPresented: $showWho, onDismiss: { model?.presentPending() }) {
                 whoPanel.readerPanelScheme(palette).readerSheetSurface(palette)
             }
             .sheet(isPresented: $showAsk, onDismiss: { model?.askDraft = nil; model?.presentPending() }) {
@@ -3902,8 +3903,6 @@ struct BookReaderView: View {
             next: { model?.moveChapter(1) },
             chapterButtons: true,
             popovers: wide ? .init(
-                contentsShown: $showContents,
-                contents: { AnyView(contentsPanel.environment(app)) },
                 settingsShown: $showSettings,
                 settings: { AnyView(ReaderSettingsSheet(books: true).environment(app)) }) : nil,
             catchUp: model?.offerCatchUp == true ? { showCatchUp = true } : nil,
@@ -3921,9 +3920,7 @@ struct BookReaderView: View {
                 AnyView(BookActionsMenu(sections: BookActions.sections(readerFacts(model)), credit: ai?.menuCredit,
                                         detail: { readerDetail($0, model) },
                                         perform: { performInReader($0, model) }))
-            },
-            popoverShown: wide ? $showWho : nil,
-            popover: { AnyView(whoPanel.environment(app)) })
+            })
     }
 
     /// What the menu needs to know, for the reader's own place.
@@ -3992,7 +3989,7 @@ struct BookReaderView: View {
 
     @ViewBuilder private var whoPanel: some View {
         if let model, let ai = model.ai, let people = model.people {
-            PeopleView(ai: ai, people: people, doors: panelDoors(model) { showWho = false }, mapped: app.ai.on(.connections))
+            PeopleView(ai: ai, people: people, doors: panelDoors(model) { showWho = false }, mapped: app.ai.on(.connections)).toolSheet()
         }
     }
 
@@ -4175,7 +4172,7 @@ private struct DetailAISheets: ViewModifier {
                 }
             }
             .sheet(isPresented: $showWho) {
-                if let ai, let people { PeopleView(ai: ai, people: people, doors: doors, mapped: app.ai.on(.connections)) }
+                if let ai, let people { PeopleView(ai: ai, people: people, doors: doors, mapped: app.ai.on(.connections)).toolSheet() }
             }
             .sheet(isPresented: $showAsk, onDismiss: { askDraft = nil; onAskDismiss() }) {
                 if let asking {
@@ -5409,9 +5406,9 @@ struct WordLookupSheet: View {
             .navigationTitle("Definition")
             .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("lookup.done") } }
         }
-        .presentationDetents([.medium, .large])
+        .smallSheet()
         .onAppear {
             result = app.dictionaries.lookup(text)
             resolved = true
@@ -5458,9 +5455,9 @@ struct HighlightSheet: View {
             .navigationTitle("Highlight")
             .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("highlight.done") } }
         }
-        .presentationDetents([.fraction(0.3), .medium])
+        .smallSheet([.fraction(0.3), .medium])
     }
 }
 

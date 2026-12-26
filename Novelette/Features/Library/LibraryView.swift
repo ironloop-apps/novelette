@@ -135,7 +135,7 @@ struct CategoryPicker: View {
                 if case .novel(let novel) = target { chosen = Set(novel.categoryIds ?? []) }
             }
         }
-        .presentationDetents([.medium, .large])
+        .smallSheet()
     }
 
     private func addCategory() {

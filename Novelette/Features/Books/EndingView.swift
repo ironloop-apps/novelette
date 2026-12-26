@@ -114,8 +114,7 @@ struct EndingView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("brief.done") }
             }
         }
-        .presentationDetents([.large])
-        .pageSheet()
+        .toolSheet(half: false)
         .answersOnScreen(BriefKind.afterword.serverName)
         .task(id: finished) {
             guard finished else { return }

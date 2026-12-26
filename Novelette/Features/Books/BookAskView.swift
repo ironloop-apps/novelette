@@ -440,7 +440,7 @@ struct AskView: View {
         }
         // Who is in this chapter, for the ways to begin.
         .task { await people?.look() }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
         .answersOnScreen("talk")
         .answersOnScreen("ask")
     }

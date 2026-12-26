@@ -567,13 +567,13 @@ private struct BookShelvesBody: View {
         if let nav = RootTabBarController.current?.library {
             switch tool {
             case .next:
-                nav.presentSheet(NextReadSheet(openBook: openBook), page: true)
+                nav.presentSheet(NextReadSheet(openBook: openBook))
             case .search:
                 nav.presentSheet(BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
-                }, page: true)
+                })
             case .year:
-                nav.presentSheet(YearInBooksSheet(openBook: openBook), page: true)
+                nav.presentSheet(YearInBooksSheet(openBook: openBook))
             }
         } else {
             fallbackTool = tool
@@ -821,8 +821,7 @@ struct DiscoverBookSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .pageSheet()
+        .toolSheet(half: false)
         .onAppear { app.shelves.watching = true; app.shelves.opened(discover: book.hardcoverId) }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")
@@ -1048,6 +1047,7 @@ struct ActiveGetSheet: View {
         .onAppear { app.shelves.watching = true }
         .onDisappear { app.shelves.watching = false }
         .onChange(of: app.shelves.gets.isEmpty) { _, empty in if empty { dismiss() } }
+        .closesByEscape()
         .accessibilityIdentifier("getstatus")
     }
 

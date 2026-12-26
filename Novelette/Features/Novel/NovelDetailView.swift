@@ -1068,6 +1068,7 @@ private struct CoverPreview: ViewModifier {
                     }
                 }
         }
+        .closesByEscape()
     }
 }
 

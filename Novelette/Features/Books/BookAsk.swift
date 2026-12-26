@@ -492,7 +492,7 @@ struct ExplainSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .toolSheet()
         .onAppear {
             session.setExplainOpen(selection, open: true)
             session.explain(selection)

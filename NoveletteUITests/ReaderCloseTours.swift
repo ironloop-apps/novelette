@@ -38,43 +38,46 @@ final class ReaderCloseTours: ScreenshotTests {
         bare("reader.close")
     }
 
-    func testChapterClosesByDrag() throws {
+    func testChapterClosesByDragSlide() throws { try chapterCloses("slide", []) }
+    func testChapterClosesByDragCurl() throws { try chapterCloses("curl", ["-readerTurn", "curl"]) }
+    func testChapterClosesByDragInstant() throws { try chapterCloses("instant", ["-readerTurn", "none"]) }
+    func testChapterClosesByDragRightToLeft() throws { try chapterCloses("right to left", ["-readerRTL"]) }
+    func testChapterClosesByDragScroll() throws { try chapterCloses("scroll", ["-readerMode", "scroll"]) }
+
+    private func chapterCloses(_ name: String, _ arguments: [String]) throws {
+        executionTimeAllowance = 420
         try XCTSkipUnless(swipeDownCloses, "before iOS 18 the reader closes with its close button only")
-        let ways: [(name: String, arguments: [String])] = [("slide", []), ("curl", ["-readerTurn", "curl"]), ("instant", ["-readerTurn", "none"]),
-                                                           ("right to left", ["-readerRTL"]), ("scroll", ["-readerMode", "scroll"])]
-        for way in ways {
-            launch(way.arguments)
-            openFirstNovel()
-            for side in sides {
-                turn(side)
-                let named = "\(way.name), \(side == .portrait ? "portrait" : "landscape")"
-                let page = way.name == "scroll" ? "reader.scroll" : "reader.state"
-                openChapter(page)
-                // Let go of early, it springs back; sideways it is a page turn.
-                drag(to: CGVector(dx: 0.5, dy: 0.36), hold: 0.4)
-                sleep(1)
-                XCTAssertTrue(element(page).exists, "let go of early the page stays: \(named)")
-                if way.name != "scroll" {
-                    let before = readerState
-                    let forward = way.name != "right to left"
-                    drag(from: CGVector(dx: forward ? 0.8 : 0.2, dy: 0.4), to: CGVector(dx: forward ? 0.2 : 0.8, dy: 0.45), slow: false)
-                    sleep(2)
-                    XCTAssertTrue(element(page).exists, "a page turn doesn't close: \(named)")
-                    XCTAssertNotEqual(readerState, before, "a sideways drag turns the page: \(named)")
-                }
-                let kept = way.name == "scroll" ? "" : readerState
-                drag()
-                XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a slow drag down closes: \(named) | app: \(perf)")
-                XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
-                openChapter(page)
-                if way.name != "scroll" { XCTAssertEqual(readerState, kept, "the place was kept: \(named)") }
-                drag(slow: false)
-                XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a quick drag down closes: \(named) | app: \(perf)")
-                XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
+        launch(arguments)
+        openFirstNovel()
+        for side in sides {
+            turn(side)
+            let named = "\(name), \(side == .portrait ? "portrait" : "landscape")"
+            let page = name == "scroll" ? "reader.scroll" : "reader.state"
+            openChapter(page)
+            // Let go of early, it springs back; sideways it is a page turn.
+            drag(to: CGVector(dx: 0.5, dy: 0.36), hold: 0.4)
+            sleep(1)
+            XCTAssertTrue(element(page).exists, "let go of early the page stays: \(named)")
+            if name != "scroll" {
+                let before = readerState
+                let forward = name != "right to left"
+                drag(from: CGVector(dx: forward ? 0.8 : 0.2, dy: 0.4), to: CGVector(dx: forward ? 0.2 : 0.8, dy: 0.45), slow: false)
+                sleep(2)
+                XCTAssertTrue(element(page).exists, "a page turn doesn't close: \(named)")
+                XCTAssertNotEqual(readerState, before, "a sideways drag turns the page: \(named)")
             }
-            turn(.portrait)
-            app.terminate()
+            let kept = name == "scroll" ? "" : readerState
+            drag()
+            XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a slow drag down closes: \(named) | app: \(perf)")
+            XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
+            openChapter(page)
+            if name != "scroll" { XCTAssertEqual(readerState, kept, "the place was kept: \(named)") }
+            drag(slow: false)
+            XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a quick drag down closes: \(named) | app: \(perf)")
+            XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
         }
+        turn(.portrait)
+        app.terminate()
     }
 
     /// Scrolled into the text a drag down scrolls back; from the bar it closes even there.
@@ -103,6 +106,7 @@ final class ReaderCloseTours: ScreenshotTests {
     }
 
     func testBookClosesByDrag() throws {
+        executionTimeAllowance = 420
         try XCTSkipUnless(swipeDownCloses, "before iOS 18 the reader closes with its close button only")
         for way in ["slide", "curl", "none"] {
             launch(["-readerTurn", way])
@@ -130,6 +134,35 @@ final class ReaderCloseTours: ScreenshotTests {
             }
             turn(.portrait)
             app.terminate()
+        }
+    }
+
+    /// The picture on the whole screen has nothing beside it: a drag down, slow or quick, and its button.
+    func testPictureClosesByDrag() {
+        launch(["-bookPicture"])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        wait("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        if !element("book.close").exists { tapAt(0.5, 0.3) }
+        wait("book.contents").tap()
+        wait("contents.nav-0").tap()
+        waitForBookPage("Part 1")
+        if element("book.close").exists { tapAt(0.5, 0.75); sleep(1) }
+        let picture = app.webViews.images.firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 10))
+        for speed: CGFloat in [300, 1500, 0] {
+            picture.press(forDuration: 1.2)
+            XCTAssertTrue(wait("picture.view", 10).exists, "held, it opens")
+            sleep(1)
+            if speed == 0 { wait("picture.close").tap() } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)),
+                           withVelocity: XCUIGestureVelocity(rawValue: speed), thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(element("picture.view").waitForNonExistence(timeout: 5), speed == 0 ? "its button" : "a drag at \(speed)")
+            sleep(1)
         }
     }
 }

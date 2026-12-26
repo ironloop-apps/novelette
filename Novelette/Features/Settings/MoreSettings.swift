@@ -278,7 +278,7 @@ struct WordbankView: View {
             await app.wordbankSync.sync()
             if app.ai.on(.wordPractice) { await app.practice.sync() }
         }
-        .sheet(isPresented: $practising) { WordPracticeView().environment(app) }
+        .sheet(isPresented: $practising) { WordPracticeView().environment(app).smallSheet([.large]) }
         .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)

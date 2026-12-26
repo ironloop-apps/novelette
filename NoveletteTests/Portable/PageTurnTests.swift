@@ -37,4 +37,12 @@ final class PageTurnTests: XCTestCase {
         XCTAssertFalse(PageClose.isDown(dx: 0, dy: -400), "upward")
         XCTAssertTrue(PageClose.isDown(dx: 0, dy: 0), "a pinch has no direction")
     }
+
+    func testAPopoverClosesByALongDragOrAThrow() {
+        XCTAssertTrue(PageClose.commits(dy: 120, velocity: 0))
+        XCTAssertTrue(PageClose.commits(dy: 40, velocity: 900))
+        XCTAssertFalse(PageClose.commits(dy: 40, velocity: 0), "a small tug")
+        XCTAssertFalse(PageClose.commits(dy: 140, velocity: -300), "brought back up")
+        XCTAssertFalse(PageClose.commits(dy: 5, velocity: 900), "a tap that slipped")
+    }
 }

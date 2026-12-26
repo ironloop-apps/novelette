@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 BUILD_NUMBER=$1
-TOURS="${TOURS:-iphone:ReaderCloseTours ipad:ReaderCloseTours iphone:PeopleTours ipad:PeopleTours iphone:MomentTours ipad:MomentTours iphone:BookAIFeatureTours ipad:BookAIFeatureTours iphone:BookToolTours ipad:BookToolTours iphone:NovelEveningTours ipad:NovelEveningTours iphone:NovelDailyTours ipad:NovelDailyTours iphone:BookAITours iphone:ReaderTours iphone:LibraryTours iphone:NovelTours iphone:AppTours}"
+TOURS="${TOURS:-iphone:ReaderCloseTours ipad:ReaderCloseTours ipad:SheetTours iphone:PeopleTours ipad:PeopleTours iphone:MomentTours ipad:MomentTours iphone:BookAIFeatureTours ipad:BookAIFeatureTours iphone:BookToolTours ipad:BookToolTours iphone:NovelEveningTours ipad:NovelEveningTours iphone:NovelDailyTours ipad:NovelDailyTours iphone:BookAITours iphone:ReaderTours iphone:LibraryTours iphone:NovelTours iphone:AppTours}"
 DD="$PWD/build/tours-dd"
 mkdir -p build/tours
 

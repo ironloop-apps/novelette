@@ -21,6 +21,9 @@ enum PageClose {
         if dx == 0, dy == 0 { return true }
         return dy > 0 && dy > abs(dx) * 1.2
     }
+
+    /// Let go of a popover dragged down: far enough on, or thrown; not when it was brought back up.
+    static func commits(dy: Double, velocity: Double) -> Bool { velocity > 600 && dy > 20 || dy > 90 && velocity > -100 }
 }
 
 /// Turns asked for while a page is still turning: each tap is a page, however quick.

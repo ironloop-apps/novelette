@@ -173,8 +173,7 @@ struct NextReadSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .pageSheet()
+        .toolSheet(half: false)
         .onAppear {
             if compares { app.shelves.compareNext() }
             // The kept comparison is read as the next one is asked for.
