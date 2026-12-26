@@ -86,9 +86,12 @@ final class PageTurnJumpTests: XCTestCase {
     }
 
     /// Gone elsewhere while a turn waits for a slow chapter: the pages there turn at once.
-    func testAJumpAwayFromAWaitingTurn() async throws {
+    func testAJumpAwayFromAWaitingTurn() async throws { try await jumpAway(turn: .slide) }
+    func testAJumpAwayFromAWaitingCurl() async throws { try await jumpAway(turn: .curl) }
+
+    private func jumpAway(turn: ReaderSettings.Turn) async throws {
         let server = HeldSample(held: ["n-ember-c4"])
-        let r = try await reader(turn: .slide, server)
+        let r = try await reader(turn: turn, server)
         for _ in 0..<20 where r.model.pageIndex < r.model.pageCount - 1 {
             let before = r.model.pageIndex
             r.page.turn(forward: true)
@@ -100,11 +103,15 @@ final class PageTurnJumpTests: XCTestCase {
         await r.model.open("n-ember-c9")
         r.update()
         await pause(0.5)
-        r.page.turn(forward: true)
-        await settle { r.model.pageIndex > 0 }
-        XCTAssertGreaterThan(r.model.pageIndex, 0)
+        // The slow chapter comes as they turn: two taps are still two pages.
         server.release("n-ember-c4")
+        r.page.turn(forward: true)
+        r.page.turn(forward: true)
+        await settle { r.model.pageIndex > 1 }
+        XCTAssertEqual(r.model.pageIndex, 2)
         await pause(1)
+        XCTAssertNotNil(r.model.details["n-ember-c4"], "it came")
+        XCTAssertEqual(r.model.pageIndex, 2)
         XCTAssertEqual(r.model.currentId, "n-ember-c9")
     }
 }

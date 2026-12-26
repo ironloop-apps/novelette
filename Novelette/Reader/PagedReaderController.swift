@@ -346,8 +346,10 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         guard let current = visible else { return nil }
         // At a chapter's edge the next chapter may still be loading: wait for it instead of dropping the turn.
         if neighbour(of: current, forward: forward) == nil, let missing = unloadedNeighbour(of: current, forward: forward) {
+            let mine = moves
             await loadNeighbour(missing, forward: forward)
-            stack?.forgetWaiting()
+            // Unless a jump came between: those waiting now were made on the page it went to.
+            if mine == moves { stack?.forgetWaiting() }
             // If the screen changed while waiting, this turn is stale.
             guard visible === current else { return nil }
         }
@@ -468,6 +470,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         guard let vc = pageController(id, page: page) else { return }
         clearTurnOverlays()
         anchor = offset == Int.max ? nil : (id, offset)
+        moves += 1
         isTurning = false
         waitingTurns.clear()
         ensurePager().setViewControllers([vc], direction: .forward, animated: animated)
@@ -550,6 +553,9 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     /// A finger curl or slide has started: taps are ignored until it settles.
     func pageViewController(_ pvc: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
+        moves += 1
+        // Tapped while the chapter was slow, then the finger went elsewhere: those pages aren't wanted.
+        if model.waiting != nil { waitingTurns.clear() }
         isTurning = true
     }
 
@@ -652,6 +658,9 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// setViewControllers during a curl breaks the pager's appearance transitions.
     private var isTurning = false
     private var waitingTurns = PendingTurns()
+    /// Bumped by a jump and by a finger's turn: a tap's turn that was waiting for a chapter meanwhile is
+    /// over, and `isTurning` and the waiting taps are the new one's.
+    private var moves = 0
 
     /// Each tap is a page, however quick. A curl can't be hurried, so those made during one turn
     /// without one after it, as in Books.
@@ -686,9 +695,11 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         if let missing = unloadedNeighbour(of: current, forward: forward) {
             // The adjacent chapter is still loading: wait for it, then turn once.
             isTurning = true
+            let mine = moves
             Task { [weak self] in
                 guard let self else { return }
                 await self.loadNeighbour(missing, forward: forward)
+                guard mine == self.moves else { return }
                 // Tapped again because nothing happened: that was this turn.
                 self.waitingTurns.clear()
                 guard let now = self.visible, now === current, let target = self.neighbour(of: now, forward: forward) else {
