@@ -27,4 +27,14 @@ final class PageTurnTests: XCTestCase {
         waiting.add(forward: true); waiting.clear()
         XCTAssertNil(waiting.next())
     }
+
+    func testOnlyADragDownCloses() {
+        XCTAssertTrue(PageClose.isDown(dx: 0, dy: 40), "slowly, as a finger does")
+        XCTAssertTrue(PageClose.isDown(dx: 0, dy: 2500))
+        XCTAssertTrue(PageClose.isDown(dx: -120, dy: 300), "the arc of a thumb")
+        XCTAssertFalse(PageClose.isDown(dx: 300, dy: 300), "neither a turn nor a close")
+        XCTAssertFalse(PageClose.isDown(dx: -500, dy: 200), "a page turn")
+        XCTAssertFalse(PageClose.isDown(dx: 0, dy: -400), "upward")
+        XCTAssertTrue(PageClose.isDown(dx: 0, dy: 0), "a pinch has no direction")
+    }
 }

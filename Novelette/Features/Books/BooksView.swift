@@ -1862,6 +1862,8 @@ final class BookReaderModel {
     }
 
     var windowed: Bool { !app.reader.wholeBook && items.count > 1 }
+    /// Pulling down at the top of the section brings the one before it.
+    var canPullBack: Bool { windowed && sectionIndex > 0 }
 
     /// Moves to the next or previous section when reading one section at a time.
     func boundary(_ direction: Int) {
@@ -3626,7 +3628,7 @@ struct BookReaderView: View {
         let chromeOn: Bool = model?.chrome ?? true
         return content
             .statusBarHidden(!controlsShown)
-            .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
+            .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.barsShown = shown }
             .preferredColorScheme(themeScheme)
             .task { await load() }
             // A panel closing, or the page arriving, starts the wait again.
@@ -4428,6 +4430,7 @@ struct BookWebView: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
         let coordinator = context.coordinator
+        ReaderSwipeClose.owner = { [weak coordinator] in coordinator?.dragOwner ?? .nobody }
         web.onMenu = { [weak web] action in
             guard let web else { return }
             coordinator.selectionAction(action, web: web)
@@ -4625,6 +4628,12 @@ struct BookWebView: UIViewRepresentable {
         }
 
         /// While text is selected the page turns and curl stay off, so dragging a handle can't turn a page.
+        /// What a drag down on the page is, when it isn't to close the book.
+        var dragOwner: ReaderSwipeClose.Owner {
+            if hasSelection { return .words }
+            return model.app.reader.mode == .scroll && model.canPullBack ? .earlierText : .nobody
+        }
+
         private func setSelection(_ on: Bool) {
             if hasSelection && !on { selectionClearedAt = Date() }
             hasSelection = on

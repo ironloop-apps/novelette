@@ -20,7 +20,11 @@ class ReaderKeyController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        ReaderSwipeClose.owner = { [weak self] in self?.dragOwner ?? .nobody }
     }
+
+    /// What a drag down on the page is, when it isn't to close the reader.
+    var dragOwner: ReaderSwipeClose.Owner { .nobody }
 
     /// Nothing is typed on a page. While it had the keys, opening the bar's menu brought the keyboard
     /// up behind it: a menu counts as presented, so whether the page itself has the keys decides.

@@ -36,7 +36,7 @@ struct ReaderScreen: View {
         // The system's own animation for the bars coming and going.
         .animation(.default, value: controlsShown)
         .statusBarHidden(!controlsShown)
-        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.bars(shown) }
+        .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.barsShown = shown }
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
         .task { await model.start() }
         .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {

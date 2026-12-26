@@ -12,6 +12,17 @@ enum PageTurn {
     }
 }
 
+/// Whether a drag on a page closes the reader. The page turns take those that go mostly sideways;
+/// between the two lies a slant that is neither, so that a careless turn doesn't close anything.
+enum PageClose {
+    /// The finger's direction as it sets off, `dy` positive downward. One that has none (a pinch) is
+    /// for the system to judge.
+    static func isDown(dx: Double, dy: Double) -> Bool {
+        if dx == 0, dy == 0 { return true }
+        return dy > 0 && dy > abs(dx) * 1.2
+    }
+}
+
 /// Turns asked for while a page is still turning: each tap is a page, however quick.
 struct PendingTurns: Equatable {
     /// Pages still to turn, forward when positive. A tap back takes back one forward.
