@@ -189,6 +189,7 @@ struct CastMapView: View {
 
     @State private var map: MapCast?
     @State private var picture: WholePicture?
+    @State private var drawing: Task<Void, Never>?
     /// The way from the whole map to here. Back is the system's: it finds every page as it was left.
     @State private var path: [MapStep]
     @State private var camera = CastCamera()
@@ -234,6 +235,9 @@ struct CastMapView: View {
             if new.count > old.count, case .closeUp(let name)? = new.last, !old.contains(.closeUp(name)) { closeUps[name] = nil }
         }
         .onChange(of: typeSize) { draw() }
+        // People learnt more while it was open: the picture and the cards say the same.
+        .onChange(of: source.relations) { draw() }
+        .onChange(of: source.who) { draw() }
     }
 
     @ViewBuilder private func page(_ step: MapStep) -> some View {
@@ -295,14 +299,7 @@ struct CastMapView: View {
         guard !Task.isCancelled else { return }
         source.keep(picture.map.homes)
         if let restore = source.restore {
-            if let choice = restore.chosen {
-                switch choice {
-                case .person(let name):
-                    if let i = restore.personIndex(named: name, in: made.cast) { chosen = .person(i) }
-                case .tie(let a, let b):
-                    if let i = restore.tieIndex(between: a, and: b, in: made.cast) { chosen = .tie(i) }
-                }
-            }
+            chosen = choice(of: restore, in: made.cast)
             closeUps = restore.chosenCloseUps(in: made.cast)
             // Before the map is there: it opens at that place rather than moving to it.
             camera.start = restore.spot.map {
@@ -313,6 +310,17 @@ struct CastMapView: View {
             if let i = made.place(of: start) { chosen = .person(i) } else { path = [] }
         }
         withAnimation(.easeOut(duration: 0.2)) { map = made; self.picture = picture }
+        // Meanwhile the text was made larger, or there is more to draw.
+        if MapLetters() != letters || source.relations != relations || source.who != who { draw() }
+    }
+
+    /// Who or what was chosen, on a map that may be another one by now.
+    private func choice(of left: CastMapReturn, in cast: Cast) -> MapChoice? {
+        switch left.chosen {
+        case .person(let name)?: return left.personIndex(named: name, in: cast).map { .person($0) }
+        case .tie(let a, let b)?: return left.tieIndex(between: a, and: b, in: cast).map { .tie($0) }
+        case nil: return nil
+        }
     }
 
     /// The doors that lead to a page say first how the map was left.
@@ -352,13 +360,22 @@ struct CastMapView: View {
         return CastMapReturn(spot: spot, chosen: choice, path: path.map(\.coreStep), closeUps: closeUps.filter { path.contains(.closeUp($0.key)) }, kinds: kinds)
     }
 
-    /// The same places with the names in another size.
+    /// Everybody at the same places, with the names in another size or with what came since. The last
+    /// one asked for is the one that is shown.
     private func draw() {
-        guard let map, let homes = picture?.map.homes else { return }
-        let wide = self.wide, letters = MapLetters()
-        Task {
-            let made = await Task.detached(priority: .userInitiated) { WholePicture(map, kept: homes, wide: wide, letters: letters) }.value
-            picture = made
+        guard map != nil, let homes = picture?.map.homes else { return }
+        let relations = source.relations, who = source.who, wide = self.wide, letters = MapLetters()
+        drawing?.cancel()
+        drawing = Task {
+            let (made, picture) = await Task.detached(priority: .userInitiated) { () -> (MapCast, WholePicture) in
+                let made = MapCast(CastMapLogic.cast(relations: relations, who: who))
+                return (made, WholePicture(made, kept: homes, wide: wide, letters: letters))
+            }.value
+            guard !Task.isCancelled else { return }
+            source.keep(picture.map.homes)
+            chosen = choice(of: snapshot(), in: made.cast)
+            map = made
+            self.picture = picture
         }
     }
 
