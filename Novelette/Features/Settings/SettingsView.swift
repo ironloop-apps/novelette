@@ -35,6 +35,12 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
     @State private var searchOpen = false
+    /// iPad: the page open beside the list, or in a narrow window over it. The one last chosen is there
+    /// again after a relaunch.
+    @State private var page: String?
+    @AppStorage("settings.page") private var lastPage = "reader"
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var split: Bool { app.isPad && sizeClass == .regular }
 
     private static let server = SettingsPage("connection", "Server", "server.rack", .blue, ["Address", "API key", "Test & Save", "Clear Credentials"]) { ConnectionSettingsView() }
     private static let reading: [SettingsPage] = [
@@ -64,61 +70,110 @@ struct SettingsView: View {
     private var lockMatches: Bool { ["Require Face ID", "App lock", "Privacy", "Passcode"].contains { $0.localizedStandardContains(term) } }
 
     /// The pages a search finds, each with the options that matched (none when the page's own name did).
+    private static let pages = [server] + reading + words + device
     private var matches: [(page: SettingsPage, options: [String])] {
-        ([Self.server] + Self.reading + Self.words + Self.device).compactMap { page in
+        Self.pages.compactMap { page in
             let options = page.options.filter { $0.localizedStandardContains(term) }
             return page.title.localizedStandardContains(term) || !options.isEmpty ? (page, options) : nil
         }
     }
 
     var body: some View {
+        Group {
+            if split { beside } else { stacked }
+        }
+        .onChange(of: app.settingsPage, initial: true) { _, asked in
+            guard let asked else { return }
+            page = asked
+            app.settingsPage = nil
+        }
+        .onChange(of: page) { _, page in if let page { lastPage = page } }
+    }
+
+    /// iPad: the list and its page side by side, as in the system's Settings.
+    private var beside: some View {
+        let open = Self.pages.first { $0.id == page ?? lastPage } ?? Self.server
+        return NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(selection: Binding<String?>(get: { open.id }, set: { if let id = $0 { page = id } })) { rows }
+                .listStyle(.insetGrouped)
+                .accessibilityIdentifier("settings.list")
+                .modifier(SettingsSearch(query: $query, open: $searchOpen, none: nothingFound))
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 380)
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
+            RoutedStack { open.destination().navigationDestination(for: Route.self) { routeDestination($0) } }.id(open.id)
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var stacked: some View {
         RoutedStack {
-            Form {
-                if term.isEmpty {
-                    Section { row(Self.server, value: app.credentials.isComplete ? host : "Not set") }
-                    Section { ForEach(Self.reading) { row($0) } }
-                    Section("Words") {
-                        ForEach(Self.words) { row($0, value: $0.id == "wordbank" ? "\(app.wordbank.entries.count)" : nil) }
-                    }
-                    lockSection
-                    Section { ForEach(Self.device) { row($0, value: $0.id == "downloads" ? downloadsNote : nil) } }
-                    Section {
-                        LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
-                        LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
-                    }
-                } else {
-                    let found = matches
-                    if !found.isEmpty {
-                        Section { ForEach(found, id: \.page.id) { row($0.page, detail: $0.options.joined(separator: ", ")) } }
-                    }
-                    if lockMatches { lockSection }
-                }
+            Form { rows }
+                .modifier(SettingsSearch(query: $query, open: $searchOpen, none: nothingFound))
+                .navigationDestination(for: Route.self) { routeDestination($0) }
+                .navigationDestination(item: $page) { id in Self.pages.first { $0.id == id }?.destination() }
+        }
+    }
+
+    private var nothingFound: Bool { !term.isEmpty && matches.isEmpty && !lockMatches }
+
+    @ViewBuilder private var rows: some View {
+        if term.isEmpty {
+            Section { row(Self.server, value: app.credentials.isComplete ? host : "Not set") }
+            Section { ForEach(Self.reading) { row($0) } }
+            Section("Words") {
+                ForEach(Self.words) { row($0, value: $0.id == "wordbank" ? "\(app.wordbank.entries.count)" : nil) }
             }
-            .overlay {
-                if !term.isEmpty && matches.isEmpty && !lockMatches { ContentUnavailableView.search(text: term) }
+            lockSection
+            Section { ForEach(Self.device) { row($0, value: $0.id == "downloads" ? downloadsNote : nil) } }
+            Section {
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                LabeledContent("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–")
             }
-            .searchable(text: $query, isPresented: $searchOpen, prompt: "Search")
-            .searchedByKey("Search Settings", open: $searchOpen)
-            .navigationTitle("Settings")
-            .themedBackground()
-            .navigationDestination(for: Route.self) { routeDestination($0) }
+        } else {
+            let found = matches
+            if !found.isEmpty {
+                Section { ForEach(found, id: \.page.id) { row($0.page, detail: $0.options.joined(separator: ", ")) } }
+            }
+            if lockMatches { lockSection }
         }
     }
 
     private func row(_ page: SettingsPage, value: String? = nil, detail: String = "") -> some View {
-        NavigationLink { page.destination() } label: {
-            LabeledContent {
-                if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
-            } label: {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(page.title)
-                        if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        Group {
+            if split {
+                face(page, value, detail)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+            } else if app.isPad {
+                // Opened by its name, so that it stays open as the window widens.
+                Button { self.page = page.id } label: {
+                    HStack(spacing: 8) {
+                        face(page, value, detail)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                } icon: { SettingsIcon(symbol: page.symbol, color: page.color) }
+                    .foregroundStyle(Color.primary)
+                    .contentShape(Rectangle())
+                }
+            } else {
+                NavigationLink { page.destination() } label: { face(page, value, detail) }
             }
         }
         .accessibilityIdentifier("settings.\(page.id)")
+        .tag(page.id)
+    }
+
+    private func face(_ page: SettingsPage, _ value: String?, _ detail: String) -> some View {
+        LabeledContent {
+            if let value { Text(value).foregroundStyle(.secondary).lineLimit(1) }
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.title)
+                    if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+            } icon: { SettingsIcon(symbol: page.symbol, color: page.color) }
+        }
     }
 
     @ViewBuilder private var lockSection: some View {
@@ -151,6 +206,22 @@ struct SettingsView: View {
     private func setLock(_ on: Bool) {
         guard on else { app.lockEnabled = false; return }
         AppLock.turnOn(app)
+    }
+}
+
+/// The list's search and title, the same beside its page and on its own.
+private struct SettingsSearch: ViewModifier {
+    @Binding var query: String
+    @Binding var open: Bool
+    let none: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { if none { ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces)) } }
+            .searchable(text: $query, isPresented: $open, prompt: "Search")
+            .searchedByKey("Search Settings", open: $open)
+            .navigationTitle("Settings")
+            .themedBackground()
     }
 }
 

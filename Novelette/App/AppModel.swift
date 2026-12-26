@@ -460,6 +460,8 @@ final class AppModel {
     var blurNsfwCovers: Bool { didSet { defaults.set(blurNsfwCovers, forKey: "covers.blurNsfw") } }
     /// The book being read is fetched to this device once it is begun.
     var keepBooksOffline: Bool { didSet { defaults.set(keepBooksOffline, forKey: "books.keepOffline") } }
+    /// The page Settings opens at when it is next shown: one that has no place of its own in this window.
+    var settingsPage: String?
     var gridColumns: Int { didSet { defaults.set(gridColumns, forKey: "library.columns") } }
 
     /// Grid density, as in the old app: Standard and Compact pick columns per device class,
@@ -515,7 +517,7 @@ final class AppModel {
         var settings: ReaderSettings
         if testing {
             // Each tour starts on the Novels shelf, whichever shelf the last one ended on.
-            if !arguments.contains("-keepShelf") { UserDefaults.standard.removeObject(forKey: "library.shelf") }
+            if !arguments.contains("-keepShelf") { ["library.shelf", "settings.page"].forEach { UserDefaults.standard.removeObject(forKey: $0) } }
             // A test that relaunches the app passes the same -storeSuite each time to keep its data.
             let suite: String
             if let i = arguments.firstIndex(of: "-storeSuite"), i + 1 < arguments.count { suite = "uitest." + arguments[i + 1] }

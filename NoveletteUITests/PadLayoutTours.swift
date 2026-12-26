@@ -250,7 +250,138 @@ final class PadLayoutTours: ScreenshotTests {
         bothSides("for-you") { _, named in assertGrid("feed.", gap: 14, named) }
         tab("Settings").tap()
         wait("settings.connection", 10)
-        bothSides("settings") { _, _ in }
+        bothSides("settings") { _, named in
+            assertListAndPage(named)
+            XCTAssertTrue(element("settings.mode").exists, "\(named): a page is open beside the list from the start")
+        }
+        for (id, title) in [("display", "Display & Theme"), ("storage", "Storage"), ("notifications", "Notifications")] {
+            scrollTo("settings.\(id)").tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), "\(title) opens")
+            bothSides("settings-\(id)") { _, named in
+                assertListAndPage(named)
+                XCTAssertTrue(app.navigationBars[title].exists, "\(named): and stays")
+            }
+        }
+    }
+
+    /// Settings: the list on the left, its page in all the rest, neither's title under the bar of tabs.
+    private func assertListAndPage(_ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        let list = wait("settings.list").frame
+        XCTAssertEqual(list.width, 340, accuracy: 60, "\(named): the list is a column", file: file, line: line)
+        XCTAssertTrue(app.navigationBars["Settings"].exists, "\(named): with its title", file: file, line: line)
+        let page = app.collectionViews.allElementsBoundByIndex.map(\.frame).filter { $0.minX > list.midX }.max { $0.width < $1.width }
+        guard let page else { return XCTFail("\(named): no page beside the list", file: file, line: line) }
+        XCTAssertGreaterThan(page.maxX, width - 30, "\(named): the page goes to the edge", file: file, line: line)
+        let bar = app.tabBars.firstMatch
+        guard bar.exists else { return }
+        let tabs = bar.buttons.allElementsBoundByIndex.map(\.frame)
+        for title in app.navigationBars.staticTexts.allElementsBoundByIndex where title.frame.width > 0 {
+            XCTAssertFalse(tabs.contains { $0.intersects(title.frame) }, "\(named): \(title.label) is under the tabs", file: file, line: line)
+        }
+    }
+
+    // MARK: The sidebar
+
+    /// A place in the sidebar, which is a list of cells or of buttons; not the Library's own switch.
+    private func entry(_ name: String) -> XCUIElement {
+        let named = NSPredicate(format: "label == %@", name)
+        let cell = app.cells.matching(named).firstMatch
+        if cell.exists { return cell }
+        let part = app.segmentedControls.buttons[name], own = part.exists ? part.frame : .null
+        let buttons = app.buttons.matching(named)
+        return buttons.allElementsBoundByIndex.first { $0.frame != own } ?? buttons.element(boundBy: 99)
+    }
+
+    private func showSidebar(_ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard !entry("Highlights & Words").exists else { return }
+        let button = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 4), "\(named): the sidebar has its button", file: file, line: line)
+        button.tap()
+        XCTAssertTrue(entry("Highlights & Words").waitForExistence(timeout: 4), "\(named): the sidebar shows every place", file: file, line: line)
+        sleep(1)
+    }
+
+    private func shows(_ marker: String) -> Bool {
+        let e = element(marker)
+        return e.waitForExistence(timeout: 8) && waitHittable(e)
+    }
+
+    func testSidebar() throws {
+        try needsPad()
+        launch(["-aiBooks"])
+        wait("library.novel.n-ember", 15)
+        let places = [("Library", "library.novel.n-ember"), ("Books", "shelf.continue"), ("Updates", "updates.n-ember"), ("History", "history.resume.n-ember"),
+                      ("Browse", "browse.source.lanternhall"), ("Downloads", "downloads.keepReading"), ("Highlights & Words", "wordbank.kind"), ("Settings", "settings.connection")]
+        for side in sides {
+            XCUIDevice.shared.orientation = side
+            sleep(2)
+            let flat = side == .landscapeLeft, how = flat ? "on its side" : "upright"
+            for (name, marker) in places {
+                showSidebar(how)
+                XCTAssertTrue(entry(name).exists, "\(how): \(name) is in the sidebar")
+                entry(name).tap()
+                XCTAssertTrue(element(marker).waitForExistence(timeout: 10), "\(how): \(name) opens")
+                sleep(1)
+                snap("pad-sidebar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
+            }
+            showSidebar(how)
+            let tops = places.map { entry($0.0).frame.minY }
+            XCTAssertEqual(tops, tops.sorted(), "\(how): in their order, Settings last")
+        }
+        // The Library's own switch and the sidebar say the same.
+        entry("Library").tap()
+        XCTAssertTrue(shows("library.novel.n-ember"))
+        app.segmentedControls.buttons["Books"].tap()
+        XCTAssertTrue(shows("shelf.continue"))
+        sleep(1)
+        XCTAssertTrue(entry("Books").isSelected, "Books is the place now")
+        snap("pad-sidebar-switched")
+    }
+
+    /// Turned, and started again: still where one was.
+    func testPlaceIsKept() throws {
+        try needsPad()
+        let suite = "place-\(UUID().uuidString.prefix(8))"
+        launch(["-aiBooks", "-storeSuite", suite])
+        wait("library.novel.n-ember", 15)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        showSidebar("on its side")
+        entry("Highlights & Words").tap()
+        XCTAssertTrue(shows("wordbank.kind"))
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        snap("pad-place-turned-p")
+        XCTAssertTrue(shows("wordbank.kind"), "turned upright")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        XCTAssertTrue(shows("wordbank.kind"), "and back")
+        XCTAssertTrue(entry("Highlights & Words").exists, "with the sidebar out, as it was left")
+        app.terminate()
+        launch(["-aiBooks", "-storeSuite", suite, "-keepShelf"])
+        XCTAssertTrue(shows("wordbank.kind"), "and after a start")
+        snap("pad-place-again-p")
+        tab("Library").tap()
+        wait("library.novel.n-ember", 15)
+        app.segmentedControls.buttons["Books"].tap()
+        XCTAssertTrue(shows("shelf.continue"))
+        app.terminate()
+        launch(["-aiBooks", "-storeSuite", suite, "-keepShelf"])
+        XCTAssertTrue(shows("shelf.continue"), "a shelf is a place too")
+    }
+
+    /// A window as narrow as a phone: today's five tabs, and Settings a list that opens its pages.
+    func testNarrowTabs() throws {
+        try needsPad()
+        launch(["-windowWidth", "380"])
+        wait("library.novel.n-ember", 15)
+        tab("Settings").tap()
+        wait("settings.connection", 10)
+        XCTAssertFalse(element("settings.list").exists && element("settings.mode").exists, "no page beside the list")
+        snap("pad-narrow-settings")
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.kind", 8)
+        snap("pad-narrow-words")
     }
 
     /// The map keeps room for itself, with the card beside it or, where there is too little, at its foot;
@@ -314,7 +445,6 @@ final class PadLayoutTours: ScreenshotTests {
             assertRow("downloads.novel.", named)
             assertRow("downloads.keepReading", named)
         }
-        app.navigationBars.buttons.firstMatch.tap()
 
         scrollTo("settings.dictionaries").tap()
         wait("dictionaries.install.sample-en").tap()
@@ -336,7 +466,6 @@ final class PadLayoutTours: ScreenshotTests {
             wait("lookup.save").tap()
             wait("lookup.done").tap()
         }
-        app.navigationBars.buttons.firstMatch.tap()
 
         scrollTo("settings.wordbank").tap()
         wait("wordbank.entry.burning", 10)
@@ -348,7 +477,9 @@ final class PadLayoutTours: ScreenshotTests {
 
     private func assertRow(_ prefix: String, _ named: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = first(prefix).frame
-        XCTAssertLessThan(row.minX, 60, "\(named): its rows start at the left", file: file, line: line)
+        // In Settings a page is beside the list.
+        let list = element("settings.list")
+        XCTAssertLessThan(row.minX, (list.exists && list.isHittable ? list.frame.maxX : 0) + 60, "\(named): its rows start at the left", file: file, line: line)
         XCTAssertGreaterThan(row.maxX, width - 140, "\(named): and go to the right", file: file, line: line)
     }
 

@@ -495,7 +495,7 @@ final class LibraryViewController: UIViewController {
 
     /// The Library tab shows, from whichever tab was showing.
     private func comeForward() {
-        if let navigation, let tabs = navigation.tabBarController, tabs.selectedViewController !== navigation {
+        if let navigation, let tabs = RootTabBarController.current, tabs.selectedViewController !== navigation {
             tabs.selectedViewController = navigation
         }
     }
@@ -914,6 +914,9 @@ final class LibraryViewController: UIViewController {
     }
 
     // MARK: Shelves and categories
+
+    /// From the iPad's sidebar (see PadTabs).
+    func show(_ new: LibraryShelf) { if isViewLoaded { switchShelf(to: new) } else { shelf = new } }
 
     private func switchShelf(to new: LibraryShelf) {
         guard new != shelf else { return }

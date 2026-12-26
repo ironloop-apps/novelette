@@ -24,6 +24,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-uiTesting"), let i = arguments.firstIndex(of: "-windowWidth"), i + 1 < arguments.count, let width = Double(arguments[i + 1]) {
             window.frame.size.width = CGFloat(width)
+            // One as narrow as a phone is laid out as on one.
+            if width < 500 { window.traitOverrides.horizontalSizeClass = .compact }
         }
         window.rootViewController = RootTabBarController(app: app)
         self.window = window

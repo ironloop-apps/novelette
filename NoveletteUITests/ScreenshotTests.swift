@@ -89,7 +89,11 @@ class ScreenshotTests: XCTestCase {
     func scrollTo(_ id: String, up: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let e = element(id)
         // Inside a popover (iPad), swipe the popover: a swipe on the page behind closes it.
-        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        // Settings on a wide iPad is a list beside its page: its rows scroll in the list.
+        let pages = ["connection", "reader", "display", "categories", "ai", "dictionaries", "pronunciation", "wordbank",
+                     "notifications", "background", "downloads", "storage", "logs"].map { "settings.\($0)" }
+        let list = element("settings.list")
+        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : pages.contains(id) && list.exists ? list : app
         // On iPad a sheet is a card, in the middle of the screen or in its lower half: only a drag
         // that starts on it scrolls it.
         let middle = UIDevice.current.userInterfaceIdiom == .pad

@@ -513,5 +513,9 @@ final class NovelDailyTours: ScreenshotTests {
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
         }
+        // Nothing is left to close: the list and its page stay.
+        app.typeKey(.escape, modifierFlags: [])
+        sleep(1)
+        XCTAssertTrue(element("settings.connection").exists && element("settings.mode").exists, "Escape leaves Settings as it is")
     }
 }

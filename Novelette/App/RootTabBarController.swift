@@ -6,6 +6,7 @@ import UIKit
 /// screens (each with its own navigation stack) in hosting controllers, as Aidoku hosts its
 /// Settings. No SwiftUI container sits above any of them, so UIKit's navigation bars, large
 /// titles and search fields, and SwiftUI's toolbars on hosted pages, all behave as UIKit's own.
+/// On an iPad the same screens are places of a sidebar (see PadTabs).
 final class RootTabBarController: UITabBarController, UITabBarControllerDelegate {
     /// The shell on show (the app has one window), for screens that hide the tab bar.
     static weak var current: RootTabBarController?
@@ -51,13 +52,36 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Before the pages in it are laid out, so that they turn and narrow together with the window.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        if view.bounds.width > 0 { app.windowChanged(to: view.bounds.size) }
+        guard view.bounds.width > 0 else { return }
+        var size = view.bounds.size
+        // Beside the sidebar there is that much less for a page.
+        if #available(iOS 26.0, *), let pad, pad.form == .sidebar, size.width > size.height {
+            let left = contentLayoutGuide.layoutFrame.width
+            if left > 0 { size.width = min(left, size.width) }
+        }
+        app.windowChanged(to: size)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        delegate = self
         view.addSubview(AnimationProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1)))
+        if #available(iOS 18.0, *), app.isPad { setUpPlaces() } else { setUpTabs() }
+
+        readers = ReaderPresenter(app: app, root: self) { [weak self] kind, id in
+            switch kind {
+            case .chapter: return self?.library.library?.readerZoomSource(novel: id)
+            case .book: return self?.library.library?.readerZoomSource(book: id)
+            }
+        }
+        PerfProbeView.install(in: view)
+        watchDownloads()
+        watchNotices()
+    }
+
+    // MARK: The screens
+
+    private func setUpTabs() {
+        delegate = self
         var controllers: [UIViewController] = []
         for tab in Tab.allCases {
             let controller: UIViewController
@@ -74,16 +98,73 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         }
         viewControllers = controllers
         selectedIndex = Tab.library.rawValue
+    }
 
-        readers = ReaderPresenter(app: app, root: self) { [weak self] kind, id in
-            switch kind {
-            case .chapter: return self?.library.library?.readerZoomSource(novel: id)
-            case .book: return self?.library.library?.readerZoomSource(book: id)
-            }
+    private var padTabs: AnyObject?
+    @available(iOS 18.0, *)
+    private var pad: PadTabs? { padTabs as? PadTabs }
+
+    @available(iOS 18.0, *)
+    private func setUpPlaces() {
+        padTabs = PadTabs(root: self, library: library,
+                          screen: { [unowned self] place in self.screen(for: place) }, title: Self.title(of:))
+    }
+
+    private func screen(for place: AppPlace) -> UIViewController {
+        switch place {
+        case .novels, .books: return LibraryHolder(library)
+        case .updates: return hosted(UpdatesView())
+        case .history: return hosted(HistoryView())
+        case .browse: return hosted(BrowseView())
+        case .downloads: return hosted(placed(DownloadsView()))
+        case .words: return hosted(placed(WordbankView()))
+        case .settings: return hosted(SettingsView())
         }
-        PerfProbeView.install(in: view)
-        watchDownloads()
-        watchNotices()
+    }
+
+    private static func title(of place: AppPlace) -> (String, UIImage?) {
+        func named(_ title: String, _ symbol: String) -> (String, UIImage?) {
+            (title, UIImage(systemName: symbol + ".fill") ?? UIImage(systemName: symbol))
+        }
+        switch place {
+        case .novels: return named(Tab.library.title, Tab.library.symbol)
+        case .books: return named("Books", "book.closed")
+        case .updates: return named(Tab.updates.title, Tab.updates.symbol)
+        case .history: return named(Tab.history.title, Tab.history.symbol)
+        case .browse: return named(Tab.browse.title, Tab.browse.symbol)
+        case .downloads: return named("Downloads", "arrow.down.circle")
+        case .words: return named("Highlights & Words", "bookmark")
+        case .settings: return named(Tab.settings.title, Tab.settings.symbol)
+        }
+    }
+
+    /// A page of Settings as a place of its own.
+    private func placed(_ page: some View) -> some View {
+        RoutedStack { page.navigationDestination(for: Route.self) { routeDestination($0) } }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if #available(iOS 18.0, *) { pad?.appears() }
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        if #available(iOS 18.0, *) { pad?.windowTurns(to: size, with: coordinator) }
+    }
+
+    /// The screen on show, whatever holds it.
+    var shown: UIViewController? {
+        if #available(iOS 18.0, *), let pad { return pad.shown }
+        return selectedViewController
+    }
+
+    /// The Library is asked for as such (a notification's novel); on an iPad it is in a holder.
+    override var selectedViewController: UIViewController? {
+        get { super.selectedViewController }
+        set {
+            if newValue === library, #available(iOS 18.0, *), let pad { pad.openLibrary() } else { super.selectedViewController = newValue }
+        }
     }
 
     private func watchNotices() {
@@ -115,7 +196,12 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         let failed = withObservationTracking { app.downloads.failed.count } onChange: { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.watchDownloads() } }
         }
-        viewControllers?.first { $0.tabBarItem.tag == Tab.settings.rawValue }?.tabBarItem.badgeValue = failed == 0 ? nil : "\(failed)"
+        let badge = failed == 0 ? nil : "\(failed)"
+        if #available(iOS 18.0, *), pad != nil {
+            for place in [AppPlace.downloads, .settings] { tab(forIdentifier: place.rawValue)?.badgeValue = badge }
+        } else {
+            viewControllers?.first { $0.tabBarItem.tag == Tab.settings.rawValue }?.tabBarItem.badgeValue = badge
+        }
     }
 
     /// A SwiftUI tab: its screen (which holds its own navigation stack) with the app model and colours.
@@ -145,7 +231,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         var commands = Tab.allCases.map { tab in
             UIKeyCommand(title: tab.title, action: #selector(openTab(_:)), input: "\(tab.rawValue + 1)", modifierFlags: .command)
         }
-        if selectedViewController === library, library.topViewController === library.library {
+        if shown === library, library.topViewController === library.library {
             commands.append(UIKeyCommand(title: "Search Library", action: #selector(findInLibrary), input: "f", modifierFlags: .command))
         } else if let title = PageSearch.shared.current?.title ?? pageSearch?.searchBar.placeholder {
             commands.append(UIKeyCommand(title: title, action: #selector(findOnPage), input: "f", modifierFlags: .command))
@@ -181,8 +267,11 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     private var selectedStack: UINavigationController? {
-        guard let selected = selectedViewController else { return nil }
-        return selected as? UINavigationController ?? Self.navigationController(in: selected)
+        guard let selected = shown else { return nil }
+        if let stack = selected as? UINavigationController { return stack }
+        // Settings on an iPad has two, the list and its page: the one something was opened in.
+        let stacks = Self.navigationControllers(in: selected)
+        return stacks.first { $0.viewControllers.count > 1 } ?? stacks.first
     }
 
     @objc private func goBack() { selectedStack?.popViewController(animated: true) }
@@ -191,7 +280,11 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     @objc private func openTab(_ command: UIKeyCommand) {
         guard let number = command.input.flatMap(Int.init), let tab = Tab(rawValue: number - 1) else { return }
-        selectedIndex = tab.rawValue
+        if #available(iOS 18.0, *), let pad {
+            if tab == .library { pad.openLibrary() } else if let place = AppPlace(rawValue: AppPlace.tabs[tab.rawValue]) { pad.open(place) }
+        } else {
+            selectedIndex = tab.rawValue
+        }
     }
 
     // MARK: Tapping the tab on show
@@ -201,13 +294,17 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// gets the same.
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if viewController === selectedViewController, viewController is TabHostingController {
-            if viewController.tabBarItem.tag == Tab.history.rawValue, resumesFromHistory, Self.isAtRootTop(viewController) {
-                app.historyReselected += 1
-            } else {
-                Self.reselect(viewController)
-            }
+            reselected(viewController, history: viewController.tabBarItem.tag == Tab.history.rawValue)
         }
         return true
+    }
+
+    func reselected(_ screen: UIViewController, history: Bool) {
+        if history, resumesFromHistory, Self.isAtRootTop(screen) {
+            app.historyReselected += 1
+        } else {
+            Self.reselect(screen)
+        }
     }
 
     /// Settings › Display & Theme; on unless switched off, as in Aidoku.
@@ -226,7 +323,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     private static func reselect(_ tab: UIViewController) {
-        guard let stack = navigationController(in: tab) else { return }
+        guard let stack = tab as? UINavigationController ?? navigationController(in: tab) else { return }
         if stack.viewControllers.count > 1 {
             stack.popToRootViewController(animated: true)
         } else if let scroll = rootScrollView(of: stack) {
@@ -234,12 +331,10 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         }
     }
 
-    private static func navigationController(in controller: UIViewController) -> UINavigationController? {
-        for child in controller.children {
-            if let stack = child as? UINavigationController { return stack }
-            if let stack = navigationController(in: child) { return stack }
-        }
-        return nil
+    private static func navigationController(in controller: UIViewController) -> UINavigationController? { navigationControllers(in: controller).first }
+
+    private static func navigationControllers(in controller: UIViewController) -> [UINavigationController] {
+        controller.children.flatMap { child in (child as? UINavigationController).map { [$0] } ?? navigationControllers(in: child) }
     }
 
     private static func firstScrollView(in view: UIView?) -> UIScrollView? {
@@ -278,12 +373,12 @@ private final class AnimationProbe: UIView {
 
     /// The page on show: toolbar, tab bar, safe area and the first list's frame.
     private func layoutState() -> String {
-        guard let tabs = window?.rootViewController as? UITabBarController else { return "no tabs" }
+        guard let tabs = window?.rootViewController as? RootTabBarController else { return "no tabs" }
         func r(_ v: CGFloat) -> String { String(format: "%.0f", v) }
         func f(_ rect: CGRect) -> String { "\(r(rect.minY))+\(r(rect.height))" }
         var parts = ["tabBar hidden \(tabs.tabBar.isHidden) \(f(tabs.tabBar.frame))"]
         if #available(iOS 18.0, *) { parts.append("isTabBarHidden \(tabs.isTabBarHidden)") }
-        if let nav = tabs.selectedViewController as? UINavigationController, let top = nav.topViewController {
+        if let nav = tabs.shown as? UINavigationController, let top = nav.topViewController {
             parts.append("toolbar hidden \(nav.isToolbarHidden) alpha \(r(nav.toolbar.alpha * 100)) \(f(nav.toolbar.frame))")
             parts.append("page \(type(of: top)) safe bottom \(r(top.view.safeAreaInsets.bottom)) frame \(f(top.view.frame))")
             func firstList(_ v: UIView) -> UICollectionView? {

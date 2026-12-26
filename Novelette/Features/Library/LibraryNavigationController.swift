@@ -77,7 +77,7 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
     }
 
     func setTabBarHidden(_ hidden: Bool) {
-        let tabs = tabBarController as? RootTabBarController
+        let tabs = RootTabBarController.current
         // The Library shows its own selection toolbar.
         guard !(topViewController is LibraryViewController) else { tabs?.hideTabBar(hidden); return }
         // A pushed page selecting (the novel page's chapters), as Aidoku's novel page does it: the
