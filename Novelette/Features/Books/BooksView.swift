@@ -360,6 +360,8 @@ struct BookDetailView: View {
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .theories, .timeline: tool = BookTool(action)
+        // The reader's (BookActions leaves it out here).
+        case .explanation: break
         case .finish:
             Task {
                 do { try await app.setFinished(book.id, true) } catch { failure = error.localizedDescription }
@@ -784,7 +786,7 @@ final class BookAssetHandler: NSObject, WKURLSchemeHandler {
 // MARK: Reader model
 
 /// What the page reports about the current selection.
-struct BookSelection: Equatable, Identifiable {
+struct BookSelection: Equatable, Identifiable, Codable {
     var text: String
     var sentence: String
     var before: String
@@ -3428,7 +3430,7 @@ struct BookReaderView: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let model, model.offerExplain, let ask = model.ask, let ready = ask.unseenExplanation {
             AskAnswerBanner(title: "Your explanation is ready", question: ready.selection.text,
-                            view: { ask.dismissExplainBanner(); model.explain(ready.selection) }, close: { ask.dismissExplainBanner() })
+                            view: { ask.dismissExplainBanner(); model.explain(ready.selection) }, close: { ask.closeExplainBanner() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -3873,13 +3875,14 @@ struct BookReaderView: View {
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
-                               timelineReady: model.offerTimeline,
+                               timelineReady: model.offerTimeline, newExplanation: model.offerExplain && model.ask?.newExplanation != nil,
                                offline: BookOfflineState.of(model.book, in: app.books))
     }
 
     private func readerDetail(_ action: BookAction, _ model: BookReaderModel) -> String? {
         switch action {
         case .ask: return model.asking?.hasNew == true ? "New answer" : nil
+        case .explanation: return "New"
         default: return nil
         }
     }
@@ -3893,6 +3896,7 @@ struct BookReaderView: View {
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .theories, .timeline: tool = BookTool(action)
+        case .explanation: if let asked = model.ask?.newExplanation { model.explain(asked) }
         case .finish: Task { await model.markFinished() }
         case .download, .updateOffline, .retryOffline: app.books.download(model.book)
         case .cancelOffline: app.books.cancel(model.book.id)

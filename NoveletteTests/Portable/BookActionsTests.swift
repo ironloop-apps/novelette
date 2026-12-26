@@ -90,6 +90,15 @@ final class BookActionsTests: XCTestCase {
         XCTAssertTrue(BookActions.strip(reader).isEmpty, "the strip is the page's")
     }
 
+    func testAnExplanationNobodyHasOpenedIsInTheMenuUntilItIs() {
+        var reader = BookActionFacts(context: .reader, ai: allAI)
+        XCTAssertFalse(actions(reader, .understand).contains(.explanation))
+        reader.newExplanation = true
+        XCTAssertEqual(actions(reader, .understand), [.catchUp, .who, .ask, .explanation, .theories], "after Ask")
+        reader.ai.remove(.explain)
+        XCTAssertFalse(actions(reader, .understand).contains(.explanation), "switched off since")
+    }
+
     func testOfflineCopyActions() {
         XCTAssertEqual(Array(actions(page(offline: .none), .book).suffix(1)), [.download])
         XCTAssertEqual(Array(actions(page(offline: .downloading), .book).suffix(1)), [.cancelOffline])
@@ -109,7 +118,7 @@ final class BookActionsTests: XCTestCase {
 
     func testEveryActionHasWordsAndAnIcon() {
         XCTAssertEqual(BookActions.understanding.map { $0.title(started: true) },
-                       ["Catch Up", "People", "Timeline", "Ask", "My Theories", "After the Last Page"])
+                       ["Catch Up", "People", "Timeline", "Ask", "Explanation", "My Theories", "After the Last Page"])
         for action in BookAction.allCases {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)

@@ -30,6 +30,16 @@ final class BookAskSession {
     private(set) var unseen: BookAnswer? = nil
     /// An explanation that finished after the reader closed its sheet.
     private(set) var unseenExplanation: UnseenExplanation? = nil
+    /// The passage of one nobody has opened yet, for the menu. Kept across launches, as `unread` is:
+    /// asked for again, the server has it ready.
+    private(set) var newExplanation: BookSelection?
+    private var newExplanationKey: String { "explain-unread:\(bookId)" }
+
+    private func setNewExplanation(_ selection: BookSelection?) {
+        guard newExplanation != selection else { return }
+        newExplanation = selection
+        if let selection { store.write(selection, key: newExplanationKey) } else { store.remove(folder: "cache", key: newExplanationKey) }
+    }
 
     private(set) var explanations: [String: BookExplanation] = [:]
     private(set) var explanationErrors: [String: String] = [:]
@@ -65,6 +75,7 @@ final class BookAskSession {
     /// an answer not opened yet. Asks the server nothing when there is none.
     func resume() async {
         unread = store.read([String].self, key: unreadKey) ?? []
+        if newExplanation == nil { newExplanation = store.read(BookSelection.self, key: newExplanationKey) }
         guard !unread.isEmpty else { return }
         await reloadHistory()
         guard historyLoaded, !closed, !sheetOpen else { return }
@@ -242,6 +253,7 @@ final class BookAskSession {
         let key = explainKey(selection)
         if open {
             openExplainKey = key
+            if let asked = newExplanation, explainKey(asked) == key { setNewExplanation(nil) }
             if let unseen = unseenExplanation, explainKey(unseen.selection) == key {
                 dismissExplainBanner()
             }
@@ -249,6 +261,12 @@ final class BookAskSession {
             openExplainKey = nil
             if explainGlance.closed() == key, !closed, let explanation = explanations[key] { showExplainBanner(for: selection, explanation: explanation) }
         }
+    }
+
+    /// The banner's close button: read enough of it to say no.
+    func closeExplainBanner() {
+        setNewExplanation(nil)
+        dismissExplainBanner()
     }
 
     func dismissExplainBanner() {
@@ -338,10 +356,10 @@ final class BookAskSession {
 
     private func showExplainBanner(for selection: BookSelection, explanation: BookExplanation) {
         explainBannerTimer?.cancel()
+        setNewExplanation(selection)
         withAnimation(.snappy) { unseenExplanation = UnseenExplanation(selection: selection, explanation: explanation) }
         explainBannerTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
+            guard await AskAnswerBanner.hasStayed() else { return }
             withAnimation(.snappy) { self?.unseenExplanation = nil }
         }
     }
@@ -412,8 +430,7 @@ final class BookAskSession {
         bannerTimer?.cancel()
         withAnimation(.snappy) { unseen = answer }
         bannerTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
+            guard await AskAnswerBanner.hasStayed() else { return }
             withAnimation(.snappy) { self?.unseen = nil }
         }
     }
@@ -623,6 +640,13 @@ struct AskAnswerBanner: View {
     let view: () -> Void
     let close: () -> Void
 
+    /// Eight seconds have gone by, and it may go: false when it was put away meanwhile, and with
+    /// VoiceOver or Switch Control, where it takes longer to get to and stays until it is closed.
+    @MainActor static func hasStayed() async -> Bool {
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
+        return !Task.isCancelled && !UIAccessibility.isVoiceOverRunning && !UIAccessibility.isSwitchControlRunning
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -654,6 +678,7 @@ struct AskAnswerBanner: View {
             .accessibilityIdentifier("ask.banner")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: title) }
     }
 }
 

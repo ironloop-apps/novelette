@@ -288,8 +288,7 @@ final class TalkSession {
         bannerTimer?.cancel()
         withAnimation(.snappy) { unseen = turn }
         bannerTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
+            guard await AskAnswerBanner.hasStayed() else { return }
             withAnimation(.snappy) { self?.unseen = nil }
         }
     }

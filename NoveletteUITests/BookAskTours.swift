@@ -212,6 +212,31 @@ final class BookAskTours: ScreenshotTests {
         wait("explain.done").tap()
     }
 
+    /// Its banner missed, it waits in the menu until it is opened.
+    func testAMissedExplanationWaitsInTheMenu() {
+        launch(["-explainDemo", "-answersLater"])
+        openBook("b-1")
+        openReader()
+        wait("explain.done", 10).tap()
+        wait("ask.banner.view", 40)
+        XCTAssertTrue(element("ask.banner").waitForNonExistence(timeout: 20), "the banner leaves by itself")
+        showBookControls()
+        wait("book.more").tap()
+        let entry = menuItem("book.explanation", "Explanation")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "it is in the menu")
+        sleep(1)
+        snap("explain-05-menu")
+        entry.tap()
+        XCTAssertTrue(wait("explain.text", 10).exists, "and opens from there")
+        wait("explain.done").tap()
+        XCTAssertTrue(element("explain.done").waitForNonExistence(timeout: 8))
+        sleep(3)
+        showBookControls()
+        wait("book.more").tap()
+        XCTAssertTrue(menuItem("book.ask", "Ask").waitForExistence(timeout: 5))
+        XCTAssertFalse(menuItem("book.explanation", "Explanation").exists, "opened, it is gone from there")
+    }
+
     /// (e) Explain sheet opened via -explainDemo renders known people while waiting and Ask More when done.
     func testExplainDemo() {
         launch(["-explainDemo"])
