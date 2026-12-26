@@ -439,12 +439,12 @@ private struct BookShelvesBody: View {
     @State private var fallbackTool: Tool?
 
     private var shelfHeight: CGFloat {
-        titleRowHeight + ShelfLayout.coverWidth(pad: app.isPad) * 1.5 + 8 + textBlockHeight
+        titleRowHeight + ShelfLayout.coverWidth(pad: app.roomy) * 1.5 + 8 + textBlockHeight
     }
 
     var body: some View {
         let shelves = app.shelves
-        let pad = app.isPad
+        let pad = app.roomy
         VStack(alignment: .leading, spacing: ShelfLayout.gap) {
             if !shelves.continueShown.isEmpty {
                 shelf("Continue Reading", byAI: false, model: nil, id: "shelf.continue") {

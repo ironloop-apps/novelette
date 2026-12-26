@@ -1,9 +1,32 @@
 import Foundation
 
+/// What the app's window has room for: its real width and the reader's text size decide, not the kind of
+/// device. Half an iPad's screen still counts as "regular" to the system, with room for hardly more than a phone.
+struct PageRoom: Hashable, Sendable {
+    /// The window's; 0 on an iPhone, which has a layout of its own.
+    var width: Double
+    /// How much larger than standard the reader has the text.
+    var scale: Double
+
+    /// A large cover with the title and the buttons beside it.
+    var wide: Bool { width - PageShape.margin * 2 - PageShape.cover >= PageShape.title * max(1, scale) }
+
+    /// What there is to read has a half of its own.
+    func besides(hasText: Bool) -> Bool { wide && PageShape.besides(width: width - PageShape.margin * 2, scale: scale, hasText: hasText) }
+
+    /// Whether an iPad's window is wider than a phone: larger covers, and columns in place of one list.
+    static func roomy(_ width: Double) -> Bool { width >= 600 }
+}
+
 /// How a book's and a novel's own page is laid out on a wide screen. One rule for both, so the two
 /// stay siblings: the cover with the title and the buttons beside it, and what there is to read about
 /// it next to those where the window is wide enough, under them where it isn't.
 enum PageShape {
+    static let margin: Double = 20
+    /// The large cover and the gap to the title.
+    static let cover: Double = 248
+    /// The title and two buttons need this much at the standard text size.
+    static let title: Double = 360
     /// The gap between the two halves.
     static let gap: Double = 44
     /// A half narrower than this has no room for a large cover and two buttons beside it.

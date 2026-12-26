@@ -17,7 +17,7 @@ struct NovelDetailView: View {
 
 struct NovelDetailPage: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Room private var room: PageRoom
     /// Opens genres and related novels in whichever stack this page is in (the Library's is UIKit).
     @Environment(\.router) private var router
     /// This page's cover as the reader's zoom source: Read and Continue open out of it.
@@ -409,7 +409,7 @@ struct NovelDetailPage: View {
 
     /// iPad: a larger cover with the title and the buttons beside it, as in Books,
     /// instead of a phone-width button stretched across the screen.
-    private var wide: Bool { sizeClass == .regular }
+    private var wide: Bool { room.wide }
 
     @ViewBuilder private var header: some View {
         if wide {
@@ -1089,7 +1089,6 @@ private struct CoverPreview: ViewModifier {
 /// just one row for these so the chapter list starts near the top.
 struct RelatedNovelsPage: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     let linked: [LinkedNovel]
     let related: [NovelSummary]
@@ -1113,7 +1112,7 @@ struct RelatedNovelsPage: View {
 
     /// On iPad the grid's own covers, as in Browse; on iPhone small ones, three or four to a row.
     private var columns: [GridItem] {
-        app.isPad ? app.gridItems(narrow: sizeClass != .regular) : [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)]
+        app.roomy ? app.gridItems : [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 14, alignment: .top)]
     }
 
     @ViewBuilder private func section(_ heading: String, _ items: [Item]) -> some View {

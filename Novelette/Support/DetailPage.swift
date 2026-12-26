@@ -14,10 +14,12 @@ struct ReadButtonLabel: View {
     let title: String
     let wide: Bool
     @ScaledMetric(relativeTo: .body) private var widest: CGFloat = 260
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         if wide {
-            Label(title, systemImage: "book.fill").lineLimit(1).minimumScaleFactor(0.75)
+            // At the largest sizes on two lines rather than without its chapter.
+            Label(title, systemImage: "book.fill").lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                 .frame(maxWidth: widest).padding(.vertical, 6)
         } else {
             Label(title, systemImage: "book.fill")

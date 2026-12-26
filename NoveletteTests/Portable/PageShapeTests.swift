@@ -22,6 +22,20 @@ final class PageShapeTests: XCTestCase {
         XCTAssertTrue(beside(1210, scale: 0.8), "small text doesn't make a half narrower")
     }
 
+    /// The large cover wherever a title and two buttons fit beside it, whatever the system calls the window.
+    func testALargeCoverNeedsRoomForTheTitle() {
+        func wide(_ width: Double, _ scale: Double = 1) -> Bool { PageRoom(width: width, scale: scale).wide }
+        for width in [1376, 1210, 1032, 834, 678] { XCTAssertTrue(wide(Double(width)), "\(width)") }
+        XCTAssertFalse(wide(561), "half of an 11 inch iPad")
+        XCTAssertFalse(wide(375), "a third of the screen")
+        XCTAssertFalse(wide(0), "iPhone")
+        XCTAssertTrue(wide(1032, 1.94), "13 inch upright with large text")
+        XCTAssertFalse(wide(678, 1.94), "half of the screen with large text")
+        XCTAssertTrue(PageRoom(width: 1376, scale: 1).besides(hasText: true))
+        XCTAssertFalse(PageRoom(width: 1032, scale: 1).besides(hasText: true))
+        XCTAssertTrue(PageRoom.roomy(678)); XCTAssertFalse(PageRoom.roomy(438))
+    }
+
     /// Nothing to read: no empty half.
     func testNoEmptyHalf() {
         XCTAssertFalse(PageShape.besides(width: 1336, scale: 1, hasText: false))

@@ -48,6 +48,12 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Before the pages in it are laid out, so that they turn and narrow together with the window.
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if view.bounds.width > 0 { app.windowChanged(to: view.bounds.size) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self

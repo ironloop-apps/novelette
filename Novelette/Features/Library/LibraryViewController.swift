@@ -246,7 +246,7 @@ final class LibraryViewController: UIViewController {
     /// The shelves' height in the header row: only on the Books shelf, and not while searching or filtering.
     private func shelvesHeight() -> CGFloat {
         guard shelf == .books, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
-        return ShelfLayout.height(app.shelves, pad: app.isPad, traits: traitCollection)
+        return ShelfLayout.height(app.shelves, pad: app.roomy, traits: traitCollection)
     }
 
     private func openDiscoverAll() {
@@ -460,7 +460,7 @@ final class LibraryViewController: UIViewController {
             _ = app.shelves.revision
             // Everything the shelves' height depends on. `revision` alone came a server call after new
             // shelves were drawn, and the header stayed too short for them until then.
-            _ = ShelfLayout.height(app.shelves, pad: app.isPad, traits: traitCollection)
+            _ = ShelfLayout.height(app.shelves, pad: app.roomy, traits: traitCollection)
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

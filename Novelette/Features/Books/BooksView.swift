@@ -61,7 +61,7 @@ private struct BookConfirmations: ViewModifier {
 
 struct BookDetailView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Room private var room: PageRoom
     @Environment(\.router) private var router
     /// This page's cover as the book's zoom source.
     @State private var zoomSource = UUID().uuidString
@@ -239,7 +239,7 @@ struct BookDetailView: View {
 
     /// iPad: a large cover with the title and the buttons beside it, and the description next to them
     /// or below, as on a novel's page.
-    private var wide: Bool { sizeClass == .regular }
+    private var wide: Bool { room.wide }
 
     /// An unopened book's description comes with the lines over it, not to be pushed down by them.
     private var described: Bool { started || opened != nil }

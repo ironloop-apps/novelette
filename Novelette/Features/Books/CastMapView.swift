@@ -107,31 +107,6 @@ private struct MapSheetSize: ViewModifier {
     }
 }
 
-/// Says how large the window is, now and when it turns.
-private struct WindowSize: UIViewRepresentable {
-    let changed: (CGSize) -> Void
-
-    @MainActor static var now: CGSize {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow?.bounds.size ?? CGSize(width: 820, height: 1180)
-    }
-
-    func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ view: Probe, context: Context) { view.changed = changed }
-
-    final class Probe: UIView {
-        var changed: ((CGSize) -> Void)?
-        private var last = CGSize.zero
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let size = window?.bounds.size, size != last else { return }
-            last = size
-            DispatchQueue.main.async { [weak self] in self?.changed?(size) }
-        }
-    }
-}
-
 /// The cast with its groups, worked out once for as long as the map is open.
 struct MapCast: Sendable {
     var cast: Cast

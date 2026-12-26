@@ -42,7 +42,7 @@ struct DiscoverAllView: View {
                 DiscoverIdeas(sections: sections, rest: rest, attribution: attribution(picks)) { book, note, whole in
                     row(book, note: note, whole: whole)
                 }
-            } else if app.isPad {
+            } else if app.roomy {
                 // In columns too: one long row to a book left most of an iPad's width empty.
                 DiscoverIdeas(sections: filtering || picks.isEmpty ? [] : [DiscoverSection(id: "picks", title: "Top Picks", groups: [.init(idea: nil, books: picks)])],
                               rest: rest, restTitle: restTitle(rest), refresh: !filtering,

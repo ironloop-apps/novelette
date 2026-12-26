@@ -472,13 +472,24 @@ final class AppModel {
     var customColumnsPhone: Int { didSet { defaults.set(customColumnsPhone, forKey: "grid.custom.phone") } }
     var customColumnsPad: Int { didSet { defaults.set(customColumnsPad, forKey: "grid.custom.pad") } }
 
+    /// The device. For what fits, ask `roomy` or `Room`: the window may be a part of its screen.
     var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// How wide the window is, and on an iPad whether that is more than a phone's width.
+    private(set) var windowWidth: CGFloat = WindowSize.now.width
+    private(set) var roomy: Bool = UIDevice.current.userInterfaceIdiom == .pad
+
+    func windowChanged(to size: CGSize) {
+        if windowWidth != size.width { windowWidth = size.width }
+        let roomy = isPad && PageRoom.roomy(Double(size.width))
+        if self.roomy != roomy { self.roomy = roomy }
+    }
 
     /// The columns of the novel grids in SwiftUI (Browse, search, listings, related novels). On iPad as
     /// many as the window has room for, near enough the Library's own number (CoverLayout.columns).
-    /// `narrow`: the window is no wider than a phone, where the number chosen for the whole screen would
-    /// leave covers too small to look at.
-    func gridItems(narrow: Bool) -> [GridItem] {
+    /// In a window no wider than a phone, the number chosen for the whole screen would leave covers too
+    /// small to look at.
+    var gridItems: [GridItem] {
         func fixed(_ count: Int) -> [GridItem] {
             Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
         }
@@ -486,7 +497,7 @@ final class AppModel {
         switch gridDensity {
         case .standard: return isPad ? fitting(160) : fixed(2)
         case .compact: return isPad ? fitting(132) : fixed(3)
-        case .custom: return isPad ? fixed(narrow ? min(customColumnsPad, 4) : customColumnsPad) : fixed(customColumnsPhone)
+        case .custom: return isPad ? fixed(roomy ? customColumnsPad : min(customColumnsPad, 4)) : fixed(customColumnsPhone)
         }
     }
 

@@ -39,9 +39,9 @@ struct HistoryView: View {
                             }
                         }
                     } header: {
-                        if app.isPad { Text(dayLabel(day)).font(.headline).foregroundStyle(.primary) } else { Text(dayLabel(day)) }
+                        if app.roomy { Text(dayLabel(day)).font(.headline).foregroundStyle(.primary) } else { Text(dayLabel(day)) }
                     }
-                    .listSectionSeparator(app.isPad ? .hidden : .automatic)
+                    .listSectionSeparator(app.roomy ? .hidden : .automatic)
                 }
                 if hasMore {
                     ProgressView().frame(maxWidth: .infinity)
@@ -49,7 +49,7 @@ struct HistoryView: View {
                         .task(id: page) { await load(page: page + 1) }
                 }
             }
-            .modifier(HistoryStyle(pad: app.isPad))
+            .modifier(HistoryStyle(pad: app.roomy))
             .overlay {
                 if !loaded { ProgressView() }
                 else if groups.isEmpty {
@@ -124,7 +124,7 @@ struct HistoryView: View {
         HStack(spacing: 12) {
             RowLink(route: .novel(id: g.novelId, title: g.novelTitle)) {
                 HStack(spacing: 12) {
-                    Color.clear.frame(width: app.isPad ? 48 : 40, height: app.isPad ? 72 : 60)
+                    Color.clear.frame(width: app.roomy ? 48 : 40, height: app.roomy ? 72 : 60)
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         // Resuming, or a chapter of this day, opens the reader out of this cover.

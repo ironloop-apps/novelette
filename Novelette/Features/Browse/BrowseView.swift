@@ -29,8 +29,7 @@ struct BrowseView: View {
 
     enum Segment: String, CaseIterable { case sources = "Sources", forYou = "For You", genres = "Genres" }
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         RoutedStack {
@@ -282,8 +281,7 @@ struct SourceListingView: View {
     /// The search the items are for; empty while showing a listing.
     @State private var term = ""
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         ScrollView {
@@ -410,8 +408,7 @@ struct NovelFeed: View {
     @State private var loading = false
     @State private var error: String?
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    private var columns: [GridItem] { app.gridItems(narrow: sizeClass != .regular) }
+    private var columns: [GridItem] { app.gridItems }
 
     var body: some View {
         ScrollView {
