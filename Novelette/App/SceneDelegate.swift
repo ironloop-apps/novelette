@@ -20,6 +20,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.app = app
 
         let window = UIWindow(windowScene: scene)
+        // The tours can't put the app beside another one: they ask for a window as narrow as that.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-uiTesting"), let i = arguments.firstIndex(of: "-windowWidth"), i + 1 < arguments.count, let width = Double(arguments[i + 1]) {
+            window.frame.size.width = CGFloat(width)
+        }
         window.rootViewController = RootTabBarController(app: app)
         self.window = window
         applyAppearance()

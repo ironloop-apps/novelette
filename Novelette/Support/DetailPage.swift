@@ -28,65 +28,78 @@ struct ReadButtonLabel: View {
     }
 }
 
-/// The top of a wide page: `head` (the cover, the title, the buttons) with `text` beside it, `tools`
-/// under both; or one under the other, the tools before the text, where the window is too narrow for
-/// two halves (see PageShape). One layout for both shapes: turning the iPad moves the parts, none is
-/// made anew.
-struct DetailColumns<Head: View, Tools: View, Words: View>: View {
-    /// Whether there is, or is about to be, enough to read for a half of its own.
+/// The top of a wide page. The cover stands at the left, and the title with the buttons starts beside it.
+/// What there is to read has the other half of a window that is wide enough for two; in a narrower one
+/// it goes on under the buttons, still beside the cover, so that it ends at the page's edge with lines
+/// that can be read. `tools` and, there, `tags` reach over the whole width under all of it. One layout for
+/// both shapes: turning the iPad moves the parts, none is made anew.
+struct DetailColumns<Cover: View, Info: View, Words: View, Lines: View, Tools: View, Tags: View>: View {
+    @Room private var room: PageRoom
+    /// Whether there is something to read for a half of its own.
     let hasText: Bool
-    let margin: CGFloat
-    @ViewBuilder let head: Head
-    /// Reaches from edge to edge.
-    @ViewBuilder let tools: Tools
+    @ViewBuilder let cover: Cover
+    /// A spacer in it keeps the buttons at the cover's foot.
+    @ViewBuilder let info: Info
     @ViewBuilder let text: Words
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    /// A few lines that may come late: under what is read by then.
+    @ViewBuilder let lines: Lines
+    @ViewBuilder let tools: Tools
+    @ViewBuilder let tags: Tags
 
     var body: some View {
-        DetailColumnsLayout(hasText: hasText, margin: margin, scale: scale) {
-            VStack(alignment: .leading, spacing: 14) { head }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 14) { tools }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 14) { text }.frame(maxWidth: .infinity, alignment: .leading)
+        DetailColumnsLayout(hasText: hasText, room: room) {
+            part { cover }
+            part { info }
+            part { text }
+            part { lines }
+            part { tools }
+            part { tags }
         }
+    }
+
+    private func part<Part: View>(@ViewBuilder _ content: () -> Part) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct DetailColumnsLayout: Layout {
     let hasText: Bool
-    let margin: CGFloat
-    let scale: CGFloat
-    private let spacing: CGFloat = 20
+    let room: PageRoom
 
-    /// Where head, tools and text go in `width`, and the height of it all.
+    /// Where the parts go in `width`, and the height of it all.
     private func arrange(_ width: CGFloat, _ parts: Subviews) -> (frames: [CGRect], height: CGFloat) {
-        guard parts.count == 3 else { return ([], 0) }
+        guard parts.count == 6 else { return ([], 0) }
+        let margin = CGFloat(PageShape.margin), art = DetailPage.cover(wide: true).width, title = CGFloat(PageShape.cover)
         let inner = max(0, width - margin * 2)
-        func height(_ i: Int, _ width: CGFloat) -> CGFloat { parts[i].sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
-        if PageShape.besides(width: Double(inner), scale: Double(scale), hasText: hasText) {
-            let gap = CGFloat(PageShape.gap), half = (inner - gap) / 2
-            let head = height(0, half), text = height(2, half), tools = height(1, width)
-            let top = max(head, text)
-            return ([CGRect(x: margin, y: 0, width: half, height: head),
-                     CGRect(x: 0, y: top + spacing, width: width, height: tools),
-                     CGRect(x: margin + half + gap, y: 0, width: half, height: text)],
-                    top + (tools > 0 ? spacing + tools : 0))
+        func height(_ i: Int, _ width: CGFloat) -> CGFloat { parts[i].sizeThatFits(ProposedViewSize(width: max(0, width), height: nil)).height }
+        /// Under `y`, if there is anything of it.
+        func under(_ y: CGFloat, _ height: CGFloat, _ gap: CGFloat = 14) -> (y: CGFloat, end: CGFloat) { height > 0 ? (y + gap, y + gap + height) : (y, y) }
+        let cover = height(0, art)
+        if PageRoom(width: Double(width), scale: room.scale).besides(hasText: hasText) {
+            let gap = CGFloat(PageShape.gap), half = (inner - gap) / 2, right = margin + half + gap
+            let head = max(cover, height(1, half - title)), text = height(2, half)
+            let lines = under(head, height(3, half)), tags = under(text, height(5, half))
+            let tools = under(max(lines.end, tags.end), height(4, width), 20)
+            return ([rect(margin, 0, art, cover), rect(margin + title, 0, half - title, head), rect(right, 0, half, text),
+                     rect(margin, lines.y, half, lines.end - lines.y), rect(0, tools.y, width, tools.end - tools.y),
+                     rect(right, tags.y, half, tags.end - tags.y)], tools.end)
         }
-        let line = CGFloat(PageShape.text(width: Double(inner), scale: Double(scale)))
-        let head = height(0, inner), tools = height(1, width), text = height(2, line)
-        var y = head
-        let toolsY = y + (tools > 0 ? spacing : 0)
-        y = toolsY + tools
-        let textY = y + (text > 0 ? spacing : 0)
-        return ([CGRect(x: margin, y: 0, width: inner, height: head),
-                 CGRect(x: 0, y: toolsY, width: width, height: tools),
-                 CGRect(x: margin, y: textY, width: line, height: text)],
-                textY + text)
+        let beside = max(0, inner - title), least = height(1, beside)
+        // With nothing under them the buttons stand at the cover's foot.
+        let info = hasText ? least : max(cover, least)
+        let text = under(info, height(2, beside)), lines = under(text.end, height(3, beside))
+        let tools = under(max(cover, lines.end), height(4, width), 20), tags = under(tools.end, height(5, inner), 20)
+        return ([rect(margin, 0, art, cover), rect(margin + title, 0, beside, info), rect(margin + title, text.y, beside, text.end - text.y),
+                 rect(margin + title, lines.y, beside, lines.end - lines.y), rect(0, tools.y, width, tools.end - tools.y),
+                 rect(margin, tags.y, inner, tags.end - tags.y)], tags.end)
     }
 
+    private func rect(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        // Asked for its least, best or greatest width, it says a phone's: it takes what it is given.
+        // Asked for its least, best or greatest width it takes what it is given, and is as tall as in the window.
         let width = proposal.width.map { $0.isFinite ? $0 : 0 } ?? 0
-        return CGSize(width: width, height: arrange(width > 0 ? width : 390, subviews).height)
+        return CGSize(width: width, height: arrange(width > 0 ? width : CGFloat(room.width), subviews).height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -94,6 +107,24 @@ private struct DetailColumnsLayout: Layout {
             part.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                        proposal: ProposedViewSize(width: frame.width, height: frame.height))
         }
+    }
+}
+
+/// A heading and what belongs to it further down a wide page, in the columns of its top.
+struct DetailColumnsRow<Content: View>: View {
+    @Room private var room: PageRoom
+    let title: String
+    let hasText: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let halves = room.besides(hasText: hasText)
+        HStack(alignment: .top, spacing: halves ? CGFloat(PageShape.gap) : DetailPage.gap(wide: true)) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                .frame(minWidth: halves ? nil : DetailPage.cover(wide: true).width, maxWidth: halves ? .infinity : DetailPage.cover(wide: true).width, alignment: .leading)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -426,7 +426,17 @@ enum Sample {
     ]
 
     /// The extra books (a series' second volume, two unread ones) come only with `-aiBooks`.
-    static let books: [J] = baseBooks + (ProcessInfo.processInfo.arguments.contains("-aiBooks") ? SampleExtras.extraBooks : [])
+    /// `-longText`: with descriptions as long as real ones.
+    static let books: [J] = {
+        let arguments = ProcessInfo.processInfo.arguments
+        let all = baseBooks + (arguments.contains("-aiBooks") ? SampleExtras.extraBooks : [])
+        guard arguments.contains("-longText"), let long = novels.first(where: { $0.id == "n-ember" })?.blurb else { return all }
+        return all.map { book in
+            var book = book
+            if book["description"] != nil { book["description"] = long }
+            return book
+        }
+    }()
 
     private static let gap: Double? = {
         let args = ProcessInfo.processInfo.arguments

@@ -47,8 +47,9 @@ final class PadLayoutTours: ScreenshotTests {
     }
 
     /// The top of a book's or a novel's page.
-    private func assertPage(cover: String, title: String, read: String, text: String, _ flat: Bool, _ named: String,
+    private func assertPage(cover: String, title: String, read: String, text: String, _ flat: Bool, _ named: String, width: CGFloat? = nil,
                             file: StaticString = #filePath, line: UInt = #line) {
+        let width = width ?? self.width
         let art = wait(cover).frame, name = wait(title).frame, button = wait(read).frame, words = wait(text).frame
         XCTAssertEqual(art.minX, margin, accuracy: 3, "\(named): the cover starts at the Library's edge", file: file, line: line)
         XCTAssertGreaterThan(art.width, 200, "\(named): a cover for an iPad", file: file, line: line)
@@ -59,10 +60,12 @@ final class PadLayoutTours: ScreenshotTests {
             XCTAssertGreaterThan(words.minX, width / 2, "\(named): the description has the other half", file: file, line: line)
             XCTAssertLessThan(words.minY, art.midY, "\(named): from the top", file: file, line: line)
         } else {
-            XCTAssertEqual(words.minX, margin, accuracy: 3, "\(named): the description starts at the edge", file: file, line: line)
-            XCTAssertGreaterThan(words.minY, art.maxY, "\(named): under the cover", file: file, line: line)
+            XCTAssertEqual(words.minX, name.minX, accuracy: 3, "\(named): the description goes on under the title, beside the cover", file: file, line: line)
+            XCTAssertGreaterThan(words.minY, button.maxY, "\(named): under the buttons", file: file, line: line)
+            // Lines end at a word, not at the edge itself.
+            XCTAssertGreaterThan(words.maxX, width - margin - 90, "\(named): and to the page's edge: no empty band beside it", file: file, line: line)
         }
-        XCTAssertLessThan(words.width, 800, "\(named): its lines can still be read", file: file, line: line)
+        XCTAssertLessThan(words.width, 760, "\(named): its lines can still be read", file: file, line: line)
     }
 
     func testShelves() throws {
@@ -87,14 +90,17 @@ final class PadLayoutTours: ScreenshotTests {
 
     func testBookPage() throws {
         try needsPad()
-        launch(["-aiBooks"])
+        launch(["-aiBooks", "-longText"])
         wait("library.shelf", 10)
         app.segmentedControls.buttons["Books"].tap()
-        for book in ["b-1", "b-2"] {
+        for book in ["b-1", "b-2", "b-3"] {
             scrollTo("book.\(book)").tap()
             wait("bookdetail.title")
             sleep(2)
             bothSides("book-\(book)") { flat, named in
+                if element("bookdetail.tags").exists {
+                    XCTAssertEqual(element("bookdetail.tags").frame.maxX, width - margin, accuracy: 3, "\(named): the tags go to the edge")
+                }
                 if element("bookdetail.description").exists {
                     assertPage(cover: "bookdetail.cover", title: "bookdetail.title", read: "bookdetail.read", text: "bookdetail.description", flat, named)
                 } else {
@@ -121,10 +127,58 @@ final class PadLayoutTours: ScreenshotTests {
         bothSides("related") { _, _ in }
     }
 
-    /// With large text the description goes back under the cover, and the buttons keep their words.
+    /// An unopened book: what there is to read about it is there at once, and nothing of it moves when the
+    /// slower answers come.
+    func testUnopenedBookDoesNotMove() throws {
+        try needsPad()
+        launch(["-aiBooks", "-longText", "-slowNetwork"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        wait("library.shelf", 20)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-3").tap()
+        let words = wait("bookdetail.description", 10), title = wait("bookdetail.title")
+        sleep(1)
+        let before = (words.frame, title.frame, wait("bookdetail.cover").frame)
+        snap("pad-unopened-early")
+        XCTAssertGreaterThan(before.0.minX, width / 2, "the other half isn't empty")
+        sleep(5)
+        XCTAssertEqual(words.frame.minX, before.0.minX, accuracy: 1)
+        XCTAssertEqual(words.frame.minY, before.0.minY, accuracy: 1)
+        XCTAssertEqual(title.frame.minY, before.1.minY, accuracy: 1)
+        XCTAssertEqual(wait("bookdetail.cover").frame, before.2)
+        snap("pad-unopened-late")
+    }
+
+    /// Beside another app: as much as fits, and nothing past the window's edge.
+    func testNarrowWindow() throws {
+        try needsPad()
+        for size: CGFloat in [678, 507] {
+            launch(["-aiBooks", "-longText", "-windowWidth", "\(Int(size))"])
+            wait("library.shelf", 10)
+            app.segmentedControls.buttons["Books"].tap()
+            wait("shelf.continue", 15)
+            sleep(1)
+            snap("pad-window-\(Int(size))-library")
+            XCTAssertEqual(first("shelf.continue.").frame.width, size > 600 ? 160 : 96, accuracy: 4, "\(size): the shelf's covers")
+            scrollTo("book.b-1").tap()
+            wait("bookdetail.title")
+            sleep(2)
+            snap("pad-window-\(Int(size))-book")
+            if size > 600 {
+                assertPage(cover: "bookdetail.cover", title: "bookdetail.title", read: "bookdetail.read", text: "bookdetail.description", false, "\(size)", width: size)
+            } else {
+                XCTAssertLessThan(wait("bookdetail.cover").frame.width, 130, "\(size): the phone's cover")
+                XCTAssertGreaterThan(wait("bookdetail.read").frame.minY, element("bookdetail.cover").frame.maxY - 4, "\(size): and the buttons under it")
+            }
+            XCTAssertLessThan(wait("bookdetail.goto").frame.maxX, size, "\(size): both buttons are in the window")
+            app.terminate()
+        }
+    }
+
+    /// With large text the description goes back under the buttons, and those keep their words.
     func testLargeText() throws {
         try needsPad()
-        launch(["-aiBooks", "-readerTheme", "sepia", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        launch(["-aiBooks", "-longText", "-readerTheme", "sepia", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         wait("library.shelf", 10)
         app.segmentedControls.buttons["Books"].tap()
         scrollTo("book.b-1").tap()
@@ -135,6 +189,9 @@ final class PadLayoutTours: ScreenshotTests {
             XCTAssertGreaterThan(read.minX, cover.maxX - 4, named)
             XCTAssertLessThan(go.maxX, width, "\(named): both buttons are on the screen")
             XCTAssertFalse(read.intersects(go.insetBy(dx: 1, dy: 1)), named)
+            let words = wait("bookdetail.description").frame
+            XCTAssertEqual(words.minX, wait("bookdetail.title").frame.minX, accuracy: 3, "\(named): one column under the other")
+            XCTAssertGreaterThan(words.maxX, width - margin - 160, "\(named): no empty band")
         }
     }
 

@@ -237,11 +237,11 @@ struct BookDetailView: View {
 
     // MARK: The page's rows
 
-    /// iPad: a large cover with the title and the buttons beside it, and the description next to them
-    /// or below, as on a novel's page.
+    /// iPad: a large cover with the title and the buttons beside it, and the description next to or
+    /// under those, as on a novel's page (DetailColumns).
     private var wide: Bool { room.wide }
 
-    /// An unopened book's description comes with the lines over it, not to be pushed down by them.
+    /// iPhone: an unopened book's description comes with the lines over it, not to be pushed down by them.
     private var described: Bool { started || opened != nil }
 
     @ViewBuilder private var phonePage: some View {
@@ -282,11 +282,22 @@ struct BookDetailView: View {
         }
     }
 
+    private var hasText: Bool { !(book.description ?? "").isEmpty }
+
     @ViewBuilder private var widePage: some View {
         Section {
-            DetailColumns(hasText: !(book.description ?? "").isEmpty, margin: ShelfMetrics.margin) {
-                about
-                firstLines.frame(maxWidth: CGFloat(PageShape.line), alignment: .leading)
+            DetailColumns(hasText: hasText) {
+                cover
+            } info: {
+                info
+            } text: {
+                // At once: what comes late is under it here, or in the other column.
+                if let description = book.description, !description.isEmpty {
+                    NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: true,
+                                     lines: room.besides(hasText: true) ? nil : 5, id: "bookdetail.description") { expanded.toggle() }
+                }
+            } lines: {
+                firstLines
             } tools: {
                 if !strip.isEmpty { BookToolStrip(actions: strip, open: perform) }
                 Group {
@@ -294,14 +305,8 @@ struct BookDetailView: View {
                     if hasEnding { EndingRow { showAfterword = true } }
                 }
                 .padding(.horizontal, ShelfMetrics.margin)
-            } text: {
-                if described {
-                    if let description = book.description, !description.isEmpty {
-                        NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: true,
-                                         id: "bookdetail.description") { expanded.toggle() }
-                    }
-                    if hasTags { tagsRow }
-                }
+            } tags: {
+                if described, hasTags { tagsRow }
             }
             .listRowInsets(EdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0))
             .listRowSeparator(.hidden)
@@ -311,41 +316,49 @@ struct BookDetailView: View {
         if described { late }
     }
 
-    /// The cover, the title and how far it is read; on a wide page the buttons with them.
+    /// iPhone: the cover, the title and how far it is read.
     private var about: some View {
-        HStack(alignment: .top, spacing: DetailPage.gap(wide: wide)) {
-            let cover = DetailPage.cover(wide: wide)
-            Color.clear.frame(width: cover.width, height: cover.height)
-                .overlay { CoverImage(url: book.cover, title: book.title) }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .readerZoomSource(zoomSource)
-                .coverZoomSource(coverZoom)
-                .onTapGesture { showCover = true }
-                .accessibilityIdentifier("bookdetail.cover")
-                .accessibilityLabel("View cover image")
-                .accessibilityAddTraits(.isButton)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(book.title).font(wide ? .title.weight(.bold) : .title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
-                if let author = book.author { Text(author).font(wide ? .title3 : .subheadline).foregroundStyle(.secondary) }
-                if let series = book.seriesTitle {
-                    Text(book.seriesIndex.map { "\(series) · Book \($0.chapterLabel)" } ?? series)
-                        .font(wide ? .subheadline : .caption).foregroundStyle(.secondary)
-                }
-                if book.finished == true {
-                    Label("Finished", systemImage: "checkmark.circle.fill").font(wide ? .subheadline : .caption).foregroundStyle(.green)
-                } else if let p = book.totalProgression {
-                    ProgressView(value: p) { Text("\(Int(p * 100))% read").font(wide ? .subheadline : .caption) }
-                        .frame(maxWidth: wide ? 420 : nil)
-                }
-                offlineStatus
-                if wide {
-                    Spacer(minLength: 12)
-                    buttons
-                }
-            }
-            .frame(maxHeight: wide ? .infinity : nil, alignment: .top)
+        HStack(alignment: .top, spacing: DetailPage.gap(wide: false)) {
+            cover
+            info
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var cover: some View {
+        let size = DetailPage.cover(wide: wide)
+        return Color.clear.frame(width: size.width, height: size.height)
+            .overlay { CoverImage(url: book.cover, title: book.title) }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .readerZoomSource(zoomSource)
+            .coverZoomSource(coverZoom)
+            .onTapGesture { showCover = true }
+            .accessibilityIdentifier("bookdetail.cover")
+            .accessibilityLabel("View cover image")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    /// The title and how far it is read; on a wide page the buttons with them.
+    private var info: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(book.title).font(wide ? .title.weight(.bold) : .title3.weight(.bold)).accessibilityIdentifier("bookdetail.title")
+            if let author = book.author { Text(author).font(wide ? .title3 : .subheadline).foregroundStyle(.secondary) }
+            if let series = book.seriesTitle {
+                Text(book.seriesIndex.map { "\(series) · Book \($0.chapterLabel)" } ?? series)
+                    .font(wide ? .subheadline : .caption).foregroundStyle(.secondary)
+            }
+            if book.finished == true {
+                Label("Finished", systemImage: "checkmark.circle.fill").font(wide ? .subheadline : .caption).foregroundStyle(.green)
+            } else if let p = book.totalProgression {
+                ProgressView(value: p) { Text("\(Int(p * 100))% read").font(wide ? .subheadline : .caption) }
+                    .frame(maxWidth: wide ? 420 : nil)
+            }
+            offlineStatus
+            if wide {
+                Spacer(minLength: 12)
+                buttons
+            }
+        }
     }
 
     private var buttons: some View {
@@ -393,19 +406,25 @@ struct BookDetailView: View {
         if offersBefore, let opened, let before {
             let late = opened.late(before.before), working = before.working && before.before?.isReady != true
             if working || late.written || !late.facts.isEmpty {
-                Section("What Kind of Read") {
-                    BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working)
-                        .frame(maxWidth: wide ? CGFloat(PageShape.line) : nil, alignment: .leading)
-                        .listRowSeparator(.hidden)
+                let lines = BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working)
+                if wide {
+                    Section { DetailColumnsRow(title: "What Kind of Read", hasText: hasText) { lines }.listRowInsets(rowInsets).listRowSeparator(.hidden) }
+                } else {
+                    Section("What Kind of Read") { lines.listRowSeparator(.hidden) }
                 }
             }
         }
     }
 
+    /// A wide page's margins, for the rows under its top.
+    private var rowInsets: EdgeInsets { EdgeInsets(top: 12, leading: ShelfMetrics.margin, bottom: 12, trailing: ShelfMetrics.margin) }
+
     private var offersEarlier: Bool { !started && app.ai.on(.series) && SeriesLogic.state(earlierBooks) != .none }
 
     @ViewBuilder private var earlierSection: some View {
-        if offersEarlier { Section { earlierRow } }
+        if offersEarlier {
+            if wide { Section { earlierRow.listRowInsets(rowInsets) } } else { Section { earlierRow } }
+        }
     }
 
     /// What an unopened later volume has before it.

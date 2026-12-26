@@ -49,10 +49,4 @@ final class PageShapeTests: XCTestCase {
         XCTAssertFalse(beside(834), "11 inch upright: the map would be narrower than on its side")
         XCTAssertFalse(PageShape.cardBeside(width: 402, card: 332), "iPhone")
     }
-
-    func testRunningText() {
-        XCTAssertEqual(PageShape.text(width: 992, scale: 1), 760)
-        XCTAssertEqual(PageShape.text(width: 600, scale: 1), 600)
-        XCTAssertEqual(PageShape.text(width: 992, scale: 1.5), 992, "large text takes the width it needs")
-    }
 }

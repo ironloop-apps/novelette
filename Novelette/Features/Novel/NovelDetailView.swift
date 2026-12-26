@@ -413,73 +413,79 @@ struct NovelDetailPage: View {
 
     @ViewBuilder private var header: some View {
         if wide {
-            DetailColumns(hasText: !(novel?.description ?? "").isEmpty, margin: ShelfMetrics.margin) { about } tools: {} text: { description }
+            DetailColumns(hasText: !(novel?.description ?? "").isEmpty) { cover } info: { info } text: { description } lines: {} tools: {} tags: { genres }
                 .padding(.top, 16).padding(.bottom, 12)
         } else {
             VStack(alignment: .leading, spacing: 14) {
-                about
+                HStack(alignment: .top, spacing: DetailPage.gap(wide: false)) {
+                    cover
+                    info.frame(maxHeight: .infinity, alignment: .top)
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 actions
                 description
+                genres
             }
             .padding()
         }
     }
 
-    /// The cover, the title and what is known of the novel; on a wide page the buttons with them.
-    private var about: some View {
-        HStack(alignment: .top, spacing: DetailPage.gap(wide: wide)) {
-            let cover = DetailPage.cover(wide: wide)
-            Color.clear
-                .frame(width: cover.width, height: cover.height)
-                .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .readerZoomSource(zoomSource)
-                .coverZoomSource(coverZoom)
-                .onTapGesture { showCover = true }
-                .accessibilityIdentifier("novel.cover")
-                .accessibilityLabel("View cover image")
-                .accessibilityAddTraits(.isButton)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(wide ? .title.weight(.bold) : .title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("novel.title")
-                if let author = novel?.author, !author.isEmpty {
-                    Text(author).font(wide ? .title3 : .subheadline).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    if let status = novel?.status, !status.isEmpty {
-                        Text(status.capitalized)
-                    }
-                    if let source = novel?.source { Text("· \(app.sourceName(source))") }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                // Not "0 chapters" while the list is on its way.
-                if !chapters.isEmpty {
-                    Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
-                }
-                if fromCache {
-                    Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
-                }
-                if wide {
-                    Spacer(minLength: 12)
-                    actions
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-        }
-        .fixedSize(horizontal: false, vertical: true)
+    private var cover: some View {
+        let size = DetailPage.cover(wide: wide)
+        return Color.clear
+            .frame(width: size.width, height: size.height)
+            .overlay { CoverImage(url: novel?.cover ?? libraryEntry?.cover, title: title, nsfw: novel?.nsfwCover ?? false, mode: novel?.nsfwCoverMode) }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .readerZoomSource(zoomSource)
+            .coverZoomSource(coverZoom)
+            .onTapGesture { showCover = true }
+            .accessibilityIdentifier("novel.cover")
+            .accessibilityLabel("View cover image")
+            .accessibilityAddTraits(.isButton)
     }
 
-    /// The description and the genres.
+    /// The title and what is known of the novel; on a wide page the buttons with them.
+    private var info: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(wide ? .title.weight(.bold) : .title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("novel.title")
+            if let author = novel?.author, !author.isEmpty {
+                Text(author).font(wide ? .title3 : .subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                if let status = novel?.status, !status.isEmpty {
+                    Text(status.capitalized)
+                }
+                if let source = novel?.source { Text("· \(app.sourceName(source))") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            // Not "0 chapters" while the list is on its way.
+            if !chapters.isEmpty {
+                Text(chapters.count == 1 ? "1 chapter" : "\(chapters.count) chapters").font(.caption).foregroundStyle(.secondary)
+            }
+            if fromCache {
+                Label("Saved copy", systemImage: "icloud.slash").font(.caption2).foregroundStyle(.secondary)
+            }
+            if wide {
+                Spacer(minLength: 12)
+                actions
+            }
+        }
+    }
+
     @ViewBuilder private var description: some View {
         if let description = novel?.description, !description.isEmpty {
             // More opens the text in place at once, as the App Store and Books do. Animated,
             // the header inside the list's cell and the cell itself moved out of step.
-            NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: wide) {
+            NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: wide, lines: room.besides(hasText: true) || !wide ? nil : 5) {
                 var instant = Transaction()
                 instant.disablesAnimations = true
                 withTransaction(instant) { expanded.toggle() }
             }
         }
+    }
+
+    @ViewBuilder private var genres: some View {
         if let tags = novel?.tags, !tags.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -1133,11 +1139,13 @@ struct RelatedNovelsPage: View {
 }
 
 /// A novel's description: five lines, and More only when the text runs past them, as the
-/// App Store and Books show it. A wide page has room for more of it, in the size of a text to read.
+/// App Store and Books show it. A wide page has room for more of it, in the size of a text to read:
+/// eight lines in a column of its own, or as many as fit beside the cover.
 struct NovelDescription: View {
     let text: AttributedString
     let expanded: Bool
     var wide = false
+    var lines: Int? = nil
     /// Its identifier, and with ".more" the button's.
     var id = "novel.description"
     let toggle: () -> Void
@@ -1145,21 +1153,21 @@ struct NovelDescription: View {
     @State private var shortHeight: CGFloat = 0
 
     private var cut: Bool { fullHeight > shortHeight + 1 }
-    private var lines: Int { wide ? 8 : 5 }
+    private var shown: Int { lines ?? (wide ? 8 : 5) }
     private var font: Font { wide ? .body : .subheadline }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(text)
                 .font(font)
-                .lineLimit(expanded ? nil : lines)
+                .lineLimit(expanded ? nil : shown)
                 .fixedSize(horizontal: false, vertical: true)
                 .background {
                     // The text's full and short heights, measured out of sight.
                     ZStack {
                         Text(text).font(font).fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        Text(text).font(font).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+                        Text(text).font(font).lineLimit(shown).fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
                     }
                     .hidden()
