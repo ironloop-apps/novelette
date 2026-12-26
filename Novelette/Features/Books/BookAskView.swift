@@ -593,15 +593,16 @@ private struct AskField: View {
         @Bindable var session = asking.talk
         if let way = asking.way {
             VStack(spacing: 0) {
-                if way == .single, session.full {
-                    Text("This conversation is full. A question from here on stands on its own.")
+                if way == .single, session.full || session.waiting {
+                    Text(session.full ? "This conversation is full. A question from here on stands on its own."
+                         : "Asked now, a question stands on its own: the last answer is still on its way.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal)
                         .padding(.top, 8)
                         .readerFieldBar()
-                        .accessibilityIdentifier("ask.full")
+                        .accessibilityIdentifier(session.full ? "ask.full" : "ask.alone")
                 }
                 ToolField(prompt: "Ask about what you've read", text: $session.draft.text, limit: TalkLogic.maxLength,
                           busy: asking.busy, error: asking.sendError, id: "ask", focus: typing) {

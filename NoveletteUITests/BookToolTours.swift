@@ -79,7 +79,9 @@ final class BookToolTours: ScreenshotTests {
         snap("six-01-ask-typing")
         wait("ask.send").tap()
         XCTAssertTrue(wait("ask.pending").exists, "it says it is thinking")
+        XCTAssertTrue(wait("ask.alone", 3).exists, "and that another question now would not follow on from this one")
         XCTAssertTrue(wait("ask.answer.2", 20).label.contains("waiting"))
+        XCTAssertTrue(element("ask.alone").waitForNonExistence(timeout: 3))
         sleep(1)
         snap("six-02-ask-answer")
         // A passage is a look-up: the way back is offered.

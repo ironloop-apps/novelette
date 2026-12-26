@@ -13,12 +13,12 @@ struct SelectTextSheet: View {
         NavigationStack {
             SelectableWords(text: text)
                 .ignoresSafeArea(edges: .bottom)
-            .background { if let surface { surface.ignoresSafeArea() } }
-            .navigationTitle("Select Text")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("select.done") }
-            }
+                .background { if let surface { surface.ignoresSafeArea() } }
+                .navigationTitle("Select Text")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("select.done") }
+                }
         }
         .toolSheet()
         .presentationDragIndicator(.visible)
