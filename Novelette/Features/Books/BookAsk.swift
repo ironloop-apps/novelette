@@ -695,6 +695,7 @@ struct AskReturnPill: View {
     /// buttons stand on either side of it, no higher than that margin.
     var besideNumber = false
     @State private var room: CGFloat = 20
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         if besideNumber { beside } else { over }
@@ -760,16 +761,31 @@ struct AskReturnPill: View {
                     .padding(.bottom, 8)
                     .accessibilityIdentifier("ask.looking")
             }
-            HStack(spacing: 8) {
-                if let back {
-                    pill(back, id: "ask.back") { Label(backTitle, systemImage: "arrow.uturn.backward") }
+            Group {
+                if !size.isAccessibilitySize {
+                    HStack(spacing: 8) { both }
+                } else if compact {
+                    // In the page's margin, which is as high as it is at any text size.
+                    HStack(spacing: 8) { both }.dynamicTypeSize(.xLarge)
+                } else {
+                    // One over the other where the words are too long for a line.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { both }
+                        VStack(spacing: 8) { both }
+                    }
                 }
-                pill(stay, id: "ask.stay") { Text("Read On From Here") }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, compact ? 0 : 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var both: some View {
+        if let back {
+            pill(back, id: "ask.back") { Label(backTitle, systemImage: "arrow.uturn.backward") }
+        }
+        pill(stay, id: "ask.stay") { Text("Read On From Here") }
     }
 
     private func pill(_ action: @escaping () -> Void, id: String, @ViewBuilder label: () -> some View) -> some View {
