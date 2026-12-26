@@ -195,9 +195,14 @@ final class LibraryViewController: UIViewController {
             self?.openRequestedNovel()
             self?.openRequestedAnswer()
         }
-        // For the tours: a notification about this novel is tapped a while after the start.
+        // For the tours: a notification about this novel is tapped a while after a chapter was opened.
+        // Counted from the start instead, it came before the chapter on a slow machine.
         if app.isUITesting, let novel = UserDefaults.standard.string(forKey: "novelTapped") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.app.openNovelFromPush = novel }
+            Task { [weak app = self.app] in
+                while app != nil, app?.readerRequest == nil { try? await Task.sleep(nanoseconds: 500_000_000) }
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                app?.openNovelFromPush = novel
+            }
         }
         // The Books shelf shows its saved list at once and refreshes when stale.
         Task {
