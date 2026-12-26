@@ -305,7 +305,7 @@ struct BookAsking {
     private var talks: Bool { ai.on(.talk) && !talk.missing }
     private var asks: Bool { ai.on(.ask) && !ask.featureDisabled }
     var offered: Bool { talks || asks }
-    var way: AskThreadLogic.Way? { AskThreadLogic.way(talks: talks, asks: asks, full: talk.full) }
+    var way: AskThreadLogic.Way? { AskThreadLogic.way(talks: talks, asks: asks, full: talk.full, pending: talk.waiting) }
     var canRetryQuestions: Bool { asks }
 
     private var shown: (questions: [BookAnswer], held: Int) {
@@ -634,6 +634,8 @@ private struct AskTurnView: View {
     var theorySaved: Bool = false
     @State private var swipeOffset: CGFloat = 0
     @State private var swipeTriggered = false
+    /// The words opened to select part of them, as Messages' "Select Text" does.
+    @State private var selecting: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -667,13 +669,16 @@ private struct AskTurnView: View {
                         }
                 )
             }
-            .contextMenu { menu(copy: turn.question, own: true) }
+            .contextMenu { menu(copy: turn.question, select: turn.question, own: true) }
             .padding(.leading, 48)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("You: \(turn.question)")
             .accessibilityIdentifier("ask.question.\(index)")
             answer
                 .padding(.trailing, 32)
+        }
+        .sheet(isPresented: Binding(get: { selecting != nil }, set: { if !$0 { selecting = nil } })) {
+            SelectTextSheet(text: selecting ?? "")
         }
     }
 
@@ -691,7 +696,9 @@ private struct AskTurnView: View {
             bubble(Color.secondary.opacity(0.16)) {
                 CitedText(segments: AskLogic.segments(answer: turn.answer ?? "", citations: turn.citations ?? []), jump: open)
             }
-            .contextMenu { menu(copy: turn.answer ?? "", own: false) }
+            .contextMenu {
+                menu(copy: turn.answer ?? "", select: AskThreadLogic.selectable(answer: turn.answer ?? "", citations: turn.citations ?? []), own: false)
+            }
             .accessibilityIdentifier("ask.answer.\(index)")
             if !chips.isEmpty { CitationChips(chips: chips, id: "ask", jump: open) }
         } else {
@@ -709,8 +716,9 @@ private struct AskTurnView: View {
         }
     }
 
-    @ViewBuilder private func menu(copy text: String, own: Bool) -> some View {
+    @ViewBuilder private func menu(copy text: String, select: String, own: Bool) -> some View {
         Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button { selecting = select } label: { Label("Select Text", systemImage: "text.cursor") }
         if own, let saveAsTheory {
             if theorySaved {
                 Button {} label: { Label("Saved as Theory", systemImage: "lightbulb.fill") }

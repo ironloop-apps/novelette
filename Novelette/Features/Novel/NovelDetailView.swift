@@ -888,7 +888,7 @@ struct NovelDetailPage: View {
     @State private var said: String?
 
     private func downloadAhead(_ count: Int) {
-        download(ReadMarks.ahead(count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
+        download(ReadMarks.wanted(ahead: count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
     }
 
     private func download(_ list: [ChapterSummary]) {

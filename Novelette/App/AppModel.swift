@@ -868,7 +868,7 @@ final class AppModel {
             let entry = novelEntry(id)
             guard !entry.chapters.isEmpty else { plan.without += 1; plan.error = entry.error; continue }
             let held = Set(entry.chapters.map(\.id).filter { downloads.isDownloaded($0) || downloads.isQueued($0) })
-            let wanted = ahead.map { ReadMarks.ahead($0, in: entry.chapters, held: held.contains) } ?? entry.chapters
+            let wanted = ahead.map { ReadMarks.wanted(ahead: $0, in: entry.chapters, held: held.contains) } ?? entry.chapters
             plan.novels.append((inLibrary(id)?.title ?? entry.detail?.title ?? "", wanted.filter { !held.contains($0.id) }))
         }
         return plan

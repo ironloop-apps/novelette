@@ -35,6 +35,18 @@ final class EndingTests: XCTestCase {
         XCTAssertTrue(EndingLogic.hasScreen(on: [], theories: 0, hasNext: true), "a next volume needs no AI")
     }
 
+    func testTheEndCardOffersTheNextBookWithoutFinishing() {
+        XCTAssertEqual(EndingLogic.nextDoor(hasNextVolume: true, picks: true), .volume, "the volume before the picks")
+        XCTAssertEqual(EndingLogic.nextDoor(hasNextVolume: false, picks: true), .picks)
+        XCTAssertNil(EndingLogic.nextDoor(hasNextVolume: false, picks: false))
+    }
+
+    func testTheEndCardKeepsRoomForWhatMayComeLate() {
+        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: true, hasNextVolume: false, picks: false), "the library may not have loaded")
+        XCTAssertTrue(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: true))
+        XCTAssertFalse(EndingLogic.reservesNextDoor(inSeries: false, hasNextVolume: false, picks: false), "a lone book with nothing to offer")
+    }
+
     func testHintsHaveTheirPlaces() throws {
         let json = """
         {"title": "Hints along the way", "text": "- The ladder…\\n- The frost…", "items": [
