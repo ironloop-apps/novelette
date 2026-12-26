@@ -32,6 +32,14 @@ struct SampleTransport: Transport {
             if path == "/api/v1/get" { try? await Task.sleep(nanoseconds: 8_000_000_000) }
         }
 
+        // -answersLater: no answer is in before its sheet has been closed for a while, however slow the
+        // machine is to close it.
+        if ProcessInfo.processInfo.arguments.contains("-answersLater"), method == "GET",
+           ["talk/", "asks/", "explains/"].contains(where: { path.hasPrefix("/api/v1/" + $0) }) {
+            let open = await MainActor.run { ["talk", "ask", "explain"].contains { AnswersOnScreen.shows($0) } }
+            if open { Sample.answersFrom = Date().addingTimeInterval(8) }
+        }
+
         if let (status, payload) = try SampleBookTools.answer(method, path, request.httpBody) { return json(status, payload) }
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
@@ -510,6 +518,9 @@ enum Sample {
 
     /// `-otherDevice`: the place hasn't been asked for yet.
     nonisolated(unsafe) static var firstPlace = true
+
+    /// `-answersLater`: none is in before this.
+    nonisolated(unsafe) static var answersFrom = Date.distantPast
 
     /// `-lateChapterList 6`: for so many seconds the server has no novel's chapters yet.
     private static let started = Date()
@@ -1201,7 +1212,7 @@ enum SampleAsk {
                 record.status = "queued"
             }
         default:
-            if record.polls >= 2 {
+            if record.polls >= 2, Date() >= Sample.answersFrom {
                 record.status = "done"
                 record.explanation = "Wren's maps carry the heat of the fires they foretell, so the ink is still warm and smoking even as she unrolls the parchment on the counting-house table."
                 record.model = SampleAI.model

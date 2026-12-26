@@ -49,7 +49,7 @@ enum SampleBookTools {
     /// True on the second look at something being written.
     private static func ready(_ id: String) -> Bool {
         polls[id, default: 0] += 1
-        return polls[id, default: 0] >= 2
+        return polls[id, default: 0] >= 2 && Date() >= Sample.answersFrom
     }
 
     // MARK: Talk

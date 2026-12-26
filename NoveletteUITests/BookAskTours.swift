@@ -39,7 +39,7 @@ final class BookAskTours: ScreenshotTests {
     /// (a) Earlier question listed, ask a new question, close sheet, keep reading, banner arrives,
     /// View shows the answer, tap citation 1 to jump, then Back to Your Page returns.
     func testAskAndCitationJumpAndReturn() {
-        launch()
+        launch(["-answersLater"])
         openBook("b-1")
         openReader()
         openAskFromMenu()
@@ -68,11 +68,10 @@ final class BookAskTours: ScreenshotTests {
         let pageWhileReading = element("book.page").label
         XCTAssertNotEqual(pageWhileReading, pageBeforeTurn, "reader keeps turning pages while the answer runs")
 
-        let banner = wait("ask.banner", 40)
-        XCTAssertTrue(banner.exists)
+        // It stays for eight seconds: tapped as soon as it is there, with no second look first.
+        let view = wait("ask.banner.view", 40)
         snap("ask-03-banner")
-
-        wait("ask.banner.view").tap()
+        view.tap()
         let newItem = wait("ask.item.2")
         let cite1 = newItem.buttons.matching(identifier: "ask.cite.1").firstMatch
         XCTAssertTrue(cite1.waitForExistence(timeout: 8), "new answer shows citation 1")
@@ -91,7 +90,7 @@ final class BookAskTours: ScreenshotTests {
 
     /// Asked, then the book closed before the answer: opening it again says it arrived.
     func testAnswerArrivesWithTheBookClosed() {
-        launch()
+        launch(["-answersLater"])
         openBook("b-1")
         openReader()
         openAskFromMenu()
@@ -200,14 +199,15 @@ final class BookAskTours: ScreenshotTests {
 
     /// Put away while it is being written, an explanation says when it is there.
     func testAnExplanationComesOverThePage() {
-        launch(["-explainDemo"])
+        launch(["-explainDemo", "-answersLater"])
         openBook("b-1")
         openReader()
         wait("explain.done", 10).tap()
         XCTAssertTrue(element("explain.done").waitForNonExistence(timeout: 4))
-        XCTAssertTrue(wait("ask.banner.view", 30).exists, "the banner comes")
+        // It stays for eight seconds: tapped as soon as it is there.
+        let view = wait("ask.banner.view", 40)
         snap("explain-03-banner")
-        wait("ask.banner.view").tap()
+        view.tap()
         XCTAssertTrue(wait("explain.text", 10).exists, "and leads to it")
         wait("explain.done").tap()
     }
