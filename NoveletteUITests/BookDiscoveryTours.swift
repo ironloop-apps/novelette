@@ -180,11 +180,12 @@ final class BookDiscoveryTours: ScreenshotTests {
         showBooksShelf()
         wait("shelf.tools.next", 10).tap()
 
-        XCTAssertTrue(wait("next.verdict", 20).exists, "the comparison first")
-        let chip = wait("mood.chip.0")
+        wait("mood.chip.0")
         snap("mood-01-empty")
+        app.swipeUp()
+        XCTAssertTrue(wait("next.verdict", 20).exists, "the comparison, under the library's picks")
 
-        chip.tap()
+        scrollTo("mood.chip.0", up: true).tap()
         XCTAssertTrue(wait("mood.pending", 10).exists)
         XCTAssertTrue(wait("mood.pick.0").exists)
         XCTAssertFalse(element("next.verdict").exists, "a mood stands in its place")
@@ -199,8 +200,9 @@ final class BookDiscoveryTours: ScreenshotTests {
         XCTAssertTrue(anyText(containing: "Picked for this mood").exists)
         snap("mood-03-ready")
         wait("mood.chip.0").tap()
+        app.swipeUp()
         XCTAssertTrue(wait("next.verdict", 10).exists, "the same chip again brings every book back")
-        wait("mood.chip.0").tap()
+        scrollTo("mood.chip.0", up: true).tap()
 
         wait("mood.pick.0").tap()
         XCTAssertTrue(wait("bookdetail.title", 8).exists)

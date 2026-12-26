@@ -1,8 +1,8 @@
 import SwiftUI
 
-// What to Read Next: the unread books here compared, or picked for a mood, with the shelf's own picks
-// under them. The state lives on BookShelves, so closing and reopening the sheet keeps the mood and
-// goes on waiting for the real picks while quick suggestions are on screen.
+// What to Read Next: the shelf's own picks, and under them the unread books here compared, which take
+// a while to come; or the picks for a mood. The state lives on BookShelves, so closing and reopening
+// the sheet keeps the mood and goes on waiting for the real picks while quick suggestions are on screen.
 
 @MainActor
 @Observable
@@ -112,6 +112,11 @@ struct NextReadSheet: View {
     /// The field for a mood in one's own words is out.
     @State private var describing = false
     @FocusState private var typing: Bool
+    /// The books compared as the sheet opened, which the shelf's picks leave out. Not those of a later
+    /// answer: no row over the comparison goes as it comes.
+    @State private var known: [BookBrief.Pick]?
+    /// New Suggestions was tapped: what comes is brought into view.
+    @State private var asked = false
 
     private var compares: Bool { app.shelves.shows(.nextRead) }
     private var moods: Bool { app.shelves.shows(.mood) }
@@ -120,12 +125,13 @@ struct NextReadSheet: View {
         let session = app.shelves.nextRead, mood = app.shelves.mood
         let content = NextReadLogic.content(compares: compares, moods: moods, mood: mood.state.activeMood)
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if moods { filter(mood) }
                 switch content {
                 case .compared:
+                    others(without: known ?? [])
                     compared(session)
-                    others(without: session.brief?.books ?? [])
                 case .mood: picks(mood)
                 case .choose:
                     Section {
@@ -138,15 +144,28 @@ struct NextReadSheet: View {
             .accessibilityIdentifier("next.list")
             .scrollDismissesKeyboard(.interactively)
             .answersOnScreen(BriefKind.nextRead.serverName)
+            .onChange(of: session.working) { _, working in
+                guard !working, asked else { return }
+                asked = false
+                guard content == .compared else { return }
+                withAnimation { proxy.scrollTo(session.message == nil ? Self.comparison : Self.trouble, anchor: .top) }
+            }
+            }
             .navigationTitle(BriefKind.nextRead.title)
             .navigationBarTitleDisplayMode(.inline)
             .themedBackground()
             .toolbar {
                 if compares {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
-                            .disabled(session.working || session.brief == nil || content != .compared)
-                            .accessibilityIdentifier("next.again")
+                        if session.working, session.brief != nil, content == .compared {
+                            ProgressView().controlSize(.small)
+                                .accessibilityLabel("Finding other suggestions…")
+                                .accessibilityIdentifier("next.working")
+                        } else {
+                            Button { asked = true; app.shelves.compareNext(again: true) } label: { Label("New Suggestions", systemImage: "arrow.clockwise") }
+                                .disabled(session.working || session.brief == nil || content != .compared)
+                                .accessibilityIdentifier("next.again")
+                        }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -158,6 +177,8 @@ struct NextReadSheet: View {
         .pageSheet()
         .onAppear {
             if compares { app.shelves.compareNext() }
+            // The kept comparison is read as the next one is asked for.
+            if known == nil { known = session.brief?.books ?? [] }
             mood.resumePollingIfNeeded()
         }
     }
@@ -274,25 +295,17 @@ struct NextReadSheet: View {
 
     @ViewBuilder private func compared(_ session: BriefSession) -> some View {
         if let brief = session.brief {
-            if session.working {
-                Section {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("Finding other suggestions…").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("next.working")
-                }
-            } else if let message = session.message {
-                Section { Text(message).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("next.error") }
-            }
             if let verdict = brief.parts?.first {
-                Section(verdict.title) { Text(verdict.text).accessibilityIdentifier("next.verdict") }
+                Section(verdict.title) { Text(verdict.text).accessibilityIdentifier("next.verdict").id(Self.comparison) }
             }
             Section {
                 ForEach(brief.books ?? []) { pick in NextPickRow(pick: pick) { dismiss(); openBook?($0) } }
             } footer: {
                 BriefFooter(brief: brief, kind: .nextRead)
+            }
+            // Under the books, which stay where they are.
+            if !session.working, let message = session.message {
+                Section { Text(message).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("next.error").id(Self.trouble) }
             }
         } else {
             Section {
@@ -303,6 +316,7 @@ struct NextReadSheet: View {
             .listRowBackground(Color.clear)
         }
     }
+    private static let comparison = "comparison", trouble = "trouble"
 
     // MARK: From the shelf
 

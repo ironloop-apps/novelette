@@ -772,7 +772,7 @@ enum NextReadLogic {
         return compares ? .compared : .choose
     }
 
-    /// The shelf's picks the comparison hasn't already.
+    /// The shelf's picks without the books compared as the sheet opened.
     static func others(_ shelf: [BookRecommendation], compared: [BookBrief.Pick]) -> [BookRecommendation] {
         let shown = Set(compared.map(\.publicationId))
         return shelf.filter { !shown.contains($0.publicationId) }

@@ -177,6 +177,15 @@ final class BookAIFeatureTours: ScreenshotTests {
         launch(["-aiBooks"])
         showBooksShelf()
         wait("shelf.tools.next", 10).tap()
+        // The shelf's picks first: the comparison, a few seconds later, comes in under them.
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'next.shelf.'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "the library's picks are there at once")
+        sleep(1)
+        let place = first.frame
+        sleep(6)
+        XCTAssertEqual(first.frame, place, "the comparison doesn't move them")
+        snap("five-09-next-from-library")
+        app.swipeUp()
         XCTAssertTrue(wait("next.book.b-3", 20).label.contains("About 5 hours"), "each book has its reading time")
         XCTAssertTrue(element("next.verdict").exists)
         sleep(1)
