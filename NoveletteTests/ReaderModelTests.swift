@@ -9,6 +9,7 @@ final class HeldSample: Transport, @unchecked Sendable {
     private var asked: Set<String> = []
     init(held: Set<String> = [], refused: Set<String> = []) { self.held = held; self.refused = refused }
 
+    func refuse(_ id: String) { lock.withLock { _ = refused.insert(id) } }
     func release(_ id: String) { lock.withLock { _ = held.remove(id) } }
     func wasAsked(for id: String) -> Bool { lock.withLock { asked.contains(id) } }
     private func note(_ id: String) { lock.withLock { _ = asked.insert(id) } }
@@ -57,24 +58,28 @@ final class ReaderModelTests: XCTestCase {
     }
 
     /// Back to where one reads, without a connection: still only looking, with the way back.
-    func testALookLastsUntilThePlaceIsBack() async {
-        let model = await reader("n-ember-c9", HeldSample(refused: ["n-ember-c3"]))
+    /// Where that is comes from the app: other tests read on in the same sample.
+    func testALookLastsUntilThePlaceIsBack() async throws {
+        let server = HeldSample()
+        let model = await reader("n-ember-c9", server)
         await model.start()
-        XCTAssertEqual(model.look?.home, "n-ember-c3")
+        let home = try XCTUnwrap(model.look?.home)
+        server.refuse(home)
         await model.backToPlace()
-        XCTAssertEqual(model.trouble?.chapter, "n-ember-c3")
+        XCTAssertEqual(model.trouble?.chapter, home)
         XCTAssertEqual(model.currentId, "n-ember-c9")
-        XCTAssertEqual(model.look?.home, "n-ember-c3")
+        XCTAssertEqual(model.look?.home, home)
         model.reachedEnd(of: "n-ember-c9")
         model.close()
         XCTAssertFalse(model.chapters.first { $0.id == "n-ember-c9" }?.isRead ?? true, "looked at, not read")
     }
 
-    func testBackToThePlaceEndsTheLook() async {
+    func testBackToThePlaceEndsTheLook() async throws {
         let model = await reader("n-ember-c9", HeldSample())
         await model.start()
+        let home = try XCTUnwrap(model.look?.home)
         await model.backToPlace()
-        XCTAssertEqual(model.currentId, "n-ember-c3")
+        XCTAssertEqual(model.currentId, home)
         XCTAssertNil(model.look)
         XCTAssertFalse(model.chapters.first { $0.id == "n-ember-c9" }?.isRead ?? true)
     }
