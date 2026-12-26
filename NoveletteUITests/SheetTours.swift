@@ -219,8 +219,16 @@ final class SheetTours: ScreenshotTests {
         drag(from: CGPoint(x: frame.midX, y: frame.midY - 100), to: CGPoint(x: frame.midX, y: frame.midY + 100))
         sleep(1)
         XCTAssertTrue(list.exists, "further down, a drag scrolls")
-        for _ in 0..<12 where list.exists { list.swipeDown(); usleep(400_000) }
-        XCTAssertFalse(list.exists, "and at the top it closes")
+        // Back up with short swipes, which may close it already; what counts is the drag at the top.
+        let top = app.buttons["Places and Things"]
+        for _ in 0..<12 where list.exists && !(top.exists && top.isHittable) { list.swipeDown(); usleep(400_000) }
+        if list.exists {
+            XCTAssertTrue(waitHittable(top), "back at its top")
+            sleep(1)
+            let bar = app.navigationBars["People"].frame
+            drag(from: CGPoint(x: bar.midX + 30, y: bar.maxY + 130), to: CGPoint(x: bar.midX + 30, y: app.frame.height * 0.97))
+        }
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "and at the top it closes")
     }
 
     /// What hangs from a word on the page.
@@ -239,7 +247,7 @@ final class SheetTours: ScreenshotTests {
                 if way == "drag" {
                     drag(from: CGPoint(x: card.frame.midX, y: card.frame.minY + 40), to: CGPoint(x: card.frame.midX, y: card.frame.minY + 400))
                 } else { dismissPopover() }
-                XCTAssertTrue(element("person.card").waitForNonExistence(timeout: 5), "the person's card, \(called(side)): \(way) left it open")
+                XCTAssertTrue(element("person.card").waitForNonExistence(timeout: 5), "the person's card, \(called(side)): \(way) left it open | app: \(perf)")
                 app.terminate()
             }
         }
@@ -292,7 +300,7 @@ final class SheetTours: ScreenshotTests {
                 sleep(1)
                 let card = app.popovers.firstMatch.frame
                 if way == "drag" { drag(from: CGPoint(x: card.midX, y: card.minY + 30), to: CGPoint(x: card.midX, y: card.minY + 380)) } else { dismissPopover() }
-                XCTAssertTrue(element("note.card").waitForNonExistence(timeout: 5), "the note, \(called(side)): \(way) left it open")
+                XCTAssertTrue(element("note.card").waitForNonExistence(timeout: 5), "the note, \(called(side)): \(way) left it open | app: \(perf)")
                 sleep(1)
             }
         }
@@ -308,7 +316,9 @@ final class SheetTours: ScreenshotTests {
         openBookPage()
         func more(_ id: String, _ title: String) {
             wait("bookdetail.more").tap()
-            let entry = app.buttons.matching(NSPredicate(format: "identifier == %@", id)).firstMatch
+            // A menu's entries come without their identifiers; the page's own tools, under the menu, have
+            // the same names and theirs.
+            let entry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR (label == %@ AND identifier == '')", id, title)).firstMatch
             XCTAssertTrue(entry.waitForExistence(timeout: 6), "the page's menu has \(title)")
             entry.tap()
         }

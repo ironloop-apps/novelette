@@ -105,10 +105,16 @@ final class ReaderCloseTours: ScreenshotTests {
             XCTAssertTrue(text.exists, "over scrolled text a drag down scrolls")
             showControls()
             wait("reader.close", 3)
-            // Between the title and its buttons.
-            let bar = app.navigationBars.firstMatch.frame
-            drag(from: CGVector(dx: 0.3, dy: bar.midY / app.frame.height), to: CGVector(dx: 0.32, dy: 0.75))
-            XCTAssertTrue(text.waitForNonExistence(timeout: 5), "from the bar it closes | app: \(perf)")
+            if pad, #available(iOS 26, *) {
+                // Here the bar is what the app's window is moved by: the drag would leave it adrift for
+                // every tour after this one.
+                element("reader.close").tap()
+            } else {
+                // Between the title and its buttons.
+                let bar = app.navigationBars.firstMatch.frame
+                drag(from: CGVector(dx: 0.3, dy: bar.midY / app.frame.height), to: CGVector(dx: 0.32, dy: 0.75))
+            }
+            XCTAssertTrue(text.waitForNonExistence(timeout: 5), "it closes all the same | app: \(perf)")
             XCTAssertTrue(waitHittable(wait("novel.read")))
         }
     }
