@@ -28,7 +28,7 @@ struct ReaderScreen: View {
     var body: some View {
         NavigationStack {
             page
-                .modifier(ReaderTitle(title: model.novelTitle, detail: model.current?.title,
+                .modifier(ReaderTitle(title: model.novelTitle, detail: model.current?.title ?? model.chapters.first { $0.id == model.currentId }?.title,
                                       offline: model.offlineCopy, palette: palette))
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
@@ -178,19 +178,22 @@ struct ReaderScreen: View {
 
     private func errorView(_ error: String) -> some View {
         ContentUnavailableView {
-            Label("Couldn't Load Chapter", systemImage: "wifi.exclamationmark")
+            Label("Couldn't Load Chapter", systemImage: error == ChapterTrouble.offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
+                .foregroundStyle(Color(palette.text))
         } description: {
-            Text(error)
+            Text(error).foregroundStyle(Color(palette.text))
         } actions: {
+            // No text colour for all of it: on the filled button it could hardly be read.
             Button("Try Again") { Task { await model.retry() } }.glassProminentButton().accessibilityIdentifier("reader.retry")
             if model.canSkip(model.currentId) {
-                Button("Skip to the Next Chapter") { Task { await model.skip(model.currentId) } }.accessibilityIdentifier("reader.skip")
+                Button("Skip to the Next Chapter") { Task { await model.skip(model.currentId) } }
+                    .tint(Color(palette.text)).accessibilityIdentifier("reader.skip")
             }
             if let url = model.original(of: model.currentId) {
-                Link("Open Original Page", destination: url).accessibilityIdentifier("reader.original")
+                Link("Open Original Page", destination: url)
+                    .tint(Color(palette.text)).accessibilityIdentifier("reader.original")
             }
         }
-        .foregroundStyle(Color(palette.text))
     }
 }
 
@@ -701,6 +704,8 @@ private struct ChapterReadout: View {
     }
 
     private var text: String {
+        // No page to count: it said "Page 1 of 1" under a chapter that wouldn't load.
+        if model.current == nil { return model.loadError == nil ? "Loading…" : "Not loaded" }
         if paged { return "Page \(page + 1) of \(max(model.pageCount, 1))" }
         return "\(Int(((held ?? model.progress) * 100).rounded()))%"
     }
@@ -714,7 +719,7 @@ private struct ChapterReadout: View {
     }
 
     var body: some View {
-        if model.notice != nil || (paged && model.pageCount < 2) {
+        if model.notice != nil || model.current == nil || (paged && model.pageCount < 2) {
             ReaderReadout(palette: palette, text: text, id: "reader.progress", notice: model.notice)
         } else {
             VStack(spacing: 0) {
@@ -764,7 +769,7 @@ private struct ReaderTrouble: View {
                     Spacer(minLength: 8)
                     CardCloseButton(id: "reader.trouble.close") { model.forgetTrouble() }
                 }
-                Text(trouble.reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(trouble.reason).font(.footnote).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("reader.trouble.reason")
                 HStack(spacing: 10) {
                     Button("Try Again") { Task { await model.open(trouble.chapter, atEnd: !trouble.forward, startIfFinished: true) } }
