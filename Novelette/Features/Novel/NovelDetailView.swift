@@ -439,6 +439,8 @@ struct NovelDetailPage: View {
             .readerZoomSource(zoomSource)
             .coverZoomSource(coverZoom)
             .onTapGesture { showCover = true }
+            // One element, the picture itself: else VoiceOver is given the empty view behind it.
+            .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("novel.cover")
             .accessibilityLabel("View cover image")
             .accessibilityAddTraits(.isButton)
