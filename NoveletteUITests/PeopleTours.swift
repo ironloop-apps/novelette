@@ -677,6 +677,8 @@ final class PeopleTours: ScreenshotTests {
         back()
         XCTAssertTrue(wait("castmap.everyone").exists, "Back is the whole map")
         XCTAssertTrue(wait("castmap.name.Wren Halloway").isSelected, "with her still chosen")
+        sleep(2)
+        XCTAssertFalse(element("castmap.card").frame.contains(CGPoint(x: name("Wren Halloway").frame.midX, y: name("Wren Halloway").frame.midY)), "and not under her card")
         snap("walk-a-4-whole-map")
         tap(wait("castmap.done"))
         XCTAssertTrue(wait("book.web").exists)

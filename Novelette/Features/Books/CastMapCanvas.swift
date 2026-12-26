@@ -385,6 +385,8 @@ struct CastScroll: UIViewRepresentable {
     let camera: CastCamera
     /// What the card covers, at the foot or at the side.
     let covered: UIEdgeInsets
+    /// Whoever is chosen: not left under the card when the map opens on them or turns.
+    let chosen: CGRect?
     /// Reduce Motion: jumps instead of gliding.
     let still: Bool
     /// A tap; what to keep clear of the card that comes up for it. nil: nothing there, or nothing that stays.
@@ -403,6 +405,7 @@ struct CastScroll: UIViewRepresentable {
         view.still = still
         view.tapped = tapped
         view.held = held
+        view.chosen = chosen
         view.show(size: size, covered: covered)
     }
 }
@@ -421,8 +424,12 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     var tapped: ((CGPoint) -> Tapped)?
     var held: ((CGPoint) -> Held?)?
     var still = false
+    var chosen: CGRect?
 
     private var wanted: CGRect?
+    /// Laid out anew, so that the card may lie over the chosen one.
+    private var unchecked = false
+    private var check: DispatchWorkItem?
     private var later: DispatchWorkItem?
     private var rest: DispatchWorkItem?
     private let sheet = UIView()
@@ -484,6 +491,8 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             let first = laidOut == .zero
             laidOut = bounds.size
             arrange(first: first)
+            unchecked = true
+            checkLater()
         } else if contentInset != insets(zoomScale) {
             contentInset = insets(zoomScale)
             // The card has gone: nothing is left standing outside the map.
@@ -495,6 +504,27 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         }
         // Not while SwiftUI is still laying out what draws from it.
         DispatchQueue.main.async { [weak self] in self?.report() }
+    }
+
+    /// Once the card is there and measured: the chosen one, if it lies under it, comes into the clear. Not
+    /// one that was moved off the screen, nor on a map opened again as it was left.
+    private func checkLater() {
+        check?.cancel()
+        guard unchecked, window != nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.window != nil else { return }
+            self.unchecked = false
+            guard let r = self.chosen, self.covered != .zero, !self.isTracking, self.glide == nil, self.kept?.view != self.bounds.size else { return }
+            let at = CGPoint(x: r.midX * self.zoomScale - self.contentOffset.x, y: r.midY * self.zoomScale - self.contentOffset.y)
+            if CGRect(origin: .zero, size: self.bounds.size).contains(at) { self.uncover(r) }
+        }
+        check = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        checkLater()
     }
 
     // MARK: Zoom
@@ -641,8 +671,8 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { sheet }
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide(); kept = nil }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide(); kept = nil }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide(); kept = nil; unchecked = false; check?.cancel() }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide(); kept = nil; unchecked = false; check?.cancel() }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { if !arranging { report() } }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         contentInset = insets(zoomScale)

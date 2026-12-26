@@ -56,7 +56,7 @@ struct WholeMapPage: View {
         let covered = chosen == nil ? UIEdgeInsets.zero : beside ? UIEdgeInsets(top: 0, left: 0, bottom: 0, right: MapChosenCard.width + 12) : UIEdgeInsets(top: 0, left: 0, bottom: cardHeight, right: 0)
         return ZStack {
             WholeCanvas(picture: picture, look: look, camera: camera, chosen: chosen, page: page, surface: surface ?? Color(.systemGroupedBackground))
-            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), camera: camera, covered: covered, still: reduceMotion,
+            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), camera: camera, covered: covered, chosen: chosenPlace, still: reduceMotion,
                        tapped: { tapped($0, look) }, held: { held($0, look) })
                 .accessibilityHidden(true)
             WholeNames(picture: picture, look: look, camera: camera, chosen: chosen, page: page, choose: { choose(.person($0)) }, open: open)
@@ -96,12 +96,22 @@ struct WholeMapPage: View {
         typing.wrappedValue = false
         switch picture.touched(p, look, camera) {
         case .person(let i)?:
-            let at = picture.map.places[i]
-            return .now(CGRect(x: at.x - 40, y: at.y - 15, width: 80, height: 60)) { choose(.person(i)) }
+            return .now(place(i)) { choose(.person(i)) }
         case .tie(let i)?: return .later { choose(.tie(i)) }
         case .group(let g)?: return .later { open(g) }
         case nil: return .later { choose(nil) }
         }
+    }
+
+    /// Somebody's dot and name on the map.
+    private func place(_ i: Int) -> CGRect {
+        let at = picture.map.places[i]
+        return CGRect(x: at.x - 40, y: at.y - 15, width: 80, height: 60)
+    }
+
+    private var chosenPlace: CGRect? {
+        guard case .person(let i)? = chosen, picture.map.places.indices.contains(i) else { return nil }
+        return place(i)
     }
 
     private func held(_ p: CGPoint, _ look: MapLook) -> CastScrollView.Held? {
