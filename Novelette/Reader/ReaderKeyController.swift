@@ -20,8 +20,9 @@ class ReaderKeyController: UIViewController {
     }
 
     /// Nothing is typed on a page. While it had the keys, opening the bar's menu brought the keyboard
-    /// up behind it. What the page presents looks up here for its own keyboard, so that one stays.
-    override var inputView: UIView? { presentedViewController == nil ? noKeyboard : nil }
+    /// up behind it: a menu counts as presented, so whether the page itself has the keys decides.
+    /// A field in what the page presents looks up here for its keyboard, and gets the usual one.
+    override var inputView: UIView? { isFirstResponder || presentedViewController == nil ? noKeyboard : nil }
     private let noKeyboard = UIView()
 
     /// The left and right arrows follow the page, so they swap when reading right to left.
