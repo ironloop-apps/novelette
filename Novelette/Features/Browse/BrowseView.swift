@@ -60,6 +60,7 @@ struct BrowseView: View {
             .navigationTitle("Browse")
             .themedBackground()
             .searchable(text: $query, isPresented: $searchOpen, prompt: "Search all sources")
+            .searchedByKey("Search All Sources", open: $searchOpen)
             .onSubmit(of: .search) { Task { await search() } }
             .onChange(of: query) { _, new in if new.isEmpty { searchToken += 1; searching = false; searched = false; results = []; searchHasMore = false; searchError = nil } }
             .navigationDestination(for: Route.self) { routeDestination($0) }
@@ -277,6 +278,7 @@ struct SourceListingView: View {
     @State private var error: String?
     /// Bumped by every page-1 load, so an answer for a listing the reader has left is dropped.
     @State private var loadToken = 0
+    @State private var searchOpen = false
     @State private var query = ""
     /// The search the items are for; empty while showing a listing.
     @State private var term = ""
@@ -324,7 +326,8 @@ struct SourceListingView: View {
             } else if items.isEmpty && !term.isEmpty { ContentUnavailableView.search(text: term) }
         }
         .navigationTitle(source.name)
-        .searchable(text: $query, prompt: "Search \(source.name)")
+        .searchable(text: $query, isPresented: $searchOpen, prompt: "Search \(source.name)")
+        .searchedByKey("Search \(source.name)", open: $searchOpen)
         .onSubmit(of: .search) { show(term: query.trimmingCharacters(in: .whitespaces)) }
         .onChange(of: query) { _, new in if new.isEmpty { show(term: "") } }
         .themedBackground()

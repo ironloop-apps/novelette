@@ -21,6 +21,8 @@ struct PeopleView: View {
     /// that nothing moves under a finger.
     @State private var mapFirst: Bool?
 
+    @State private var searchOpen = false
+
     private var hasMap: Bool { mapped && ai.mapped }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -50,7 +52,8 @@ struct PeopleView: View {
             .accessibilityIdentifier("who.list")
             .readerSurfaceInside()
             .overlay { if searching, found.isEmpty { ContentUnavailableView.search(text: query) } else if people.known.isEmpty { waiting } }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Names")
+            .searchable(text: $query, isPresented: $searchOpen, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Names")
+            .sheetSearchedByKey($searchOpen)
             .navigationTitle("People")
             .modifier(Subtitle(text: ai.who.flatMap { people.label($0.upto) }.map { "Up to \($0)" }))
             .navigationBarTitleDisplayMode(.inline)

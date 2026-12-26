@@ -147,11 +147,37 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         }
         if selectedViewController === library, library.topViewController === library.library {
             commands.append(UIKeyCommand(title: "Search Library", action: #selector(findInLibrary), input: "f", modifierFlags: .command))
+        } else if let title = PageSearch.shared.current?.title ?? pageSearch?.searchBar.placeholder {
+            commands.append(UIKeyCommand(title: title, action: #selector(findOnPage), input: "f", modifierFlags: .command))
         }
         if let stack = selectedStack, stack.viewControllers.count > 1 {
             commands.append(UIKeyCommand(title: "Back", action: #selector(goBack), input: "[", modifierFlags: .command))
         }
+        // While novels or chapters are selected the tab bar is away, and Escape leaves them alone.
+        if canEscape { commands.append(UIKeyCommand(action: #selector(escape), input: UIKeyCommand.inputEscape)) }
         return commands
+    }
+
+    /// The search field of a UIKit page. SwiftUI's pages say it themselves (see PageSearch).
+    private var pageSearch: UISearchController? { selectedStack?.topViewController?.navigationItem.searchController }
+
+    private var canEscape: Bool {
+        if #available(iOS 18.0, *), isTabBarHidden { return false }
+        return PageSearch.shared.current?.isOpen == true || pageSearch?.isActive == true || (selectedStack?.viewControllers.count ?? 0) > 1
+    }
+
+    /// One thing at a time: the search first, then the page.
+    @objc private func escape() {
+        if let search = PageSearch.shared.current, search.isOpen { return search.set(false) }
+        if let search = pageSearch, search.isActive { search.isActive = false; return }
+        goBack()
+    }
+
+    @objc private func findOnPage() {
+        if let search = PageSearch.shared.current { return search.set(true) }
+        guard let search = pageSearch else { return }
+        search.isActive = true
+        DispatchQueue.main.async { search.searchBar.becomeFirstResponder() }
     }
 
     private var selectedStack: UINavigationController? {

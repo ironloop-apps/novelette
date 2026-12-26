@@ -237,6 +237,8 @@ struct NovelDetailPage: View {
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
         .noticeBar($marked)
+        .searchedByKey("Find Chapter", open: Binding(get: { searching }, set: { if $0 { searching = true } else { endSearch() } }),
+                       on: chapters.count > 20 && !selecting)
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
         .hidesTabBar(selecting)
         .toolbar {

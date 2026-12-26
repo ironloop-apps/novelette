@@ -51,17 +51,26 @@ final class ReaderModel {
 
     /// Gone to a chapter more than one away: a look, until it is read on from. Nothing is marked and
     /// the place stays where it was, or fifty chapters in between would count as read.
-    struct Look: Equatable { var home: String; var label: String }
-    private(set) var look: Look?
+    private(set) var look: ChapterLook?
     /// Pages have been turned since: what says so moves out of the text's way.
     private(set) var lookMoved = false
     private var lookOffset: Int?
+    /// The page on show in the chapter of the place, which isn't it: kept only if it is read on from.
+    private var lookedAt: OfflineStore.Position?
 
     private func beginLook(from home: String, to id: String) {
         guard look == nil, let far = ReadMarks.distance(from: home, to: id, in: chapters), abs(far) > 1,
               let place = chapters.first(where: { $0.id == home }) else { return }
         lookMoved = false
-        withAnimation(.snappy) { look = Look(home: home, label: "Ch. \(place.number.chapterLabel)") }
+        withAnimation(.snappy) { look = ChapterLook(home: home, label: "Ch. \(place.number.chapterLabel)") }
+    }
+
+    /// A page of this chapter is gone to by Find: a look too.
+    func lookHere() {
+        (lookMoved, lookOffset) = (false, nil)
+        guard look == nil else { return }
+        lookedAt = nil
+        withAnimation(.snappy) { look = ChapterLook(home: currentId, label: "Your Page", inside: true, ended: pendingEnd == currentId) }
     }
 
     private func endLook() {
@@ -71,8 +80,9 @@ final class ReaderModel {
 
     /// Read On From Here.
     func stayHere() {
-        guard look != nil else { return }
+        guard let look else { return }
         endLook()
+        if !look.keeps(currentId), let lookedAt { keep(lookedAt, in: currentId) }
         noteResume()
         recordOpen(currentId)
     }
@@ -149,6 +159,8 @@ final class ReaderModel {
     var isScrubbing = false
     /// Moves the page on show to a fraction of the chapter, set by the reader view of the mode on show.
     @ObservationIgnored var scrub: ((Double) -> Void)?
+    /// Find in Chapter, set by the reader view of the mode on show.
+    @ObservationIgnored var findInChapter: (() -> Void)?
     /// The words held or selected, for their definition.
     var lookup: BookSelection?
     /// The definition has been put away: set by the page, which marks the words meanwhile.
@@ -474,7 +486,7 @@ final class ReaderModel {
         trouble = nil
         currentId = id
         offlineCopy = app.store.hasChapter(id)
-        if look?.home == id { endLook() }
+        if look?.ends(arrivingAt: id) == true { endLook() }
         if look == nil { recordOpen(id) }
         preloadNeighbours()
     }
@@ -506,6 +518,15 @@ final class ReaderModel {
         if look != nil, id == currentId {
             if lookOffset == nil { lookOffset = offset } else if lookOffset != offset, !lookMoved { lookMoved = true }
         }
+        if let look, !look.keeps(id) {
+            if lookedAt != p, !closed { ScreenAwake.touched(on: app.reader.keepAwake) }
+            lookedAt = p
+            return
+        }
+        keep(p, in: id)
+    }
+
+    private func keep(_ p: OfflineStore.Position, in id: String) {
         guard positions[id] != p else { return }
         if !closed { ScreenAwake.touched(on: app.reader.keepAwake) }
         positions[id] = p
@@ -536,10 +557,12 @@ final class ReaderModel {
     private func left(_ id: String, for other: String, back: Bool = false) {
         // One that never came hasn't been read, whatever is gone on to.
         guard details[id] != nil else { return }
-        if look != nil {
+        if let look {
+            // Read to its end before something was looked for in it.
+            if !back, look.ended, id == look.home { markRead(id) }
             // Read to its end and on into the next one: this is where the novel is being read now.
             // Gone back to the place isn't that, even where the place is the next one.
-            guard !back, endSeen == id, next(after: id) == other else { pendingEnd = nil; return }
+            guard look.ends(leaving: id, readToEnd: endSeen == id, forNext: next(after: id) == other, back: back) else { pendingEnd = nil; return }
             endLook()
         }
         if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
@@ -572,6 +595,7 @@ final class ReaderModel {
     private func flushPending() {
         savePositions()
         if let id = pendingEnd, id == currentId, look == nil { markRead(id) }
+        if let look, look.ended { markRead(look.home) }
         app.store.flush()
     }
 
@@ -632,7 +656,8 @@ final class ReaderModel {
 
     func switchMode(to mode: ReaderSettings.Mode) {
         guard mode != shownMode else { return }
-        jump = ReaderJump(chapterId: currentId, offset: position(of: currentId)?.offset ?? 0, hidesControls: false)
+        let shown = look?.keeps(currentId) == false ? lookedAt : nil
+        jump = ReaderJump(chapterId: currentId, offset: (shown ?? position(of: currentId))?.offset ?? 0, hidesControls: false)
         shownMode = mode
     }
 

@@ -34,6 +34,7 @@ private struct SettingsIcon: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
+    @State private var searchOpen = false
 
     private static let server = SettingsPage("connection", "Server", "server.rack", .blue, ["Address", "API key", "Test & Save", "Clear Credentials"]) { ConnectionSettingsView() }
     private static let reading: [SettingsPage] = [
@@ -96,7 +97,8 @@ struct SettingsView: View {
             .overlay {
                 if !term.isEmpty && matches.isEmpty && !lockMatches { ContentUnavailableView.search(text: term) }
             }
-            .searchable(text: $query, prompt: "Search")
+            .searchable(text: $query, isPresented: $searchOpen, prompt: "Search")
+            .searchedByKey("Search Settings", open: $searchOpen)
             .navigationTitle("Settings")
             .themedBackground()
             .navigationDestination(for: Route.self) { routeDestination($0) }

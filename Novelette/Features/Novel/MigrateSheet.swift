@@ -10,6 +10,7 @@ struct MigrateSheet: View {
     let onDone: (String) -> Void
 
     @State private var query = ""
+    @State private var searchOpen = false
     @State private var groups: [MigrateGroup] = []
     /// Starts true: the search runs as the sheet opens, so "no match" must not flash first.
     @State private var searching = true
@@ -72,7 +73,8 @@ struct MigrateSheet: View {
                     }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title on the other source")
+            .searchable(text: $query, isPresented: $searchOpen, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title on the other source")
+            .sheetSearchedByKey($searchOpen)
             .onSubmit(of: .search) { Task { await search() } }
             .navigationTitle("Migrate Source")
             .themedBackground()

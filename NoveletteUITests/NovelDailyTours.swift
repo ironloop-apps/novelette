@@ -435,4 +435,83 @@ final class NovelDailyTours: ScreenshotTests {
         (define.exists ? define : app.buttons["Define"].firstMatch).tap()
         XCTAssertTrue(wait("lookup.save", 6).exists)
     }
+
+    /// Words looked for in the chapter, in both modes: the page goes to them, and the place stays.
+    func testFindInAChapter() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "keyboards are for the iPad")
+        for mode in ["paged", "scroll"] {
+            launch(["-readerMode", mode])
+            openFirstNovel()
+            wait("novel.read").tap()
+            wait("reader.anchor", 10)
+            sleep(2)
+            if element("reader.close").exists { tapAt(0.5, 0.3); sleep(1) }
+            let place = element("reader.anchor").label
+            app.typeKey("f", modifierFlags: .command)
+            sleep(2)
+            app.typeText("burn only what")
+            sleep(2)
+            snap("day-20-find-\(mode)")
+            XCTAssertNotEqual(element("reader.anchor").label, place, "\(mode): the page went to the words")
+            // A tap on the page puts the bar away and turns nothing.
+            let found = element("reader.anchor").label
+            tapAt(0.9, 0.4)
+            sleep(2)
+            XCTAssertEqual(element("reader.anchor").label, found, "\(mode): the tap only closed the bar")
+            snap("day-21-found-\(mode)")
+            wait("ask.back", 5).tap()
+            sleep(2)
+            XCTAssertEqual(element("reader.anchor").label, place, "\(mode): back to the reader's page")
+            // Left while looking: it opens where one reads.
+            app.typeKey("f", modifierFlags: .command)
+            sleep(2)
+            app.typeText("burn only what")
+            sleep(2)
+            tapAt(0.9, 0.4)
+            sleep(1)
+            app.typeKey("w", modifierFlags: .command)
+            XCTAssertTrue(element("reader.anchor").waitForNonExistence(timeout: 5), "\(mode): the page has the keys again")
+            wait("novel.read").tap()
+            wait("reader.anchor", 10)
+            sleep(2)
+            XCTAssertEqual(element("reader.anchor").label, place, "\(mode): the place stayed")
+            app.terminate()
+        }
+    }
+
+    /// The controls from the keyboard, and the search of the page on show.
+    func testKeysReachEverything() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "keyboards are for the iPad")
+        launch()
+        openFirstNovel()
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(wait("novel.search", 5).exists, "the novel's page looks for a chapter")
+        wait("novel.search.cancel").tap()
+        wait("novel.read").tap()
+        wait("reader.state", 10)
+        sleep(1)
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.navigationBars["Chapters"].waitForExistence(timeout: 5))
+        wait("chapters.done").tap()
+        sleep(1)
+        let pages = readerState
+        for _ in 0..<4 { app.typeKey("+", modifierFlags: .command) }
+        sleep(2)
+        XCTAssertNotEqual(readerState, pages, "larger text, more pages")
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(wait("settings.mode", 6).exists)
+        dismissPopover()
+        sleep(1)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5))
+        for number in ["4", "5"] {
+            app.typeKey(number, modifierFlags: .command)
+            sleep(1)
+            app.typeKey("f", modifierFlags: .command)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4) || app.searchFields.firstMatch.value(forKey: "hasKeyboardFocus") as? Bool == true,
+                          "tab \(number) opens its search")
+            app.typeKey(.escape, modifierFlags: [])
+            sleep(1)
+        }
+    }
 }

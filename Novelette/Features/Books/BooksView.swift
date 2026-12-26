@@ -1585,6 +1585,9 @@ final class BookReaderModel {
 
     /// Asked for with ⌘F; the view opens the panel.
     var findRequests = 0
+    /// Asked for with a key: what the ••• menu or a button opens.
+    var requestedPanel: BookAction?
+    var settingsRequests = 0
     /// Closes the book, as its button does.
     @ObservationIgnored var close: (() -> Void)?
     /// Gives the page the keyboard, set by the web view.
@@ -3624,6 +3627,18 @@ struct BookReaderView: View {
             .onChange(of: panelOpen) { _, open in
                 if !open { Task { try? await Task.sleep(nanoseconds: 600_000_000); if !panelOpen { model?.focusPage?() } } }
             }
+            .onChange(of: model?.requestedPanel) { _, panel in
+                guard let panel, let model else { return }
+                model.requestedPanel = nil
+                performInReader(panel, model)
+            }
+            .onChange(of: model?.settingsRequests ?? 0) { _, n in
+                guard n > 0, let model else { return }
+                // On iPad they hang from their button, which has to be there first.
+                let shown = model.chrome
+                model.chrome = true
+                Task { if !shown { try? await Task.sleep(nanoseconds: 400_000_000) }; if !panelOpen { showSettings = true } }
+            }
             .onChange(of: model?.findRequests ?? 0) { _, n in if n > 0, model?.html != nil { showFind = true } }
             .onChange(of: model?.endingRequests ?? 0) { _, n in
                 // Once the page gone back to is under it again.
@@ -4535,11 +4550,11 @@ final class BookWKWebView: WKWebView {
 
     // MARK: Keyboard
 
-    enum Key { case page(Int), line(Int), chapter(Int), find, found(Int), escape, close }
+    enum Key { case page(Int), line(Int), chapter(Int), find, found(Int), escape, close, contents, settings, people, size(Double) }
     var onKey: ((Key) -> Void)?
     var keysTaken: () -> Bool = { true }
-    /// There are passages found to step through.
-    var stepsFound: () -> Bool = { false }
+    /// What there is to reach in this book, the passages found to step through among it.
+    var has: () -> (found: Bool, contents: Bool, people: Bool) = { (false, false, false) }
     var rightToLeft = false
     var onWindowOrSize: (() -> Void)?
 
@@ -4583,7 +4598,11 @@ final class BookWKWebView: WKWebView {
             UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
             UIKeyCommand(action: #selector(keyEscape), input: UIKeyCommand.inputEscape),
         ]
-        if stepsFound() {
+        let has = self.has()
+        commands += ReaderPanelKeys.commands(contents: has.contents ? "Contents" : nil, #selector(keyContents), settings: #selector(keySettings),
+                                             larger: #selector(keyLarger), smaller: #selector(keySmaller))
+        if has.people { commands.append(UIKeyCommand(title: "People", action: #selector(keyPeople), input: "p", modifierFlags: [.command, .shift])) }
+        if has.found {
             commands += [UIKeyCommand(title: "Next Result", action: #selector(keyNextFound), input: "g", modifierFlags: .command),
                          UIKeyCommand(title: "Previous Result", action: #selector(keyPreviousFound), input: "g", modifierFlags: [.command, .shift])]
         }
@@ -4591,6 +4610,11 @@ final class BookWKWebView: WKWebView {
         return commands
     }
 
+    @objc private func keyContents() { onKey?(.contents) }
+    @objc private func keySettings() { onKey?(.settings) }
+    @objc private func keyLarger() { onKey?(.size(1)) }
+    @objc private func keySmaller() { onKey?(.size(-1)) }
+    @objc private func keyPeople() { onKey?(.people) }
     @objc private func keyNextFound() { onKey?(.found(1)) }
     @objc private func keyPreviousFound() { onKey?(.found(-1)) }
     @objc private func keyNextPage() { onKey?(.page(1)) }
@@ -4700,7 +4724,11 @@ struct BookWebView: UIViewRepresentable {
         }
         web.rightToLeft = paged && settings.rightToLeft
         web.keysTaken = { [weak model = self.model] in model?.keysTaken ?? true }
-        web.stepsFound = { [weak model = self.model] in model?.find.map { FindSteps(at: $0.at, count: $0.results.count) != nil } ?? false }
+        web.has = { [weak model = self.model] in
+            guard let model else { return (false, false, false) }
+            let steps = model.find.flatMap { FindSteps(at: $0.at, count: $0.results.count) }
+            return (steps != nil, !model.navigation.isEmpty, model.offerWho)
+        }
         web.onKey = { [weak coordinator] in coordinator?.pressed($0) }
         web.onWindowOrSize = { [weak coordinator, weak web] in
             guard let web else { return }
@@ -5148,6 +5176,10 @@ struct BookWebView: UIViewRepresentable {
                 }
             case .find: model.findRequests += 1
             case .found(let dir): model.stepFound(dir)
+            case .contents: model.requestedPanel = .goTo
+            case .people: model.requestedPanel = .who
+            case .settings: model.settingsRequests += 1
+            case .size(let step): model.app.reader.fontSize = model.app.reader.fontSize(stepped: step)
             case .chapter(let dir): model.moveChapter(dir)
             case .page(let dir), .line(let dir):
                 guard loaded, !model.switching else { return }

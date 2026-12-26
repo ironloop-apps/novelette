@@ -182,6 +182,11 @@ struct ReaderScreen: View {
 
     /// For a chapter whose text is garbled or cut short, or read better at its source.
     @ViewBuilder private var chapterActions: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // Once the menu has gone: its bar takes the keys.
+            Button { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.findInChapter?() } } label: { Label("Find in Chapter", systemImage: "text.magnifyingglass") }
+                .accessibilityIdentifier("reader.find")
+        }
         Button { Task { await model.fetchAgain() } } label: { Label("Fetch Chapter Again", systemImage: "arrow.clockwise") }
             .disabled(model.fetchingAgain)
             .accessibilityIdentifier("reader.fetchAgain")

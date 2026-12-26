@@ -171,6 +171,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         view.addGestureRecognizer(hold)
         view.addGestureRecognizer(down)
         model.lookupClosed = { [weak self] in self?.letGoOfWords() }
+        model.findInChapter = { [weak self] in self?.find() }
     }
 
     func update(key newKey: ReaderLayoutKey, jump: ReaderJump?) {
@@ -481,6 +482,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         // Re-showing for a settings change isn't a page turn: the controls stay as they are.
         report(vc, turned: hidesControls)
         followWords()
+        if found != nil { markFound() }
     }
 
     /// The scrubber was let go at a fraction of the chapter: its page, the controls left showing.
@@ -656,6 +658,32 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         model.lookup?.rect = box
     }
 
+    // MARK: Find in Chapter
+
+    /// The words found that are being shown.
+    private var found: NSRange?
+
+    override var findable: (chapter: String, text: NSString)? { visible.map { ($0.chapterId, $0.layout.storage.string as NSString) } }
+    override var firstShown: Int { visible.map { $0.layout.startOffset(ofPage: $0.page) } ?? 0 }
+
+    override func show(found range: NSRange?) {
+        found = range
+        if let range, let visible, !isTurning {
+            let page = visible.layout.page(containing: range.location)
+            if page < visible.page || page > visible.lastPage {
+                stack?.drop()
+                model.lookHere()
+                show(chapter: visible.chapterId, offset: range.location, animated: false, hidesControls: true)
+            }
+        }
+        markFound()
+    }
+
+    private func markFound() {
+        guard picked == nil else { return }
+        for case let page as PageTextView in visible?.view.subviews ?? [] { page.marked = found }
+    }
+
     override var dragOwner: ReaderSwipeClose.Owner { picked == nil ? .nobody : .words }
 
     override func letGoOfWords() {
@@ -664,6 +692,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        if endFind() { return }
         let p = g.location(in: view)
         let point = CGPoint(x: p.x / max(view.bounds.width, 1), y: p.y / max(view.bounds.height, 1))
         // A tap on the page behind an open panel closes the panel, and does nothing else.

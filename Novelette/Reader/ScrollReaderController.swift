@@ -41,6 +41,9 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         // Beside the words, on iPad, they stay marked until it goes.
         if EditMenu.onlyOurs { model.lookupClosed = { [weak self] in self?.letGoOfWords() } }
         textView.addGestureRecognizer(DownDrag.make())
+        model.findInChapter = { [weak self] in self?.find() }
+        foundMark.zPosition = 1
+        textView.layer.addSublayer(foundMark)
         nextButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             Task { await self.model.next() }
@@ -181,6 +184,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         // Held, so repeated size steps don't each slip back to the start of the top line.
         if let anchor { scroll(toCharacter: anchor); kept = anchor }
         followWords()
+        if found != nil { markFound() }
     }
 
     /// A theme change: new colours on the same text, so nothing reflows or scrolls.
@@ -377,7 +381,49 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     override func letGoOfWords() { textView.selectedRange = NSRange(location: textView.selectedRange.location, length: 0) }
 
+    // MARK: Find in Chapter
+
+    /// The words found that are being shown, and the mark over them, which scrolls with the text.
+    private var found: NSRange?
+    private let foundMark = CAShapeLayer()
+
+    override var findable: (chapter: String, text: NSString)? { chapterId.map { ($0, textView.textStorage.string as NSString) } }
+    override var firstShown: Int { topCharacter() ?? 0 }
+
+    override func show(found range: NSRange?) {
+        found = range
+        markFound()
+        guard let range, let box = box(of: range),
+              box.minY < textView.textContainerInset.top || box.maxY > view.bounds.height - 120 else { return }
+        model.lookHere()
+        let height = measuredHeight > 0 ? measuredHeight : textView.contentSize.height
+        let y = box.minY + textView.contentOffset.y - view.bounds.height * 0.3
+        (kept, keyTarget) = (nil, nil)
+        restoring = true
+        textView.setContentOffset(CGPoint(x: 0, y: min(max(y, 0), max(height - textView.bounds.height, 0))), animated: false)
+        restoring = false
+        reportPosition()
+    }
+
+    private func markFound() {
+        let path = UIBezierPath()
+        if let found {
+            let layout = textView.layoutManager
+            let inset = textView.textContainerInset
+            layout.enumerateEnclosingRects(forGlyphRange: layout.glyphRange(forCharacterRange: found, actualCharacterRange: nil),
+                                           withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textView.textContainer) { rect, _ in
+                path.append(UIBezierPath(roundedRect: rect.offsetBy(dx: inset.left, dy: inset.top).insetBy(dx: -1, dy: 0), cornerRadius: 3))
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        foundMark.fillColor = view.tintColor.withAlphaComponent(0.28).cgColor
+        foundMark.path = path.cgPath
+        CATransaction.commit()
+    }
+
     @objc private func handleTap() {
+        if endFind() { return }
         if textView.selectedRange.length > 0 { return }
         // A tap on the page behind an open panel closes the panel, and does nothing else.
         if model.showSettings || model.showChapters { model.showSettings = false; model.showChapters = false; return }
