@@ -75,8 +75,8 @@ struct BookDetailView: View {
     @State private var showAfterword = false
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
-    @State private var armedMapReturn: CastMapReturn?
-    @State private var findFromCastMap = false
+    /// The Cast Map as it was left for a page, until the look-up it led to takes it.
+    @State private var leftMap: CastMapReturn?
     @State private var noMap = false
     @State private var afterword: BriefSession?
     @State private var clues: ClueSession?
@@ -171,7 +171,7 @@ struct BookDetailView: View {
             try? await Task.sleep(nanoseconds: 600_000_000)
             if !Task.isCancelled { BookWebWarm.shared.prepare(app) }
         }
-        .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors, none: $noMap, onLeave: { armedMapReturn = $0 })
+        .castMap(isPresented: $showCastMap, source: castMap, people: people, doors: doors, none: $noMap, onLeave: { leftMap = $0 })
         .onChange(of: app.ai.on(.connections)) { _, on in if !on { castMap = nil } }
         .sheet(isPresented: $showAfterword) {
             EndingView(book: book, finished: book.finished == true, finish: {}, ending: afterword, start: { afterword?.startAfterword(book.id) }, clues: clues,
@@ -182,16 +182,15 @@ struct BookDetailView: View {
                               who: ai?.who, upto: timelineUpto,
                               onDismiss: openPendingTool))
         .modifier(DetailAISheets(showCatchUp: $showCatchUp, showWho: $showWho, showAsk: $showAsk,
-                                 showFind: $showFind, ai: ai, asking: asking, lost: lost, find: find, label: sectionLabel, look: { lookAt($0, $1) },
-                                 lookFromFind: lookFromFind,
+                                 showFind: $showFind, ai: ai, asking: asking, lost: lost, find: find, label: sectionLabel, look: lookAt,
                                  askLost: askLost, series: earlierBooks, openVolume: openEarlier, order: readingOrder, begun: started, people: people, doors: doors, askDraft: $askDraft,
                                  isTheorySaved: detailTheorySaved,
                                  saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
                                  loadTheories: loadDetailTheories,
-                                 onFindDismiss: clearDetailFindMap,
+                                 onFindDismiss: { leftMap = nil },
                                  onAskDismiss: openPendingTool))
         .onAppear {
-            again = app.store.read(Bool.self, key: againKey) ?? false
+            again = app.begunAgain(book)
             makeSessions()
             if series == nil, app.ai.on(.series) { series = app.store.read(SeriesRecap.self, key: "series:\(book.id)") }
             comeUp()
@@ -226,6 +225,12 @@ struct BookDetailView: View {
             endingWaits = false
             // Once the reader has zoomed back into its cover.
             Task { try? await Task.sleep(nanoseconds: 700_000_000); showAfterword = book.finished == true }
+        }
+        // Looked at a page from the map here, and closed the book without reading on: the map again, as it was.
+        .onChange(of: app.readerClosed) { _, _ in
+            guard let left = app.leftCastMap, left.book == book.id else { return }
+            app.leftCastMap = nil
+            Task { try? await Task.sleep(nanoseconds: 700_000_000); openCastMap(restore: left.map) }
         }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadTimeline() } }
     }
@@ -424,7 +429,6 @@ struct BookDetailView: View {
 
     private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
 
-    private var againKey: String { "book-again:\(book.id)" }
     private var readsAgain: Bool {
         !readingOrder.isEmpty && PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again)
     }
@@ -434,9 +438,7 @@ struct BookDetailView: View {
     private func begin() {
         guard readsAgain, let first = readingOrder.first else { return app.open(book: book, from: zoomSource) }
         again = true
-        app.store.write(true, key: againKey)
-        app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0),
-                 from: zoomSource)
+        app.startOver(book, at: first.resource, from: zoomSource)
     }
     private var offersBefore: Bool { app.ai.on(.before) && BeforeLogic.offered(book) && before?.unsupported != true }
 
@@ -538,24 +540,11 @@ struct BookDetailView: View {
             close()
             Task { @MainActor in try? await Task.sleep(nanoseconds: 650_000_000); work() }
         }
-        return PersonDoors(jump: { place, position in
-                               let map = armedMapReturn
-                               armedMapReturn = nil
-                               findFromCastMap = false
-                               close()
-                               lookAt(place, position, castMap: map)
-                           },
+        return PersonDoors(jump: { place, position in close(); lookAt(place, position) },
                            map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
-                           mentions: { card in
-                               if armedMapReturn != nil { findFromCastMap = true }
-                               after { findMentions(of: card) }
-                           },
-                           ask: asking?.offered == true ? { question in
-                               armedMapReturn = nil
-                               findFromCastMap = false
-                               after { askDraft = question; showAsk = true }
-                           } : nil,
-                           onMapLeave: { armedMapReturn = $0 })
+                           mentions: { card in after { findMentions(of: card) } },
+                           ask: asking?.offered == true ? { question in after { askDraft = question; showAsk = true } } : nil,
+                           onMapLeave: { leftMap = $0 })
     }
 
     private var asking: BookAsking? {
@@ -576,16 +565,18 @@ struct BookDetailView: View {
 
     /// From the menu and the strip, and on somebody from a card in Catch Up; People has the map over
     /// its own list.
-    private func openCastMap(on person: String? = nil) {
+    private func openCastMap(on person: String? = nil, restore: CastMapReturn? = nil) {
         guard let ai else { return }
         Task {
-            castMap = await ai.mapSource(start: person, label: sectionLabel)
-            if castMap == nil { noMap = true } else { showCastMap = true }
+            var source = await ai.mapSource(start: person, label: sectionLabel)
+            source?.restore = restore
+            castMap = source
+            if source != nil { showCastMap = true } else if restore == nil { noMap = true }
         }
     }
 
     private func findMentions(of card: PersonCard) {
-        guard let people, let find else { return }
+        guard let people, let find else { leftMap = nil; return }
         find.look(for: card.name)
         showFind = true
         Task { await find.show(people.mentions(of: card), of: card.name) }
@@ -681,27 +672,15 @@ struct BookDetailView: View {
     private func sectionLabel(_ position: Int) -> String? { readingOrder.first { $0.position == position }?.navigationTitle }
 
     /// Opens the book at a passage as a look-up: the place it is being read at stays.
-    private func lookAt(_ locator: PublicationLocator?, _ position: Int?, castMap: CastMapReturn? = nil) {
+    private func lookAt(_ locator: PublicationLocator?, _ position: Int?) {
+        let map = leftMap
+        leftMap = nil
         // Imported again since: the section has another id, and its position finds it.
         if let locator, position == nil || readingOrder.isEmpty || readingOrder.contains(where: { $0.resource.id == locator.resourceId }) {
-            return app.open(book: book, at: locator, visit: true, castMap: castMap)
+            return app.open(book: book, at: locator, visit: true, castMap: map)
         }
         guard let position, let resource = readingOrder.first(where: { $0.position == position })?.resource.id else { return }
-        app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, progression: 0), visit: true, castMap: castMap)
-    }
-
-    private func lookFromFind(_ locator: PublicationLocator?, _ position: Int?) {
-        let map = findFromCastMap ? armedMapReturn : nil
-        findFromCastMap = false
-        armedMapReturn = nil
-        lookAt(locator, position, castMap: map)
-    }
-
-    private func clearDetailFindMap() {
-        if findFromCastMap {
-            findFromCastMap = false
-            armedMapReturn = nil
-        }
+        app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, progression: 0), visit: true, castMap: map)
     }
 
     /// An earlier volume's page, once the sheet it was tapped in has gone.
@@ -1092,16 +1071,10 @@ final class BookReaderModel {
     /// The place to go back to is known.
     private(set) var canReturn = false
     @ObservationIgnored private var visit: PlaceVisit?
-    @ObservationIgnored private var mapVisit = CastMapVisit()
-    var mapReturnRequests = 0
-    @ObservationIgnored private var pendingMapReturn: CastMapReturn?
-
-    func armMapReturn(_ map: CastMapReturn) { mapVisit.arm(map) }
-
-    func takePendingMapReturn() -> CastMapReturn? {
-        defer { pendingMapReturn = nil }
-        return pendingMapReturn
-    }
+    /// Gone back to the page read from the Cast Map: the map to open again over it.
+    var mapToReopen: CastMapReturn?
+    /// The visit began on the Cast Map of the book's own page, which gets it back when the book closes.
+    @ObservationIgnored private var mapOnPage = false
 
     /// Pages have been turned since: what says so moves out of the text's way.
     private(set) var visitTurned = false
@@ -1111,8 +1084,8 @@ final class BookReaderModel {
         "\(resource ?? "")|\(page ?? -1)/\(count ?? -1)"
     }
 
-    private func beginVisit(_ home: PublicationLocator?, page: String = "") {
-        visit = PlaceVisit(home: home)
+    private func beginVisit(_ home: PublicationLocator?, page: String = "", from map: CastMapReturn? = nil) {
+        visit = PlaceVisit(home: home, map: map)
         visitTurned = false
         visitPage = page
         withAnimation(.snappy) { visiting = true; canReturn = home != nil }
@@ -1128,7 +1101,6 @@ final class BookReaderModel {
     @ObservationIgnored private var wayBackTimer: Task<Void, Never>?
     private func keepWayBack(_ home: PublicationLocator?) {
         wayBackTimer?.cancel()
-        if home == nil { mapVisit.readOn() }
         withAnimation(.snappy) { wayBack = home }
         guard home != nil else { return }
         wayBackTimer = Task { [weak self] in
@@ -1138,14 +1110,13 @@ final class BookReaderModel {
     }
 
     /// Goes to a place to look something up, keeping the one the book is being read at.
-    func look(at resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil) {
-        let wasVisiting = visit != nil
-        mapVisit.jumpStarted(alreadyVisiting: wasVisiting)
-        if wasVisiting {
-            visit?.jumped()
+    func look(at resource: String, fragment: String? = nil, progression: Double = 0, quote: String? = nil, from map: CastMapReturn? = nil) {
+        if map != nil { mapOnPage = false }
+        if visit != nil {
+            visit?.jumped(from: map)
         } else if let locator = locator ?? start {
             save()
-            beginVisit(locator, page: pageKey(locator.resourceId, page, pageCount))
+            beginVisit(locator, page: pageKey(locator.resourceId, page, pageCount), from: map)
         }
         visitTurned = false
         userNavigated = true
@@ -1172,7 +1143,6 @@ final class BookReaderModel {
 
     /// Somewhere to read on, not something to look up, so it ends a look-up too.
     func pick(_ resource: String, fragment: String?) {
-        mapVisit.readOn()
         if let visit {
             // The page left is the one being read, not the one looked up: only that may be saved.
             locator = visit.home
@@ -1197,10 +1167,7 @@ final class BookReaderModel {
     func returnFromVisit() {
         guard let home = visit?.home ?? wayBack else { return }
         if endingWaits { endingWaits = false; endingRequests += 1 }
-        if let map = mapVisit.returnToReadingPage() {
-            pendingMapReturn = map
-            mapReturnRequests += 1
-        }
+        mapToReopen = visit?.map
         if visit == nil { skipped = false }
         endVisit()
         userNavigated = true
@@ -1211,7 +1178,6 @@ final class BookReaderModel {
 
     /// Stay Here: the page on screen becomes the reader's place.
     func stayHere() {
-        mapVisit.readOn()
         keepWayBack(nil)
         guard let visit else { return }
         endingWaits = false
@@ -1381,7 +1347,7 @@ final class BookReaderModel {
 
     /// The book is closing. Someone who read on past the offer has answered it.
     func closing() {
-        mapVisit.readOn()
+        if mapOnPage, let map = visit?.map { app.leftCastMap = (book.id, map) }
         if otherDevice != nil, turnsSinceOffer > 0 { stayOnThisDevice() } else { save() }
         // It would write over a later opening of this book.
         trailingSave?.cancel()
@@ -1735,9 +1701,8 @@ final class BookReaderModel {
                                          progression: jump.progression, highlight: jump.highlight)
             let skips = PlaceLogic.onlyLooks(finished: finished, from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
             if visit || skips {
-                if let castMap { mapVisit.arm(castMap) }
                 await visitFromOutside(skips: skips)
-                if self.visit != nil { mapVisit.jumpStarted(alreadyVisiting: false) } else { mapVisit.readOn() }
+                if let castMap { self.visit?.jumped(from: castMap); mapOnPage = true }
             } else {
                 noteSkip(from: book.totalProgression, to: textFraction(resource: jump.resourceId, progression: jump.progression ?? 0))
                 // A chapter picked on the book's page. Another device's later place is offered, not written over.
@@ -3511,8 +3476,8 @@ struct BookReaderView: View {
     @State private var timelineSection: Int?
     @State private var castMap: CastMapSource?
     @State private var showCastMap = false
-    @State private var armedMapReturn: CastMapReturn?
-    @State private var findFromCastMap = false
+    /// The Cast Map as it was left for a page, until the look-up it led to takes it.
+    @State private var leftMap: CastMapReturn?
     /// Whether the menu has the Cast Map: as it was when the controls came up, so that an open menu never changes.
     @State private var mapInMenu = false
     @State private var pageHeight: CGFloat = 0
@@ -3547,13 +3512,11 @@ struct BookReaderView: View {
                 // Once the page gone back to is under it again.
                 if n > 0 { Task { try? await Task.sleep(nanoseconds: 700_000_000); if !panelOpen { showAfterword = true } } }
             }
-            .onChange(of: model?.mapReturnRequests ?? 0) { _, n in
-                if n > 0 {
-                    Task {
-                        try? await Task.sleep(nanoseconds: 700_000_000)
-                        if !panelOpen, let restore = model?.takePendingMapReturn() { openCastMap(restore: restore) }
-                    }
-                }
+            .onChange(of: model?.mapToReopen) { _, map in
+                guard let map else { return }
+                model?.mapToReopen = nil
+                // Once the page gone back to is there again.
+                Task { try? await Task.sleep(nanoseconds: 700_000_000); if !panelOpen { openCastMap(restore: map) } }
             }
             .onChange(of: model?.askRequests ?? 0) { _, n in if n > 0, askOffered { showAsk = true } }
             .onChange(of: model?.requestedTool) { _, next in if let next { tool = next; model?.requestedTool = nil } }
@@ -3685,26 +3648,11 @@ struct BookReaderView: View {
             close()
             Task { @MainActor in try? await Task.sleep(nanoseconds: 650_000_000); work() }
         }
-        return PersonDoors(jump: { place, position in
-                               if let map = armedMapReturn {
-                                   armedMapReturn = nil
-                                   model.armMapReturn(map)
-                               }
-                               findFromCastMap = false
-                               close()
-                               jumpTo(locator: place, position: position)
-                           },
+        return PersonDoors(jump: { place, position in close(); jumpTo(locator: place, position: position) },
                            map: app.ai.on(.connections) ? { name in after { openCastMap(on: name) } } : nil,
-                           mentions: { card in
-                               if armedMapReturn != nil { findFromCastMap = true }
-                               after { findMentions(of: card) }
-                           },
-                           ask: model.offerAsk ? { question in
-                               armedMapReturn = nil
-                               findFromCastMap = false
-                               after { model.ask(question) }
-                           } : nil,
-                           onMapLeave: { armedMapReturn = $0 })
+                           mentions: { card in after { findMentions(of: card) } },
+                           ask: model.offerAsk ? { question in after { model.ask(question) } } : nil,
+                           onMapLeave: { leftMap = $0 })
     }
 
     /// From the book's last screen: a passage and back, or on to another book.
@@ -3725,7 +3673,7 @@ struct BookReaderView: View {
     }
 
     private func findMentions(of card: PersonCard) {
-        guard let model, let people = model.people, let find = model.find else { return }
+        guard let model, let people = model.people, let find = model.find else { leftMap = nil; return }
         find.look(for: card.name)
         showFind = true
         Task { await find.show(people.mentions(of: card), of: card.name) }
@@ -3933,22 +3881,9 @@ struct BookReaderView: View {
                     .onAppear { model?.save() }
                 }
             }
-            .sheet(isPresented: $showFind, onDismiss: {
-                if findFromCastMap {
-                    findFromCastMap = false
-                    armedMapReturn = nil
-                }
-                model?.presentPending()
-            }) {
+            .sheet(isPresented: $showFind, onDismiss: { leftMap = nil; model?.presentPending() }) {
                 if let find = model?.find {
                     BookFindView(session: find, sectionLabel: { model?.sectionLabel(position: $0) }) { result in
-                        if findFromCastMap {
-                            findFromCastMap = false
-                            if let map = armedMapReturn {
-                                armedMapReturn = nil
-                                model?.armMapReturn(map)
-                            }
-                        }
                         jumpTo(locator: result.locator, position: result.position)
                     }
                     .readerPanelScheme(palette)
@@ -3977,7 +3912,7 @@ struct BookReaderView: View {
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(NoteSheet(model: model, wide: wide, height: Self.cardHeight, on: app.ai.on(.marginNotes), card: noteCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
-            .castMap(isPresented: $showCastMap, source: castMap, people: model?.people, doors: model.map { panelDoors($0) { showCastMap = false } }, onLeave: { armedMapReturn = $0 })
+            .castMap(isPresented: $showCastMap, source: castMap, people: model?.people, doors: model.map { panelDoors($0) { showCastMap = false } }, onLeave: { leftMap = $0 })
             .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
@@ -4154,6 +4089,8 @@ struct BookReaderView: View {
     }
 
     private func jumpTo(locator: PublicationLocator?, position: Int?) {
+        let map = leftMap
+        leftMap = nil
         guard let model else { return }
         let order = model.readingOrder.map(\.resource)
         // Imported again since: the section has a new id, and its file name finds it.
@@ -4161,7 +4098,7 @@ struct BookReaderView: View {
             ?? locator?.href.flatMap { href in order.first { $0.href == href }?.id }
             ?? position.flatMap { pos in model.readingOrder.first { $0.position == pos }?.resource.id }
         guard let resource else { return }
-        model.look(at: resource, fragment: locator?.fragment, progression: locator?.progression ?? 0, quote: locator?.highlight)
+        model.look(at: resource, fragment: locator?.fragment, progression: locator?.progression ?? 0, quote: locator?.highlight, from: map)
     }
 
     @ViewBuilder private var whoPanel: some View {
@@ -4328,7 +4265,6 @@ private struct DetailAISheets: ViewModifier {
     let find: BookFindSession?
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
-    let lookFromFind: (PublicationLocator?, Int?) -> Void
     let askLost: () -> Void
     let series: SeriesRecap?
     let openVolume: (String) -> Void
@@ -4366,7 +4302,7 @@ private struct DetailAISheets: ViewModifier {
                 if let find {
                     BookFindView(session: find, sectionLabel: label) { result in
                         showFind = false
-                        lookFromFind(result.locator, result.position)
+                        look(result.locator, result.position)
                     }
                     .environment(app)
                 }

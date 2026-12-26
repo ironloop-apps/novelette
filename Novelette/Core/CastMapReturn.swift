@@ -1,12 +1,12 @@
 import Foundation
 
 // Where the reader left the Cast Map to visit a passage in the book, so coming back with the way
-// back opens the map as they left it (and reading on instead forgets it). Foundation-only, unit
-// tested in NoveletteTests/Portable.
+// back opens the map as they left it. The visit keeps it (PlaceVisit.map), so whatever ends the visit
+// forgets the map as well. Foundation-only, unit tested in NoveletteTests/Portable.
 
 /// Everything needed to reopen the Cast Map as the reader left it.
 struct CastMapReturn: Codable, Hashable, Sendable {
-    /// Zoom and screen origin of the whole map, together with the viewport size when captured.
+    /// Zoom and place of the whole map, and the size it was seen at.
     struct Spot: Codable, Hashable, Sendable {
         var scale: Double
         var originX: Double
@@ -14,14 +14,10 @@ struct CastMapReturn: Codable, Hashable, Sendable {
         var viewWidth: Double
         var viewHeight: Double
 
-        /// The visible area of the whole map in map coordinates, for restoring zoom and place.
-        var visibleRect: MapShape.Rect? {
-            guard scale > 0, scale.isFinite,
-                  originX.isFinite, originY.isFinite,
-                  viewWidth > 0, viewWidth.isFinite,
-                  viewHeight > 0, viewHeight.isFinite else { return nil }
-            return MapShape.Rect(x: -originX / scale, y: -originY / scale,
-                                 width: viewWidth / scale, height: viewHeight / scale)
+        /// What was in the middle: for a window of another size, where the very same picture can't be had.
+        var middle: MapShape.Point? {
+            guard scale > 0, scale.isFinite, originX.isFinite, originY.isFinite, viewWidth > 0, viewHeight > 0 else { return nil }
+            return MapShape.Point(x: (viewWidth / 2 - originX) / scale, y: (viewHeight / 2 - originY) / scale)
         }
     }
 
@@ -40,7 +36,8 @@ struct CastMapReturn: Codable, Hashable, Sendable {
     var spot: Spot?
     var chosen: Choice?
     var path: [Step] = []
-    var closeUpChosen: String?
+    /// Who was chosen in each close-up on the way, by whose close-up it is.
+    var closeUps: [String: String] = [:]
     var kinds: Set<RelationKind> = []
 
     func personIndex(named name: String, in cast: Cast) -> Int? {
@@ -56,41 +53,8 @@ struct CastMapReturn: Codable, Hashable, Sendable {
         }
     }
 
-    func resolvedCloseUpChosen(in cast: Cast) -> String? {
-        guard let closeUpChosen, let index = personIndex(named: closeUpChosen, in: cast) else { return nil }
-        return cast.people[index].name
-    }
-}
-
-/// Follows a look-up visit that started on the Cast Map, and forgets the map if the reader reads
-/// on instead of coming back.
-struct CastMapVisit: Equatable, Sendable {
-    private var armed: CastMapReturn?
-    private(set) var active: CastMapReturn?
-
-    var hasPendingReturn: Bool { active != nil }
-
-    mutating func arm(_ map: CastMapReturn) {
-        armed = map
-    }
-
-    mutating func jumpStarted(alreadyVisiting: Bool) {
-        if let map = armed {
-            active = map
-            armed = nil
-        } else if !alreadyVisiting {
-            active = nil
-        }
-    }
-
-    mutating func readOn() {
-        armed = nil
-        active = nil
-    }
-
-    mutating func returnToReadingPage() -> CastMapReturn? {
-        armed = nil
-        defer { active = nil }
-        return active
+    /// Whoever is still on the map, by the names it has them under.
+    func chosenCloseUps(in cast: Cast) -> [String: String] {
+        closeUps.compactMapValues { name in personIndex(named: name, in: cast).map { cast.people[$0].name } }
     }
 }

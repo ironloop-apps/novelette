@@ -17,7 +17,6 @@ struct WholeMapPage: View {
     let camera: CastCamera
     @Binding var chosen: MapChoice?
     @Binding var kinds: Set<RelationKind>
-    @Binding var viewport: CGSize
 
     @State private var query = ""
     @FocusState private var typing: Bool
@@ -38,7 +37,6 @@ struct WholeMapPage: View {
                     whole(beside: beside)
                     Color.clear.frame(height: barHeight)
                 }
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 VStack(spacing: 0) {
                     if searching { results } else { Spacer(minLength: 0) }

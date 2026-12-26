@@ -331,12 +331,15 @@ extension MapShape.Rect {
 @MainActor
 @Observable
 final class CastCamera {
-    struct Spot: Equatable { var scale: CGFloat; var origin: CGPoint }
+    /// `view`: the size it was seen at.
+    struct Spot: Equatable { var scale: CGFloat; var origin: CGPoint; var view: CGSize }
 
     fileprivate(set) var scale: CGFloat = 0
     fileprivate(set) var origin = CGPoint.zero
     /// Where it came to rest: for what need not follow every frame.
     fileprivate(set) var settled: Spot?
+    /// Where to open, instead of on the whole map: as it was left. Taken by the first layout.
+    @ObservationIgnored var start: Spot?
     @ObservationIgnored fileprivate weak var view: CastScrollView?
 
     func onScreen(_ p: MapShape.Point) -> CGPoint { CGPoint(x: CGFloat(p.x) * scale + origin.x, y: CGFloat(p.y) * scale + origin.y) }
@@ -402,6 +405,8 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     /// What is in the middle, for the same after a turn.
     private var middle = CGPoint.zero
     private var arranging = false
+    /// The place it was opened at, until a hand moves it: sizes still change while the sheet comes up.
+    private var kept: CastCamera.Spot?
     private var glide: (link: CADisplayLink, start: CFTimeInterval, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
 
     override init(frame: CGRect) {
@@ -436,6 +441,8 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             setNeedsLayout()
         }
         if covered != self.covered {
+            // A card that goes leaves room that may be outside the map.
+            if covered.bottom < self.covered.bottom || covered.right < self.covered.right { kept = nil }
             self.covered = covered
             setNeedsLayout()
         }
@@ -453,7 +460,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         } else if contentInset != insets(zoomScale) {
             contentInset = insets(zoomScale)
             // The card has gone: nothing is left standing outside the map.
-            if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre) }
+            if let kept { contentOffset = offset(of: kept) } else if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre) }
         }
         if let r = wanted, covered != .zero {
             wanted = nil
@@ -477,14 +484,26 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             zoomScale = 1
             sheet.frame = CGRect(origin: .zero, size: size)
             contentSize = size
+            kept = camera?.start
+            camera?.start = nil
         }
-        zoomScale = whole ? fitScale : min(max(scale, fitScale), Self.nearest)
+        let most = max(Self.nearest, fitScale * 2)
+        zoomScale = kept.map { min(max($0.scale, fitScale), most) } ?? (whole ? fitScale : min(max(scale, fitScale), Self.nearest))
         minimumZoomScale = fitScale
-        maximumZoomScale = max(Self.nearest, fitScale * 2)
+        maximumZoomScale = most
         contentInset = insets(zoomScale)
+        if let kept { contentOffset = offset(of: kept); return }
         contentOffset = offset(centring: whole ? CGPoint(x: size.width / 2, y: size.height / 2) : at, at: zoomScale)
     }
     private static let nearest: CGFloat = 3.2
+
+    /// To the point where it was left; in a window of another size, with the same thing in the middle.
+    private func offset(of spot: CastCamera.Spot) -> CGPoint {
+        if spot.view == bounds.size { return CGPoint(x: -spot.origin.x, y: -spot.origin.y) }
+        let left = CastMapReturn.Spot(scale: Double(spot.scale), originX: Double(spot.origin.x), originY: Double(spot.origin.y),
+                                      viewWidth: Double(spot.view.width), viewHeight: Double(spot.view.height))
+        return offset(centring: left.middle.map { CGPoint(x: $0.x, y: $0.y) } ?? CGPoint(x: size.width / 2, y: size.height / 2), at: zoomScale)
+    }
 
     /// Centres a map smaller than the screen; more room where the card is, so that all of it can be moved clear.
     private func insets(_ scale: CGFloat) -> UIEdgeInsets {
@@ -524,6 +543,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     private func go(to wanted: CGFloat, centring p: CGPoint, slowly: Bool = false) {
         guard size.width > 0, bounds.width > 0 else { return }
         stopGlide()
+        kept = nil
         let scale = min(max(wanted, minimumZoomScale), maximumZoomScale)
         if still { return move(scale, p) }
         pace = slowly ? 0.45 : 0.32
@@ -594,8 +614,8 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { sheet }
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide() }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide(); kept = nil }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide(); kept = nil }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { if !arranging { report() } }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         contentInset = insets(zoomScale)
@@ -608,7 +628,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         middle = centre
         if camera.scale != zoomScale { camera.scale = zoomScale }
         if camera.origin != origin { camera.origin = origin }
-        let spot = CastCamera.Spot(scale: zoomScale, origin: origin)
+        let spot = CastCamera.Spot(scale: zoomScale, origin: origin, view: bounds.size)
         rest?.cancel()
         guard camera.settled != spot else { return }
         let work = DispatchWorkItem { [weak camera] in camera?.settled = spot }

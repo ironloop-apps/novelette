@@ -455,7 +455,7 @@ private struct BookShelvesBody: View {
                             // Straight back into the book, as Books' Continue does; its page from the menu.
                             .onTapGesture { app.open(book: book, from: ShelfLogic.continueZoomSource(book.id)) }
                             .contextMenu {
-                                Button { app.openBookReading(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
+                                Button { app.openToRead(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
                                 Button { openBook(book) } label: { Label("Book Details", systemImage: "info.circle") }
                             }
                             .accessibilityIdentifier("shelf.continue.\(book.id)")
@@ -480,7 +480,7 @@ private struct BookShelvesBody: View {
                             .onTapGesture { if let book { openBook(book) } }
                             .contextMenu {
                                 if let book {
-                                    Button { app.openBookReading(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
+                                    Button { app.openToRead(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
                                 }
                                 Button { withAnimation { shelves.dismiss(book: rec.publicationId) } } label: {
                                     Label("Not Interested", systemImage: "hand.thumbsdown")

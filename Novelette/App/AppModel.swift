@@ -425,35 +425,33 @@ final class AppModel {
         bookRequest = BookRequest(book: book, jump: locator, visit: visit, zoomSource: source, castMap: castMap)
     }
 
-    /// "Read", "Continue Reading" or "Read Again", matching the book's own page.
-    func readTitle(for book: Publication) -> String {
-        let again = store.read(Bool.self, key: "book-again:\(book.id)") ?? false
-        let readsAgain = PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again)
-        return BookAction.read.title(started: book.totalProgression != nil, again: readsAgain)
+    /// The Cast Map of a book's page, left for a page of the book that was only looked at.
+    @ObservationIgnored var leftCastMap: (book: String, map: CastMapReturn)?
+
+    /// Begun anew from its page or a cover's menu before (see PlaceLogic.readsAgain).
+    func begunAgain(_ book: Publication) -> Bool { book.finished == true && store.read(Bool.self, key: "book-again:\(book.id)") ?? false }
+
+    private func readsAgain(_ book: Publication) -> Bool {
+        PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: begunAgain(book))
     }
 
-    /// Opens a book at its saved place, or from the start when Read Again is offered.
-    func openBookReading(_ book: Publication, from source: String? = nil) {
-        let againKey = "book-again:\(book.id)"
-        let again = store.read(Bool.self, key: againKey) ?? false
-        guard PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again) else {
-            open(book: book, from: source)
-            return
+    /// What a cover's menu calls reading it: as the book's own page does.
+    func readTitle(for book: Publication) -> String { BookAction.read.title(started: book.totalProgression != nil, again: readsAgain(book)) }
+
+    /// And what that does: on from its place, or a finished book from its first page.
+    func openToRead(_ book: Publication) {
+        guard readsAgain(book) else { return open(book: book) }
+        Task {
+            var first = await books.open(book.id)?.content.items?.first?.resource
+            if first == nil { first = (try? await api.publicationManifest(book.id))?.readingOrder?.first?.resource }
+            if let first { startOver(book, at: first) } else { open(book: book) }
         }
-        if let first = books.package(book.id)?.content.items?.first {
-            store.write(true, key: againKey)
-            open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0), from: source)
-            return
-        }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let first = (try? await self.api.publicationManifest(book.id))?.readingOrder?.first {
-                self.store.write(true, key: againKey)
-                self.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.resource.id, href: first.resource.href, progression: 0), from: source)
-            } else {
-                self.open(book: book, from: source)
-            }
-        }
+    }
+
+    /// From the first page, as if it were picked in Go To: the book stays finished.
+    func startOver(_ book: Publication, at first: PublicationResource, from source: String? = nil) {
+        store.write(true, key: "book-again:\(book.id)")
+        open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: first.id, href: first.href, progression: 0), from: source)
     }
 
     var lockEnabled: Bool { didSet { defaults.set(lockEnabled, forKey: "lock.enabled") } }

@@ -9,6 +9,8 @@ import Foundation
 struct PlaceVisit: Equatable {
     /// Where the book is being read. Nil only when that place couldn't be fetched.
     var home: PublicationLocator?
+    /// The Cast Map as it was left, where this began on it: going back opens it so again.
+    private(set) var map: CastMapReturn?
     private enum Side { case before, at, after }
     /// Whether the reader has moved the page themselves since the last jump.
     private var moved = false
@@ -29,10 +31,12 @@ struct PlaceVisit: Equatable {
     var readOn: Bool { ahead >= Self.enough && !linked }
     static let enough = 5
 
-    init(home: PublicationLocator?) { self.home = home }
+    init(home: PublicationLocator?, map: CastMapReturn? = nil) { self.home = home; self.map = map }
 
     /// Another jump: reports from the page being left say nothing about the new one.
-    mutating func jumped() {
+    /// `map`: from the Cast Map, which is then the one to come back to.
+    mutating func jumped(from map: CastMapReturn? = nil) {
+        if let map { self.map = map }
         moved = false
         seen = nil
         followed = false
