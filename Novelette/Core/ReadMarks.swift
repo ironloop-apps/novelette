@@ -149,6 +149,13 @@ enum ReadMarks {
         return away.min { $0.1 < $1.1 }?.0
     }
 
+    /// What closing a reader marks: the chapter read to its end and still open. A look at a chapter
+    /// further off counts too, that one chapter only, and the reading place stays where it was.
+    static func closing(readToEnd: String?, open: String, looking: Bool) -> (mark: String, keepPlace: Bool)? {
+        guard let id = readToEnd, id == open else { return nil }
+        return (id, looking)
+    }
+
     /// The chapter after this one, or before it.
     static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)
