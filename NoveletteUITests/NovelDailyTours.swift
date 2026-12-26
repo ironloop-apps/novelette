@@ -308,23 +308,26 @@ final class NovelDailyTours: ScreenshotTests {
         app.alerts.buttons["Migrate"].tap()
     }
 
-    /// A downloaded chapter is fetched from the new source when asked for.
+    /// A downloaded chapter is fetched from the new source when asked for. Downloaded from the menu,
+    /// at the top of the page: after selecting further down, the menu stalls (see MenuStallTours).
     func testMigrateDownloadsAgain() {
         launch()
         openFirstNovel()
-        scrollTo("novel.select").tap()
-        app.swipeUp()
-        wait("chapter.n-ember-c18").tap()
-        wait("novel.selection.download").tap()
-        app.buttons["Download"].firstMatch.tap()
-        sleep(3)
+        wait("novel.more").tap()
+        let menu = app.buttons["Download"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        menu.tap()
+        let next = app.buttons["Next 10 Chapters"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 3))
+        next.tap()
+        sleep(6)
         moveToTheOtherSource()
         let again = app.alerts["Moved"].buttons["Download Them Again"]
         XCTAssertTrue(again.waitForExistence(timeout: 5))
         snap("day-24-download-again")
         again.tap()
         XCTAssertTrue(element("migrate.n-ember-qp").waitForNonExistence(timeout: 8), "the sheet closes")
-        let row = scrollTo("chapter.n-ember-qp-c18")
+        let row = scrollTo("chapter.n-ember-qp-c4")
         let here = expectation(for: NSPredicate(format: "label CONTAINS[c] 'downloaded'"), evaluatedWith: row)
         XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 10), .completed, row.label)
         snap("day-25-downloaded-again")

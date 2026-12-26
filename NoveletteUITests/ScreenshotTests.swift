@@ -1248,6 +1248,10 @@ final class ReaderTours: ScreenshotTests {
         XCTAssertTrue(wait("novel.read").isHittable)
 
         guard swipeDownCloses else { return }
+        // Launched anew: the first chapter went on loading after its reader closed, and is kept, so
+        // on a slow machine the second opening found it there and had nothing left to load.
+        launch(["-slowChapters"])
+        openFirstNovel()
         wait("novel.read").tap()
         XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
         sleep(1) // the zoom in has finished; the swipe closes the reader, not the opening
