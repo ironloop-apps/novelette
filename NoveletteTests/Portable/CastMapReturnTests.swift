@@ -46,4 +46,16 @@ final class CastMapReturnTests: XCTestCase {
         XCTAssertEqual(visit.map, later, "left again from another place")
         XCTAssertNil(PlaceVisit(home: home(0.5)).map)
     }
+
+    func testEscapePutsOneThingAwayAtATime() {
+        func next(_ searching: Bool = false, _ path: [CastMapReturn.Step] = [], _ closeUps: [String: String] = [:], _ chosen: Bool = false) -> CastMapEscape {
+            CastMapEscape.next(searching: searching, path: path, closeUps: closeUps, chosen: chosen)
+        }
+        XCTAssertEqual(next(), .close)
+        XCTAssertEqual(next(false, [], [:], true), .choice)
+        XCTAssertEqual(next(true, [], [:], true), .search, "what is being typed first")
+        XCTAssertEqual(next(true, [.list], [:], true), .page, "the page over the map, whatever the map has open")
+        XCTAssertEqual(next(false, [.list, .closeUp("A")], ["A": "B"], true), .closeUpChoice("A"))
+        XCTAssertEqual(next(false, [.closeUp("A"), .card("B")], ["A": "B"], true), .page)
+    }
 }

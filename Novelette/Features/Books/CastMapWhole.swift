@@ -17,9 +17,10 @@ struct WholeMapPage: View {
     let camera: CastCamera
     @Binding var chosen: MapChoice?
     @Binding var kinds: Set<RelationKind>
+    /// The search, with the map's own state: Escape puts it away before anything else.
+    @Binding var query: String
+    let typing: FocusState<Bool>.Binding
 
-    @State private var query = ""
-    @FocusState private var typing: Bool
     @State private var cardHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 110
     @State private var looks = Looks()
@@ -40,7 +41,7 @@ struct WholeMapPage: View {
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 VStack(spacing: 0) {
                     if searching { results } else { Spacer(minLength: 0) }
-                    MapBar(kinds: $kinds, query: $query, typing: $typing, cast: cast, onPage: !page.isEmpty, list: { typing = false; hands.open(.list) }, whole: all)
+                    MapBar(kinds: $kinds, query: $query, typing: typing, cast: cast, onPage: !page.isEmpty, list: { typing.wrappedValue = false; hands.open(.list) }, whole: all)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                 }
             }
@@ -92,7 +93,7 @@ struct WholeMapPage: View {
     // MARK: Hands
 
     private func tapped(_ p: CGPoint, _ look: MapLook) -> CastScrollView.Tapped {
-        typing = false
+        typing.wrappedValue = false
         switch picture.touched(p, look, camera) {
         case .person(let i)?:
             let at = picture.map.places[i]
@@ -120,14 +121,14 @@ struct WholeMapPage: View {
     /// The whole map again, and nobody chosen.
     private func all() {
         query = ""
-        typing = false
+        typing.wrappedValue = false
         choose(nil)
         camera.fit()
     }
 
     private func found(_ i: Int) {
         query = ""
-        typing = false
+        typing.wrappedValue = false
         choose(.person(i))
         camera.fly(to: picture.map.places[i])
     }
@@ -149,7 +150,7 @@ struct WholeMapPage: View {
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("+", modifiers: .command)
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("=", modifiers: .command)
             Button("Zoom Out") { camera.zoom(by: 1 / 1.4) }.keyboardShortcut("-", modifiers: .command)
-            Button("Search") { typing = true }.keyboardShortcut("f", modifiers: .command)
+            Button("Search") { typing.wrappedValue = true }.keyboardShortcut("f", modifiers: .command)
         }
         .opacity(0)
         .accessibilityHidden(true)

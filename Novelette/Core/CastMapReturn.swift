@@ -58,3 +58,18 @@ struct CastMapReturn: Codable, Hashable, Sendable {
         closeUps.compactMapValues { name in personIndex(named: name, in: cast).map { cast.people[$0].name } }
     }
 }
+
+/// What Escape puts away on the Cast Map, one thing at a time: the map itself only from its first page
+/// with nothing else open on it.
+enum CastMapEscape: Equatable {
+    case search, closeUpChoice(String), page, choice, close
+
+    /// `closeUps`: who is chosen in each close-up.
+    static func next(searching: Bool, path: [CastMapReturn.Step], closeUps: [String: String], chosen: Bool) -> CastMapEscape {
+        if let last = path.last {
+            if case .closeUp(let name) = last, closeUps[name] != nil { return .closeUpChoice(name) }
+            return .page
+        }
+        return searching ? .search : chosen ? .choice : .close
+    }
+}

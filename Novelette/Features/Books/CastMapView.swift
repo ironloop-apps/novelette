@@ -47,7 +47,8 @@ extension View {
     }
 }
 
-/// A large sheet: it closes with a drag down on its bar, a tap beside it, Done and Esc. A drag on the
+/// A large sheet: it closes with a drag down on its bar, a tap beside it, Done, and Esc once nothing
+/// else is open on it. A drag on the
 /// map is the map's own (CastScrollView, `mapDrag`).
 private struct CastMapPresenter: ViewModifier {
     @Environment(\.readerSurface) private var surface
@@ -179,6 +180,7 @@ struct CastMapView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let source: CastMapSource
     let people: BookPeople
@@ -194,6 +196,8 @@ struct CastMapView: View {
     /// Who is chosen in each close-up, by whose close-up it is.
     @State private var closeUps: [String: String]
     @State private var kinds: Set<RelationKind>
+    @State private var query = ""
+    @FocusState private var typing: Bool
 
     init(source: CastMapSource, people: BookPeople, doors: PersonDoors, onLeave: ((CastMapReturn) -> Void)? = nil) {
         self.source = source
@@ -215,7 +219,8 @@ struct CastMapView: View {
         NavigationStack(path: $path) {
             MapPage(title: "Cast Map", upto: upto, done: { dismiss() }) {
                 if let map, let picture {
-                    WholeMapPage(map: map, picture: picture, hands: hands, wide: wide, camera: camera, chosen: $chosen, kinds: $kinds)
+                    WholeMapPage(map: map, picture: picture, hands: hands, wide: wide, camera: camera, chosen: $chosen, kinds: $kinds,
+                                 query: $query, typing: $typing)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -258,11 +263,22 @@ struct CastMapView: View {
 
     private var keys: some View {
         Group {
-            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Close") { escape() }.keyboardShortcut(.cancelAction)
             Button("Back") { if !path.isEmpty { path.removeLast() } }.keyboardShortcut("[", modifiers: .command)
         }
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    /// One step at a time: what is open on the map first, the map last.
+    private func escape() {
+        switch CastMapEscape.next(searching: typing || !query.isEmpty, path: path.map(\.coreStep), closeUps: closeUps, chosen: chosen != nil) {
+        case .search: query = ""; typing = false
+        case .closeUpChoice(let name): withAnimation(reduceMotion ? nil : .snappy) { closeUps[name] = nil }
+        case .page: path.removeLast()
+        case .choice: withAnimation(reduceMotion ? nil : .snappy) { chosen = nil }
+        case .close: dismiss()
+        }
     }
 
     // MARK: Opening
