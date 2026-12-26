@@ -232,6 +232,7 @@ struct BookFindView: View {
         // The notification of an answer, tapped with the search open.
         .onChange(of: asks?.focus) { _, id in if id != nil { path = [.answers] } }
         .presentationDetents(isCrossBook ? [.large] : [.medium, .large])
+        .pageSheet(isCrossBook)
     }
 
     // MARK: Written answers

@@ -67,7 +67,7 @@ final class AskThreadTests: XCTestCase {
     }
 
     func testStartersNameThePeopleOfThisChapter() {
-        XCTAssertEqual(AskThreadLogic.starters(people: ["Wren", "the clerk", "Maren"], finished: false).prefix(2),
+        XCTAssertEqual(AskThreadLogic.starters(people: ["Wren", "The clerk", "Maren"], finished: false).prefix(2),
                        ["What do I know about Wren so far?", "What is there between Wren and the clerk?"])
         XCTAssertEqual(AskThreadLogic.starters(people: ["Wren"], finished: false)[1], "What does Wren want?")
         XCTAssertEqual(AskThreadLogic.starters(people: ["Wren"], finished: true)[1], "How did Wren change?")

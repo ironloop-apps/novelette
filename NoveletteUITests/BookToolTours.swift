@@ -300,7 +300,8 @@ final class BookToolTours: ScreenshotTests {
 
     /// The book's files are not its chapters: names, page numbers and the buttons go by the contents.
     func testChaptersGoByTheContents() {
-        launch(["-splitBook"])
+        // The Timeline's line stands in the same place for a page.
+        launch(["-splitBook", "-aiOff", "timeline"])
         openBookPage()
         openReader()
         XCTAssertTrue(wait("book.pagesLeft").label.hasSuffix("in chapter"), "the pages left stand at the foot")
@@ -536,7 +537,12 @@ final class BookToolTours: ScreenshotTests {
         openBookPage()
         XCTAssertFalse(element("bookdetail.timeline").exists)
         scrollTo("bookdetail.ask").tap()
-        XCTAssertTrue(wait("ask.failed", 10).label.contains("Can't connect"))
+        // With what was asked before, if there is any here; without, why there is nothing.
+        if element("ask.offline").waitForExistence(timeout: 10) {
+            XCTAssertTrue(first("ask.item.").exists, "what is kept on the device is there")
+        } else {
+            XCTAssertTrue(wait("ask.failed").label.contains("Can't connect"))
+        }
         snap("six-24-ask-offline")
         wait("ask.done").tap()
         scrollTo("bookdetail.theories").tap()

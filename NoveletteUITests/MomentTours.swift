@@ -74,6 +74,29 @@ final class MomentTours: ScreenshotTests {
         XCTAssertNotEqual(element("book.page").label, page, "the page still turns")
     }
 
+    /// The mark answers the finger, not the page turn: with every way of turning, and on iPad with two
+    /// pages side by side, where it stands at the very edge.
+    func testMarginNotesAnswerWithEveryTurn() throws {
+        for (turn, wide) in [("slide", pad), ("curl", false), ("curl", pad), ("none", false)] {
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            launch(["-castDemo", "-marginNotes", "-readerTheme", "sepia", "-readerTurn", turn])
+            openBookPage()
+            openReader()
+            sleep(1)
+            let place = "\(turn)\(wide ? ", two pages" : "")", page = element("book.page").label
+            let mark = try XCTUnwrap(markOnPage(), "a mark: \(place)")
+            mark.tap()
+            XCTAssertTrue(wait("note.card", 6).exists, "a tap on the mark opens the note: \(place)")
+            XCTAssertEqual(element("book.page").label, page, "and does not turn the page: \(place)")
+            sleep(1)
+            if turn == "curl" { snap("margin-07-curl\(wide ? "-two-pages" : "")") }
+            closeNote()
+            XCTAssertEqual(element("book.page").label, page, "nor does closing it: \(place)")
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testMarginNotesInTheDarkAndSwitchedOff() throws {
         launch(["-castDemo", "-marginNotes", "-readerTheme", "dark"])
         openBookPage()
@@ -298,7 +321,8 @@ final class MomentTours: ScreenshotTests {
             openBookPage()
             openReader()
             if element("book.close").exists { tapAt(0.5, 0.3); sleep(1) }
-            tapAt(0.92, 0.5)
+            // On iPad the saved place is far enough in to know already.
+            if !element("book.opening").waitForExistence(timeout: 6) { tapAt(0.92, 0.5) }
             let line = wait("book.opening", 30)
             XCTAssertTrue(line.label.contains("winter of the fire"), line.label)
             sleep(1)

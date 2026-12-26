@@ -2241,10 +2241,14 @@ final class BookReaderModel {
     var margin: MarginNotesSession?
     /// The one open beside its mark.
     var openedNote: OpenNote?
+    /// The page has marks a finger can mean.
+    @ObservationIgnored private(set) var hasNotes = false
 
     func paintNotes() {
         guard margin != nil else { return }
-        run("paintNotes(\(noteList(windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items)))")
+        let list = noteList(windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items)
+        hasNotes = list != "[]"
+        run("paintNotes(\(list))")
     }
 
     /// The marks to draw in these sections. The page leaves out what it can't find exactly once.
@@ -2639,6 +2643,7 @@ enum BookHTML {
           const secs = sections(); if (!secs.length) return;
           if (paged) {
             const p = page, n = pageCount();
+            notesHere();
             let i = 0; for (let k = 0; k < secs.length; k++) { if (sectionStartPage(secs[k]) <= p) i = k; else break; }
             const start = sectionStartPage(secs[i]), end = sectionEndPage(secs, i);
             const place = placeIn(secs[i], Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1));
@@ -3079,8 +3084,9 @@ enum BookHTML {
           // Close to the text; the whole margin takes the tap where it is narrow, and no part of the text does.
           const away = Math.min(pad / 2, 16), wide = pad >= 44 ? 44 : Math.max(pad, 28);
           for (const n of notes) {
-            const r = startRect(n.range); if (!r || !r.height) { n.e.hidden = true; continue; }
+            const r = startRect(n.range); n.p = -1; if (!r || !r.height) { n.e.hidden = true; continue; }
             const x = paged ? docX(r) : r.left, p = paged ? Math.floor((x + 1) / W()) : 0;
+            n.p = p;
             const left = spread && x - p * W() < W() / 2 - 1;
             let y = r.top + r.height / 2 + (paged ? 0 : window.scrollY);
             while (taken.some(t => t.p === p && t.left === left && Math.abs(t.y - y) < 14)) y += 14;
@@ -3091,6 +3097,25 @@ enum BookHTML {
             n.e.style.left = from + 'px';
             n.e.style.setProperty('--dot', (text + (left ? -away : away) - 3.5 - from) + 'px');
           }
+          notesHere();
+        }
+        // VoiceOver hears of the marks on this page only, not of all those before and after it.
+        function notesHere() {
+          if (paged) for (const n of notes) n.e.setAttribute('aria-hidden', n.p === page ? 'false' : 'true');
+        }
+        // Whether a tap there means a mark. In a narrow margin a mark has little room beside the text, so
+        // a tap (not a hold, which is the word's) counts up to 44 points in from the edge, and opens it here.
+        function noteAt(x, y) {
+          const e = document.elementFromPoint(x, y);
+          if (e && e.closest && e.closest('.nv-note')) return true;
+          if (e && e.closest && e.closest('a[href], mark.nv-hl')) return false;
+          const n = notes.find(n => {
+            if (n.e.hidden || paged && n.p !== page) return false;
+            const b = n.e.getBoundingClientRect(), left = b.left < window.innerWidth / 2;
+            return Math.abs(b.top + 22 - y) <= 22 && (left ? x >= b.left && x <= b.left + 44 : x <= b.right && x >= b.right - 44);
+          });
+          if (n) noteTapped(n.e, y);
+          return !!n;
         }
         function noteTapped(e, y) {
           // Two on neighbouring lines share their room: the nearer dot is the one meant.
@@ -3354,13 +3379,13 @@ struct BookReaderView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if let notice = model?.notice {
             PageNotice(text: notice).readerPanelScheme(palette).transition(.opacity)
-        } else if let ai = model?.ai, let card = ai.card {
+        } else if model?.isShown == true, let ai = model?.ai, let card = ai.card {
             PreviouslyCard(previously: card, back: ai.back, who: ai.who, attribution: RecapLogic.attribution(card.model),
                            more: { _ = ai.dismissCard(); showCatchUp = true }, person: { name in ai.dismissCard(); model?.whoIs(name: name) },
                            close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let ai = model?.ai, let offer = ai.seriesOffer {
+        } else if model?.isShown == true, let ai = model?.ai, let offer = ai.seriesOffer {
             SeriesOfferCard(recap: offer, neverRead: ai.neverRead, read: { _ = ai.dismissCard(); showCatchUp = true },
                             close: { _ = ai.dismissCard() })
                 .readerPanelScheme(palette)
@@ -5164,7 +5189,17 @@ struct BookWebView: UIViewRepresentable {
             guard model.picture == nil, Date().timeIntervalSince(pictureOpened) > 0.6 else { return }
             let p = tap.location(in: web)
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
-            guard Date().timeIntervalSince(pictureTouched) < 0.5 else { return act(at: point) }
+            let picture = Date().timeIntervalSince(pictureTouched) < 0.5
+            guard model.hasNotes, loaded else { return tapped(at: point, picture: picture) }
+            // The page tells of a finger on a mark by itself, but a busy page only after the tap has
+            // turned it. Asked, it answers in a moment.
+            web.evaluateJavaScript("noteAt(\(p.x), \(p.y))") { [weak self] hit, _ in
+                if (hit as? Bool) != true { self?.tapped(at: point, picture: picture) }
+            }
+        }
+
+        private func tapped(at point: CGPoint, picture: Bool) {
+            guard picture else { return act(at: point) }
             pictureTap?.cancel()
             pictureTap = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 480_000_000)

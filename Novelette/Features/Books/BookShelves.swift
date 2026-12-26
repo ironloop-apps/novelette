@@ -822,6 +822,7 @@ struct DiscoverBookSheet: View {
             }
         }
         .presentationDetents([.large])
+        .pageSheet()
         .onAppear { app.shelves.watching = true; app.shelves.opened(discover: book.hardcoverId) }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")

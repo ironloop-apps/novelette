@@ -49,6 +49,7 @@ struct YearInBooksSheet: View {
             }
         }
         .presentationDetents([.large])
+        .pageSheet()
     }
 
     private var yearStepper: some View {

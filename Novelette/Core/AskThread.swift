@@ -89,7 +89,7 @@ enum AskThreadLogic {
     /// Ways to begin, about the people of this chapter as the book names them there: `people`,
     /// those of the page first. Without any, about the story.
     static func starters(people: [String], finished: Bool) -> [String] {
-        let names = people.filter { !$0.isEmpty && $0.count <= 40 }
+        let names = people.filter { !$0.isEmpty && $0.count <= 40 }.map(PeopleGroups.inSentence)
         if finished {
             return ["What did the ending mean?", names.first.map { "How did \($0) change?" } ?? "Which character changed the most?", "What is this book really about?"]
         }

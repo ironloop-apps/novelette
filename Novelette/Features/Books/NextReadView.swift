@@ -134,6 +134,7 @@ struct NextReadSheet: View {
                     others(without: [])
                 }
             }
+            .contentMargins(.top, moods ? 4 : nil, for: .scrollContent)
             .accessibilityIdentifier("next.list")
             .scrollDismissesKeyboard(.interactively)
             .answersOnScreen(BriefKind.nextRead.serverName)
@@ -154,6 +155,7 @@ struct NextReadSheet: View {
             }
         }
         .presentationDetents([.large])
+        .pageSheet()
         .onAppear {
             if compares { app.shelves.compareNext() }
             mood.resumePollingIfNeeded()
@@ -164,18 +166,31 @@ struct NextReadSheet: View {
 
     /// One at a time, over what they change; the chosen one tapped again takes it away.
     private func filter(_ session: MoodPickSession) -> some View {
-        Section {
-            chips(session)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("mood.chips")
-            if describing { field(session) }
+        Group {
+            Section {
+                chips(session)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("mood.chips")
+            }
+            .modifier(EdgeToEdge())
+            if describing { Section { field(session) } }
+        }
+        .listSectionSpacing(.compact)
+    }
+
+    /// The row of moods runs on under the sheet's edges.
+    private struct EdgeToEdge: ViewModifier {
+        func body(content: Content) -> some View {
+            if #available(iOS 26, *) { content.listSectionMargins(.horizontal, 0) } else { content }
         }
     }
 
     private func chips(_ session: MoodPickSession) -> some View {
         let active = session.state.activeMood, own = MoodLogic.own(active)
-        return ScrollView(.horizontal) {
+        return ScrollViewReader { proxy in
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip(own ?? "In Your Words", icon: "pencil", selected: own != nil, id: "mood.own") {
                     if own != nil { session.reset() } else { describing ? putAway() : describe() }
@@ -185,11 +200,17 @@ struct NextReadSheet: View {
                         putAway()
                         if active == preset { session.reset() } else { session.pick(preset) }
                     }
+                    .id(preset)
                 }
             }
             .padding(.horizontal, 16)
         }
         .scrollIndicators(.hidden)
+        // The chosen one comes in whole.
+        .onChange(of: active, initial: true) { _, mood in
+            if !mood.isEmpty { withAnimation(.snappy) { proxy.scrollTo(mood, anchor: .center) } }
+        }
+        }
     }
 
     private func describe() {

@@ -115,6 +115,7 @@ struct EndingView: View {
             }
         }
         .presentationDetents([.large])
+        .pageSheet()
         .answersOnScreen(BriefKind.afterword.serverName)
         .task(id: finished) {
             guard finished else { return }

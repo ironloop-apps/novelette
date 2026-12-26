@@ -352,6 +352,11 @@ extension View {
     /// The rows of a list a reader presents, on the page's own shade; the system's elsewhere.
     func readerCards() -> some View { modifier(ReaderCards()) }
 
+    /// A sheet with a page's worth in it is as large as a page on iPad, not a small form.
+    @ViewBuilder func pageSheet(_ on: Bool = true) -> some View {
+        if #available(iOS 18, *), on { presentationSizing(.page) } else { self }
+    }
+
     /// The bar behind a field pinned to a sheet's edge: the page's colour, or the system's bar.
     func readerFieldBar() -> some View { modifier(ReaderFieldBar()) }
 
