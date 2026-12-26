@@ -97,6 +97,18 @@ final class BookAITours: ScreenshotTests {
         XCTAssertTrue(card.waitForNonExistence(timeout: 3), "a tap on the page closes the card")
         XCTAssertFalse(element("book.close").exists, "the tap that closed the card did not also bring up the bars")
 
+        // At the side the tap turns the page as well.
+        app.terminate()
+        launch(["-aiGap"])
+        openBookPage()
+        openReader()
+        wait("previously.card", 15)
+        let page = element("book.page").label
+        tapAt(0.95, 0.5)
+        XCTAssertTrue(element("previously.card").waitForNonExistence(timeout: 3))
+        let turned = expectation(for: NSPredicate(format: "label != %@", page), evaluatedWith: element("book.page"))
+        XCTAssertEqual(XCTWaiter.wait(for: [turned], timeout: 5), .completed, "a tap at the edge closes the card and turns the page")
+
         showBookControls()
         wait("book.more").tap()
         XCTAssertTrue(menuItem("People").waitForExistence(timeout: 3), "the reader's menu offers People")

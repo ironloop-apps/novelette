@@ -5463,15 +5463,15 @@ struct BookWebView: UIViewRepresentable {
         private func act(at point: CGPoint) {
             let settings = model.app.reader
             if model.panelOpen { model.closePanels += 1; return }
-            // A tap on the page puts the Previously card away, as a tap outside a popover does.
-            if model.ai?.dismissCard() == true { return }
+            let zone: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
+            let answer = PageTap.answer(zone, card: model.ai?.shownCard ?? .none, controls: model.chrome)
+            if answer.closesCard { model.ai?.dismissCard() }
             // The bars animate themselves (the reader's .animation), as the chapter reader's do.
-            if model.chrome { model.chrome = false; return }
-            let action: TapZones.Action = settings.mode == .paged ? TapZones.action(at: point, settings) : .chrome
-            switch action {
-            case .previous: turnPage(-1)
-            case .next: turnPage(1)
-            case .chrome: model.chrome = true
+            switch answer.then {
+            case .previous?: turnPage(-1)
+            case .next?: turnPage(1)
+            case .chrome?: model.chrome.toggle()
+            case nil: break
             }
         }
 

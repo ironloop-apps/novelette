@@ -1,0 +1,22 @@
+import Foundation
+
+/// What a tap on a page does when something shows over it.
+enum PageTap {
+    /// What stands at the foot of the page.
+    enum Card { case none, opening, end }
+
+    struct Answer: Equatable {
+        var closesCard = false
+        /// `.chrome` shows the controls, or puts them away; nil: nothing more.
+        var then: TapZones.Action?
+    }
+
+    /// In the middle, a tap with a card showing only puts the card away. At the sides it turns the page
+    /// as well: after two days away the first tap would otherwise seem lost. Past the last page there is
+    /// nothing to turn to but the same card.
+    static func answer(_ zone: TapZones.Action, card: Card = .none, controls: Bool) -> Answer {
+        guard card != .none else { return Answer(then: controls ? .chrome : zone) }
+        let turns = zone == .previous || (zone == .next && card != .end)
+        return Answer(closesCard: true, then: turns && !controls ? zone : nil)
+    }
+}

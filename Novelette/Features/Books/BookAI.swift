@@ -407,7 +407,9 @@ final class BookAISession {
         task = Task { [weak self] in await self?.fetch(position: position, revision: revision) }
     }
 
-    /// Closes the card; false when there was none (the tap then does what it normally does).
+    var shownCard: PageTap.Card { endOffer ? .end : card != nil || seriesOffer != nil ? .opening : .none }
+
+    /// Closes the card; false when there was none.
     @discardableResult
     func dismissCard() -> Bool {
         guard card != nil || seriesOffer != nil || endOffer else { return false }
