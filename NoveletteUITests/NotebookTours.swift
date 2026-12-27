@@ -320,9 +320,12 @@ final class NotebookTours: ScreenshotTests {
                 sleep(1)
             }
             snap("stop-05-switch\(named)")
-            let inner = row.switches.firstMatch
-            if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
-            sleep(1)
+            // A tap can get lost, with nothing on the screen moving: once more, as a person would.
+            for _ in 0..<2 where (row.value as? String) != "0" {
+                let inner = row.switches.firstMatch
+                if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+                sleep(2)
+            }
             XCTAssertEqual(row.value as? String, "0", "the switch itself is off\(named)")
             closeReaderSettings()
             hideBookControls()
