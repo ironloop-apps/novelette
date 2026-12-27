@@ -489,6 +489,8 @@ final class NovelDailyTours: ScreenshotTests {
         pressFind { element("novel.search").exists }
         XCTAssertTrue(wait("novel.search", 5).exists, "the novel's page looks for a chapter | \(perf)")
         wait("novel.search.cancel").tap()
+        // The search brought the chapters to the top, and leaving it stays there.
+        for _ in 0..<3 where !element("novel.read").exists { app.swipeDown(); sleep(1) }
         wait("novel.read").tap()
         wait("reader.state", 10)
         sleep(1)
