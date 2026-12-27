@@ -913,7 +913,11 @@ enum SampleExtras {
     /// The whole pool: the picks plus books found by author, series and genre.
     static func catalog() -> [J] {
         guard enabled, SampleAI.state == "full" else { return [] }
-        return firstPicks.map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + otherBooks + seriesPool
+        let shelfOnly: Set<String> = ["rank", "reason", "model"]
+        var all: [J] = firstPicks.map { (book: J) -> J in book.filter { !shelfOnly.contains($0.key) } }
+        all += otherBooks
+        all += seriesPool
+        return all
     }
 
     private static var otherBooks: [J] {

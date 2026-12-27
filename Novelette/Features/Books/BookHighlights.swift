@@ -32,7 +32,7 @@ struct HighlightsInBook: View {
     var body: some View {
         let list = SavedPassages.inOrder(app.wordbank.highlights(in: highlights.book), sections: highlights.sections)
         List(list) { entry in
-            let here = highlights.sections.isEmpty || entry.resourceId.map { highlights.sections.contains($0) } == true
+            let here = isHere(entry)
             Button { open(entry) } label: {
                 PassageRow(entry: entry, line: here ? SavedPassages.chapter(of: entry.resourceId, sections: highlights.sections, contents: contents)
                            : "Its page isn't in this copy of the book any more.")
@@ -59,9 +59,17 @@ struct HighlightsInBook: View {
         }
     }
 
+    /// Whether its section is in this copy of the book.
+    private func isHere(_ entry: WordbankEntry) -> Bool {
+        guard !highlights.sections.isEmpty else { return true }
+        guard let resource = entry.resourceId else { return false }
+        return highlights.sections.contains(resource)
+    }
+
     private func open(_ entry: WordbankEntry) {
         guard let resource = entry.resourceId else { return }
-        highlights.open(PublicationLocator(revisionId: app.publications.first { $0.id == highlights.book }?.activeRevisionId ?? "", resourceId: resource,
+        let book = app.publications.first { $0.id == highlights.book }
+        highlights.open(PublicationLocator(revisionId: book?.activeRevisionId ?? "", resourceId: resource,
                                            progression: entry.progression, highlight: entry.quoteHighlight))
     }
 }

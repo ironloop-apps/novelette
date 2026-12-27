@@ -82,7 +82,7 @@ struct NextVolumeSheet: View {
         } header: {
             Text("Which One Is It?").textCase(nil)
         } footer: {
-            Text("Books \(wanted.author.map { "by \($0) " } ?? "")that aren't in your library. Nothing downloads until you've chosen a copy.")
+            Text(explanation)
         }
     }
 
@@ -92,6 +92,12 @@ struct NextVolumeSheet: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("volume.none")
         }
+    }
+
+    private var explanation: String {
+        var books = "Books"
+        if let author = wanted.author { books += " by " + author }
+        return books + " that aren't in your library. Nothing downloads until you've chosen a copy."
     }
 
     private func label(_ book: DiscoverBook, _ title: String) -> some View {

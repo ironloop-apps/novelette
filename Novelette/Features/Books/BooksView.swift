@@ -4275,11 +4275,22 @@ struct BookReaderView: View {
         }
     }
 
+    /// Recaps are of sections before the reader's place, or of all once the book is finished.
+    private var recapsBefore: Int? {
+        guard let model else { return nil }
+        return model.finished ? Int.max : (model.toldPosition ?? 0)
+    }
+
+    private var bookHighlights: BookHighlights {
+        let sections: [String] = model?.readingOrder.map(\.resource.id) ?? []
+        return BookHighlights(book: request.book.id, sections: sections, open: { showContents = false; jumpTo(locator: $0, position: nil) },
+                              remove: { model?.removeHighlight($0) })
+    }
+
     private var contentsPanel: some View {
-        ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry,
-                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model.map { $0.finished ? .max : $0.toldPosition ?? 0 },
-                      highlights: BookHighlights(book: request.book.id, sections: model?.readingOrder.map(\.resource.id) ?? [],
-                                                 open: { showContents = false; jumpTo(locator: $0, position: nil) }, remove: { model?.removeHighlight($0) })) { item in
+        let order: [PublicationReadingOrderItem] = app.ai.on(.previously) ? (model?.readingOrder ?? []) : []
+        return ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry, order: order, recapsBefore: recapsBefore,
+                             highlights: bookHighlights) { item in
             showContents = false
             if let resource = item.resourceId { model?.choose(resource, fragment: item.fragment) }
         }

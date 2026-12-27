@@ -173,8 +173,9 @@ final class ReaderModel {
     func lookUp(_ range: NSRange, in text: NSString, chapter: String, at box: CGRect? = nil) {
         let words = WordPick.words(in: text, range)
         guard !words.isEmpty else { lookupClosed?(); return }
+        let title = chapters.first { $0.id == chapter }?.title ?? details[chapter]?.title
         lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0, rect: box,
-                               spot: ChapterSpot(novelId: novelId, chapterId: chapter, title: chapters.first { $0.id == chapter }?.title ?? details[chapter]?.title, offset: range.location))
+                               spot: ChapterSpot(novelId: novelId, chapterId: chapter, title: title, offset: range.location))
     }
 
     /// Closes the reader as its close button does, for the keyboard's Escape.
