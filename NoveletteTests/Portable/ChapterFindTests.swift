@@ -47,12 +47,10 @@ final class ChapterFindTests: XCTestCase {
     // MARK: The place stays
 
     func testALookInTheChapterDoesNotMoveThePlace() {
-        let look = ChapterLook(home: "c3", label: "Your Page", inside: true)
+        let look = ChapterLook(home: "c3", label: "Ch. 3", inside: true)
         XCTAssertFalse(look.keeps("c3"), "the page found isn't where one reads")
         XCTAssertTrue(look.keeps("c4"))
-        XCTAssertFalse(look.ends(leaving: "c3", readToEnd: true, forNext: true, back: false), "what lies between wasn't read")
         XCTAssertFalse(look.ends(arrivingAt: "c3"), "back in the chapter isn't back at the page")
-        XCTAssertTrue(look.ends(leaving: "c4", readToEnd: true, forNext: true, back: false), "a chapter read through further on is")
     }
 
     func testALookAtAnotherChapterIsAsBefore() {
@@ -60,9 +58,28 @@ final class ChapterFindTests: XCTestCase {
         XCTAssertTrue(look.keeps("c3"))
         XCTAssertTrue(look.keeps("c9"))
         XCTAssertTrue(look.ends(arrivingAt: "c3"))
-        XCTAssertTrue(look.ends(leaving: "c9", readToEnd: true, forNext: true, back: false))
-        XCTAssertFalse(look.ends(leaving: "c9", readToEnd: true, forNext: true, back: true))
-        XCTAssertFalse(look.ends(leaving: "c9", readToEnd: false, forNext: true, back: false))
-        XCTAssertFalse(look.ends(leaving: "c9", readToEnd: true, forNext: false, back: false))
+        XCTAssertTrue(look.ends(readToEnd: true, forNext: true, back: false))
+        XCTAssertFalse(look.ends(readToEnd: true, forNext: true, back: true))
+        XCTAssertFalse(look.ends(readToEnd: false, forNext: true, back: false))
+        XCTAssertFalse(look.ends(readToEnd: true, forNext: false, back: false))
+    }
+
+    // MARK: Read on after it
+
+    /// One rule, for a page found in the chapter of the place and for a chapter further on.
+    func testReadToTheEndAndOnIsReading() {
+        for look in [ChapterLook(home: "c3", label: "Ch. 3", inside: true), ChapterLook(home: "c3", label: "Ch. 3")] {
+            XCTAssertTrue(look.ends(readToEnd: true, forNext: true, back: false))
+            XCTAssertFalse(look.ends(readToEnd: false, forNext: true, back: false), "on from the middle is looking further")
+            XCTAssertFalse(look.ends(readToEnd: true, forNext: false, back: false), "elsewhere")
+            XCTAssertFalse(look.ends(readToEnd: true, forNext: true, back: true), "back to the place")
+        }
+    }
+
+    func testTheWayBackSaysWhichChapter() {
+        XCTAssertEqual(ReadingOn.backTitle(chapter: "Ch. 3", onShow: false), "Back to Ch. 3")
+        XCTAssertEqual(ReadingOn.backTitle(chapter: "Ch. 3", onShow: true), "Back to Your Page")
+        XCTAssertEqual(ReadingOn.backTitle(chapter: nil, onShow: false), "Back to Your Page")
+        XCTAssertEqual(ReadingOn.backTitle(chapter: "", onShow: false), "Back to Your Page")
     }
 }

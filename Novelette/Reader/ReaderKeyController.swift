@@ -29,6 +29,9 @@ class ReaderKeyController: UIViewController {
     /// The words selected are let go of.
     func letGoOfWords() {}
 
+    /// A definition hangs from its words, and goes with them. In a phone's width it is a sheet, which stays.
+    var definesBeside: Bool { EditMenu.onlyOurs && traitCollection.horizontalSizeClass == .regular }
+
     /// Nothing is typed on a page. While it had the keys, opening the bar's menu brought the keyboard
     /// up behind it: a menu counts as presented, so whether the page itself has the keys decides.
     /// A field in what the page presents looks up here for its keyboard, and gets the usual one.

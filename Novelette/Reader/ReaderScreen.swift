@@ -8,6 +8,7 @@ struct ReaderScreen: View {
     @State private var model: ReaderModel
     @State private var pageSize = CGSize.zero
     @State private var barWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .footnote) private var hundred: CGFloat = 100
 
     /// iPad full screen: the settings are a popover from their button.
     /// iPad only: a Plus or Pro Max phone turned sideways is regular width too, and a sheet
@@ -121,8 +122,8 @@ struct ReaderScreen: View {
             if !controlsShown, model.current != nil, app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar {
                 ChapterProgressLine(model: model, palette: palette)
             }
-            if let look = model.look, model.trouble == nil, model.waitingText == nil, !model.isLoading {
-                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.lookMoved, backTitle: "Back to \(look.label)",
+            if let title = model.backTitle, model.trouble == nil, model.waitingText == nil, !model.isLoading {
+                AskReturnPill(back: { Task { await model.backToPlace() } }, stay: { model.stayHere() }, compact: model.look == nil || model.lookMoved, backTitle: title,
                               besideNumber: model.shownMode == .paged)
                     .readerPanelScheme(palette)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -144,7 +145,7 @@ struct ReaderScreen: View {
     /// iPad: the tools are at the thumb, and the scrubber takes what they leave.
     private var thumb: ReaderBar.Fit? {
         guard wide else { return nil }
-        return ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(copy: app.reader.showCopyButton, more: model.current != nil))
+        return ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(copy: app.reader.showCopyButton, more: model.current != nil), text: hundred / 100)
     }
 
     private var toolbar: ReaderToolbar {
@@ -217,7 +218,7 @@ struct ReaderScreen: View {
             // No text colour for all of it: on the filled button it could hardly be read.
             Button("Try Again") { Task { await model.retry() } }.glassProminentButton().accessibilityIdentifier("reader.retry")
             if error == ChapterTrouble.offline {
-                if model.held(past: model.currentId) != nil {
+                if model.held?.past == model.currentId {
                     Button("Go to the Next Downloaded Chapter") { Task { await model.goToHeld(past: model.currentId) } }
                         .tint(Color(palette.text)).accessibilityIdentifier("reader.held")
                 }
@@ -856,8 +857,8 @@ private struct ReaderTrouble: View {
                         .glassProminentButton().accessibilityIdentifier("reader.trouble.retry")
                     if trouble.reason == ChapterTrouble.offline {
                         // The one after it is most likely missing too, and so is the web.
-                        if let held = model.held(past: trouble.chapter, forward: trouble.forward) {
-                            Button("Go to Ch. \(held.number.chapterLabel), on This Device") { Task { await model.goToHeld(past: trouble.chapter, forward: trouble.forward) } }
+                        if let held = model.held, held.past == trouble.chapter {
+                            Button("Go to Ch. \(held.chapter.number.chapterLabel), on This Device") { Task { await model.goToHeld(past: trouble.chapter, forward: trouble.forward) } }
                                 .glassButton().accessibilityIdentifier("reader.trouble.held")
                         }
                     } else if model.canSkip(trouble.chapter, forward: trouble.forward) {

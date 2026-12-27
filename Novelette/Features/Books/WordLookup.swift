@@ -111,8 +111,8 @@ struct WordLookupSheet: View {
                 .disabled(saved)
             }
             .padding(.top, 6)
-            // The menu's own Look Up opened it; the menu has one way to a definition now.
-            if popover {
+            // The menu's own Look Up opened it; the menu has one way to a definition now, in a narrow window too.
+            if EditMenu.onlyOurs {
                 Button { inSystem = true } label: {
                     Label("Look Up in the iPad's Dictionary", systemImage: "magnifyingglass").font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
                 }

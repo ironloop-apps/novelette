@@ -15,8 +15,10 @@ enum ReaderBar {
     private static let edges = 84.0
     private static let slider = 420.0
 
-    static func fit(width: Double, tools: Int) -> Fit {
+    /// `text`: how much larger than usual the reader has the text.
+    static func fit(width: Double, tools: Int, text: Double = 1) -> Fit {
         let left = width - edges - Double(tools) * icon
+        let words = Self.words * max(text, 1)
         let inWords = left - words >= 240
         let room = left - (inWords ? words : icon * 2)
         return Fit(words: inWords, readout: min(max(room, 120), slider))

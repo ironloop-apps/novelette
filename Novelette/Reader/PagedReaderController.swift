@@ -647,7 +647,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// Laid out anew under an open definition (the iPad was turned): it goes with its words, or closes
     /// where they are on another page now.
     private func followWords() {
-        guard let picked, model.lookup?.rect != nil else { return }
+        guard definesBeside, let picked, model.lookup?.rect != nil else { return }
         let id = picked.view.layout?.chapterId
         let page = visible?.view.subviews.compactMap { $0 as? PageTextView }
             .first { $0.layout?.chapterId == id && $0.layout?.box(of: picked.range, page: $0.page) != nil }

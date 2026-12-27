@@ -360,7 +360,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
     /// Set anew under an open definition (the iPad was turned): it goes with its words, or closes where
     /// they have left the screen.
     private func followWords() {
-        guard let lookedUp, model.lookup?.rect != nil else { return }
+        guard definesBeside, let lookedUp, model.lookup?.rect != nil else { return }
         guard let box = box(of: lookedUp), view.bounds.intersects(box) else { model.lookup = nil; return }
         textView.selectedRange = lookedUp
         model.lookup?.rect = box

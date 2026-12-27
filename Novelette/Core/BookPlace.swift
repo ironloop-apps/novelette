@@ -26,6 +26,23 @@ struct PlaceVisit: Equatable {
     /// A link led here: to notes at the end of the book, most likely.
     private var linked = false
 
+    /// The section the page is in, since the last jump.
+    private var section: Int?
+
+    /// The page is in `section` now, `total` through the book. True where that is the one after what was only
+    /// looked at, read on into (see ReadingOn). Only beyond home, a section being no more than a title page
+    /// at times, and not from note to note.
+    mutating func crossed(into section: Int, total: Double, home place: Double? = nil) -> Bool {
+        defer { self.section = section }
+        guard moved, let from = self.section else { return false }
+        return ReadingOn.counts(atEnd: true, intoNext: section == from + 1) && isPast(total, home: place)
+    }
+
+    func isPast(_ total: Double, home place: Double? = nil) -> Bool {
+        guard !linked, let home = place ?? home?.totalProgression else { return false }
+        return total > home
+    }
+
     /// Several pages read beyond home: nobody reads that far to look something up. This is where
     /// the book is being read now.
     var readOn: Bool { ahead >= Self.enough && !linked }
@@ -41,6 +58,7 @@ struct PlaceVisit: Equatable {
         seen = nil
         followed = false
         linked = false
+        section = nil
         ahead = 0
         last = nil
     }
@@ -113,6 +131,10 @@ struct ComingBack: Equatable {
     /// The page is as it was come back to. What was turned before going away doesn't count: that is in
     /// this device's place, which is compared by itself.
     var asFound: Bool { at.map { moved < $0 } ?? false }
+
+    /// The server has been asked, whatever came of it. Asked again later the reader has the page before them,
+    /// and is asked too.
+    mutating func checked() { at = nil }
 }
 
 enum PlaceLogic {

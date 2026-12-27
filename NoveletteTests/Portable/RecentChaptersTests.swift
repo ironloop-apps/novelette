@@ -43,6 +43,15 @@ final class RecentChaptersTests: XCTestCase {
         XCTAssertEqual(store.recentOnes(in: []), [])
     }
 
+    /// The way past a missing chapter leads only to one that opens.
+    func testOpensOffline() {
+        store.keepRecent(chapter("a"))
+        store.flush()
+        XCTAssertTrue(store.opensOffline("a", listed: "One"))
+        XCTAssertFalse(store.opensOffline("a", listed: "Prologue"), "its file is there, but it is another chapter's")
+        XCTAssertFalse(store.opensOffline("b", listed: "Two"))
+    }
+
     func testTheNearestChapterOnThisDevice() {
         let list = (1...9).map { ChapterSummary(id: "c\($0)", novelId: "n", title: "\($0)", number: Double($0)) }.shuffled()
         let held: Set<String> = ["c2", "c3", "c7", "c9"]
