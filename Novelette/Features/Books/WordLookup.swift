@@ -46,7 +46,7 @@ struct WordLookupSheet: View {
         .onAppear {
             result = app.dictionaries.lookup(text)
             resolved = true
-            saved = app.wordbank.contains(word: text, publication: model?.book.id)
+            saved = app.wordbank.contains(word: text, publication: model?.book.id, novel: selection.spot?.novelId)
         }
         .onDisappear { WordSpeaker.shared.stop() }
         .sheet(isPresented: $inSystem) { SystemDictionary(term: text).ignoresSafeArea() }
@@ -103,7 +103,7 @@ struct WordLookupSheet: View {
                     else if let model { model.saveHighlight(selection) }
                     else {
                         app.wordbank.add(WordbankEntry(kind: result == nil ? .passage : .word, word: text, lemma: result?.matched,
-                                                       sentence: selection.sentence, publicationTitle: novel, createdAt: Date()))
+                                                       sentence: selection.sentence, publicationTitle: novel, createdAt: Date(), chapter: selection.spot))
                     }
                     saved = true
                 }

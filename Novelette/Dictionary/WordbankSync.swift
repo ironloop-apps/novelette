@@ -119,11 +119,14 @@ struct WordDetailView: View {
                     Text(entry.sentence).font(.body).italic().textSelection(.enabled)
                 }
                 if let title = entry.publicationTitle {
-                    Button { open() } label: {
+                    Button { Task { cannotOpen = await !app.open(saved: entry) } } label: {
                         Label(title, systemImage: "book")
                     }
-                    .disabled(entry.publicationId == nil || entry.resourceId == nil)
+                    .disabled(!entry.opens)
                     .accessibilityIdentifier("word.open")
+                    if SavedPassages.place(entry) == .lost {
+                        Text(SavedPassages.lostNotice).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("word.lost")
+                    }
                 }
             }
         }
@@ -183,17 +186,5 @@ struct WordDetailView: View {
     /// The explanations use inline Markdown (*Latin* for a word's origin).
     static func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
-    }
-
-    private func open() {
-        guard let id = entry.publicationId, let resource = entry.resourceId else { return }
-        Task {
-            guard let book = (try? await app.api.publication(id)) ?? app.publications.first(where: { $0.id == id }) else {
-                cannotOpen = true
-                return
-            }
-            app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
-                                                        progression: entry.progression, highlight: entry.quoteHighlight), visit: true)
-        }
     }
 }

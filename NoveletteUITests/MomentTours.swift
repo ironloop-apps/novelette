@@ -184,6 +184,77 @@ final class MomentTours: ScreenshotTests {
         waitForBookPage(timeout: 60)
     }
 
+    /// A book's highlights are in its Contents, as they stand in it, and a tap looks at one.
+    func testHighlightsInContents() {
+        launch(["-savedPassages", "-readerTheme", "sepia"])
+        openBookPage()
+        openReader()
+        let page = element("book.page").label
+        for side: UIDeviceOrientation in pad ? [.portrait, .landscapeLeft] : [.portrait] {
+            XCUIDevice.shared.orientation = side
+            sleep(2)
+            showBookControls()
+            wait("book.contents").tap()
+            wait("contents.kind").buttons["Highlights"].tap()
+            let first = wait("contents.highlight.the bells of the lower town"), second = wait("contents.highlight.a cold teacup")
+            XCTAssertLessThan(first.frame.minY, second.frame.minY, "as they stand in the book, not as they were saved")
+            sleep(1)
+            snap("highlights-01-contents-\(side == .portrait ? "p" : "l")")
+            assertSepia(under: app.navigationBars["Contents"], "the highlights")
+            wait("contents.done").tap()
+            sleep(1)
+        }
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.kind").buttons["Highlights"].tap()
+        wait("contents.highlight.a cold teacup").tap()
+        wait("ask.back", 20)
+        waitForBookPage("Part 3")
+        sleep(1)
+        snap("highlights-02-on-the-page")
+        wait("ask.back").tap()
+        waitForBookPage("Part 2")
+        XCTAssertEqual(element("book.page").label, page, "the place is where it was")
+    }
+
+    /// Saved words and highlights under their titles, and searched; one from a web novel opens its chapter.
+    func testSavedByTitle() {
+        launch(["-savedPassages"])
+        tab("Settings").tap()
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.entry.smoking", 10)
+        wait("wordbank.kind").buttons["Highlights"].tap()
+        wait("wordbank.entry.a cold teacup")
+        let groups = app.descendants(matching: .any).matching(identifier: "wordbank.group").allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(groups, ["The Ember Cartographer", "Notes from a Lighthouse"], "one saved by an older version is with its novel")
+        XCTAssertTrue(element("wordbank.entry.the ink had not yet stopped smoking").label.contains("can't be opened"))
+        for side: UIDeviceOrientation in pad ? [.portrait, .landscapeLeft] : [.portrait] {
+            XCUIDevice.shared.orientation = side
+            sleep(2)
+            snap("wordbank-01-by-title-\(side == .portrait ? "p" : "l")")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
+        let field = app.searchFields.firstMatch
+        if !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("lighthouse bells")
+        XCTAssertTrue(element("wordbank.entry.a cold teacup").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("wordbank.entry.the bells of the lower town").exists, "by its words and its title")
+        sleep(1)
+        snap("wordbank-02-search")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16) + "enjoy\n")
+        wait("wordbank.entry.Wren had learned to enjoy it.").tap()
+        waitForState(containing: "n-ember-c1")
+        sleep(1)
+        XCTAssertFalse(readerState.contains("page 1 "), "at the passage, not at the chapter's start: \(readerState)")
+        XCTAssertTrue(wait("ask.back", 10).label.contains("Back to"), "only looked at")
+        snap("wordbank-03-in-the-novel")
+    }
+
     /// The volume between isn't in the library: found, chosen, and its copies asked for. Nothing is
     /// downloaded before one of them is picked.
     func testGetTheNextVolume() {

@@ -1,0 +1,158 @@
+import SwiftUI
+
+/// Words and highlights saved while reading, under the book or novel each is from.
+struct WordbankView: View {
+    /// On an iPad as its sidebar has it, where it is a place of its own too.
+    @MainActor static let title = UIDevice.current.userInterfaceIdiom == .pad ? "Highlights & Words" : "Wordbank"
+    @Environment(AppModel.self) private var app
+    @State private var kind = WordbankEntry.Kind.word
+    @State private var query = ""
+    @State private var searchOpen = false
+    @State private var copied = false
+    @State private var cannotOpen = false
+    @State private var confirmClear = false
+    @State private var practising = false
+
+    private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
+
+    var body: some View {
+        let found = SavedPassages.search(query, in: list)
+        List {
+            // Also with no words here: ones saved on another device can be practised on this one.
+            if kind == .word, query.isEmpty, app.ai.on(.wordPractice), !list.isEmpty || app.practice.state.total > 0 {
+                Section {
+                    Button { practising = true } label: { WordPracticeRow().contentShape(Rectangle()) }
+                        .accessibilityIdentifier("wordbank.practice")
+                }
+            }
+            if list.isEmpty {
+                Text(kind == .passage ? "Passages you highlight in books appear here."
+                     // Practice has every word on the server, this list those saved here.
+                     : app.practice.state.total > 0 && app.ai.on(.wordPractice) ? "No words saved on this device yet. Practice has the ones you saved on others."
+                     : "Words you save from the dictionary appear here.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(SavedPassages.groups(found)) { group in
+                Section {
+                    ForEach(group.entries) { item($0) }
+                } header: {
+                    Text(group.title ?? "Looked Up").textCase(nil).accessibilityIdentifier("wordbank.group")
+                }
+            }
+        }
+        .overlay { if found.isEmpty, !list.isEmpty { ContentUnavailableView.search(text: query) } }
+        .task {
+            // New words go up first, so they are among the ones to practise.
+            await app.wordbankSync.sync()
+            if app.ai.on(.wordPractice) { await app.practice.sync() }
+        }
+        .sheet(isPresented: $practising) { WordPracticeView().environment(app).smallSheet([.large]) }
+        .topBar {
+            Picker("Kind", selection: $kind) {
+                Text("Words").tag(WordbankEntry.Kind.word)
+                Text("Highlights").tag(WordbankEntry.Kind.passage)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal).padding(.vertical, 8)
+            .accessibilityIdentifier("wordbank.kind")
+        }
+        .buttonStyle(.plain)
+        .searchable(text: $query, isPresented: $searchOpen, prompt: "Words, Titles")
+        .searchedByKey("Search \(Self.title)", open: $searchOpen)
+        .navigationTitle(Self.title)
+        .themedBackground()
+        // On an iPad as every other page: a small title would lie under the tabs on its side.
+        .navigationBarTitleDisplayMode(app.isPad ? .large : .inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+        .alert("Can't open the book", isPresented: $cannotOpen) { Button("OK") {} } message: {
+            Text("The book could not be reached. Try again when you are online.")
+        }
+        .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
+            Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
+        }
+    }
+
+    /// Everything of the kind on show, whatever is searched for.
+    private var menu: some View {
+        Menu {
+            Button {
+                UIPasteboard.general.string = kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)
+                copied = true
+            } label: { Label(kind == .word ? "Copy for Anki (TSV)" : "Copy Quotes", systemImage: "doc.on.doc") }
+            ShareLink(item: kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .disabled(list.isEmpty)
+        // Anchored to its button, so on iPad it points at it.
+        .confirmationDialog("Clear all \(kind == .word ? "words" : "highlights")?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) { app.wordbank.clear(kind: kind) }
+        }
+    }
+
+    private func item(_ entry: WordbankEntry) -> some View {
+        Group {
+            // A word opens its page (with its AI explanation); a highlight goes back to where it stands.
+            if entry.kind == .word {
+                NavigationLink { WordDetailView(entry: entry) } label: { word(entry) }
+            } else if entry.opens {
+                Button { open(entry) } label: { PassageRow(entry: entry, line: entry.chapter?.title) }
+            } else {
+                PassageRow(entry: entry, line: SavedPassages.place(entry) == .lost ? SavedPassages.lostNotice : nil)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        .swipeActions {
+            Button(role: .destructive) { app.wordbank.delete(entry.id) } label: { Label("Delete", systemImage: "trash") }
+        }
+        .accessibilityIdentifier("wordbank.entry.\(entry.word)")
+    }
+
+    /// The word, then its AI meaning when one is written, else its sentence.
+    private func word(_ entry: WordbankEntry) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(entry.word).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                if let lemma = entry.lemma, lemma.lowercased() != entry.word.lowercased() {
+                    Text(lemma).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let meaning = meaning(entry) {
+                Text(WordDetailView.markdown(meaning)).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
+            }
+            if !entry.sentence.isEmpty, entry.sentence.caseInsensitiveCompare(entry.word) != .orderedSame {
+                Text(entry.sentence).font(.footnote).foregroundStyle(.secondary).lineLimit(meaning(entry) == nil ? 3 : 2)
+            }
+        }
+    }
+
+    /// The word's AI meaning in its sentence, once written.
+    private func meaning(_ entry: WordbankEntry) -> String? {
+        guard app.ai.on(.words), case .ready(let e) = app.wordbankSync.display(entry.id) else { return nil }
+        let text = e.meaning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
+    private func open(_ entry: WordbankEntry) {
+        Task { cannotOpen = await !app.open(saved: entry) }
+    }
+}
+
+extension AppModel {
+    /// Opens the page an entry was saved on, only to look at: the place being read stays. False: the
+    /// book couldn't be reached.
+    func open(saved entry: WordbankEntry) async -> Bool {
+        switch SavedPassages.place(entry) {
+        case .chapter(let spot):
+            read(novel: spot.novelId, title: entry.publicationTitle ?? "", chapter: spot.chapterId, passage: spot.offset)
+        case .book(let id, let resource):
+            // Offline, the shelf's copy of the book is enough to open it (a downloaded copy is used).
+            var book = try? await api.publication(id)
+            if book == nil { book = publications.first { $0.id == id } }
+            guard let book else { return false }
+            open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
+                                                    progression: entry.progression, highlight: entry.quoteHighlight), visit: true)
+        case .lost, .nowhere: return false
+        }
+        return true
+    }
+}

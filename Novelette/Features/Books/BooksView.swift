@@ -142,7 +142,9 @@ struct BookDetailView: View {
         }
         .sheet(isPresented: $showContents) {
             ContentsSheet(items: navigation, current: currentEntry, order: app.ai.on(.previously) ? readingOrder : [],
-                          recapsBefore: started ? timelineUpto ?? 0 : 0) { item in
+                          recapsBefore: started ? timelineUpto ?? 0 : 0,
+                          highlights: BookHighlights(book: book.id, sections: readingOrder.map(\.resource.id), open: { showContents = false; lookAt($0, nil) },
+                                                     remove: { app.wordbank.delete($0.id) })) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
                 app.open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, fragment: item.fragment, progression: 0),
@@ -789,8 +791,10 @@ struct ContentsSheet: View {
     var order: [PublicationReadingOrderItem] = []
     /// Recaps only of sections before this spine position (the reader's place).
     var recapsBefore: Int? = nil
+    let highlights: BookHighlights
     let pick: (PublicationNavigationItem) -> Void
     @State private var openRecaps: Set<String> = []
+    @State private var showsHighlights = false
 
     private struct Row: Identifiable { let item: PublicationNavigationItem; let depth: Int; var id: String { item.id } }
 
@@ -804,6 +808,10 @@ struct ContentsSheet: View {
         let recaps: [String: [SectionRecap]] = order.isEmpty ? [:]
             : RecapLogic.recapsByRow(rows: rows.map { (id: $0.id, resourceId: $0.item.resourceId) }, order: order, before: recapsBefore)
         NavigationStack {
+            Group {
+            if showsHighlights {
+                HighlightsInBook(highlights: highlights, contents: rows.map { (title: $0.item.title, resource: $0.item.resourceId) })
+            } else {
             ScrollViewReader { proxy in
                 List(rows) { row in
                     let isHere = row.id == here
@@ -840,6 +848,9 @@ struct ContentsSheet: View {
                 // Opens on the chapter being read, not the top of a long list.
                 .onAppear { if let here { proxy.scrollTo(here, anchor: .center) } }
             }
+            }
+            }
+            .topBar { HighlightsSwitch(on: $showsHighlights) }
             .navigationTitle("Contents")
             .themedBackground()
             .navigationBarTitleDisplayMode(.inline)
@@ -947,6 +958,8 @@ struct BookSelection: Equatable, Identifiable, Codable {
     var progression: Double
     /// Where the words are on the screen, so a card about them can stand beside them.
     var rect: CGRect? = nil
+    /// Where they are, in a web novel.
+    var spot: ChapterSpot? = nil
     var id: String { resource + "|" + text + "|" + before }
 }
 
@@ -4264,7 +4277,9 @@ struct BookReaderView: View {
 
     private var contentsPanel: some View {
         ContentsSheet(items: model?.navigation ?? [], current: model?.chapterEntry,
-                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model.map { $0.finished ? .max : $0.toldPosition ?? 0 }) { item in
+                      order: app.ai.on(.previously) ? (model?.readingOrder ?? []) : [], recapsBefore: model.map { $0.finished ? .max : $0.toldPosition ?? 0 },
+                      highlights: BookHighlights(book: request.book.id, sections: model?.readingOrder.map(\.resource.id) ?? [],
+                                                 open: { showContents = false; jumpTo(locator: $0, position: nil) }, remove: { model?.removeHighlight($0) })) { item in
             showContents = false
             if let resource = item.resourceId { model?.choose(resource, fragment: item.fragment) }
         }

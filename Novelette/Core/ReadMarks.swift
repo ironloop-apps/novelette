@@ -149,6 +149,12 @@ enum ReadMarks {
         return away.min { $0.1 < $1.1 }?.0
     }
 
+    /// The place left for a passage saved in `id`, however near: opening one never moves it. The later
+    /// of two places, as above.
+    static func left(of places: [String], for id: String, in list: [ChapterSummary]) -> String? {
+        places.compactMap { place in distance(from: place, to: id, in: list).map { (place, $0) } }.min { $0.1 < $1.1 }?.0
+    }
+
     /// The chapter after this one, or before it.
     static func neighbour(of id: String, forward: Bool, in list: [ChapterSummary]) -> ChapterSummary? {
         let order = serverOrder(list)

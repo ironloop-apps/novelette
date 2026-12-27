@@ -1,26 +1,6 @@
 import Foundation
 import Observation
 
-/// Words and highlighted passages saved while reading books. A word carries its lemma
-/// and the sentence it was read in; a passage is the selection itself. Both keep the
-/// book position (resource, progression and a quote) so an entry can jump back.
-struct WordbankEntry: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable { case word, passage }
-    var id: UUID = UUID()
-    var kind: Kind
-    var word: String
-    var lemma: String?
-    var sentence: String
-    var publicationId: String?
-    var publicationTitle: String?
-    var resourceId: String?
-    var progression: Double?
-    var quoteBefore: String?
-    var quoteHighlight: String?
-    var quoteAfter: String?
-    var createdAt: Date
-}
-
 @MainActor
 @Observable
 final class Wordbank {
@@ -41,8 +21,12 @@ final class Wordbank {
         entries.filter { $0.kind == .passage && $0.publicationId == publication }
     }
 
-    func contains(word: String, publication: String?) -> Bool {
-        entries.contains { $0.word.caseInsensitiveCompare(word) == .orderedSame && $0.publicationId == publication }
+    func contains(word: String, publication: String?, novel: String? = nil) -> Bool {
+        entries.contains {
+            $0.word.caseInsensitiveCompare(word) == .orderedSame && $0.publicationId == publication
+                // One saved before the novel was kept may be from this one.
+                && (novel == nil || $0.novelId == nil || $0.novelId == novel)
+        }
     }
 
     func add(_ entry: WordbankEntry) {

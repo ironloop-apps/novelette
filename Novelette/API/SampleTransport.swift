@@ -810,6 +810,26 @@ enum SampleExtras {
         }
     }
 
+    /// `-savedPassages`: highlights in a book and in a web novel, one kept by an older version, and a word.
+    static var passages: [WordbankEntry] {
+        guard ProcessInfo.processInfo.arguments.contains("-savedPassages") else { return [] }
+        func at(_ days: Double) -> Date { Date().addingTimeInterval(-days * 86_400) }
+        func inBook(_ words: String, _ part: Int, _ progression: Double, _ days: Double) -> WordbankEntry {
+            WordbankEntry(kind: .passage, word: words, sentence: words, publicationId: "b-1", publicationTitle: "Notes from a Lighthouse",
+                          resourceId: "res-\(part)", progression: progression, quoteHighlight: words, createdAt: at(days))
+        }
+        let ember = "The Ember Cartographer"
+        return [
+            WordbankEntry(kind: .passage, word: "Wren had learned to enjoy it.", sentence: "", publicationTitle: ember, createdAt: at(1),
+                          chapter: ChapterSpot(novelId: "n-ember", chapterId: "n-ember-c1", title: "Chapter 1", offset: 1800)),
+            inBook("a cold teacup", 2, 0.05, 2),
+            inBook("the bells of the lower town", 0, 0.1, 3),
+            WordbankEntry(kind: .passage, word: "the ink had not yet stopped smoking", sentence: "", publicationTitle: ember, createdAt: at(40)),
+            WordbankEntry(kind: .word, word: "smoking", lemma: "smoke", sentence: "The ink had not yet stopped smoking.", publicationTitle: ember, createdAt: at(4),
+                          chapter: ChapterSpot(novelId: "n-ember", chapterId: "n-ember-c1", title: "Chapter 1", offset: 110)),
+        ]
+    }
+
     // MARK: Shelves
 
     static func nextBooks() -> [J] {

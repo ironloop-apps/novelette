@@ -7,6 +7,8 @@ struct ReaderRequest: Identifiable, Equatable {
     let chapterId: String
     /// The cover the reader zooms out of (see ReaderZoom); nil where there is none to mark.
     var zoomSource: String? = nil
+    /// Into the chapter's text: opened at a saved passage, which is only looked at.
+    var passage: Int? = nil
     var id: String { novelId + "|" + chapterId }
 }
 
@@ -38,6 +40,8 @@ final class ReaderModel {
         app.readingChapter = currentId
         if look == nil { noteResume() }
     }
+    /// Where a saved passage stands in the chapter opened for it, until it is on show.
+    @ObservationIgnored private var passage: Int?
     /// Gone on to a chapter that didn't come: where one reads, once Try Again brings it.
     private var movedOn = false
 
@@ -58,8 +62,8 @@ final class ReaderModel {
     /// The page on show in the chapter of the place, which isn't it: kept only if it is read on from.
     private var lookedAt: OfflineStore.Position?
 
-    private func beginLook(from home: String, to id: String) {
-        guard look == nil, let far = ReadMarks.distance(from: home, to: id, in: chapters), abs(far) > 1,
+    private func beginLook(from home: String, to id: String, near: Bool = false) {
+        guard look == nil, let far = ReadMarks.distance(from: home, to: id, in: chapters), near || abs(far) > 1,
               let place = chapters.first(where: { $0.id == home }) else { return }
         lookMoved = false
         withAnimation(.snappy) { look = ChapterLook(home: home, label: "Ch. \(place.number.chapterLabel)") }
@@ -169,7 +173,8 @@ final class ReaderModel {
     func lookUp(_ range: NSRange, in text: NSString, chapter: String, at box: CGRect? = nil) {
         let words = WordPick.words(in: text, range)
         guard !words.isEmpty else { lookupClosed?(); return }
-        lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0, rect: box)
+        lookup = BookSelection(text: words, sentence: WordPick.sentence(in: text, around: range), before: "", after: "", resource: chapter, progression: 0, rect: box,
+                               spot: ChapterSpot(novelId: novelId, chapterId: chapter, title: chapters.first { $0.id == chapter }?.title ?? details[chapter]?.title, offset: range.location))
     }
 
     /// Closes the reader as its close button does, for the keyboard's Escape.
@@ -193,6 +198,7 @@ final class ReaderModel {
         novelId = request.novelId
         novelTitle = request.novelTitle
         currentId = request.chapterId
+        passage = request.passage
         app.readingChapter = request.chapterId
         // iOS can kill a backgrounded app, so pending progress and the read mark are written now.
         backgroundObserver = NotificationCenter.default.addObserver(
@@ -242,7 +248,10 @@ final class ReaderModel {
         app.prepareNovel(novelId)
         // Picked in the list, far from where the novel is being read.
         let places = [app.novelPages[novelId]?.resume, app.progress[novelId]].compactMap { $0?.resumeChapterId }
-        if !movedOn, let home = ReadMarks.home(of: places, opening: currentId, in: chapters) { beginLook(from: home, to: currentId) }
+        let passage = movedOn ? nil : self.passage
+        if passage != nil, let home = ReadMarks.left(of: places, for: currentId, in: chapters) {
+            if home == currentId { lookHere() } else { beginLook(from: home, to: currentId, near: true) }
+        } else if !movedOn, let home = ReadMarks.home(of: places, opening: currentId, in: chapters) { beginLook(from: home, to: currentId) }
         let found = await watched { await load(currentId, record: look == nil) }
         guard !closed else { return }
         // Gone on to another chapter meanwhile, by the arrows or the list: this one stays away.
@@ -256,7 +265,8 @@ final class ReaderModel {
         }
         if movedOn { arrived() }
         let saved = position(of: detail.id)
-        jump = ReaderJump(chapterId: detail.id, offset: saved?.offset ?? 0)
+        jump = ReaderJump(chapterId: detail.id, offset: passage ?? saved?.offset ?? 0)
+        self.passage = nil
         isLoading = false
         preloadNeighbours()
         await loadChapters()

@@ -379,8 +379,9 @@ final class AppModel {
     private static let openChapterKey = "chapter-open"
 
     /// `source`: the zoom source id of the cover the reader opens from, if the opener marked one.
-    func read(novel id: String, title: String, chapter: String, from source: String? = nil) {
-        readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter, zoomSource: source)
+    /// `passage`: a place in the chapter's text to look at.
+    func read(novel id: String, title: String, chapter: String, from source: String? = nil, passage: Int? = nil) {
+        readerRequest = ReaderRequest(novelId: id, novelTitle: title, chapterId: chapter, zoomSource: source, passage: passage)
     }
 
     /// Bumped once a reader has closed and saved its place, however it closed (button or the
@@ -616,6 +617,8 @@ final class AppModel {
         ai.changed = { [weak shelves] in shelves?.switchesChanged() }
         if !testing {
             wordbank.importLegacyIfPresent()
+        } else if wordbank.entries.isEmpty {
+            for saved in SampleExtras.passages.reversed() { wordbank.add(saved) }
         }
     }
 
