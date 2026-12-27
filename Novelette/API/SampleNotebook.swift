@@ -27,14 +27,19 @@ enum SampleNotebook {
     private static func world(_ book: String) -> J {
         guard book == "b-1", state != "none" else { return ["status": "none", "entries": [J]()] }
         guard state != "writing" else { return ["status": "writing", "entries": [J]()] }
-        func entry(_ id: String, _ topic: String, _ name: String, _ text: String, _ quote: Int, earlier: [(String, Int)] = []) -> J {
+        func entry(_ id: String, _ topic: String, _ name: String, _ text: String, _ quote: Int, earlier: [(String, Int)] = [], first: String? = nil) -> J {
             var entry: J = ["id": id, "topic": topic, "name": name, "text": text, "told": spot(quote, Double(quote) * 0.03)]
-            if !earlier.isEmpty { entry["earlier"] = earlier.map { ["text": $0.0, "told": spot($0.1, Double($0.1) * 0.03)] as J } }
+            // `first`: what it was called to begin with.
+            if !earlier.isEmpty {
+                entry["earlier"] = earlier.enumerated().map { i, version -> J in
+                    ["topic": topic, "name": i == 0 ? first ?? name : name, "text": version.0, "told": spot(version.1, Double(version.1) * 0.03)]
+                }
+            }
             return entry
         }
         return ["status": "ready", "model": SampleAI.model, "entries": [
             entry("w1", "magic", "Warm maps", "A map drawn of a street that will burn stays warm until it has. Folding it doesn't put it out.", 5,
-                  earlier: [("Some maps are warm when they are unrolled.", 0), ("A warm map smokes where the ink is newest.", 1)]),
+                  earlier: [("Some maps are warm when they are unrolled.", 0), ("A warm map smokes where the ink is newest.", 1)], first: "Odd maps"),
             entry("w2", "magic", "Drawing ahead", "Wren draws in her sleep, and what she draws hasn't happened yet.", 2),
             entry("w3", "rule", "The mapmaker's rule", "A map may be sold once. Copied, it shows only the streets as they were.", 7),
             entry("w4", "place", "The cold city", "On no chart that survived. It is said never to have burned.", 6,

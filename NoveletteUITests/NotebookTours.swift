@@ -171,6 +171,8 @@ final class NotebookTours: ScreenshotTests {
         sleep(2)
         wait("book.catchup").tap()
         wait("catchup.list")
+        sleep(1)
+        if !pad { XCTAssertLessThan(app.navigationBars["Catch Up"].frame.minY, app.frame.height * 0.2, "open at its full height") }
         scrollTo("question.q5")
         everySide("open-01-catch-up") { named in assertClose("question.q5.raised", named) }
         XCTAssertTrue(scrollTo("questions.all").label.contains("4"), "all of them are a tap away")

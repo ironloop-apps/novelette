@@ -177,7 +177,7 @@ struct BookDetailView: View {
                 .environment(app)
         }
         .modifier(DetailTools(tool: $tool, theories: theories, timeline: timeline, notebook: notebook, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
-                              loadNotebook: loadNotebook, place: "\(started) \(book.finished == true) \(readingOrder.count) \(app.readerClosed)",
+                              loadNotebook: { await loadNotebook($0) }, place: "\(started) \(book.finished == true) \(readingOrder.count) \(app.readerClosed)",
                               who: ai?.who, upto: timelineUpto,
                               onDismiss: openPendingTool))
         .modifier(DetailAISheets(showCatchUp: $showCatchUp, showWho: $showWho, showAsk: $showAsk,
@@ -656,7 +656,7 @@ struct BookDetailView: View {
         await timeline?.load(position: position, revision: book.activeRevisionId)
     }
 
-    private func loadNotebook() async {
+    private func loadNotebook(_ parts: [NotebookSession.Part] = NotebookSession.Part.allCases) async {
         guard started, let notebook else { return }
         // The server would still tell the whole story.
         if app.unfinishWaits(book.id) {
@@ -664,7 +664,7 @@ struct BookDetailView: View {
             if app.unfinishWaits(book.id) { notebook.forget(); return }
         }
         let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
-        await notebook.load(ai: app.ai, position: position, revision: book.activeRevisionId)
+        await notebook.load(parts, ai: app.ai, position: position, revision: book.activeRevisionId)
     }
 
     /// The chapter the saved place is in, for the contents.
@@ -1370,9 +1370,10 @@ final class BookReaderModel {
     }
 
     func pageShown() {
-        if !isShown { askNotes(); askStops() }
+        let first = !isShown
         if shownAt == nil { shownAt = Date() }
         isShown = true
+        if first { askNotes(); askTold() }
     }
 
     /// Nobody has moved the page since the book opened, so there is no reading to keep.
@@ -1388,6 +1389,7 @@ final class BookReaderModel {
         userNavigated = true
         take(place)
         go(to: place.resourceId, fragment: place.fragment, progression: place.progression ?? 0, quote: place.highlight)
+        askTold()
     }
 
     /// The server's place becomes this device's. It is there already, and may be further on by
@@ -1499,22 +1501,55 @@ final class BookReaderModel {
     var theories: TheorySession?
     var timeline: TimelineSession?
     var notebook: NotebookSession?
-    @ObservationIgnored private var notebookSection: Int?
-    @ObservationIgnored private var notebookSaved: Int?
+    private struct NotebookRound: Equatable { var section: Int; var finished: Bool }
+    /// What the server was last asked at, knowing the place itself.
+    @ObservationIgnored private var notebookAsked: NotebookRound?
+    @ObservationIgnored private var notebookTried = false
 
-    /// As far as the section being read. Gone back to an earlier one, what a later one had goes first.
-    func loadNotebook() async {
+    /// Shows them as far as the section being read, on or back, from what is here.
+    func placeNotebook() {
         guard let notebook, let own = placePosition else { return }
-        if own < notebookSection ?? 0 { notebook.forget() }
-        notebookSection = own
-        await notebook.load(ai: app.ai, position: finished ? .max : own, revision: revision)
+        notebook.move(ai: app.ai, position: finished ? .max : own, revision: revision)
     }
 
-    /// The first place saved in a section: only now does the server know that the one before is finished.
-    private func askNotebook() {
-        guard visit == nil, let own = placePosition, own != notebookSaved else { return }
-        notebookSaved = own
-        Task { [weak self] in await self?.loadNotebook() }
+    @discardableResult
+    func loadNotebook(_ parts: [NotebookSession.Part] = NotebookSession.Part.allCases) async -> Bool {
+        guard let notebook, let own = placePosition else { return true }
+        return await notebook.load(parts, ai: app.ai, position: finished ? .max : own, revision: revision)
+    }
+
+    /// For Catch Up, which has them from this section already, unless they were still being written.
+    func refreshQuestions() async {
+        guard notebookAsked?.section != placePosition || notebook?.questions?.status != "ready" else { return }
+        await loadNotebook([.questions])
+    }
+
+    /// The server tells as far as the place it has. Once that is in the section being read, what there is
+    /// for it is asked for: one round for each section. `saved`: it has just answered a save.
+    func askTold(saved: Bool = false) {
+        let there = saved || remoteCheck == .settled && sending == nil ? held ?? known : nil
+        let here = visit == nil ? locator : visit?.home
+        let agrees = there != nil && there?.resourceId == here?.resourceId
+        if agrees { askStops() }
+        askNotebook(agrees: agrees)
+    }
+
+    private func askNotebook(agrees: Bool) {
+        guard isShown, notebook != nil, let own = placePosition else { return }
+        let round = NotebookRound(section: own, finished: finished)
+        if agrees {
+            guard round != notebookAsked else { return }
+            notebookAsked = round
+        } else {
+            // Another device's place waits for an answer, or there is no connection: once, for what it has.
+            guard !notebookTried, notebookAsked == nil, remoteCheck != .pending, sending == nil else { return }
+        }
+        notebookTried = true
+        Task { [weak self] in
+            guard let self, await !self.loadNotebook(), self.notebookAsked == round else { return }
+            // No connection: with the next save.
+            self.notebookAsked = nil
+        }
     }
 
     /// The section the book is being read at: on a page only looked at, the one left behind.
@@ -1960,6 +1995,7 @@ final class BookReaderModel {
             await checkOtherDevice(opening: opening)
             comingBack.checked()
             checking = false
+            if !closed { askTold() }
         }
     }
 
@@ -1971,6 +2007,7 @@ final class BookReaderModel {
             await checkOtherDevice(opening: false)
             comingBack.checked()
             checking = false
+            if !closed { askTold() }
         }
     }
 
@@ -2456,7 +2493,7 @@ final class BookReaderModel {
         guard remoteCheck == .settled else { return }
         lastSent = place
         // Sent again, a place the server holds would count as read later than it was.
-        if sending == nil, let held, PlaceLogic.same(held, place, near: 0.0005) { return }
+        if sending == nil, let held, PlaceLogic.same(held, place, near: 0.0005) { return askTold() }
         var sent = completed(place)
         sent.totalProgression = sent.totalProgression.map { PlaceLogic.sent($0, atEnd: isAtEnd(place)) }
         send(sent)
@@ -2487,7 +2524,7 @@ final class BookReaderModel {
                     known?.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     held = known
                     if !closed || isStored(now) { writeNote() }
-                    if !closed { askNotes(); askStops(); askNotebook(); askOpening(now) }
+                    if !closed { askNotes(); askTold(saved: true); askOpening(now) }
                 } catch {
                     // Another device may have read on by the time it gets through, so the server is
                     // asked first.
@@ -2655,10 +2692,11 @@ final class BookReaderModel {
 
     func paintStops() {
         guard let stops else { return }
-        run(stops.script(for: windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items))
+        let sections = windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items
+        run(stops.script(for: app.ai.on(.stops) ? sections : []))
     }
 
-    /// The place was saved, the book has just opened, or they were switched on.
+    /// The server has the place in this section (`askTold`), or they were switched on.
     func askStops() {
         guard let stops, visit == nil, app.ai.on(.stops), let position = currentPosition else { return }
         Task { [weak self] in
@@ -3476,11 +3514,19 @@ enum BookHTML {
         // moves and no page is added. Drawn in the page, so it turns with it.
         let notes = [];
         const noteBox = document.createElement('div'); noteBox.id = 'nv-notes'; document.body.appendChild(noteBox);
-        // Where the words stand, when they stand there once and only once.
-        function onlyOnce(section, words, whole, bare) {
+        // Where the words stand, when they stand there once and only once. More than once, it is the place
+        // nearest to `near`, how far through the text they should be, if no other is nearly as close.
+        function onlyOnce(section, words, whole, bare, near) {
           const skip = /[\\s\\u00ad\\u200b]/, w = Array.from({ length: words.length }, (_, i) => words[i]).filter(c => !skip.test(c)).join('');
-          const i = w ? bare.text.indexOf(w) : -1;
-          if (i < 0 || bare.text.indexOf(w, i + 1) >= 0) return null;
+          const found = [];
+          if (w) for (let i = bare.text.indexOf(w); i >= 0; i = bare.text.indexOf(w, i + 1)) found.push(i);
+          if (found.length > 1 && typeof near === 'number') {
+            const off = i => Math.abs(i / bare.text.length - near);
+            found.sort((a, b) => off(a) - off(b));
+            if (off(found[0]) * 2 < off(found[1])) found.length = 1;
+          }
+          if (found.length !== 1) return null;
+          const i = found[0];
           const pieces = piecesOf(whole, bare.at[i], bare.at[i + w.length - 1] + 1); if (!pieces.length) return null;
           const last = pieces[pieces.length - 1], r = document.createRange();
           r.setStart(pieces[0].node, pieces[0].from); r.setEnd(last.node, last.to);
@@ -3500,7 +3546,7 @@ enum BookHTML {
           for (const s of sections()) {
             const mine = list.filter(t => t.resource === s.dataset.resource); if (!mine.length) continue;
             const whole = textOf(s), bare = bareOf(whole);
-            for (const t of mine) { const range = onlyOnce(s, t.anchor, whole, bare); if (range) stops.push({ s, range }); }
+            for (const t of mine) { const range = onlyOnce(s, t.anchor, whole, bare, t.at); if (range) stops.push({ s, range }); }
           }
           const s = sections().find(s => s.dataset.resource === lastResource);
           if (placed && s && peeked === 0) post({ type: 'stops', token: docToken, resource: lastResource, stop: stopAhead(s, paged ? 0 : chapterIn(s, 0, 0, 1).end) });
@@ -4522,7 +4568,7 @@ private struct BriefSheets: ViewModifier {
                     CatchUpView(session: ai, series: ai.series, lost: model.lost, ask: { model.askWhereAmI() }, order: model.readingOrder, label: { model.sectionLabel(position: $0) },
                                 people: model.people, doors: doors, notebook: model.notebook, begun: !ai.neverRead || model.userNavigated)
                         .environment(app)
-                        .task { await model.loadNotebook() }
+                        .task { await model.refreshQuestions() }
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -4575,7 +4621,7 @@ private struct ToolSheets: ViewModifier {
                 }
             case .world:
                 if let notebook = model.notebook {
-                    BookWorldView(session: notebook, label: { model.sectionLabel(position: $0) }, reload: { await model.loadNotebook() }, jump: { self.tool = nil; jump($0, $1) })
+                    BookWorldView(session: notebook, label: { model.sectionLabel(position: $0) }, reload: { await model.loadNotebook([.world]) }, jump: { self.tool = nil; jump($0, $1) })
                 }
             }
         }
@@ -4592,7 +4638,7 @@ private struct DetailTools: ViewModifier {
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
     let loadTimeline: () async -> Void
-    let loadNotebook: () async -> Void
+    let loadNotebook: ([NotebookSession.Part]) async -> Void
     /// Changes with the book's place, and what is told goes with that.
     let place: String
     let who: PublicationWho?
@@ -4612,10 +4658,10 @@ private struct DetailTools: ViewModifier {
                         }, who: who, upto: upto)
                     }
                 case .world:
-                    if let notebook { BookWorldView(session: notebook, label: label, reload: loadNotebook, jump: { self.tool = nil; look($0, $1) }) }
+                    if let notebook { BookWorldView(session: notebook, label: label, reload: { await loadNotebook([.world]) }, jump: { self.tool = nil; look($0, $1) }) }
                 }
             }
-            .task(id: "\(place) \(notebook != nil) \(app.ai.on(.world)) \(app.ai.on(.openQuestions))") { await loadNotebook() }
+            .task(id: "\(place) \(notebook != nil) \(app.ai.on(.world)) \(app.ai.on(.openQuestions))") { await loadNotebook(NotebookSession.Part.allCases) }
     }
 }
 

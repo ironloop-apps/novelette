@@ -61,7 +61,9 @@ struct CatchUpView: View {
                 }
             }
         }
-        .toolSheet()
+        // Something to read: half of it was hidden at half height.
+        .toolSheet(half: false)
+        .presentationDragIndicator(.visible)
         .answersOnScreen(BriefKind.lost.serverName)
         .onAppear { if parts.contains(.scene) { ask() } }
         // Who is around, for the cards of the names here.

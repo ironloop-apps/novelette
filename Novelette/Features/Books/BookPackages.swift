@@ -25,6 +25,8 @@ final class BookPackages {
 
     private let root: URL
     @ObservationIgnored var api: APIClient?
+    /// Which of the AI tools are on: only what those say is kept with a book.
+    @ObservationIgnored var wants: @MainActor (AIFeature) -> Bool = { _ in true }
     /// Installed packages by publication id. Small: the package bodies stay on disk.
     private(set) var installed: [String: Summary] = [:]
     private(set) var jobs: [String: Job] = [:] {
@@ -173,9 +175,9 @@ final class BookPackages {
             try data.write(to: dir.appendingPathComponent("package.json"), options: .atomic)
             bytes += Int64(data.count)
             // The notes in its margins, as far as they may be told.
-            await MarginNotesSession.keep(book.id, api: api, store: store)
-            await NotebookSession.keep(book.id, revision: content.revisionId, api: api, store: store)
-            await StopsSession.keep(book.id, api: api, store: store)
+            if wants(.marginNotes) { await MarginNotesSession.keep(book.id, api: api, store: store) }
+            await NotebookSession.keep(NotebookSession.Part.allCases.filter { wants($0.feature) }, of: book.id, revision: content.revisionId, api: api, store: store)
+            if wants(.stops) { await StopsSession.keep(book.id, api: api, store: store) }
             installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
             saveIndex()
             jobs[book.id] = nil

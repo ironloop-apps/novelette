@@ -12,16 +12,49 @@ protocol ToldSoFar: Codable {
     var furthest: Int? { get }
 }
 
-enum NotebookLogic {
-    /// What a kept copy may show: all of it to someone at least as far on as it was made for, else what
-    /// was known by then. Nothing of another version of the book, nor where the place isn't known.
-    static func usable<Value: ToldSoFar>(_ kept: Value, boundary: Int, cachedRevision: String, wanted: Int?, revision: String) -> Value? {
-        guard cachedRevision == revision, let wanted else { return nil }
-        return boundary <= wanted ? kept : kept.told(before: wanted)
+/// All that is held of one of the two, and what of it may be seen: never more than was known at the place
+/// the book is being read at, wherever it came from. Read on again, the rest is there at once.
+struct ToldShelf<Value: ToldSoFar & Equatable>: Equatable {
+    private var whole: Value?
+    private var place: Int?
+    private(set) var shown: Value?
+    /// The server doesn't have it, or it is switched off there. The kept copy doesn't stand in for it.
+    private(set) var gone = false
+
+    /// `position`: the section being read, of which nothing is told yet; `.max` once the book is finished,
+    /// nil where this device doesn't know it. Only the server does then, and its answer goes no further;
+    /// what is kept here could.
+    mutating func move(to position: Int?, kept: () -> Value?) {
+        place = position
+        if whole == nil, !gone, position != nil { whole = kept() }
+        shown = whole.map { NotebookLogic.cut($0, to: place) }
     }
 
-    /// The sections a copy speaks of end before this one.
-    static func boundary(_ value: some ToldSoFar, position: Int?) -> Int { max(position ?? 0, (value.furthest ?? -1) + 1) }
+    mutating func take(_ value: Value) {
+        whole = value
+        gone = false
+        shown = NotebookLogic.cut(value, to: place)
+    }
+
+    mutating func leave() {
+        whole = nil
+        shown = nil
+        gone = true
+    }
+}
+
+/// A copy on this device, and the version of the book it is about.
+struct KeptTold<Value: ToldSoFar>: Codable {
+    var revision: String
+    var value: Value
+}
+
+enum NotebookLogic {
+    /// What was known at `position`.
+    static func cut<Value: ToldSoFar>(_ value: Value, to position: Int?) -> Value {
+        guard let position, let furthest = value.furthest, furthest >= position else { return value }
+        return value.told(before: position)
+    }
 
     /// Entries side by side where a line stays long enough to read: a sheet on iPad, both ways up.
     static func columns(width: Double, largeText: Bool) -> Int { width >= 640 && !largeText ? 2 : 1 }
@@ -40,6 +73,9 @@ enum NotebookLogic {
 /// GET /publications/{id}/world.
 struct BookWorld: Codable, Hashable {
     struct Version: Codable, Hashable {
+        /// As it was called and filed then: a later name can say what wasn't known yet.
+        var topic: String? = nil
+        var name: String? = nil
         var text: String
         var told: BookClues.Spot
     }
@@ -72,6 +108,8 @@ extension BookWorld: ToldSoFar {
             } else {
                 // Not what has been added since, but what stood there before.
                 guard let last = known.last else { return nil }
+                entry.topic = last.topic ?? entry.topic
+                entry.name = last.name ?? entry.name
                 entry.text = last.text
                 entry.told = last.told
                 entry.earlier = Array(known.dropLast())
@@ -134,7 +172,7 @@ enum WorldLogic {
     static func groups(_ entries: [BookWorld.Entry], query: String = "") -> [Group] {
         let words = fold(query).split(whereSeparator: \.isWhitespace)
         let found = words.isEmpty ? entries : entries.filter { entry in
-            let text = fold(([entry.name, entry.text] + (entry.earlier ?? []).map(\.text)).joined(separator: "\n"))
+            let text = fold(([entry.name, entry.text] + (entry.earlier ?? []).flatMap { [$0.name ?? "", $0.text] }).joined(separator: "\n"))
             return words.allSatisfy { text.contains($0) }
         }
         return Topic.allCases.compactMap { topic in
@@ -145,6 +183,12 @@ enum WorldLogic {
 
     /// What was known before, the newest first, over the line that unfolds it.
     static func earlier(_ entry: BookWorld.Entry) -> [BookWorld.Version] { (entry.earlier ?? []).filter { !blank($0.text) }.reversed() }
+
+    /// The name it had then, where that is another one.
+    static func oldName(_ version: BookWorld.Version, of entry: BookWorld.Entry) -> String? {
+        guard let name = version.name, !blank(name), fold(name) != fold(entry.name) else { return nil }
+        return name
+    }
 
     static func earlierTitle(_ count: Int) -> String { count == 1 ? "What You Knew Before" : "What You Knew Before (\(count))" }
 

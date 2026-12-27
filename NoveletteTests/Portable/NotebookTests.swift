@@ -63,11 +63,10 @@ final class NotebookTests: XCTestCase {
     func testAKeptWorldIsCutAtThePlace() throws {
         let world = BookWorld(status: "ready", entries: [entry("a", text: "third", told: 6, earlier: [("first", 1), ("second", 4)]), entry("b", told: 5), entry("c", told: 0)])
         XCTAssertEqual(world.furthest, 6)
-        XCTAssertEqual(NotebookLogic.boundary(world, position: 5), 7, "never less than it tells")
-        XCTAssertEqual(NotebookLogic.boundary(world, position: 9), 9)
-        XCTAssertEqual(NotebookLogic.boundary(BookWorld(status: "ready"), position: nil), 0)
-        func at(_ wanted: Int?, revision: String = "r") -> BookWorld? {
-            NotebookLogic.usable(world, boundary: 7, cachedRevision: "r", wanted: wanted, revision: revision)
+        func at(_ wanted: Int?) -> BookWorld? {
+            var shelf = ToldShelf<BookWorld>()
+            shelf.move(to: wanted) { world }
+            return shelf.shown
         }
         XCTAssertEqual(at(7), world)
         XCTAssertEqual(at(.max), world)
@@ -78,7 +77,60 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(back[0].earlier?.map(\.text), ["first"])
         XCTAssertEqual(at(0)?.entries, [])
         XCTAssertNil(at(nil), "the place isn't known")
-        XCTAssertNil(at(7, revision: "another"))
+    }
+
+    /// Whatever it came from, what is shown is cut at the reader's place; on again, all of it is back.
+    func testOnePlaceCutsAllThatIsShown() {
+        let world = BookWorld(status: "ready", entries: [entry("a", told: 1), entry("b", told: 6)])
+        var shelf = ToldShelf<BookWorld>()
+        shelf.move(to: 3) { nil }
+        XCTAssertNil(shelf.shown)
+        shelf.take(world)
+        XCTAssertEqual(shelf.shown?.entries?.map(\.id), ["a"], "the server's place is further on than this one")
+        shelf.move(to: 7) { XCTFail("it is here already"); return nil }
+        XCTAssertEqual(shelf.shown, world)
+        shelf.move(to: 1) { nil }
+        XCTAssertEqual(shelf.shown?.entries, [], "gone back, with no connection")
+        shelf.move(to: 7) { nil }
+        XCTAssertEqual(shelf.shown, world)
+
+        // A place only the server knows: its answer goes no further, but what is kept could.
+        shelf = ToldShelf()
+        shelf.move(to: nil) { world }
+        XCTAssertNil(shelf.shown)
+        shelf.take(world)
+        XCTAssertEqual(shelf.shown, world)
+    }
+
+    /// Switched off there: the kept copy doesn't come back with each look.
+    func testWhatIsGoneStaysGoneUntilTheServerHasItAgain() {
+        let world = BookWorld(status: "ready", entries: [entry("a", told: 1)])
+        var shelf = ToldShelf<BookWorld>()
+        shelf.move(to: 4) { world }
+        XCTAssertEqual(shelf.shown, world)
+        shelf.leave()
+        XCTAssertTrue(shelf.gone)
+        shelf.move(to: 5) { world }
+        XCTAssertNil(shelf.shown)
+        shelf.take(world)
+        XCTAssertFalse(shelf.gone)
+        XCTAssertEqual(shelf.shown, world)
+    }
+
+    /// A later name or topic says something too: taken back, it is called what it was called then.
+    func testAnEarlierVersionHasTheNameOfItsTime() throws {
+        let json = """
+        {"status": "ready", "entries": [{"id": "e1", "topic": "group", "name": "The drowned court", "text": "They rule the river.", "told": {"position": 6},
+          "earlier": [{"topic": "place", "name": "The river", "text": "Nobody crosses it.", "told": {"position": 1}},
+                      {"text": "It answers.", "told": {"position": 3}}]}]}
+        """
+        let world = try JSONDecoder().decode(BookWorld.self, from: Data(json.utf8)), now = try XCTUnwrap(world.entries?.first)
+        let back = try XCTUnwrap(NotebookLogic.cut(world, to: 2).entries?.first)
+        XCTAssertEqual([back.name, back.topic, back.text], ["The river", "place", "Nobody crosses it."])
+        XCTAssertEqual(NotebookLogic.cut(world, to: 5).entries?.first?.name, "The drowned court", "a server that doesn't say")
+        XCTAssertEqual(WorldLogic.earlier(now).map { WorldLogic.oldName($0, of: now) }, [nil, "The river"])
+        XCTAssertNil(WorldLogic.oldName(.init(name: "the Drowned Court", text: ".", told: spot(0)), of: now))
+        XCTAssertEqual(WorldLogic.groups([now], query: "the river").count, 1, "found by either")
     }
 
     // MARK: Still open
@@ -122,16 +174,11 @@ final class NotebookTests: XCTestCase {
         """
         let questions = try JSONDecoder().decode(BookQuestions.self, from: Data(json.utf8))
         XCTAssertTrue(questions.endsOpen)
-        // As it is kept with the book's download, where no place is known, and from the reader.
-        for position in [nil, 9, Int.max] {
-            let boundary = NotebookLogic.boundary(questions, position: position)
-            func at(_ wanted: Int) -> BookQuestions? { NotebookLogic.usable(questions, boundary: boundary, cachedRevision: "r", wanted: wanted, revision: "r") }
-            XCTAssertEqual(at(.max), questions)
-            let back = try XCTUnwrap(at(8))
-            XCTAssertEqual(back.stillOpen.map(\.id), ["1"])
-            XCTAssertFalse(back.endsOpen, "not given away before the end")
-            XCTAssertEqual(back.settled.map(\.id), ["2"])
-        }
+        XCTAssertEqual(NotebookLogic.cut(questions, to: .max), questions)
+        let back = NotebookLogic.cut(questions, to: 8)
+        XCTAssertEqual(back.stillOpen.map(\.id), ["1"])
+        XCTAssertFalse(back.endsOpen, "not given away before the end")
+        XCTAssertEqual(back.settled.map(\.id), ["2"])
         let kept = try JSONDecoder().decode(BookQuestions.self, from: JSONEncoder().encode(questions))
         XCTAssertEqual(kept, questions)
         XCTAssertFalse(BookQuestions(status: "ready", open: [.init(id: "1", text: "?", raised: spot(0))]).endsOpen)
@@ -185,6 +232,15 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(shelf.stops, [], "taken back: the one being read and the next")
         XCTAssertEqual(SceneStopShelf(all: first).stops.count, 2)
         XCTAssertNil(try JSONDecoder().decode(SceneStopList.self, from: Data("{}".utf8)).stops)
+    }
+
+    /// For a page whose text has the last words twice.
+    func testHowFarThroughItsSectionAStopIs() {
+        XCTAssertEqual(SceneStop(position: 1, anchor: "x", start: 250).fraction(of: 1000), 0.25)
+        XCTAssertNil(SceneStop(position: 1, anchor: "x", start: 250).fraction(of: nil))
+        XCTAssertNil(SceneStop(position: 1, anchor: "x", start: 250).fraction(of: 200), "of another version of the book")
+        XCTAssertNil(SceneStop(position: 1, anchor: "x").fraction(of: 1000))
+        XCTAssertNil(SceneStop(position: 1, anchor: "x", start: 0).fraction(of: 0))
     }
 
     func testStopsAreAskedForOncePerSection() {

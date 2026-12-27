@@ -591,6 +591,7 @@ final class AppModel {
         self.practice = WordPractice(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
+        books.wants = { [ai] in ai.on($0) }
         // Asked for in an open book, it is seen there.
         books.onAsked = { [weak self] book in
             guard let self, self.bookRequest == nil else { return }

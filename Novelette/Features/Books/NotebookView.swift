@@ -4,18 +4,31 @@ import SwiftUI
 // where a returning reader looks: in Catch Up, with all of it a tap further. Everything here is told as
 // far as the book has been read, and opens the page that told it. The rules are in Core/BookNotebook.swift.
 
-/// One book's world and questions: from the kept copy at once, then as the server has them.
+/// One book's world and questions: from the kept copy at once, then as the server has them. All of it is
+/// shown as far as the place says that was last given (`move`), and no answer changes that.
 @MainActor
 @Observable
 final class NotebookSession {
+    enum Part: String, CaseIterable {
+        case world, questions
+        var feature: AIFeature { self == .world ? .world : .openQuestions }
+    }
+
     private let bookId: String
     private let api: APIClient
     private let store: OfflineStore
-    private(set) var world: BookWorld?
-    private(set) var questions: BookQuestions?
-    /// The server couldn't be asked just now, and nothing is kept.
+    private var worldShelf = ToldShelf<BookWorld>()
+    private var questionShelf = ToldShelf<BookQuestions>()
+    private var worldOff = false
+    /// The server couldn't be asked for the world just now, and nothing is kept.
     private(set) var failed = false
-    @ObservationIgnored private var asked = 0
+    /// The newest request of each; an answer to an older one comes too late.
+    @ObservationIgnored private var asked: [Part: Int] = [:]
+
+    var world: BookWorld? { worldShelf.shown }
+    var questions: BookQuestions? { questionShelf.shown }
+    /// Switched off, here or there, or a server without it.
+    var worldGone: Bool { worldOff || worldShelf.gone }
 
     init(bookId: String, api: APIClient, store: OfflineStore) {
         self.bookId = bookId
@@ -23,83 +36,92 @@ final class NotebookSession {
         self.store = store
     }
 
-    /// `position`: the section being read, of which nothing is told yet; `.max` once the book is finished.
-    func load(ai: BookAIService, position: Int?, revision: String) async {
-        asked += 1
-        let request = asked, api = self.api, id = bookId
-        if ai.on(.world) {
-            if world == nil { world = kept("world", position, revision) }
-            let answer = await ask { try await api.world(id) }
-            guard request == asked else { return }
-            take(answer, name: "world", position: position, revision: revision, into: \.world)
-            failed = world == nil && !answer.isGone
+    /// To this place, on or back, from what is on this device. See `ToldShelf.move`.
+    func move(ai: BookAIService, position: Int?, revision: String) {
+        let off = !ai.on(.world)
+        if worldOff != off { worldOff = off }
+        if off, failed { failed = false }
+        move(.world, \.worldShelf, on: !off, position: position, revision: revision)
+        move(.questions, \.questionShelf, on: ai.on(.openQuestions), position: position, revision: revision)
+    }
+
+    private func move<Value: ToldSoFar & Equatable>(_ part: Part, _ shelf: ReferenceWritableKeyPath<NotebookSession, ToldShelf<Value>>,
+                                                    on: Bool, position: Int?, revision: String) {
+        var next = ToldShelf<Value>()
+        if on {
+            next = self[keyPath: shelf]
+            next.move(to: position) {
+                let kept = store.read(KeptTold<Value>.self, key: Self.key(part, bookId))
+                return kept?.revision == revision ? kept?.value : nil
+            }
         } else {
-            world = nil
+            asked[part, default: 0] += 1
         }
-        if ai.on(.openQuestions) {
-            if questions == nil { questions = kept("questions", position, revision) }
-            let answer = await ask { try await api.questions(id) }
-            guard request == asked else { return }
-            take(answer, name: "questions", position: position, revision: revision, into: \.questions)
-        } else {
-            questions = nil
-        }
+        if self[keyPath: shelf] != next { self[keyPath: shelf] = next }
     }
 
-    private enum Answer<Value> {
-        case told(Value)
-        /// Switched off there, or a server without it.
-        case gone
-        case failed
-
-        var isGone: Bool { if case .gone = self { return true }; return false }
-    }
-
-    private func ask<Value>(_ get: () async throws -> Value) async -> Answer<Value> {
-        do {
-            return .told(try await get())
-        } catch let error as APIError {
-            return error == .status(404) || error == .status(403) ? .gone : .failed
-        } catch {
-            return .failed
+    /// Asks the server for `parts`. False when it couldn't be reached.
+    @discardableResult
+    func load(_ parts: [Part] = Part.allCases, ai: BookAIService, position: Int?, revision: String) async -> Bool {
+        move(ai: ai, position: position, revision: revision)
+        let api = self.api, id = bookId
+        var reached = true
+        for part in parts where ai.on(part.feature) {
+            switch part {
+            case .world: reached = await ask(part, \.worldShelf, revision: revision) { try await api.world(id) } && reached
+            case .questions: reached = await ask(part, \.questionShelf, revision: revision) { try await api.questions(id) } && reached
+            }
         }
+        return reached
     }
 
-    private func take<Value: ToldSoFar & Equatable>(_ answer: Answer<Value>, name: String, position: Int?, revision: String,
-                                                    into place: ReferenceWritableKeyPath<NotebookSession, Value?>) {
-        switch answer {
-        case .told(let value):
-            if self[keyPath: place] != value { withAnimation(.snappy) { self[keyPath: place] = value } }
-            store.write(BookAISession.Cached(revision: revision, boundary: NotebookLogic.boundary(value, position: position), value: value), key: "\(name):\(bookId)")
-        case .gone: self[keyPath: place] = nil
-        // What is here stays: it was cut at this place, or was the server's own answer for it.
-        case .failed: break
+    private func ask<Value: ToldSoFar & Equatable>(_ part: Part, _ shelf: ReferenceWritableKeyPath<NotebookSession, ToldShelf<Value>>,
+                                                   revision: String, _ get: () async throws -> Value) async -> Bool {
+        let request = (asked[part] ?? 0) + 1
+        asked[part] = request
+        var answer: Value?, trouble: APIError?
+        do { answer = try await get() } catch { trouble = error as? APIError }
+        guard asked[part] == request else { return true }
+        // As it is now: the place may have moved while the answer was on its way.
+        var next = self[keyPath: shelf]
+        if let answer {
+            next.take(answer)
+            store.write(KeptTold(revision: revision, value: answer), key: Self.key(part, bookId))
+        } else if trouble?.isNotOffered == true {
+            next.leave()
         }
-    }
-
-    private func kept<Value: ToldSoFar>(_ name: String, _ position: Int?, _ revision: String) -> Value? {
-        store.read(BookAISession.Cached<Value>.self, key: "\(name):\(bookId)").flatMap {
-            NotebookLogic.usable($0.value, boundary: $0.boundary, cachedRevision: $0.revision, wanted: position, revision: revision)
+        if self[keyPath: shelf] != next { withAnimation(.snappy) { self[keyPath: shelf] = next } }
+        if part == .world {
+            let now = answer == nil && world == nil && !worldGone
+            if failed != now { failed = now }
         }
+        return trouble?.isUnreachable != true
     }
 
-    /// Back to an earlier section or another start: what was here could be from further on.
+    /// Another start: what was here could be from further on.
     func forget() {
-        asked += 1
-        world = nil
-        questions = nil
+        for part in Part.allCases { asked[part, default: 0] += 1 }
+        worldShelf = ToldShelf()
+        questionShelf = ToldShelf()
         failed = false
     }
 
+    nonisolated private static func key(_ part: Part, _ id: String) -> String { "\(part.rawValue):\(id)" }
+
     /// With the book's download, so they are there without a connection.
-    nonisolated static func keep(_ id: String, revision: String, api: APIClient, store: OfflineStore) async {
-        if let world = try? await api.world(id) {
-            store.write(BookAISession.Cached(revision: revision, boundary: NotebookLogic.boundary(world, position: nil), value: world), key: "world:\(id)")
+    nonisolated static func keep(_ parts: [Part], of id: String, revision: String, api: APIClient, store: OfflineStore) async {
+        if parts.contains(.world), let world = try? await api.world(id) {
+            store.write(KeptTold(revision: revision, value: world), key: key(.world, id))
         }
-        if let questions = try? await api.questions(id) {
-            store.write(BookAISession.Cached(revision: revision, boundary: NotebookLogic.boundary(questions, position: nil), value: questions), key: "questions:\(id)")
+        if parts.contains(.questions), let questions = try? await api.questions(id) {
+            store.write(KeptTold(revision: revision, value: questions), key: key(.questions, id))
         }
     }
+}
+
+private extension APIError {
+    /// Switched off there, or a server without it: nothing to try again for.
+    var isNotOffered: Bool { [.status(403), .status(404), .status(501)].contains(self) }
 }
 
 // MARK: How this world works
@@ -209,6 +231,9 @@ struct BookWorldView: View {
                 if open {
                     ForEach(Array(before.enumerated()), id: \.offset) { i, version in
                         VStack(alignment: .leading, spacing: 2) {
+                            if let name = WorldLogic.oldName(version, of: entry) {
+                                Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.quietText)
+                            }
                             Text(version.text).font(.subheadline).foregroundStyle(Color.quietText)
                             ToldPlace(lead: "Told in", spot: version.told, label: label, id: "world.\(entry.id).earlier.\(i)", over: (12, 8), jump: jump)
                         }
@@ -260,6 +285,9 @@ struct BookWorldView: View {
         } else if session.world != nil {
             ContentUnavailableView("Nothing Explained Yet", systemImage: BookAction.world.icon,
                                    description: Text("What the book tells of its world comes in here as you finish chapters."))
+        } else if session.worldGone {
+            ContentUnavailableView("Not Available", systemImage: BookAction.world.icon,
+                                   description: Text("It is switched off, or this server doesn't have it."))
         } else if session.failed {
             ContentUnavailableView {
                 Label("Can't Show This Now", systemImage: "wifi.exclamationmark")
@@ -524,7 +552,7 @@ final class StopsSession {
 
     nonisolated private static func key(_ id: String) -> String { "stops:\(id)" }
 
-    /// The place was saved in this section. True when there are others than before.
+    /// The server has the place in this section, and answers for that. True when there are others than before.
     func reach(position: Int) async -> Bool {
         guard reach.next(position: position, has: shelf.has(position)) else { return false }
         do {
@@ -535,17 +563,23 @@ final class StopsSession {
             shelf = now
             store.write(now, key: Self.key(bookId))
             return true
-        } catch let error as APIError where error == .status(404) || error == .status(403) {
-            return false
         } catch {
-            reach.missed()
+            // Only without a connection is it worth asking again with the next page. Any other trouble,
+            // or a server without them, waits its time.
+            if (error as? APIError)?.isUnreachable == true { reach.missed() }
             return false
         }
     }
 
     /// For the page's script, which alone gets to see the words.
     func script(for sections: [PublicationReadingOrderItem]) -> String {
-        let list = sections.flatMap { item in shelf.stops.filter { $0.position == item.position }.map { ["resource": item.resource.id, "anchor": $0.anchor] } }
+        let list = sections.flatMap { item in
+            shelf.stops.filter { $0.position == item.position }.map { stop -> [String: Any] in
+                var one: [String: Any] = ["resource": item.resource.id, "anchor": stop.anchor]
+                if let at = stop.fraction(of: item.resource.textLength) { one["at"] = at }
+                return one
+            }
+        }
         let json = (try? JSONSerialization.data(withJSONObject: list)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         return "setStops(\(json))"
     }
@@ -587,8 +621,8 @@ struct PageFootLine: View {
 
 // MARK: Following the reader
 
-/// Keeps both up with the open book: asked for as it opens, in each new section, and as soon as one is
-/// switched on.
+/// Keeps both up with the open book. What is shown goes with the place at once; the server is asked as the
+/// book opens and when it has the place in a new section (`askTold`), and here as soon as one is switched on.
 struct NotebookFollows: ViewModifier {
     @Environment(AppModel.self) private var app
     let model: BookReaderModel?
@@ -596,8 +630,20 @@ struct NotebookFollows: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: "\(model?.placePosition ?? -1) \(model?.finished == true) \(app.ai.on(.world)) \(app.ai.on(.openQuestions))") {
-                await model?.loadNotebook()
+                model?.placeNotebook()
             }
-            .onChange(of: app.ai.on(.stops)) { _, on in if on { model?.askStops() } }
+            .onChange(of: model?.finished == true) { _, _ in model?.askTold() }
+            .onChange(of: app.ai.on(.world)) { _, on in switched(.world, on) }
+            .onChange(of: app.ai.on(.openQuestions)) { _, on in switched(.questions, on) }
+            .onChange(of: app.ai.on(.stops)) { _, on in
+                // Off, the page stops looking for them.
+                model?.paintStops()
+                if on { model?.askStops() }
+            }
+    }
+
+    private func switched(_ part: NotebookSession.Part, _ on: Bool) {
+        guard on, let model, model.isShown else { return }
+        Task { await model.loadNotebook([part]) }
     }
 }

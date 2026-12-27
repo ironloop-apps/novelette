@@ -15,8 +15,16 @@ struct SceneStop: Codable, Hashable {
     var resourceId: String?
     /// The scene's last words, which stand once in their section. Never shown or spoken.
     var anchor: String
+    /// Where they do in its plain text, in characters.
     var start: Int?
     var end: Int?
+
+    /// How far through the section's text they begin, for a page whose text has them twice: its white
+    /// space is laid out in another way.
+    func fraction(of length: Int?) -> Double? {
+        guard let start, let length, length > 0, (0...length).contains(start) else { return nil }
+        return Double(start) / Double(length)
+    }
 }
 
 /// What the page says of the next one: screens from the one being read, where 0 is that one itself.
@@ -74,6 +82,6 @@ struct StopReach {
         return true
     }
 
-    /// It couldn't be asked: the next page asks again.
+    /// There was no connection: the next page asks again.
     mutating func missed() { asked = nil }
 }
