@@ -22,9 +22,18 @@ struct WordbankEntry: Codable, Hashable, Identifiable {
     var chapter: ChapterSpot? = nil
     /// The reader's own words on a highlight.
     var note: String? = nil
+    /// The section's file in the book, by which it is found when the book is imported again.
+    var href: String? = nil
+    /// When the note was last written or cleared: of two devices' notes the later stands.
+    var noteAt: Date? = nil
+    /// The book's file has changed and the server no longer finds the words in it.
+    var placeLost: Bool? = nil
 
     /// Whether there is a page to go back to.
-    var opens: Bool { chapter != nil || publicationId != nil && resourceId != nil }
+    var opens: Bool {
+        if chapter != nil { return true }
+        return publicationId != nil && resourceId != nil && placeLost != true
+    }
 }
 
 /// A place in a web novel's chapter.
@@ -42,7 +51,7 @@ enum SavedPassages {
     enum Place: Equatable {
         case book(id: String, resource: String)
         case chapter(ChapterSpot)
-        /// From a novel, saved before its place was kept.
+        /// From a novel, saved before its place was kept, or gone from the book's new file.
         case lost
         /// Looked up without a page.
         case nowhere
@@ -50,11 +59,17 @@ enum SavedPassages {
 
     static func place(_ e: WordbankEntry) -> Place {
         if let spot = e.chapter { return .chapter(spot) }
+        if e.placeLost == true { return .lost }
         if let id = e.publicationId, let resource = e.resourceId { return .book(id: id, resource: resource) }
         return title(e) == nil ? .nowhere : .lost
     }
 
-    static let lostNotice = "Saved before the page was kept, so it can't be opened."
+    /// Why an entry has no page to open; nil for one that has.
+    static func lostNotice(_ e: WordbankEntry) -> String? {
+        guard place(e) == .lost else { return nil }
+        if e.placeLost == true { return "The book has a new file without these words, so the page can't be opened." }
+        return "Saved before the page was kept, so it can't be opened."
+    }
 
     struct Group: Identifiable, Equatable {
         var id: String

@@ -255,6 +255,32 @@ final class MomentTours: ScreenshotTests {
         snap("wordbank-03-in-the-novel")
     }
 
+    /// What another device highlighted is in the list, with its note; one the book's new file doesn't have
+    /// says so. Deleted here, it stays away.
+    func testHighlightsFromAnotherDevice() {
+        launch(["-savedPassages", "-savedElsewhere"])
+        tab("Settings").tap()
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.kind").buttons["Highlights"].tap()
+        let noted = wait("wordbank.entry.the streets were still on fire", 15)
+        XCTAssertTrue(noted.label.contains("Written on the phone"), noted.label)
+        XCTAssertTrue(wait("wordbank.entry.a line the new file left out").label.contains("can't be opened"))
+        XCTAssertTrue(element("wordbank.entry.a cold teacup").exists, "beside those saved here")
+        for side: UIDeviceOrientation in pad ? [.portrait, .landscapeLeft] : [.portrait] {
+            XCUIDevice.shared.orientation = side
+            sleep(2)
+            snap("saved-elsewhere-\(side == .portrait ? "p" : "l")")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
+        noted.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 5))
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(noted.waitForNonExistence(timeout: 5))
+        sleep(4)
+        XCTAssertFalse(noted.exists, "it doesn't come back with the next look at the server")
+    }
+
     /// A long press on a highlight: shared, copied, noted, gone to or deleted. The note is on its row.
     func testNoteOnAHighlight() {
         launch(["-savedPassages"])

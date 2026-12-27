@@ -41,6 +41,10 @@ struct SampleTransport: Transport {
         }
 
         if let (status, payload) = try SampleBookTools.answer(method, path, request.httpBody) { return json(status, payload) }
+        if path == "/api/v1/saved" {
+            let sent = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
+            return ok(SampleSaved.answer(method, since: Int(q["since"] ?? "") ?? 0, sent))
+        }
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
             switch true {

@@ -16,6 +16,7 @@ final class AppModel {
     let ai: BookAIService
     /// Saved words go to the server for AI explanations, which are kept here.
     let wordbankSync: WordbankSync
+    let savedSync: SavedSync
     /// Practising those words, offline too.
     let practice: WordPractice
     /// The Books shelf's recommendation shelves and "Get it" requests.
@@ -586,6 +587,7 @@ final class AppModel {
         self.wordbank = Wordbank(store: store)
         self.ai = BookAIService(api: api, store: store, defaults: defaults)
         self.wordbankSync = WordbankSync(api: api, store: store)
+        self.savedSync = SavedSync(api: api, store: store)
         self.practice = WordPractice(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
@@ -614,7 +616,15 @@ final class AppModel {
             self?.historyStamp = nil
         }
         wordbankSync.wordbank = wordbank
-        wordbank.onEdit = { [weak wordbankSync, weak practice] deleted in
+        wordbankSync.saved = savedSync
+        savedSync.wordbank = wordbank
+        savedSync.onNews = { [weak wordbank, weak wordbankSync, weak practice] news in
+            wordbank?.heard(news)
+            wordbankSync?.heard(news)
+            practice?.heard(news)
+        }
+        wordbank.onEdit = { [weak savedSync, weak wordbankSync, weak practice] deleted in
+            savedSync?.deleted(deleted)
             wordbankSync?.edited(deleted: deleted)
             practice?.forget(deleted)
         }
@@ -729,6 +739,7 @@ final class AppModel {
             keptNovels = []; keptSeen = [:]
             sourceChecks = [:]
             ai.reset()
+            savedSync.reset()
             wordbankSync.reset()
             practice.reset()
             shelves.reset()

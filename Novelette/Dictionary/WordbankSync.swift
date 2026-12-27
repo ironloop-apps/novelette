@@ -2,14 +2,17 @@ import SwiftUI
 
 /// Sends saved words to the server, which writes an AI explanation of each (the meaning in its
 /// sentence, the dictionary sense, an example, a memory hook), and keeps those explanations on
-/// the device. Words still live on the device first: syncing never blocks the word bank, and
-/// anything that fails is simply tried again on the next change or return to the app.
+/// the device. The list itself is kept in step by SavedSync, with or without AI. Words still live on
+/// the device first: syncing never blocks the word bank, and anything that fails is simply tried again
+/// on the next change or return to the app.
 @MainActor
 @Observable
 final class WordbankSync {
     private let api: APIClient
     private let store: OfflineStore
     @ObservationIgnored weak var wordbank: Wordbank?
+    /// The list itself, which is brought in step first: a word another device saved is then explained too.
+    @ObservationIgnored weak var saved: SavedSync?
 
     private(set) var state: WordbankSyncState
     /// The server has no AI (501) or no word sync (404): stop asking until the next launch.
@@ -39,8 +42,17 @@ final class WordbankSync {
         }
     }
 
-    /// Deletions, then new and edited words, then any explanations written since the last look.
+    /// Another device deleted these, or they are one with its own.
+    func heard(_ news: SavedNews) {
+        for id in news.removed { WordbankSyncLogic.forget(id.uuidString, in: &state) }
+        for pair in news.joined { WordbankSyncLogic.join(pair.from.uuidString, into: pair.into.uuidString, in: &state) }
+        save()
+    }
+
+    /// The list with the other devices, then deletions, then new and edited words, then any explanations
+    /// written since the last look.
     func sync() async {
+        await saved?.sync()
         guard !running else { again = true; return }
         guard api.credentials.isComplete, !unavailable, let wordbank else { return }
         running = true
@@ -124,8 +136,8 @@ struct WordDetailView: View {
                     }
                     .disabled(!entry.opens)
                     .accessibilityIdentifier("word.open")
-                    if SavedPassages.place(entry) == .lost {
-                        Text(SavedPassages.lostNotice).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("word.lost")
+                    if let why = SavedPassages.lostNotice(entry) {
+                        Text(why).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("word.lost")
                     }
                 }
             }

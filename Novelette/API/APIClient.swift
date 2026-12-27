@@ -531,6 +531,10 @@ final class APIClient: @unchecked Sendable {
     func aiSwitches() async throws -> AISwitches { try await get("/api/v1/ai/switches") }
     func setAISwitches(_ change: AISwitchChange) async throws -> AISwitches { try await send("PUT", "/api/v1/ai/switches", body: change) }
 
+    // Saved words, highlights and notes, in step between devices
+    func sendSaved(_ push: SavedPush) async throws -> SavedPushReply { try await send("POST", "/api/v1/saved", body: push) }
+    func saved(since: Int) async throws -> SavedPage { try await get("/api/v1/saved", query: ["since": String(since)]) }
+
     // Word bank sync and AI enrichment
     func syncWords(_ words: [SyncWord]) async throws { try await raw("POST", "/api/v1/wordbank/words", body: ["words": words]) }
     func syncedWords(since: String?, limit: Int = 500) async throws -> [RemoteWord] {
