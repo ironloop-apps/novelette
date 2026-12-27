@@ -52,22 +52,88 @@ enum PageClose {
     static func commits(dy: Double, velocity: Double) -> Bool { velocity > 600 && dy > 20 || dy > 90 && velocity > -100 }
 }
 
-/// A drag down on the page, from its first movement on: it closes the reader by itself where the system's
-/// own drag, which takes the page along with the finger, was kept from beginning.
-struct UntakenDrag: Equatable {
+/// A finger on an open reader, followed from its touch itself and not by leave of the other recognisers: on
+/// a busy page those can wait for each other until it has lifted. The system's own drag closes the reader
+/// where it comes to it; where it doesn't, the page goes with the finger by this.
+struct CloseDrag: Equatable {
     /// Longer than this on one spot is a hold, for the words under it.
     static let hold: TimeInterval = 0.45
+    /// What a finger moves before it counts as moving.
+    static let slop = 10.0
+    /// How long the system has for beginning its own, and how far the finger is then.
+    static let patience: TimeInterval = 0.08
+    static let least = 28.0
 
-    private var closes: Bool
-    /// `begins`: as PageClose has it. `rested`: how long the finger lay still first.
-    init(begins: Bool, rested: TimeInterval) { closes = begins && rested < Self.hold }
+    private enum Step: Equatable {
+        case resting
+        /// Meant to close, since when; the system may still take it.
+        case down(TimeInterval)
+        case followed
+        case over
+    }
 
-    /// The system has it: whether it closes or springs back is decided there.
-    mutating func taken() { closes = false }
+    private var step = Step.resting
+    private let touched: TimeInterval
+    private var way = Spot(x: 0, y: 0, at: 0)
+    private var recent: [Spot] = []
 
-    /// Let go of: how far it has gone, and how fast it was going.
-    func closes(dx: Double, dy: Double, velocity: Double) -> Bool {
-        closes && PageClose.isDown(dx: dx, dy: dy) && PageClose.commits(dy: dy, velocity: velocity)
+    private struct Spot: Equatable { var x: Double, y: Double, at: TimeInterval }
+
+    /// `at`: the touch's own time, here and below. A busy app hears of it later.
+    init(at touched: TimeInterval) { self.touched = touched }
+
+    /// It is this drag's to close the reader, if anyone's.
+    var counts: Bool {
+        switch step {
+        case .down, .followed: return true
+        case .resting, .over: return false
+        }
+    }
+    var follows: Bool { step == .followed }
+
+    /// `dx`, `dy`: from where the finger came down. `now`: when this is heard. `begins`: whether a drag in
+    /// that direction closes the reader; asked once, as the finger sets off.
+    mutating func moved(dx: Double, dy: Double, at time: TimeInterval, now: TimeInterval, begins: (Double, Double) -> Bool) {
+        way = Spot(x: dx, y: dy, at: time)
+        recent = recent.filter { time - $0.at < 0.1 } + [way]
+        guard step == .resting, (dx * dx + dy * dy).squareRoot() >= Self.slop else { return }
+        step = time - touched < Self.hold && PageClose.isDown(dx: dx, dy: dy) && begins(dx, dy) ? .down(now) : .over
+    }
+
+    /// The system left it: from here on the page goes with the finger. True once.
+    mutating func follow(now: TimeInterval) -> Bool {
+        guard case .down(let since) = step, now - since >= Self.patience, way.y >= Self.least else { return false }
+        step = .followed
+        return true
+    }
+
+    /// The system has it, or another finger came: whether it closes or springs back is decided there.
+    mutating func taken() { step = .over }
+
+    /// Let go of: far enough on, or thrown.
+    func closes(at time: TimeInterval) -> Bool {
+        guard counts, PageClose.isDown(dx: way.x, dy: way.y) else { return false }
+        let last = recent.filter { time - $0.at < 0.1 }
+        let speed = last.first.map { way.at > $0.at ? (way.y - $0.y) / (way.at - $0.at) : 0 } ?? 0
+        return PageClose.commits(dy: way.y, velocity: speed)
+    }
+}
+
+/// Where a page is while a finger drags it down: a little smaller the further it goes, as the system's zoom
+/// has it, and with the spot that was touched staying under the finger.
+struct PagePull: Equatable {
+    var scale = 1.0
+    /// How far the page's middle has moved.
+    var x = 0.0, y = 0.0
+
+    /// `dx`, `dy`: how far the finger has gone since the page began to follow; `atX`, `atY`: where it then was.
+    init(dx: Double, dy: Double, atX: Double, atY: Double, width: Double, height: Double) {
+        // Above where it began there is nothing to pull it to.
+        guard dy > 0, width > 0, height > 0 else { return }
+        scale = 1 - 0.3 * min(1, dy / height)
+        // Sideways no more than it has gone down: it doesn't jump as it leaves its place.
+        x = max(-dy, min(dy, dx)) + (1 - scale) * (atX - width / 2)
+        y = dy + (1 - scale) * (atY - height / 2)
     }
 }
 

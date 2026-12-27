@@ -4571,13 +4571,12 @@ struct BookWebView: UIViewRepresentable {
                 web.addGestureRecognizer(swipe)
             }
         }
-        let down = DownDrag.make()
-        web.addGestureRecognizer(down)
+        ReaderSwipeClose.pages.add(web)
         if paged && settings.swipe && settings.turn == .slide {
             context.coordinator.setUpStack(on: web)
         }
         if paged && settings.turn == .curl {
-            context.coordinator.setUpCurl(on: web, gestures: settings.swipe, down: down)
+            context.coordinator.setUpCurl(on: web, gestures: settings.swipe)
         }
         web.navigationDelegate = context.coordinator
         web.accessibilityIdentifier = "book.web"
@@ -5082,8 +5081,8 @@ struct BookWebView: UIViewRepresentable {
             }
         }
 
-        func setUpCurl(on web: WKWebView, gestures: Bool, down: DownDrag) {
-            let made = BookCurl(web: web, gestures: gestures, down: down)
+        func setUpCurl(on web: WKWebView, gestures: Bool) {
+            let made = BookCurl(web: web, gestures: gestures)
             made.rightToLeft = model.app.reader.rightToLeft
             made.background = { [weak self, weak web] in
                 guard let self else { return .systemBackground }

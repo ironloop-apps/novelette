@@ -44,8 +44,10 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
     private var pendingStep = 0
     private var refreshScheduled = false
 
-    /// `down`: the page's look at a drag down. A finger that goes down curls nothing: it closes the book.
-    init(web: WKWebView, gestures: Bool, down: DownDrag) {
+    /// A finger that goes down curls nothing: it closes the book.
+    private var gates: [CurlGate] = []
+
+    init(web: WKWebView, gestures: Bool) {
         self.web = web
         super.init()
         pager.isDoubleSided = false
@@ -58,7 +60,7 @@ final class BookCurl: NSObject, UIPageViewControllerDataSource, UIPageViewContro
             if g is UITapGestureRecognizer || !gestures { g.isEnabled = false; continue }
             g.addTarget(self, action: #selector(dragged(_:)))
             web.addGestureRecognizer(g)
-            down.goesBefore(g)
+            if let pan = g as? UIPanGestureRecognizer { gates.append(CurlGate(before: pan)) }
             drags.append(g)
         }
     }

@@ -25,10 +25,13 @@ final class ReaderCloseTours: ScreenshotTests {
                    withVelocity: slow ? XCUIGestureVelocity(rawValue: 350) : .fast, thenHoldForDuration: hold)
     }
 
-    /// Into the log, whether the system's drag closed it, with the page under the finger, or the page's own.
-    private func closed(_ named: String) {
-        let how = perf.components(separatedBy: "; ").filter { $0.hasPrefix("close.") }.joined(separator: ", ")
-        XCTContext.runActivity(named: "closed: \(named): \(how)") { _ in }
+    /// Into the log, whose drag closed it. A slow one took the page along with the finger, the system's
+    /// (`bySystem`) or the reader's own (`followed`).
+    private func closed(_ named: String, slow: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let ways = perf.components(separatedBy: "; ").filter { $0.hasPrefix("close.") }
+        let how = ways.joined(separator: ", ")
+        XCTContext.runActivity(named: "closed: \(named), \(slow ? "slow" : "quick"): \(how)") { _ in }
+        if slow { XCTAssertTrue(ways.contains { $0.hasPrefix("close.bySystem=1") || $0.hasPrefix("close.followed=1") }, "the page went with the finger: \(named): \(how)", file: file, line: line) }
     }
 
     /// The bare page: whatever was tapped to get here has gone.
@@ -76,16 +79,36 @@ final class ReaderCloseTours: ScreenshotTests {
             drag()
             XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a slow drag down closes: \(named) | app: \(perf)")
             XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
-            closed("\(named), slow")
+            closed(named, slow: true)
             openChapter(page)
             if name != "scroll" { XCTAssertEqual(readerState, kept, "the place was kept: \(named)") }
             drag(slow: false)
             XCTAssertTrue(element(page).waitForNonExistence(timeout: 5), "a quick drag down closes: \(named) | app: \(perf)")
             XCTAssertTrue(waitHittable(wait("novel.read")), "the novel shows again: \(named)")
-            closed("\(named), quick")
+            closed(named, slow: false)
         }
         turn(.portrait)
         app.terminate()
+    }
+
+    /// The page still springs back from a drag let go of early, or a page has only just turned: the next
+    /// drag down closes all the same.
+    func testADragRightAfterAnotherCloses() throws {
+        executionTimeAllowance = 420
+        try XCTSkipUnless(swipeDownCloses, "before iOS 18 the reader closes with its close button only")
+        for way in ["slide", "curl"] {
+            launch(["-readerTurn", way])
+            openFirstNovel()
+            for first in ["let go of early", "a page turn"] {
+                openChapter("reader.state")
+                if first == "a page turn" { app.swipeLeft(velocity: .fast) } else { drag(to: CGVector(dx: 0.5, dy: 0.37)) }
+                drag()
+                XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5), "\(way), after \(first) | app: \(perf)")
+                XCTAssertTrue(waitHittable(wait("novel.read")))
+                closed("\(way), after \(first)", slow: false)
+            }
+            app.terminate()
+        }
     }
 
     /// Scrolled into the text a drag down scrolls back; from the bar it closes even there.
@@ -144,7 +167,7 @@ final class ReaderCloseTours: ScreenshotTests {
                     drag(slow: slow)
                     XCTAssertTrue(web.waitForNonExistence(timeout: 5), "a \(slow ? "slow" : "quick") drag down closes: \(named), was \(kept) | app: \(perf)")
                     XCTAssertTrue(waitHittable(wait("bookdetail.read")), "the book's page shows again: \(named)")
-                    closed("book, \(named), \(slow ? "slow" : "quick")")
+                    closed("book, \(named)", slow: slow)
                 }
             }
             turn(.portrait)

@@ -63,19 +63,70 @@ final class PageTurnTests: XCTestCase {
         XCTAssertTrue(begins(0, 0, system: true))
     }
 
+    /// A finger going from its touch to `dx`, `dy` in `time`, heard of as it happens or, `late`, all at once.
+    private func finger(_ dx: Double, _ dy: Double, in time: Double, rested: Double = 0.05, late: Double = 0, begins: Bool = true) -> CloseDrag {
+        var drag = CloseDrag(at: 100)
+        for i in 1...20 {
+            let part = Double(i) / 20, at = 100 + rested + part * time
+            drag.moved(dx: dx * part, dy: dy * part, at: at, now: max(at, 100 + late)) { _, _ in begins }
+        }
+        return drag
+    }
+
     func testADragTheSystemLeftClosesWhenLetGoOf() {
-        let drag = UntakenDrag(begins: true, rested: 0.05)
-        XCTAssertTrue(drag.closes(dx: 8, dy: 500, velocity: 350), "slow and long")
-        XCTAssertTrue(drag.closes(dx: 8, dy: 500, velocity: 0), "and held still at the end")
-        XCTAssertTrue(drag.closes(dx: 4, dy: 60, velocity: 1500), "short and quick")
-        XCTAssertFalse(drag.closes(dx: 0, dy: 55, velocity: 0), "let go of early")
-        XCTAssertFalse(drag.closes(dx: 0, dy: 300, velocity: -400), "brought back up")
-        XCTAssertFalse(drag.closes(dx: 300, dy: 200, velocity: 700), "off to the side")
-        XCTAssertFalse(UntakenDrag(begins: false, rested: 0).closes(dx: 0, dy: 500, velocity: 350))
-        XCTAssertFalse(UntakenDrag(begins: true, rested: 0.6).closes(dx: 0, dy: 500, velocity: 350), "held first: words")
-        var taken = drag
+        XCTAssertTrue(finger(8, 500, in: 1.4).closes(at: 101.45), "slow and long")
+        XCTAssertTrue(finger(8, 500, in: 1.4).closes(at: 103), "and held still at the end")
+        XCTAssertTrue(finger(4, 60, in: 0.05).closes(at: 100.1), "short and quick")
+        XCTAssertFalse(finger(0, 55, in: 0.2).closes(at: 100.7), "let go of early")
+        XCTAssertFalse(finger(300, 200, in: 0.3).closes(at: 100.35), "off to the side")
+        XCTAssertFalse(finger(0, 500, in: 1.4, begins: false).closes(at: 101.45))
+        XCTAssertFalse(finger(0, 500, in: 1.4, rested: 0.6).closes(at: 102), "held first: words")
+        var back = finger(0, 300, in: 0.5)
+        for i in 1...5 { back.moved(dx: 0, dy: 300 - Double(i) * 10, at: 100.55 + Double(i) * 0.02, now: 100.6) { _, _ in true } }
+        XCTAssertFalse(back.closes(at: 100.66), "brought back up")
+        var taken = finger(8, 500, in: 1.4)
         taken.taken()
-        XCTAssertFalse(taken.closes(dx: 8, dy: 500, velocity: 350), "the system's to close or spring back")
+        XCTAssertFalse(taken.closes(at: 101.45), "the system's to close or spring back")
+    }
+
+    /// The app was busy as the finger set off and hears of everything a second later, in one go.
+    func testADragOnABusyPageIsNoHold() {
+        XCTAssertTrue(finger(8, 500, in: 1.4, late: 1.3).closes(at: 101.45))
+        XCTAssertTrue(finger(8, 500, in: 0.3, late: 1).closes(at: 100.35), "lifted before anyone heard of it")
+    }
+
+    func testThePageFollowsOnlyWhereTheSystemLeftIt() {
+        var drag = CloseDrag(at: 100)
+        drag.moved(dx: 0, dy: 40, at: 100.1, now: 100.1) { _, _ in true }
+        XCTAssertTrue(drag.counts)
+        XCTAssertFalse(drag.follow(now: 100.12), "the system has a moment")
+        XCTAssertTrue(drag.follow(now: 100.2))
+        XCTAssertTrue(drag.follows)
+        XCTAssertFalse(drag.follow(now: 100.3), "once")
+        var left = CloseDrag(at: 100)
+        left.moved(dx: 0, dy: 40, at: 100.1, now: 100.1) { _, _ in true }
+        left.taken()
+        XCTAssertFalse(left.follow(now: 101), "two never move it")
+        var short = CloseDrag(at: 100)
+        short.moved(dx: 0, dy: 12, at: 100.1, now: 100.1) { _, _ in true }
+        XCTAssertFalse(short.follow(now: 101), "it hardly moved")
+        var turn = CloseDrag(at: 100)
+        turn.moved(dx: -60, dy: 20, at: 100.1, now: 100.1) { _, _ in true }
+        turn.moved(dx: -60, dy: 300, at: 100.4, now: 100.4) { _, _ in true }
+        XCTAssertFalse(turn.counts, "a page turn stays one, wherever it goes then")
+    }
+
+    func testThePulledPageStaysUnderTheFinger() {
+        let size = (w: 1000.0, h: 1400.0)
+        XCTAssertEqual(PagePull(dx: 30, dy: -20, atX: 300, atY: 400, width: size.w, height: size.h).scale, 1)
+        XCTAssertEqual(PagePull(dx: 30, dy: -20, atX: 300, atY: 400, width: size.w, height: size.h).y, 0, "not upward")
+        for (dx, dy) in [(0.0, 50.0), (40, 700), (-60, 1400)] {
+            let pull = PagePull(dx: dx, dy: dy, atX: 300, atY: 400, width: size.w, height: size.h)
+            XCTAssertEqual(size.w / 2 + pull.x + pull.scale * (300 - size.w / 2), 300 + dx, accuracy: 0.001)
+            XCTAssertEqual(size.h / 2 + pull.y + pull.scale * (400 - size.h / 2), 400 + dy, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(pull.scale, 0.7)
+        }
+        XCTAssertLessThan(PagePull(dx: 500, dy: 1, atX: 500, atY: 700, width: size.w, height: size.h).x, 2, "no jump sideways")
     }
 
     func testAPopoverClosesByALongDragOrAThrow() {
