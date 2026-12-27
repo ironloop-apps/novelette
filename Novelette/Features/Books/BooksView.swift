@@ -3601,6 +3601,7 @@ struct BookReaderView: View {
     /// Whether the menu has the Cast Map: as it was when the controls came up, so that an open menu never changes.
     @State private var mapInMenu = false
     @State private var pageSize = CGSize.zero
+    @State private var barWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: the settings, a name's card and a margin note are popovers where they were asked for.
