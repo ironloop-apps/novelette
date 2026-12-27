@@ -26,7 +26,7 @@ final class Wordbank {
             guard entry.publicationId == publication,
                   entry.word.caseInsensitiveCompare(word) == .orderedSame else { return false }
             // One saved before the novel was kept may be from this one.
-            guard let novel, let kept = entry.novelId else { return true }
+            guard let novel, let kept = entry.chapter?.novelId else { return true }
             return kept == novel
         }
     }
