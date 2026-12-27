@@ -75,10 +75,15 @@ struct BrowseView: View {
             Section {
                 ForEach(recents, id: \.self) { term in
                     Button {
-                        // As submitting from the keyboard does: the results get the whole screen.
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         query = term
-                        Task { await search() }
+                        Task {
+                            // As submitting from the keyboard does: the results get the whole screen. Not before the
+                            // field has the words: left empty, an iPad's folds away, and nothing said what was
+                            // searched for or cleared it.
+                            try? await Task.sleep(for: .milliseconds(50))
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            await search()
+                        }
                     } label: {
                         Label { Text(term).foregroundStyle(.primary) } icon: { Image(systemName: "clock").foregroundStyle(.secondary) }
                             .frame(maxWidth: .infinity, alignment: .leading)

@@ -159,6 +159,13 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         return selectedViewController
     }
 
+    /// Where the Library's title bar stands, once it has been laid out.
+    fileprivate var libraryBar: CGFloat? {
+        guard library.isViewLoaded else { return nil }
+        let top = library.navigationBar.frame.minY
+        return (10...60).contains(top) ? top : nil
+    }
+
     /// The Library is asked for as such (a notification's novel); on an iPad it is in a holder.
     override var selectedViewController: UIViewController? {
         get { super.selectedViewController }
@@ -360,8 +367,8 @@ final class TabHostingController: UIHostingController<AnyView> {
         set { storedTabBarItem = newValue }
     }
 
-    /// Its screen is a list beside its page. Opened upright, the system keeps room for a title bar in the
-    /// tabs' row as well as under it, so that both begin a bar lower than every other tab's.
+    /// Its screen is a list beside its page. Until the window has been turned, the system starts both under the
+    /// tabs' row, or a bar lower still, and not in that row as every other tab's.
     var columns = false
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -377,20 +384,35 @@ final class TabHostingController: UIHostingController<AnyView> {
         if columns { DispatchQueue.main.async { [weak self] in self?.level() } }
     }
 
-    /// Where the columns' title bars are, and where the tabs' row ends.
-    var edges: (bars: CGFloat, tabs: CGFloat)? {
-        guard #available(iOS 26.0, *), let tabs = tabBarController, view.window != nil,
+    /// Where the columns' title bars are, and where the other tabs have theirs.
+    var edges: (bars: CGFloat, others: CGFloat)? {
+        guard #available(iOS 26.0, *), let tabs = tabBarController as? RootTabBarController, let window = view.window,
               let bar = RootTabBarController.navigationControllers(in: self).first(where: { $0.viewIfLoaded?.window != nil && !$0.isNavigationBarHidden })?.navigationBar
         else { return nil }
-        return (bar.convert(bar.bounds, to: tabs.view).minY, tabs.contentLayoutGuide.layoutFrame.minY)
+        return (bar.convert(bar.bounds, to: tabs.view).minY, tabs.libraryBar ?? window.safeAreaInsets.top)
     }
 
-    /// Takes the second bar's room away while there is any: turned once, the system has it right itself.
+    /// The window and the tabs as they were when the columns were last moved, and how often for those.
+    private var levelled = CGRect.null
+    private var moves = 0
+
+    /// Moves the columns up into the row. Turned, or with the sidebar out, the system has it right itself:
+    /// looked at afresh then. Few tries, as nothing says that it follows.
     private func level() {
+        guard #available(iOS 26.0, *), let guide = tabBarController?.contentLayoutGuide.layoutFrame, edges != nil else { return }
+        if guide != levelled {
+            (levelled, moves) = (guide, 0)
+            if additionalSafeAreaInsets.top != 0 { additionalSafeAreaInsets.top = 0; view.layoutIfNeeded() }
+        }
         guard let edges else { return }
-        let gap = edges.bars - additionalSafeAreaInsets.top - edges.tabs
-        let top = gap > 20 ? -min(gap, 64) : 0
-        if abs(top - additionalSafeAreaInsets.top) > 1 { additionalSafeAreaInsets.top = top }
+        let low = edges.bars - edges.others
+        // A few points are the difference between two kinds of bar.
+        guard abs(low) > 12 else { moves = 0; return }
+        guard moves < 4 else { return }
+        let top = min(0, additionalSafeAreaInsets.top - low)
+        guard top != additionalSafeAreaInsets.top else { return }
+        moves += 1
+        additionalSafeAreaInsets.top = top
     }
 }
 
@@ -424,7 +446,7 @@ private final class AnimationProbe: UIView {
             if let list = firstList(top.view) { parts.append("list \(f(list.convert(list.bounds, to: top.view)))") }
         }
         if let page = tabs.shown as? TabHostingController, page.columns, let edges = page.edges {
-            parts.append("title bars \(r(edges.bars)) under tabs \(r(edges.tabs)) moved \(r(page.additionalSafeAreaInsets.top))")
+            parts.append("title bars \(r(edges.bars)) others \(r(edges.others)) moved \(r(page.additionalSafeAreaInsets.top))")
         }
         return parts.joined(separator: " | ")
     }

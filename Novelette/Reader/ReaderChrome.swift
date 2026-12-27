@@ -1,20 +1,60 @@
 import SwiftUI
+import UIKit
 
 /// Escape, ⌘[ and ⌘W while a chapter or a book is still loading, or couldn't be: no page has the keys yet.
+/// It takes them as a page does (see ReaderKeyController). With nobody in the reader holding them, it was up
+/// to the system where it looked for who closes on ⌘W, and it didn't always come to the reader.
 struct ReaderCloseKeys: View {
     let close: () -> Void
 
     var body: some View {
-        Group {
-            Button("Close", action: close).keyboardShortcut(.cancelAction)
-            Button("Close", action: close).keyboardShortcut("[", modifiers: .command)
-            Button("Close", action: close).keyboardShortcut("w", modifiers: .command)
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        Holder(close: close)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
+
+    private struct Holder: UIViewControllerRepresentable {
+        let close: () -> Void
+        func makeUIViewController(context: Context) -> ReaderCloseKeyController { ReaderCloseKeyController() }
+        func updateUIViewController(_ controller: ReaderCloseKeyController, context: Context) { controller.close = close }
+    }
+}
+
+final class ReaderCloseKeyController: UIViewController {
+    var close: (() -> Void)?
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    /// Nothing is typed here (see ReaderKeyController).
+    override var inputView: UIView? { isFirstResponder ? noKeyboard : nil }
+    private let noKeyboard = UIView()
+
+    override var keyCommands: [UIKeyCommand]? {
+        // A panel has the keys while it is open.
+        guard presentedViewController == nil else { return nil }
+        let commands = [
+            UIKeyCommand(title: "Close", action: #selector(keyClose), input: "[", modifierFlags: .command),
+            UIKeyCommand(action: #selector(keyClose), input: "w", modifierFlags: .command),
+            UIKeyCommand(action: #selector(keyClose), input: UIKeyCommand.inputEscape),
+        ]
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    @objc private func keyClose() { close?() }
 }
 
 /// The reader's controls as standard bars, shared by the chapter reader and the book reader:

@@ -176,6 +176,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
             self.tidyBar()
             // The page has another width now.
             root.view.setNeedsLayout()
+            self.library.library?.sidebarMoved()
         }
     }
 

@@ -72,10 +72,15 @@ final class PadLayoutTours: ScreenshotTests {
         try needsPad()
         launch(["-aiBooks"])
         wait("library.novel.n-ember", 15)
-        bothSides("library-novels") { _, named in assertGrid("library.novel.", gap: 12, named) }
+        var tops: [Bool: CGFloat] = [:]
+        bothSides("library-novels") { flat, named in
+            assertGrid("library.novel.", gap: 12, named)
+            tops[flat] = element("library.shelf").frame.minY
+        }
         app.segmentedControls.buttons["Books"].tap()
         wait("shelf.continue", 15)
-        bothSides("library-books") { _, named in
+        bothSides("library-books") { flat, named in
+            XCTAssertEqual(element("library.shelf").frame.minY, tops[flat] ?? 0, accuracy: 3, "\(named): starts where the novels do")
             let cover = first("shelf.continue.").frame
             XCTAssertEqual(cover.minX, margin, accuracy: 3, named)
             XCTAssertGreaterThan(cover.width, 150, "\(named): the shelf's covers are as large as the grid's")
@@ -293,9 +298,9 @@ final class PadLayoutTours: ScreenshotTests {
         guard let row = rows.max(by: { $0.width < $1.width }) else { return XCTFail("\(named): no page beside the list", file: file, line: line) }
         XCTAssertLessThan(row.minX, list.maxX + 40, "\(named): the page starts at the list", file: file, line: line)
         XCTAssertGreaterThan(row.maxX, width - 40, "\(named): and goes to the edge", file: file, line: line)
-        // Under the tabs' row or in it, as every other tab; never a bar lower.
+        // In the tabs' row, as every other tab; not a bar lower.
         for title in app.navigationBars.allElementsBoundByIndex.map(\.frame) {
-            XCTAssertLessThan(title.minY, 104, "\(named): starts where the other tabs do | \(element("app.animations").label)", file: file, line: line)
+            XCTAssertLessThan(title.minY, 60, "\(named): starts where the other tabs do | \(element("app.animations").label)", file: file, line: line)
         }
         let tabs = five.map { tab($0).frame }
         for title in app.navigationBars.staticTexts.allElementsBoundByIndex where title.frame.width > 0 {
@@ -340,6 +345,7 @@ final class PadLayoutTours: ScreenshotTests {
             XCUIDevice.shared.orientation = side
             sleep(2)
             let flat = side == .landscapeLeft, how = flat ? "on its side" : "upright"
+            var top: CGFloat = 0
             for (name, marker) in places {
                 showSidebar(how)
                 XCTAssertTrue(entry(name).exists, "\(how): \(name) is in the sidebar")
@@ -347,6 +353,8 @@ final class PadLayoutTours: ScreenshotTests {
                 XCTAssertTrue(element(marker).waitForExistence(timeout: 10), "\(how): \(name) opens")
                 sleep(1)
                 snap("pad-sidebar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
+                if name == "Library" { top = element("library.shelf").frame.minY }
+                if name == "Books" { XCTAssertEqual(element("library.shelf").frame.minY, top, accuracy: 3, "\(how): the books start at their top, under the large title") }
                 // Upright it went with the choice, and the bar is there.
                 let tab = ["Books": "Library", "Downloads": "Settings", "Highlights & Words": "Settings"][name] ?? name
                 if flat { XCTAssertTrue(entry(name).isSelected, "\(how): \(name) is lit in the sidebar") }
