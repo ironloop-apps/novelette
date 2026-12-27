@@ -108,8 +108,9 @@ extension BookWorld: ToldSoFar {
             } else {
                 // Not what has been added since, but what stood there before.
                 guard let last = known.last else { return nil }
-                entry.topic = last.topic ?? entry.topic
-                entry.name = last.name ?? entry.name
+                // One that doesn't say is called as the one before it: the newest name may be from later on.
+                entry.topic = known.last { $0.topic != nil }?.topic ?? entry.topic
+                entry.name = known.last { $0.name != nil }?.name ?? entry.name
                 entry.text = last.text
                 entry.told = last.told
                 entry.earlier = Array(known.dropLast())

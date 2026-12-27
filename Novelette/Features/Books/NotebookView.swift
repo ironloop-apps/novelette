@@ -638,7 +638,8 @@ struct NotebookFollows: ViewModifier {
             .onChange(of: app.ai.on(.stops)) { _, on in
                 // Off, the page stops looking for them.
                 model?.paintStops()
-                if on { model?.askStops() }
+                // Only once the server has the place too (see askTold).
+                if on { model?.askTold() }
             }
     }
 

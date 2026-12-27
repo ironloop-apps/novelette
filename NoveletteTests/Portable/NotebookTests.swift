@@ -127,7 +127,7 @@ final class NotebookTests: XCTestCase {
         let world = try JSONDecoder().decode(BookWorld.self, from: Data(json.utf8)), now = try XCTUnwrap(world.entries?.first)
         let back = try XCTUnwrap(NotebookLogic.cut(world, to: 2).entries?.first)
         XCTAssertEqual([back.name, back.topic, back.text], ["The river", "place", "Nobody crosses it."])
-        XCTAssertEqual(NotebookLogic.cut(world, to: 5).entries?.first?.name, "The drowned court", "a server that doesn't say")
+        XCTAssertEqual(NotebookLogic.cut(world, to: 5).entries?.first?.name, "The river", "one that doesn't say keeps the name before it")
         XCTAssertEqual(WorldLogic.earlier(now).map { WorldLogic.oldName($0, of: now) }, [nil, "The river"])
         XCTAssertNil(WorldLogic.oldName(.init(name: "the Drowned Court", text: ".", told: spot(0)), of: now))
         XCTAssertEqual(WorldLogic.groups([now], query: "the river").count, 1, "found by either")
