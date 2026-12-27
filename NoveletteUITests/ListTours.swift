@@ -2,7 +2,7 @@ import XCTest
 
 /// The Library and the lists beside it: large text, room for a finger, what is on this device and what
 /// is on its way to it. On an iPad each is looked at upright and on its side.
-final class LibraryTours: ScreenshotTests {
+final class ListTours: ScreenshotTests {
     override func tearDown() {
         XCUIDevice.shared.orientation = .portrait
         super.tearDown()
