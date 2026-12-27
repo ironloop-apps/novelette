@@ -631,8 +631,8 @@ final class PadLayoutTours: ScreenshotTests {
             XCUIDevice.shared.orientation = side
             sleep(2)
             let named = side == .landscapeLeft ? "on its side" : "upright"
-            app.typeKey("f", modifierFlags: .command)
             let field = element("find.field")
+            pressFind { field.exists }
             XCTAssertTrue(field.waitForExistence(timeout: 6), "\(named): Command-F opens Find | \(perf)")
             if !element("find.result.0").exists {
                 field.tap()

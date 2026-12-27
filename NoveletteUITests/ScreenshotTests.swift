@@ -388,6 +388,20 @@ class ScreenshotTests: XCTestCase {
     // MARK: Tours
 }
 
+extension ScreenshotTests {
+    /// ⌘F as the first key after a launch can get lost before the app hears of it (its key log stays empty,
+    /// with the page holding the keys): pressed once more, as a person would. Said in the log when it was.
+    func pressFind(until shown: () -> Bool) {
+        for press in 1...2 {
+            app.typeKey("f", modifierFlags: .command)
+            let deadline = Date().addingTimeInterval(4)
+            while !shown(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            if shown() { return }
+            print("FIND-KEY press \(press) came to nothing | \(perf)")
+        }
+    }
+}
+
 final class LibraryTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     /// The Library's way to search: a field under the title on iPhone, on iPad a magnifying glass at
