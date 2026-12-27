@@ -169,7 +169,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         hold.addTarget(self, action: #selector(handleHold(_:)))
         hold.delegate = self
         view.addGestureRecognizer(hold)
-        view.addGestureRecognizer(down)
+        ReaderSwipeClose.pages.add(view)
         model.lookupClosed = { [weak self] in self?.letGoOfWords() }
         model.findInChapter = { [weak self] in self?.find() }
     }
@@ -314,7 +314,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
         // Curl adds its own tap recognisers that turn pages on edge taps; ours own taps.
         for g in created.gestureRecognizers where g is UITapGestureRecognizer { g.isEnabled = false }
         // A curl doesn't start under a finger that goes down: that one closes the reader.
-        for g in created.gestureRecognizers where g is UIPanGestureRecognizer { down.goesBefore(g) }
+        curlGates = created.gestureRecognizers.compactMap { ($0 as? UIPanGestureRecognizer).map { CurlGate(before: $0) } }
         // In Slide the page stack does the moving; the pager's scroll view stays put.
         // Its insets stay fixed too: the toolbars coming and going change the safe area, and the page must not move.
         for case let scroll as UIScrollView in created.view.subviews {
@@ -611,7 +611,6 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     // MARK: Looking a word up
 
     private let hold = UILongPressGestureRecognizer()
-    private let down = DownDrag.make()
     /// The word first held, and what is marked by now.
     private var picked: (view: PageTextView, held: NSRange, range: NSRange)?
 
@@ -713,6 +712,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
     /// setViewControllers during a curl breaks the pager's appearance transitions.
     private var isTurning = false
     private var waitingTurns = PendingTurns()
+    private var curlGates: [CurlGate] = []
     /// Bumped by a jump and by a finger's turn: a tap's turn that was waiting for a chapter meanwhile is
     /// over, and `isTurning` and the waiting taps are the new one's.
     private var moves = 0

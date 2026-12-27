@@ -92,7 +92,8 @@ private struct MapSheetSize: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.background { WindowSize { window = $0 } }.presentationSizing(Large(window: window))
+            content.background { WindowSize { window = $0 } }.background { SheetFill(size: Large.size(window)).accessibilityHidden(true) }
+                .presentationSizing(Large(window: window))
         } else {
             content
         }
@@ -102,8 +103,9 @@ private struct MapSheetSize: ViewModifier {
     private struct Large: PresentationSizing {
         let window: CGSize
         func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-            ProposedViewSize(width: min(window.width - 72, 1240), height: window.height - 56)
+            ProposedViewSize(Self.size(window))
         }
+        static func size(_ window: CGSize) -> CGSize { CGSize(width: min(window.width - 72, 1240), height: window.height - 56) }
     }
 }
 
@@ -272,13 +274,13 @@ struct CastMapView: View {
             return (made, WholePicture(made, kept: kept, wide: wide, letters: letters))
         }.value
         guard !Task.isCancelled else { return }
-        source.keep(picture.map.homes)
+        source.keep(picture.raw.homes)
         if let restore = source.restore {
             chosen = choice(of: restore, in: made.cast)
             closeUps = restore.chosenCloseUps(in: made.cast)
             // Before the map is there: it opens at that place rather than moving to it.
             camera.start = restore.spot.map {
-                CastCamera.Spot(scale: CGFloat($0.scale), origin: CGPoint(x: $0.originX, y: $0.originY), view: CGSize(width: $0.viewWidth, height: $0.viewHeight))
+                CastCamera.Spot(scale: CGFloat($0.scale), origin: CGPoint(x: $0.originX, y: $0.originY), view: CGSize(width: $0.viewWidth, height: $0.viewHeight), fit: $0.fit ?? WholeMap.Fit())
             }
         } else if let start = source.start {
             // The one asked for stands out on the whole map too, when Back leads there.
@@ -328,17 +330,14 @@ struct CastMapView: View {
             }
         }
         // Not looked at since it was opened again on a step from it: still where it was to open.
-        let spot = (camera.settled ?? camera.start).map {
-            CastMapReturn.Spot(scale: Double($0.scale), originX: Double($0.origin.x), originY: Double($0.origin.y),
-                               viewWidth: Double($0.view.width), viewHeight: Double($0.view.height))
-        }
+        let spot = (camera.settled ?? camera.start).map { CastMapReturn.Spot($0) }
         return CastMapReturn(spot: spot, chosen: choice, path: path.map(\.coreStep), closeUps: closeUps.filter { path.contains(.closeUp($0.key)) }, kinds: kinds)
     }
 
     /// Everybody at the same places, with the names in another size or with what came since. The last
     /// one asked for is the one that is shown.
     private func draw() {
-        guard map != nil, let homes = picture?.map.homes else { return }
+        guard map != nil, let homes = picture?.raw.homes else { return }
         let relations = source.relations, who = source.who, wide = self.wide, letters = MapLetters()
         drawing?.cancel()
         drawing = Task {
@@ -347,7 +346,7 @@ struct CastMapView: View {
                 return (made, WholePicture(made, kept: homes, wide: wide, letters: letters))
             }.value
             guard !Task.isCancelled else { return }
-            source.keep(picture.map.homes)
+            source.keep(picture.raw.homes)
             chosen = choice(of: snapshot(), in: made.cast)
             map = made
             self.picture = picture
@@ -356,7 +355,7 @@ struct CastMapView: View {
 
     /// From a group's page to its place on the whole map.
     private func show(group name: String) {
-        guard let picture, let area = picture.map.areas.first(where: { picture.groups[$0.group].name == name }) else { return }
+        guard let picture, let area = picture.raw.areas.first(where: { picture.groups[$0.group].name == name }) else { return }
         camera.start = nil
         chosen = nil
         path = []

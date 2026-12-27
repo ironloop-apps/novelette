@@ -156,7 +156,7 @@ final class NovelEveningTours: ScreenshotTests {
         XCTAssertTrue(next.label.contains("Chapter 4"), "it says which: \(next.label)")
         sleep(1)
         snap(shot)
-        if theme == "sepia", let image = app.screenshot().image.cgImage {
+        if theme == "sepia", let image = picture(shot) {
             let white = whiteShare(of: image, from: next.frame.minY / app.frame.height, to: next.frame.maxY / app.frame.height)
             XCTAssertLessThan(white, 0.05, "the button is in the page's colours")
         }

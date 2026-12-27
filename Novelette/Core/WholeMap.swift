@@ -34,6 +34,7 @@ struct WholeMap: Sendable {
         var label: Point
         /// Who is in that topmost row.
         var top: [Int]
+        var members: [Int]
         /// All of it, the name too.
         var rect: Rect
     }
@@ -53,7 +54,109 @@ struct WholeMap: Sendable {
     private static let dot = 15.0
     static let margin = 14.0
 
-    static func aspect(wide: Bool) -> Double { wide ? 1.0 : 0.7 }
+    // MARK: Filling the screen
+
+    /// From the map as it is laid out to the map as one window shows it: drawn out along the side that
+    /// has room to spare, so that the same arrangement fills an iPad upright and on its side.
+    struct Fit: Codable, Hashable, Sendable {
+        var stretchX = 1.0, stretchY = 1.0
+        var moveX = 0.0, moveY = 0.0
+
+        func of(_ p: Point) -> Point { Point(x: p.x * stretchX + moveX, y: p.y * stretchY + moveY) }
+        func undo(_ p: Point) -> Point { Point(x: (p.x - moveX) / stretchX, y: (p.y - moveY) / stretchY) }
+        func of(_ r: Rect) -> Rect { let a = of(Point(x: r.x, y: r.y)); return Rect(x: a.x, y: a.y, width: r.width * stretchX, height: r.height * stretchY) }
+    }
+
+    /// What is written on the map, of the same size on the screen at every zoom.
+    struct Plates: Sendable {
+        /// One per person.
+        var names: [Size], radii: [Double]
+        /// One per area.
+        var labels: [Size]
+    }
+
+    /// How far a person's ground reaches from their dot, and how far over it with a name on top.
+    static let ground = Rect(x: -54, y: -19, width: 108, height: 68)
+    static let groundTop = 43.0
+    /// Nobody is seen larger than this with everybody on the screen.
+    static let nearest = 1.4
+    /// How much wider or taller than laid out: more, and a group is no longer together.
+    static let most = 1.75
+
+    /// Everybody on the screen, with their names and the groups' names: this map drawn out for a window,
+    /// and the zoom at which it fills it.
+    func fitted(to view: Size, plates: Plates) -> (map: WholeMap, fit: Fit, scale: Double) {
+        guard !places.isEmpty, view.width > 60, view.height > 60 else { return (self, Fit(), Self.nearest) }
+        let edge = 6.0, grouped = Set(areas.flatMap(\.members))
+        /// From the left or the top to the right or the bottom, with so many points on the screen for one of the map.
+        func across(_ k: Double) -> (Double, Double) {
+            var from = Double.infinity, to = -Double.infinity
+            for i in places.indices {
+                let half = max(plates.names[i].width / 2 + NameLevels.gap, plates.radii[i] * NameLevels.growth(k) + 4, grouped.contains(i) ? Self.ground.width / 2 * k : 0)
+                from = min(from, places[i].x * k - half); to = max(to, places[i].x * k + half)
+            }
+            for (area, label) in zip(areas, plates.labels) {
+                from = min(from, area.label.x * k - label.width / 2); to = max(to, area.label.x * k + label.width / 2)
+            }
+            return (from - edge, to + edge)
+        }
+        func down(_ k: Double) -> (Double, Double) {
+            var from = Double.infinity, to = -Double.infinity
+            for i in places.indices {
+                let dot = plates.radii[i] * NameLevels.growth(k)
+                from = min(from, places[i].y * k - dot - 4)
+                to = max(to, places[i].y * k + max(dot + NameLevels.gap + plates.names[i].height, grouped.contains(i) ? Self.ground.maxY * k : 0))
+            }
+            for (area, label) in zip(areas, plates.labels) {
+                let dot = (area.top.map { plates.radii[$0] }.max() ?? 0) * NameLevels.growth(k)
+                from = min(from, area.label.y * k - max(dot + NameLevels.gap + label.height, Self.groundTop * k))
+            }
+            return (from - edge, to + edge)
+        }
+        func largest(_ room: Double, _ reach: (Double) -> (Double, Double)) -> Double {
+            var low = 0.02, high = Self.nearest * Self.most
+            for _ in 0..<30 {
+                let k = (low + high) / 2, ends = reach(k)
+                if ends.1 - ends.0 <= room { low = k } else { high = k }
+            }
+            return low
+        }
+        let kx = largest(view.width, across), ky = largest(view.height, down), scale = min(kx, ky, Self.nearest)
+        let sx = min(kx / scale, Self.most), sy = min(ky / scale, Self.most), x = across(scale * sx), y = down(scale * sy)
+        // In the middle of a map of exactly the window's shape.
+        let fit = Fit(stretchX: sx, stretchY: sy, moveX: (view.width - x.0 - x.1) / 2 / scale, moveY: (view.height - y.0 - y.1) / 2 / scale)
+        var out = self
+        out.size = Size(width: view.width / scale, height: view.height / scale)
+        out.places = places.map(fit.of)
+        out.bends = bends.map(fit.of)
+        for i in out.areas.indices { out.areas[i].label = fit.of(areas[i].label); out.areas[i].rect = fit.of(areas[i].rect) }
+        return (out, fit, scale)
+    }
+
+    /// The windows a map is made for: an iPad's both ways up, or an iPhone's.
+    static func windows(wide: Bool) -> [Size] {
+        wide ? [Size(width: 860, height: 1040), Size(width: 1180, height: 700)] : [Size(width: 393, height: 610)]
+    }
+
+    /// The places of a cast. A new map is tried in a few shapes, and the one that everybody is seen
+    /// largest in is taken; one that is known already only grows.
+    static func place(_ cast: Cast, groups: [PeopleGroup], kept: [String: Home] = [:], wide: Bool, plates: (WholeMap) -> Plates) -> WholeMap {
+        let shapes = wide ? [1.0, 0.75, 1.3] : [0.7, 0.35, 0.5, 0.95]
+        let known = cast.people.contains { kept[TieLogic.key($0.name)] != nil }
+        var best: (map: WholeMap, worth: Double)?
+        // An iPhone's grows downwards: what it lacks is width.
+        for shape in known ? [wide ? 1.0 : 0.4] : shapes {
+            let map = place(cast, groups: groups, kept: kept, aspect: shape)
+            guard !known, map.places.count > 1 else { return map }
+            let plates = plates(map)
+            let worth = windows(wide: wide).reduce(1) { product, window in
+                let seen = map.fitted(to: window, plates: plates)
+                return product * seen.scale * (1 - 0.1 * abs(log(seen.fit.stretchX / seen.fit.stretchY)))
+            }
+            if worth > (best?.worth ?? 0) * 1.01 { best = (map, worth) }
+        }
+        return best?.map ?? place(cast, groups: groups, kept: kept, aspect: shapes[0])
+    }
 
     // MARK: Placing
 
@@ -111,7 +214,7 @@ struct WholeMap: Sendable {
             guard let group = patch.group, let at = patch.at else { return nil }
             let xs = patch.members.map { places[$0].x }, ys = patch.members.map { places[$0].y }
             let left = xs.min()! - step.width, right = xs.max()! + step.width, row = ys.min()!, bottom = ys.max()! - dot + 2 * step.height
-            return Area(group: group, label: Point(x: (left + right) / 2, y: row), top: patch.members.filter { places[$0].y == row },
+            return Area(group: group, label: Point(x: (left + right) / 2, y: row), top: patch.members.filter { places[$0].y == row }, members: patch.members,
                         rect: Rect(x: left, y: row - dot - step.height, width: right - left, height: bottom - row + dot + step.height))
         }
         // From the top left corner.

@@ -40,10 +40,10 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         textView.addGestureRecognizer(tap)
         // Beside the words, on iPad, they stay marked until it goes.
         if EditMenu.onlyOurs { model.lookupClosed = { [weak self] in self?.letGoOfWords() } }
-        textView.addGestureRecognizer(DownDrag.make())
         model.findInChapter = { [weak self] in self?.find() }
         foundMark.zPosition = 1
         textView.layer.addSublayer(foundMark)
+        ReaderSwipeClose.pages.add(textView)
         nextButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             Task { await self.model.next() }

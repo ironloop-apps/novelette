@@ -17,10 +17,79 @@ class ScreenshotTests: XCTestCase {
     }
 
     func snap(_ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot: XCTAttachment
+        if onPad {
+            guard let png = picture(name).flatMap({ UIImage(cgImage: $0).pngData() }) else { return }
+            shot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        } else {
+            // An iPhone's is upright and whole as it comes.
+            shot = XCTAttachment(screenshot: app.screenshot())
+        }
         shot.name = name + ".png"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    // MARK: Pictures
+
+    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// The screen as the reader sees it: upright, all of it, whichever way an iPad is held. The app's own
+    /// screenshot of an iPad on its side is a canvas with the screen lying in it, its right quarter cut
+    /// off and a quarter black; so it is taken from the screen, and turned the way the iPad is held.
+    func picture(_ what: String, file: StaticString = #filePath, line: UInt = #line) -> CGImage? {
+        guard var image = (onPad ? XCUIScreen.main.screenshot() : app.screenshot()).image.cgImage else {
+            XCTFail("no picture of \(what)", file: file, line: line)
+            return nil
+        }
+        guard onPad else { return image }
+        if XCUIDevice.shared.orientation.isLandscape {
+            if image.width < image.height {
+                // The whole screen, as the device has it: its top is at the reader's left, or right.
+                image = turned(image, left: XCUIDevice.shared.orientation == .landscapeLeft) ?? image
+            } else if blackQuarter(of: image), !element("picture.close").exists, !element("cover.close").exists {
+                // That canvas again. (A picture on the whole screen may well have black beside it.)
+                XCTFail("the picture of \(what) is cut: a quarter of it is black", file: file, line: line)
+            }
+        }
+        let window = app.frame, scale = UIScreen.main.scale, screen = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        // On its side the picture is as well, and nothing of the window is missing.
+        XCTAssertEqual(screen.height, window.height, accuracy: 2, "the picture of \(what) is \(screen), the window \(window)", file: file, line: line)
+        XCTAssertGreaterThan(screen.width, window.maxX - 2, "the picture of \(what) is \(screen), the window \(window)", file: file, line: line)
+        guard window.width < screen.width - 2 else { return image }
+        // Beside another app: only its own part, so that a share of the picture is one of the window.
+        return image.cropping(to: CGRect(x: window.minX * scale, y: window.minY * scale, width: window.width * scale, height: window.height * scale)) ?? image
+    }
+
+    /// A quarter turn, to the left or to the right.
+    private func turned(_ image: CGImage, left: Bool) -> CGImage? {
+        let width = image.height, height = image.width
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.translateBy(x: left ? CGFloat(width) : 0, y: left ? 0 : CGFloat(height))
+        context.rotate(by: left ? .pi / 2 : -.pi / 2)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
+    }
+
+    /// The picture in small, row by row from the top.
+    private func small(_ image: CGImage, side: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        return bytes
+    }
+
+    /// Whether nothing at all is drawn on the right or the left, not even the clock.
+    private func blackQuarter(of image: CGImage) -> Bool {
+        let side = 100, bytes = small(image, side: side)
+        // Not to the very edge, where a pixel is mixed from both.
+        return [77..<100, 0..<23].contains { (columns: Range<Int>) -> Bool in
+            (0..<side).allSatisfy { row in columns.allSatisfy { column in (0..<3).allSatisfy { bytes[(row * side + column) * 4 + $0] == 0 } } }
+        }
     }
 
     func element(_ id: String) -> XCUIElement {
@@ -149,7 +218,7 @@ class ScreenshotTests: XCTestCase {
     /// blue), as sepia is; white and glass are not.
     /// `inset`, `below`: where to look, for something smaller than a sheet.
     func assertSepia(under bar: XCUIElement, _ what: String, inset: CGFloat = 11, below: CGFloat = 160, file: StaticString = #filePath, line: UInt = #line) {
-        guard let image = app.screenshot().image.cgImage else { return XCTFail("no picture", file: file, line: line) }
+        guard let image = picture(what, file: file, line: line) else { return }
         // The keyboard's own keys are white and not ours.
         let keys = app.keyboards.firstMatch
         let end = keys.exists ? keys.frame.minY : app.frame.maxY
@@ -171,13 +240,7 @@ class ScreenshotTests: XCTestCase {
 
     /// How much of the screen below a height is plain white (a selected segment is; a card must not be).
     func whiteShare(of image: CGImage, from top: CGFloat, to bottom: CGFloat) -> Double {
-        let side = 100
-        var bytes = [UInt8](repeating: 0, count: side * side * 4)
-        bytes.withUnsafeMutableBytes { buffer in
-            let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            context?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-        }
+        let side = 100, bytes = small(image, side: side)
         let first = min(side - 1, max(0, Int(top * CGFloat(side))))
         let last = min(side, max(first + 1, Int(bottom * CGFloat(side))))
         var white = 0

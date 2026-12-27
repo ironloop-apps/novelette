@@ -28,40 +28,69 @@ struct MapLetters: Equatable, Sendable {
 
 /// Everybody in their place, measured and ready to be drawn.
 struct WholePicture: Sendable {
+    /// Another one for another cast or another text size, not for another window.
+    let id = UUID()
     let cast: Cast
-    let map: WholeMap
+    /// As it was laid out, the same in every window.
+    let raw: WholeMap
+    /// As this window shows it (`fitted`), and how that comes from `raw`.
+    private(set) var map: WholeMap
+    private(set) var fit = WholeMap.Fit()
+    private let plates: WholeMap.Plates
     let groups: [PeopleGroup]
     let groupOf: [Int?]
     let letters: MapLetters
     let names: [[String]]
     let sizes: [MapShape.Size]
     let radii: [Double]
-    let labels: [NameLevels.Label]
+    private(set) var labels: [NameLevels.Label] = []
     /// The soft ground under each group, in the map's own measure.
-    let grounds: [Path]
+    private(set) var grounds: [Path] = []
 
     init(_ all: MapCast, kept: [String: WholeMap.Home], wide: Bool, letters: MapLetters) {
         cast = all.cast
         groups = all.groups
         groupOf = all.groupOf
         self.letters = letters
-        let map = WholeMap.place(all.cast, groups: all.groups, kept: kept, aspect: WholeMap.aspect(wide: wide)), radii = NameLevels.radii(all.cast)
-        self.map = map
+        let radii = NameLevels.radii(all.cast), names = all.cast.people.map { CastMapLogic.nameLines($0.name) }
+        let sizes = names.map { MapLetters.size($0, letters.name, .semibold) }
+        let titles = all.groups.map { MapLetters.size([$0.name], letters.label, .bold) }
+        func plates(_ map: WholeMap) -> WholeMap.Plates { WholeMap.Plates(names: sizes, radii: radii, labels: map.areas.map { titles[$0.group] }) }
+        let raw = WholeMap.place(all.cast, groups: all.groups, kept: kept, wide: wide, plates: plates)
+        self.raw = raw
+        map = raw
+        self.plates = plates(raw)
         self.radii = radii
-        names = all.cast.people.map { CastMapLogic.nameLines($0.name) }
-        sizes = names.map { MapLetters.size($0, letters.name, .semibold) }
-        labels = map.areas.map { area in
-            NameLevels.Label(at: area.label, size: MapLetters.size([all.groups[area.group].name], letters.label, .bold), radius: area.top.map { radii[$0] }.max() ?? 0)
+        self.names = names
+        self.sizes = sizes
+        draw()
+    }
+
+    /// The same for a window of this size: everybody and every name on the screen, and no side of it empty.
+    func fitted(to view: CGSize) -> WholePicture {
+        let seen = raw.fitted(to: MapShape.Size(width: Double(view.width), height: Double(view.height)), plates: plates)
+        var out = self
+        out.map = seen.map
+        out.fit = seen.fit
+        out.draw()
+        return out
+    }
+
+    private mutating func draw() {
+        labels = zip(map.areas, plates.labels).map { area, size in
+            NameLevels.Label(at: area.label, size: size, radius: area.top.map { radii[$0] }.max() ?? 0)
         }
+        let ground = WholeMap.ground, corner = CGSize(width: 24, height: 24)
         grounds = map.areas.map { area in
             var path = Path()
-            for p in all.groups[area.group].members {
+            for p in area.members {
                 let at = map.places[p]
-                path.addRoundedRect(in: CGRect(x: at.x - 54, y: at.y - 19, width: 108, height: 68), cornerSize: CGSize(width: 24, height: 24), style: .continuous)
+                path.addRoundedRect(in: CGRect(x: at.x + ground.x * fit.stretchX, y: at.y + ground.y * fit.stretchY, width: ground.width * fit.stretchX, height: ground.height * fit.stretchY),
+                                    cornerSize: corner, style: .continuous)
             }
             // Under its name as well.
-            let xs = area.top.map { map.places[$0].x }, left = (xs.min() ?? 0) - 54, right = (xs.max() ?? 0) + 54
-            path.addRoundedRect(in: CGRect(x: left, y: area.rect.minY + 2, width: right - left, height: 72), cornerSize: CGSize(width: 24, height: 24), style: .continuous)
+            let xs = area.top.map { map.places[$0].x }, side = ground.width / 2 * fit.stretchX, left = (xs.min() ?? 0) - side, right = (xs.max() ?? 0) + side
+            path.addRoundedRect(in: CGRect(x: left, y: area.label.y - WholeMap.groundTop * fit.stretchY, width: right - left, height: 72 * fit.stretchY), cornerSize: corner, style: .continuous)
             return path
         }
     }
@@ -163,7 +192,7 @@ struct MapLook {
         let shown = picture.map.areas.map { area in everybody || (chosen == nil && picture.groups[area.group].members.contains { lit[$0] }) }
         let labelled = picture.labels.indices.filter { shown[$0] }
         let levels = NameLevels.levels(places: picture.map.places, radii: picture.radii, names: picture.sizes, order: order, dots: order, labels: labelled.map { picture.labels[$0] },
-                                       leading: leading, near: chosen == nil ? NameLevels.near : 0)
+                                       leading: leading, near: chosen == nil ? NameLevels.near / (picture.fit.stretchX * picture.fit.stretchY).squareRoot() : 0)
         names = levels.people
         var tops = [Double?](repeating: nil, count: picture.labels.count)
         for (i, level) in zip(labelled, levels.labels) { tops[i] = level }
@@ -358,8 +387,8 @@ extension MapShape.Rect {
 @MainActor
 @Observable
 final class CastCamera {
-    /// `view`: the size it was seen at.
-    struct Spot: Equatable { var scale: CGFloat; var origin: CGPoint; var view: CGSize }
+    /// `view`: the size it was seen at; `fit`: how the map was drawn out for that.
+    struct Spot: Equatable { var scale: CGFloat; var origin: CGPoint; var view: CGSize; var fit: WholeMap.Fit }
 
     fileprivate(set) var scale: CGFloat = 0
     fileprivate(set) var origin = CGPoint.zero
@@ -373,15 +402,24 @@ final class CastCamera {
     /// The whole map again.
     func fit() { view?.fit() }
     func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
-    /// To somebody, near enough to read the names around them.
-    func fly(to p: MapShape.Point) { view?.fly(to: CGPoint(x: p.x, y: p.y)) }
+    /// To somebody, near enough to read the names around them. Here and below as the map is laid out,
+    /// not as one window shows it.
+    func fly(to p: MapShape.Point) { view?.fly(to: p) }
     /// To a part of the map, all of it on the screen.
-    func fly(to r: MapShape.Rect) { view?.fly(to: r.cgRect) }
+    func fly(to r: MapShape.Rect) { view?.fly(to: r) }
+}
+
+extension CastMapReturn.Spot {
+    init(_ spot: CastCamera.Spot) {
+        self.init(scale: Double(spot.scale), originX: Double(spot.origin.x), originY: Double(spot.origin.y),
+                  viewWidth: Double(spot.view.width), viewHeight: Double(spot.view.height), fit: spot.fit)
+    }
 }
 
 /// A scroll view with nothing in it: the system's own feel for panning and pinching.
 struct CastScroll: UIViewRepresentable {
     let size: CGSize
+    let fit: WholeMap.Fit
     let camera: CastCamera
     /// What the card covers, at the foot or at the side.
     let covered: UIEdgeInsets
@@ -406,7 +444,7 @@ struct CastScroll: UIViewRepresentable {
         view.tapped = tapped
         view.held = held
         view.chosen = chosen
-        view.show(size: size, covered: covered)
+        view.show(size: size, fit: fit, covered: covered)
     }
 }
 
@@ -434,14 +472,23 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     private var rest: DispatchWorkItem?
     private let sheet = UIView()
     private var size = CGSize.zero
+    private var drawn = WholeMap.Fit()
     private var covered = UIEdgeInsets.zero
     private var laidOut = CGSize.zero
-    /// What is in the middle, for the same after a turn.
-    private var middle = CGPoint.zero
+    /// The map is drawn out in another way than the last time it was laid out.
+    private var refitted = false
+    /// What is in the middle, for the same after a turn; as the map is laid out.
+    private var middle = MapShape.Point(x: 0, y: 0)
+    /// Where it stood in windows of other sizes since a hand last moved it: turned and turned back, or
+    /// put away and opened again, it is where it was.
+    private var stood: [CastCamera.Spot] = []
+    private var last: CastCamera.Spot?
     private var arranging = false
     /// The place it was opened at, until a hand moves it: sizes still change while the sheet comes up.
     private var kept: CastCamera.Spot?
     private var glide: (link: CADisplayLink, start: CFTimeInterval, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
+    /// Where it was on its way to, when the window changed under it.
+    private var heading: (scale: CGFloat, centre: MapShape.Point)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -468,10 +515,13 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     required init?(coder: NSCoder) { nil }
 
-    func show(size: CGSize, covered: UIEdgeInsets) {
-        if size != self.size {
+    func show(size: CGSize, fit: WholeMap.Fit, covered: UIEdgeInsets) {
+        if size != self.size || fit != drawn {
+            // Where it was going, before the map under it is another one.
+            interrupt()
             self.size = size
-            laidOut = .zero
+            drawn = fit
+            refitted = true
             setNeedsLayout()
         }
         if covered != self.covered {
@@ -487,20 +537,21 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         guard bounds.width > 0, bounds.height > 0, size.width > 0 else { return }
         arranging = true
         defer { arranging = false }
-        if bounds.size != laidOut {
+        if bounds.size != laidOut || refitted {
             let first = laidOut == .zero
             laidOut = bounds.size
+            refitted = false
             arrange(first: first)
             unchecked = true
             checkLater()
         } else if contentInset != insets(zoomScale) {
             contentInset = insets(zoomScale)
             // The card has gone: nothing is left standing outside the map.
-            if let kept { contentOffset = offset(of: kept) } else if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre) }
+            if let kept { contentOffset = offset(of: kept) } else if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre, asked: false) }
         }
         if let r = wanted, covered != .zero {
             wanted = nil
-            uncover(r)
+            uncover(r, asked: true)
         }
         // Not while SwiftUI is still laying out what draws from it.
         DispatchQueue.main.async { [weak self] in self?.report() }
@@ -516,7 +567,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             self.unchecked = false
             guard let r = self.chosen, self.covered != .zero, !self.isTracking, self.glide == nil, self.kept?.view != self.bounds.size else { return }
             let at = CGPoint(x: r.midX * self.zoomScale - self.contentOffset.x, y: r.midY * self.zoomScale - self.contentOffset.y)
-            if CGRect(origin: .zero, size: self.bounds.size).contains(at) { self.uncover(r) }
+            if CGRect(origin: .zero, size: self.bounds.size).contains(at) { self.uncover(r, asked: false) }
         }
         check = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
@@ -529,37 +580,57 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     // MARK: Zoom
 
-    private var fitScale: CGFloat { min(bounds.width / size.width, bounds.height / size.height, 1.4) }
+    private var fitScale: CGFloat { min(bounds.width / size.width, bounds.height / size.height, CGFloat(WholeMap.nearest)) }
 
     /// The whole map; or, when the screen turned, what was looked at before.
     private func arrange(first: Bool) {
-        stopGlide()
+        interrupt()
         let scale = zoomScale, at = middle, whole = first || scale <= minimumZoomScale * 1.01
+        if !first, let last, last.view != bounds.size || last.fit != drawn {
+            stood.removeAll { $0.view == last.view && $0.fit == last.fit }
+            stood.append(last)
+        }
         minimumZoomScale = 0.01
         maximumZoomScale = 10
+        zoomScale = 1
+        sheet.frame = CGRect(origin: .zero, size: size)
+        contentSize = size
         if first {
-            zoomScale = 1
-            sheet.frame = CGRect(origin: .zero, size: size)
-            contentSize = size
             kept = camera?.start
             camera?.start = nil
         }
-        let most = max(Self.nearest, fitScale * 2)
-        zoomScale = kept.map { min(max($0.scale, fitScale), most) } ?? (whole ? fitScale : min(max(scale, fitScale), Self.nearest))
+        let most = max(Self.nearest, fitScale * 2), before = kept ?? stood.last { $0.view == bounds.size && $0.fit == drawn }
+        zoomScale = before.map { min(max($0.scale, fitScale), most) } ?? (whole ? fitScale : min(max(scale, fitScale), most))
         minimumZoomScale = fitScale
         maximumZoomScale = most
         contentInset = insets(zoomScale)
-        if let kept { contentOffset = offset(of: kept); return }
-        contentOffset = offset(centring: whole ? CGPoint(x: size.width / 2, y: size.height / 2) : at, at: zoomScale)
+        if let before {
+            contentOffset = offset(of: before)
+        } else if whole {
+            // All of it, also what the card lies over: moved aside for that, somebody would be off the screen.
+            contentOffset = CGPoint(x: (size.width * zoomScale - bounds.width) / 2, y: (size.height * zoomScale - bounds.height) / 2)
+        } else {
+            contentOffset = offset(centring: on(at), at: zoomScale)
+        }
+        // The keyboard went away while it flew to somebody found: it still goes there.
+        if let heading { go(to: heading.scale, centring: on(heading.centre), slowly: true) }
     }
+
+    /// The window changes under a flight: where to is kept for the new one. To the whole map: whatever its zoom is there.
+    private func interrupt() {
+        guard let to = glide?.to else { return }
+        heading = (to.0 <= minimumZoomScale * 1.01 ? 0 : to.0, drawn.undo(MapShape.Point(x: Double(to.1.x), y: Double(to.1.y))))
+        stopGlide()
+    }
+
+    /// A place of the map as it is laid out, on the map as this window shows it.
+    private func on(_ p: MapShape.Point) -> CGPoint { let p = drawn.of(p); return CGPoint(x: p.x, y: p.y) }
     private static let nearest: CGFloat = 3.2
 
     /// To the point where it was left; in a window of another size, with the same thing in the middle.
     private func offset(of spot: CastCamera.Spot) -> CGPoint {
-        if spot.view == bounds.size { return CGPoint(x: -spot.origin.x, y: -spot.origin.y) }
-        let left = CastMapReturn.Spot(scale: Double(spot.scale), originX: Double(spot.origin.x), originY: Double(spot.origin.y),
-                                      viewWidth: Double(spot.view.width), viewHeight: Double(spot.view.height))
-        return offset(centring: left.middle.map { CGPoint(x: $0.x, y: $0.y) } ?? CGPoint(x: size.width / 2, y: size.height / 2), at: zoomScale)
+        if spot.view == bounds.size, spot.fit == drawn { return CGPoint(x: -spot.origin.x, y: -spot.origin.y) }
+        return offset(centring: CastMapReturn.Spot(spot).middle.map(on) ?? CGPoint(x: size.width / 2, y: size.height / 2), at: zoomScale)
     }
 
     /// Centres a map smaller than the screen; more room where the card is, so that all of it can be moved clear.
@@ -583,24 +654,28 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     func fit() { go(to: fitScale, centring: CGPoint(x: size.width / 2, y: size.height / 2)) }
     func zoom(by factor: CGFloat) { go(to: zoomScale * factor, centring: centre) }
-    func fly(to p: CGPoint) { go(to: max(zoomScale, 1.1), centring: p, slowly: true) }
-    func fly(to r: CGRect) {
+    func fly(to p: MapShape.Point) { go(to: max(zoomScale, 1.1), centring: on(p), slowly: true) }
+    func fly(to r: MapShape.Rect) {
+        let r = drawn.of(r).cgRect
         let room = CGSize(width: bounds.width - covered.right - 24, height: bounds.height - covered.bottom - 24)
         go(to: min(room.width / r.width, room.height / r.height, 1.6), centring: CGPoint(x: r.midX, y: r.midY), slowly: true)
     }
 
-    private func uncover(_ r: CGRect) {
+    /// `asked`: for a tap, not because the window is another one.
+    private func uncover(_ r: CGRect, asked: Bool) {
         // A double tap is still zooming in on it: arrive with it in the clear.
         if let glide { return go(to: glide.to.0, centring: CGPoint(x: r.midX, y: r.midY)) }
         let seen = CGRect(x: 0, y: 0, width: bounds.width - covered.right, height: bounds.height - covered.bottom).insetBy(dx: 8, dy: 8)
         let there = CGRect(x: r.minX * zoomScale - contentOffset.x, y: r.minY * zoomScale - contentOffset.y, width: r.width * zoomScale, height: r.height * zoomScale)
-        if !seen.contains(CGPoint(x: there.midX, y: there.midY)) || there.maxY > seen.maxY { go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY)) }
+        if !seen.contains(CGPoint(x: there.midX, y: there.midY)) || there.maxY > seen.maxY { go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY), asked: asked) }
     }
 
-    private func go(to wanted: CGFloat, centring p: CGPoint, slowly: Bool = false) {
+    private func go(to wanted: CGFloat, centring p: CGPoint, slowly: Bool = false, asked: Bool = true) {
         guard size.width > 0, bounds.width > 0 else { return }
         stopGlide()
+        heading = nil
         kept = nil
+        if asked { stood = [] }
         let scale = min(max(wanted, minimumZoomScale), maximumZoomScale)
         if still { return move(scale, p) }
         pace = slowly ? 0.45 : 0.32
@@ -671,8 +746,17 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { sheet }
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { stopGlide(); kept = nil; unchecked = false; check?.cancel() }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { stopGlide(); kept = nil; unchecked = false; check?.cancel() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { taken() }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { taken() }
+    /// A hand has it now.
+    private func taken() {
+        stopGlide()
+        heading = nil
+        kept = nil
+        stood = []
+        unchecked = false
+        check?.cancel()
+    }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { if !arranging { report() } }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         contentInset = insets(zoomScale)
@@ -681,11 +765,14 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     private func report() {
         guard let camera, laidOut != .zero else { return }
-        let origin = CGPoint(x: -contentOffset.x, y: -contentOffset.y)
-        middle = centre
+        // Between a new window and its layout nothing on the screen is meant.
+        guard laidOut == bounds.size, !refitted else { return }
+        let origin = CGPoint(x: -contentOffset.x, y: -contentOffset.y), at = centre
+        middle = drawn.undo(MapShape.Point(x: Double(at.x), y: Double(at.y)))
         if camera.scale != zoomScale { camera.scale = zoomScale }
         if camera.origin != origin { camera.origin = origin }
-        let spot = CastCamera.Spot(scale: zoomScale, origin: origin, view: bounds.size)
+        let spot = CastCamera.Spot(scale: zoomScale, origin: origin, view: bounds.size, fit: drawn)
+        last = spot
         rest?.cancel()
         guard camera.settled != spot else { return }
         let work = DispatchWorkItem { [weak camera] in camera?.settled = spot }

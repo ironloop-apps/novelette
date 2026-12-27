@@ -11,6 +11,7 @@ struct WholeMapPage: View {
     @Environment(\.readerCard) private var paper
 
     let map: MapCast
+    /// As it is laid out; what is drawn is that for the room there is (`Looks.picture`).
     let picture: WholePicture
     let hands: MapHands
     let camera: CastCamera
@@ -34,7 +35,7 @@ struct WholeMapPage: View {
             ZStack(alignment: .bottom) {
                 // The keyboard comes up over the map, not into it.
                 VStack(spacing: 0) {
-                    whole(beside: beside)
+                    GeometryReader { room in whole(looks.picture(picture, in: room.size), beside: beside) }
                     Color.clear.frame(height: barHeight)
                 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -50,13 +51,13 @@ struct WholeMapPage: View {
 
     // MARK: The picture
 
-    private func whole(beside: Bool) -> some View {
+    private func whole(_ picture: WholePicture, beside: Bool) -> some View {
         let look = looks.look(picture, chosen: chosen, kinds: kinds) { hands.ties(of: cast.people[$0].name) }
         let covered = chosen == nil ? UIEdgeInsets.zero : beside ? UIEdgeInsets(top: 0, left: 0, bottom: 0, right: MapChosenCard.width + 12) : UIEdgeInsets(top: 0, left: 0, bottom: cardHeight, right: 0)
         return ZStack {
             WholeCanvas(picture: picture, look: look, camera: camera, chosen: chosen, page: page, surface: surface ?? Color(.systemGroupedBackground))
-            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), camera: camera, covered: covered, chosen: chosenPlace, still: reduceMotion,
-                       tapped: { tapped($0, look) }, held: { held($0, look) })
+            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), fit: picture.fit, camera: camera, covered: covered, chosen: chosenPlace(picture), still: reduceMotion,
+                       tapped: { tapped($0, picture, look) }, held: { held($0, picture, look) })
                 .accessibilityHidden(true)
             WholeNames(picture: picture, look: look, camera: camera, chosen: chosen, page: page, choose: { choose(.person($0)) }, open: open)
         }
@@ -91,11 +92,11 @@ struct WholeMapPage: View {
 
     // MARK: Hands
 
-    private func tapped(_ p: CGPoint, _ look: MapLook) -> CastScrollView.Tapped {
+    private func tapped(_ p: CGPoint, _ picture: WholePicture, _ look: MapLook) -> CastScrollView.Tapped {
         typing.wrappedValue = false
         switch picture.touched(p, look, camera) {
         case .person(let i)?:
-            return .now(place(i)) { choose(.person(i)) }
+            return .now(place(i, picture)) { choose(.person(i)) }
         case .tie(let i)?: return .later { choose(.tie(i)) }
         case .group(let g)?: return .later { open(g) }
         case nil: return .later { choose(nil) }
@@ -103,17 +104,17 @@ struct WholeMapPage: View {
     }
 
     /// Somebody's dot and name on the map.
-    private func place(_ i: Int) -> CGRect {
+    private func place(_ i: Int, _ picture: WholePicture) -> CGRect {
         let at = picture.map.places[i]
         return CGRect(x: at.x - 40, y: at.y - 15, width: 80, height: 60)
     }
 
-    private var chosenPlace: CGRect? {
+    private func chosenPlace(_ picture: WholePicture) -> CGRect? {
         guard case .person(let i)? = chosen, picture.map.places.indices.contains(i) else { return nil }
-        return place(i)
+        return place(i, picture)
     }
 
-    private func held(_ p: CGPoint, _ look: MapLook) -> CastScrollView.Held? {
+    private func held(_ p: CGPoint, _ picture: WholePicture, _ look: MapLook) -> CastScrollView.Held? {
         guard case .person(let i)? = picture.touched(p, look, camera) else { return nil }
         let name = cast.people[i].name
         return CastScrollView.Held(name: name, at: camera.onScreen(picture.map.places[i]), menu: hands.menu(name, on: map))
@@ -125,7 +126,7 @@ struct WholeMapPage: View {
     }
 
     /// A group's name: near it.
-    private func open(_ area: Int) { camera.fly(to: picture.map.areas[area].rect) }
+    private func open(_ area: Int) { camera.fly(to: picture.raw.areas[area].rect) }
 
     /// The whole map again, and nobody chosen.
     private func all() {
@@ -139,7 +140,7 @@ struct WholeMapPage: View {
         query = ""
         typing.wrappedValue = false
         choose(.person(i))
-        camera.fly(to: picture.map.places[i])
+        camera.fly(to: picture.raw.places[i])
     }
 
     private var results: some View {
@@ -165,15 +166,24 @@ struct WholeMapPage: View {
         .accessibilityHidden(true)
     }
 
-    /// The last look: for a frame of the map there is nothing to work out.
+    /// The last picture and look: for a frame of the map there is nothing to work out.
     @MainActor
     final class Looks {
-        private struct Key: Equatable { var chosen: MapChoice?; var kinds: Set<RelationKind>; var letters: MapLetters }
+        private struct Key: Equatable { var picture: UUID; var fit: WholeMap.Fit; var chosen: MapChoice?; var kinds: Set<RelationKind> }
         private var key: Key?
         private var made: MapLook?
+        private var room = CGSize.zero
+        private var fitted: WholePicture?
+
+        func picture(_ picture: WholePicture, in room: CGSize) -> WholePicture {
+            if let fitted, fitted.id == picture.id, room == self.room { return fitted }
+            let new = picture.fitted(to: room)
+            (fitted, self.room) = (new, room)
+            return new
+        }
 
         func look(_ picture: WholePicture, chosen: MapChoice?, kinds: Set<RelationKind>, told: (Int) -> [PersonTie]) -> MapLook {
-            let key = Key(chosen: chosen, kinds: kinds, letters: picture.letters)
+            let key = Key(picture: picture.id, fit: picture.fit, chosen: chosen, kinds: kinds)
             if let made, key == self.key { return made }
             var ties: [PersonTie] = []
             if case .person(let i)? = chosen { ties = told(i) }

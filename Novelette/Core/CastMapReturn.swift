@@ -13,11 +13,14 @@ struct CastMapReturn: Codable, Hashable, Sendable {
         var originY: Double
         var viewWidth: Double
         var viewHeight: Double
+        /// How the map was drawn out for that size.
+        var fit: WholeMap.Fit? = nil
 
-        /// What was in the middle: for a window of another size, where the very same picture can't be had.
+        /// What was in the middle, on the map as it is laid out: for a window of another size, where the
+        /// very same picture can't be had.
         var middle: MapShape.Point? {
             guard scale > 0, scale.isFinite, originX.isFinite, originY.isFinite, viewWidth > 0, viewHeight > 0 else { return nil }
-            return MapShape.Point(x: (viewWidth / 2 - originX) / scale, y: (viewHeight / 2 - originY) / scale)
+            return (fit ?? WholeMap.Fit()).undo(MapShape.Point(x: (viewWidth / 2 - originX) / scale, y: (viewHeight / 2 - originY) / scale))
         }
     }
 

@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UIKit.UIGestureRecognizerSubclass
 import Observation
 
 /// Presents the chapter reader and the book reader full screen when the app model asks for them
@@ -150,9 +149,9 @@ final class ReaderPresenter {
             let options = UIViewController.Transition.ZoomOptions()
             options.interactiveDismissShouldBegin = { [weak controller] drag in
                 // Not under a panel that leaves the page live behind it.
-                guard let controller, controller.presentedViewController == nil else { return false }
+                guard let controller, controller.presentedViewController == nil, !controller.isPulled else { return false }
                 let begins = ReaderSwipeClose.begins(willBegin: drag.willBegin, at: drag.location, velocity: drag.velocity, barBottom: controller.barBottom)
-                PerfProbe.shared.record("close.bySystem", begins ? 1 : 0)
+                PerfProbe.shared.record("close.asked", begins ? 1 : 0)
                 return begins
             }
             controller.close = { [weak self] in
@@ -185,6 +184,7 @@ final class ReaderPresenter {
 
 /// Dragging a chapter or a book down closes it, bars or not. The system's zoom moves the page with
 /// the finger and springs back when it is let go of early; here only whether a drag is meant so.
+/// Where the system doesn't come to it, ReaderDrag does the same.
 @MainActor
 enum ReaderSwipeClose {
     /// What else a drag down on the page would be.
@@ -197,12 +197,14 @@ enum ReaderSwipeClose {
     }
 
     static var barsShown = true
+    /// The pages on show, among all that a reader has on the screen.
+    static let pages = NSHashTable<UIView>.weakObjects()
     /// Asked of the page on show.
     static var owner: () -> Owner = { .nobody }
     /// The last touch on the reader was a mouse's or a trackpad's.
-    fileprivate(set) static var pointer = false
+    static var pointer = false
     /// And what it came down on.
-    fileprivate(set) static var under = PageClose.Under.other
+    static var under = PageClose.Under.other
 
     /// `willBegin`: the system's own view.
     static func begins(willBegin: Bool, at point: CGPoint, velocity: CGVector, barBottom: CGFloat) -> Bool {
@@ -212,63 +214,88 @@ enum ReaderSwipeClose {
     }
 }
 
-/// Only looks at what touches the reader, and leaves every touch to the others.
-private final class TouchKind: UIGestureRecognizer {
-    override init(target: Any?, action: Selector?) {
-        super.init(target: target, action: action)
-        cancelsTouchesInView = false
-        delaysTouchesEnded = false
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        ReaderSwipeClose.pointer = touches.contains { $0.type == .indirectPointer }
-        ReaderSwipeClose.under = under(touches.first?.view)
-        state = .failed
-    }
-
-    /// A page is the view with a DownDrag; what lies over it in the reader isn't in it.
-    private func under(_ touched: UIView?) -> PageClose.Under {
-        var next = touched, scrolled = false
-        while let now = next, now !== view {
-            if let text = now as? UIScrollView, text.isScrollEnabled, text.contentOffset.y > 1 - text.adjustedContentInset.top { scrolled = true }
-            if now.gestureRecognizers?.contains(where: { $0 is DownDrag }) == true {
-                // The page of a book has its scroll view inside it, that of a chapter is one.
-                return scrolled ? .scrolledText : .page
-            }
-            next = now.superview
-        }
-        return .other
-    }
-}
-
 /// A reader's hosting controller, which reports when it has gone, however it was closed.
 final class ReaderHostingController: UIHostingController<AnyView> {
     let requestId: String
     var onClosed: (() -> Void)?
-    /// Closes it as the system's drag does, for a drag on the page that the system left (DownDrag).
+    /// Closes it as the system's drag does, for a drag that the system left (see ReaderDrag).
     /// Nil before iOS 18, where it closes with its button.
     var close: (() -> Void)?
-    /// On its way out, also under the finger; no longer once it has sprung back.
-    var isLeaving: Bool { isBeingDismissed || leaving }
-    private var leaving = false
+    /// How often it has set off, also under the finger; it may have sprung back.
+    private(set) var departures = 0
+    /// Whether a drag may close it: nothing is over it.
+    var isBare: Bool { close != nil && presentedViewController == nil && presentingViewController != nil }
+    /// Neither coming nor going, nor on its way back from having been let go of.
+    var isAtRest: Bool { !isBeingPresented && !isBeingDismissed }
 
     var barBottom: CGFloat { (view.window?.safeAreaInsets.top ?? 0) + 60 }
 
-    /// Whether a drag on its page is to close it.
-    func closes(by drag: UIPanGestureRecognizer) -> Bool {
-        guard close != nil, presentedViewController == nil, !isBeingPresented, !isLeaving else { return false }
-        let speed = drag.velocity(in: view.window)
-        return ReaderSwipeClose.begins(willBegin: true, at: drag.location(in: view.window), velocity: CGVector(dx: speed.x, dy: speed.y), barBottom: barBottom)
+    // MARK: Pulled down by ReaderDrag
+
+    /// The page's outline while it is out of its place. What it shows moves inside the view, whose own frame
+    /// is left alone: it is the system's zoom that closes it from there.
+    private var card: CAShapeLayer?
+    var isPulled: Bool { card != nil }
+    private static let corner: CGFloat = 36
+    /// Tells a way back that was overtaken by another pull.
+    private var pulls = 0
+
+    private func outline(_ pull: PagePull, corner: CGFloat) -> CGPath {
+        let size = view.bounds.size, w = size.width * pull.scale, h = size.height * pull.scale
+        return CGPath(roundedRect: CGRect(x: size.width / 2 + pull.x - w / 2, y: size.height / 2 + pull.y - h / 2, width: w, height: h),
+                      cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 
-    /// The reader a page is in.
-    static func around(_ page: UIView?) -> ReaderHostingController? {
-        var next: UIResponder? = page
-        while let now = next {
-            if let reader = now as? ReaderHostingController { return reader }
-            next = now.next
+    /// `from`: where the finger was when the page began to follow it, in the window.
+    func pull(by way: CGVector, from point: CGPoint) {
+        let at = view.convert(point, from: nil), size = view.bounds.size
+        guard size.width > Self.corner * 4, size.height > Self.corner * 4 else { return }
+        let pull = PagePull(dx: way.dx, dy: way.dy, atX: at.x, atY: at.y, width: size.width, height: size.height)
+        let card = self.card ?? CAShapeLayer()
+        pulls += 1
+        self.card = card
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.removeAllAnimations()
+        view.layer.removeAnimation(forKey: Self.back)
+        card.path = outline(pull, corner: Self.corner)
+        view.layer.mask = card
+        view.layer.sublayerTransform = CATransform3DMakeAffineTransform(CGAffineTransform(a: pull.scale, b: 0, c: 0, d: pull.scale, tx: pull.x, ty: pull.y))
+        CATransaction.commit()
+    }
+
+    private static let back = "reader.back"
+
+    /// Back to its place; also while it closes, when the zoom has the view and this fills it again.
+    func letGo() {
+        guard let card else { return }
+        func spring(_ key: String, from: Any?, to: Any?) -> CASpringAnimation {
+            let made = CASpringAnimation(keyPath: key)
+            made.stiffness = 320
+            made.damping = 34
+            made.fromValue = from
+            made.toValue = to
+            made.duration = made.settlingDuration
+            return made
         }
-        return nil
+        let whole = outline(PagePull(dx: 0, dy: 0, atX: 0, atY: 0, width: 0, height: 0), corner: 0.5)
+        let shown = view.layer.sublayerTransform
+        pulls += 1
+        let mine = pulls
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pulls == mine else { return }
+                self.view.layer.mask = nil
+                self.card = nil
+            }
+        }
+        card.add(spring("path", from: card.path, to: whole), forKey: Self.back)
+        view.layer.add(spring("sublayerTransform", from: NSValue(caTransform3D: shown), to: NSValue(caTransform3D: CATransform3DIdentity)), forKey: Self.back)
+        card.path = whole
+        view.layer.sublayerTransform = CATransform3DIdentity
+        CATransaction.commit()
     }
 
     private struct Weak { weak var controller: ReaderHostingController? }
@@ -308,17 +335,16 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         super.viewDidLoad()
         // The probe for UI tests: the full-screen reader covers the one on the app's root.
         PerfProbeView.install(in: view)
-        view.addGestureRecognizer(TouchKind(target: nil, action: nil))
+        view.addGestureRecognizer(ReaderDrag(reader: self))
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        leaving = true
+        departures += 1
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        leaving = false
         if removeFindMenu { UIMenuSystem.main.setNeedsRebuild() }
     }
 

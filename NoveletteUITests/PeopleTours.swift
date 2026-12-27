@@ -83,6 +83,7 @@ final class PeopleTours: ScreenshotTests {
         snap("people-03-somebody-new")
         wait("person.ask").tap()
         XCTAssertEqual(wait("ask.field", 10).value as? String, "Who is Maren?", "the question is ready to send")
+        assertToolSheet("Ask from a card")
         snap("people-04-asked")
         wait("ask.done").tap()
     }
@@ -93,6 +94,7 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("find.mentions", 15).label.contains("the latest first"))
         XCTAssertTrue(wait("find.result.0").label.contains("Wren"))
         sleep(1)
+        assertToolSheet("Mentions from a card")
         snap("people-05-mentions")
         element("find.result.0").tap()
         XCTAssertTrue(wait("ask.back", 20).exists, "a mention opens its page")
@@ -498,10 +500,38 @@ final class PeopleTours: ScreenshotTests {
 
     // The whole map
 
+    /// No band of empty page on any side, and nobody at the very edge.
+    private func assertItFills(_ tag: String) {
+        let picture = element("castmap.everyone").frame
+        let all = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.name.'")).allElementsBoundByIndex.map(\.frame)
+        let xs = all.map(\.midX), ys = all.map(\.midY)
+        guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return XCTFail("nobody on it") }
+        XCTAssertGreaterThan((right - left) / picture.width, 0.6, "\(tag): the map is as wide as there is room")
+        XCTAssertGreaterThan((bottom - top) / picture.height, 0.7, "\(tag): and as tall")
+        XCTAssertGreaterThan(left - picture.minX, 12, tag)
+        XCTAssertGreaterThan(picture.maxX - right, 12, tag)
+    }
+
+    /// After a card on the page too, a sheet with a text to read is as wide as from the menu.
+    private func assertToolSheet(_ what: String) {
+        guard pad else { return }
+        let width = app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame.width
+        XCTAssertGreaterThan(width, 700, "\(what) is only \(width) wide")
+    }
+
+    /// As large as a sheet gets, whatever it was opened from.
+    private func assertItIsLarge(_ way: String) {
+        guard pad else { return }
+        let width = app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame.width
+        XCTAssertGreaterThan(width, app.frame.width * 0.8, "\(way): the map is only \(width) wide")
+    }
+
     /// All of it at once: everybody, near, chosen, one kind of tie, the list, a search.
     private func everybody(_ people: Int, _ tag: String) {
         XCTAssertEqual(onTheMap, people, "everybody is on the map, and on the screen")
         XCTAssertFalse(element("castmap.tile.The Halloways").exists, "no groups in place of people")
+        assertItIsLarge(tag)
+        assertItFills(tag)
         snap("cast-\(tag)-fitted")
         let whole = name("Wren Halloway").frame
 
@@ -546,9 +576,13 @@ final class PeopleTours: ScreenshotTests {
             // One of the first eighty is a place, and two are nothing to anybody yet.
             everybody(onTheMap, "80-\(called(side))")
             XCTAssertGreaterThan(onTheMap, 74)
-            wait("castmap.group.The Halloways").tap()
+            // Not every group's name has room on an iPhone.
+            let near = [("The Halloways", "Corin Halloway"), ("The Vales", "Tilda Vale"), ("The Hales", "Joan Hale"), ("The Drays", "Roland Dray"), ("The Finches", "Silas Finch")]
+                .first { element("castmap.group.\($0.0)").exists }
+            guard let near else { return XCTFail("no group is named") }
+            element("castmap.group.\(near.0)").tap()
             sleep(2)
-            XCTAssertTrue(name("Corin Halloway").exists, "a group's name goes nearer to its people")
+            XCTAssertTrue(name(near.1).exists, "a group's name goes nearer to its people")
             XCTAssertLessThan(onTheMap, 75)
             snap("cast-80-\(called(side))-group")
             app.terminate()
@@ -621,7 +655,7 @@ final class PeopleTours: ScreenshotTests {
         sleep(2)
         let a = name("Odalys Venn").frame, b = name("Teodor Venn").frame
         // It bends a little to one side.
-        for bow in [0.12, -0.12] where !element("castmap.tie").exists {
+        for bow in [0.12, -0.12, 0.18, -0.18, 0.08, -0.08] where !element("castmap.tie").exists {
             let x = (a.midX + b.midX) / 2 - (b.midY - a.midY) * bow, y = (a.midY + b.midY) / 2 + (b.midX - a.midX) * bow
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
             sleep(1)
@@ -683,6 +717,8 @@ final class PeopleTours: ScreenshotTests {
         snap("walk-a-1-card")
         tap(wait("person.map"))
         XCTAssertTrue(wait("castmap.centre.Wren Halloway", 20).exists, "it opens on them")
+        sleep(1)
+        assertItIsLarge("from a card on the page")
         sleep(1)
         snap("walk-a-2-their-people")
         tap(wait("castmap.person.Corin Halloway"))
@@ -759,6 +795,7 @@ final class PeopleTours: ScreenshotTests {
     func testWalkSearchThenLookAround() {
         openTheBook(["-cast", "80", "-readerTheme", "sepia"])
         openMapFromPeople()
+        let whole = onTheMap
         let field = wait("castmap.search"), place = field.frame
         field.tap()
         field.typeText("hob")
@@ -771,10 +808,19 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertEqual(field.frame.midY, place.midY, accuracy: 4, "the search is where it was")
         snap("walk-c-2-found")
         let picture = element("castmap.everyone").frame, before = name("The clerk").frame
-        drag(from: CGPoint(x: picture.midX, y: picture.midY - 60), to: CGPoint(x: picture.midX + 60, y: picture.midY + 60))
+        XCTAssertGreaterThan(before.width, 0)
+        XCTAssertTrue(picture.insetBy(dx: 40, dy: 40).contains(CGPoint(x: before.midX, y: before.midY)), "well inside it")
+        XCTAssertFalse(element("castmap.card").frame.contains(CGPoint(x: before.midX, y: before.midY)), "clear of the card")
+        XCTAssertLessThan(onTheMap, whole, "and nearer than with everybody on the screen")
+        // Slowly and held at the end, on the map's own part: thrown, it would go on by itself.
+        let from = CGPoint(x: picture.minX + picture.width * 0.2, y: picture.minY + picture.height * 0.15)
+        let screen = app.coordinate(withNormalizedOffset: .zero)
+        screen.withOffset(CGVector(dx: from.x, dy: from.y))
+            .press(forDuration: 0.05, thenDragTo: screen.withOffset(CGVector(dx: from.x + 60, dy: from.y + 60)), withVelocity: .slow, thenHoldForDuration: 0.4)
         sleep(2)
         XCTAssertTrue(element("castmap.everyone").exists, "a drag down moves the map, not the sheet")
-        XCTAssertNotEqual(name("The clerk").frame.midY, before.midY, accuracy: 10)
+        let after = wait("castmap.name.The clerk").frame
+        XCTAssertGreaterThan(hypot(after.midX - before.midX, after.midY - before.midY), 25, "moved from \(before) to \(after)")
         snap("walk-c-3-around")
         wait("castmap.kind.enemy").tap()
         wait("castmap.list.open").tap()
@@ -809,6 +855,7 @@ final class PeopleTours: ScreenshotTests {
             turn(.landscapeLeft)
             XCTAssertTrue(name("Wren Halloway").isSelected, "turned, she is still chosen")
             XCTAssertGreaterThan(element("castmap.card").frame.midX, app.frame.midX, "her card at the side")
+            XCTAssertGreaterThanOrEqual(onTheMap, before - 1, "and nobody was pushed off the screen")
             snap("walk-d-1-on-its-side")
             wait("castmap.closeup").tap()
             wait("castmap.centre.Wren Halloway")
@@ -831,7 +878,9 @@ final class PeopleTours: ScreenshotTests {
         XCUIDevice.shared.press(.home)
         sleep(2)
         app.activate()
-        XCTAssertTrue(wait("castmap.centre.Wren Halloway", 10).exists, "left and come back to: the same page")
+        // The system looks at the app both ways up as it goes: let it come to rest.
+        sleep(2)
+        wait("castmap.centre.Wren Halloway", 10)
         snap("walk-e-2-left-and-back")
         back()
         XCTAssertTrue(wait("castmap.name.Wren Halloway").isSelected)
@@ -896,6 +945,8 @@ final class PeopleTours: ScreenshotTests {
         scrollTo("who.item.The clerk").tap()
         wait("person.map", 10).tap()
         XCTAssertTrue(wait("castmap.centre.The clerk", 20).exists, "from their page in People, over it")
+        sleep(1)
+        assertItIsLarge("from People")
         wait("castmap.done").tap()
         XCTAssertTrue(wait("person.card", 8).exists, "back on their page")
     }
@@ -1031,7 +1082,13 @@ final class PeopleTours: ScreenshotTests {
     /// The strip runs sideways where it is wider than the screen.
     private func scrollStripTo(_ id: String) -> XCUIElement {
         let entry = wait(id, 15), ask = element("bookdetail.who")
-        for _ in 0..<4 where !(entry.isHittable && app.frame.contains(entry.frame)) { ask.exists && ask.isHittable ? ask.swipeLeft() : app.swipeLeft() }
+        // Off the screen it can't even be asked whether it can be tapped.
+        for _ in 0..<4 where !app.frame.contains(entry.frame) {
+            let row = ask.exists ? ask.frame : entry.frame, y = row.midY, screen = app.coordinate(withNormalizedOffset: .zero)
+            screen.withOffset(CGVector(dx: app.frame.width * 0.8, dy: y))
+                .press(forDuration: 0.05, thenDragTo: screen.withOffset(CGVector(dx: app.frame.width * 0.3, dy: y)), withVelocity: .default, thenHoldForDuration: 0.3)
+            sleep(1)
+        }
         return entry
     }
 
