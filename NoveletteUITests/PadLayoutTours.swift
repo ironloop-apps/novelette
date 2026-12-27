@@ -653,7 +653,7 @@ final class PadLayoutTours: ScreenshotTests {
             XCTAssertTrue(wait("find.at").label.contains("2 of"), "\(named): the next one")
             app.typeKey("g", modifierFlags: [.command, .shift])
             sleep(2)
-            XCTAssertTrue(wait("find.at").label.contains("1 of"), "\(named): and back with the keyboard")
+            XCTAssertTrue(wait("find.at").label.contains("1 of"), "\(named): and back with the keyboard | \(perf)")
             wait("ask.back").tap()
             XCTAssertTrue(element("find.at").waitForNonExistence(timeout: 5), "\(named): the page being read has no steps")
             sleep(1)
