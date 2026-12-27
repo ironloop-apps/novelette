@@ -216,7 +216,8 @@ final class NovelDailyTours: ScreenshotTests {
         sleep(1)
         app.terminate()
         launch(["-storeSuite", suite, "-historyOffline"])
-        tab("History").tap()
+        // An iPad opens where it was left. Another tap on History there goes on reading.
+        if UIDevice.current.userInterfaceIdiom != .pad { tab("History").tap() }
         XCTAssertTrue(wait("history.resume.n-ember", 8).exists)
         snap("day-11-history-offline")
     }
@@ -486,7 +487,7 @@ final class NovelDailyTours: ScreenshotTests {
         launch()
         openFirstNovel()
         app.typeKey("f", modifierFlags: .command)
-        XCTAssertTrue(wait("novel.search", 5).exists, "the novel's page looks for a chapter")
+        XCTAssertTrue(wait("novel.search", 5).exists, "the novel's page looks for a chapter | \(perf)")
         wait("novel.search.cancel").tap()
         wait("novel.read").tap()
         wait("reader.state", 10)
@@ -505,12 +506,12 @@ final class NovelDailyTours: ScreenshotTests {
         sleep(1)
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5))
-        for number in ["4", "5"] {
+        for number in ["3", "4", "5"] {
             app.typeKey(number, modifierFlags: .command)
             sleep(1)
             app.typeKey("f", modifierFlags: .command)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4) || app.searchFields.firstMatch.value(forKey: "hasKeyboardFocus") as? Bool == true,
-                          "tab \(number) opens its search")
+                          "tab \(number) opens its search | \(perf)")
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
         }
@@ -518,5 +519,14 @@ final class NovelDailyTours: ScreenshotTests {
         app.typeKey(.escape, modifierFlags: [])
         sleep(1)
         XCTAssertTrue(element("settings.connection").exists && element("settings.mode").exists, "Escape leaves Settings as it is")
+        // The Library is still at the novel's page.
+        app.typeKey("1", modifierFlags: .command)
+        wait("novel.title")
+        app.typeKey("[", modifierFlags: .command)
+        wait("library.novel.n-tide")
+        app.typeKey("f", modifierFlags: .command)
+        sleep(1)
+        app.typeText("ember")
+        XCTAssertTrue(element("library.novel.n-tide").waitForNonExistence(timeout: 5), "the Library's search has the keys | \(perf)")
     }
 }

@@ -4686,6 +4686,12 @@ final class BookWKWebView: WKWebView {
     @objc private func keyNextSection() { onKey?(.chapter(1)) }
     @objc private func keyPreviousSection() { onKey?(.chapter(-1)) }
     @objc private func keyFind() { PerfProbe.shared.key("book find"); onKey?(.find) }
+    /// ⌘F as the system's own Find (see AppDelegate).
+    override func find(_ sender: Any?) { if !keysTaken() { keyFind() } }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.find(_:)) { return !keysTaken() }
+        return super.canPerformAction(action, withSender: sender)
+    }
     @objc private func keyEscape() { onKey?(.escape) }
     @objc private func keyClose() { PerfProbe.shared.key("book close"); onKey?(.close) }
 

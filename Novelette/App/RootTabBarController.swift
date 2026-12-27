@@ -245,10 +245,27 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     @objc private func findOnPage() {
-        if let search = PageSearch.shared.current { return search.set(true) }
+        PerfProbe.shared.key("tabs find")
+        if let search = PageSearch.shared.current {
+            // Open already, as after scrolling through what it found: its field has the keys again.
+            if search.isOpen { PageSearch.focusField(in: selectedStack?.view) } else { search.set(true) }
+            return
+        }
         guard let search = pageSearch else { return }
         search.isActive = true
         DispatchQueue.main.async { search.searchBar.becomeFirstResponder() }
+    }
+
+    /// ⌘F as the system's own Find (see AppDelegate): the search of whatever is in front.
+    override func find(_ sender: Any?) {
+        PerfProbe.shared.key("system find")
+        if presentedViewController != nil {
+            PageSearch.focusFieldInFront()
+        } else if shown === library, library.topViewController === library.library {
+            findInLibrary()
+        } else {
+            findOnPage()
+        }
     }
 
     private var selectedStack: UINavigationController? {
@@ -262,7 +279,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     @objc private func goBack() { selectedStack?.popViewController(animated: true) }
 
-    @objc private func findInLibrary() { library.library?.findInLibrary() }
+    @objc private func findInLibrary() { PerfProbe.shared.key("library find"); library.library?.findInLibrary() }
 
     @objc private func openTab(_ command: UIKeyCommand) {
         guard let number = command.input.flatMap(Int.init), let tab = Tab(rawValue: number - 1) else { return }

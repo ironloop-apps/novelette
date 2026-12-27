@@ -22,6 +22,30 @@ final class PageSearch {
     }
 
     fileprivate func take(_ id: UUID) { pages.removeAll { $0.id == id } }
+
+    /// The search field on show gets the keys.
+    static func focusField(in view: UIView?) {
+        guard let view else { return }
+        let shown = field(in: view, where: { $0 is UISearchTextField }) ?? field(in: view, where: { _ in true })
+        shown?.becomeFirstResponder()
+    }
+
+    /// The same in the sheet in front.
+    static func focusFieldInFront() {
+        guard var top = RootTabBarController.current?.presentedViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        focusField(in: top.view)
+    }
+
+    /// The first text field that can be seen and typed in.
+    static func field(in view: UIView, where fits: (UITextField) -> Bool) -> UITextField? {
+        guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+        if let field = view as? UITextField { return field.isEnabled && fits(field) ? field : nil }
+        for inside in view.subviews {
+            if let found = field(in: inside, where: fits) { return found }
+        }
+        return nil
+    }
 }
 
 private struct SearchedByKey: ViewModifier {
@@ -53,8 +77,20 @@ extension View {
 
     /// The same in a sheet, which has the keys itself.
     func sheetSearchedByKey(_ open: Binding<Bool>) -> some View {
+        onFindKey {
+            // Open already: its field has the keys again.
+            if open.wrappedValue { PageSearch.focusFieldInFront() } else { open.wrappedValue = true }
+        }
+    }
+
+    /// The same for a field that is there all the time.
+    func sheetSearchedByKey(_ focused: FocusState<Bool>.Binding) -> some View {
+        onFindKey { focused.wrappedValue = true }
+    }
+
+    private func onFindKey(_ find: @escaping () -> Void) -> some View {
         background {
-            Button("Search") { open.wrappedValue = true }
+            Button("Search", action: find)
                 .keyboardShortcut("f", modifiers: .command)
                 .frame(width: 0, height: 0)
                 .opacity(0)
