@@ -30,10 +30,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         app = MainActor.assumeIsolated { AppModel() }
         if #available(iOS 26.0, *) {
-            // What `buildMenu` takes out came to count only once the menu had been made anew: until then the
-            // first ⌘F went to the system's Find, which nobody took. This way it is never in there.
+            // Find stays: taken out, the first ⌘F after a launch came to nothing (see `buildMenu`).
             let menu = UIMainMenuSystem.Configuration()
-            menu.findingPreference = .removed
             menu.textFormattingPreference = .removed
             // Comes with asking for a menu of one's own, and there is none here.
             menu.inspectorPreference = .removed
@@ -52,7 +50,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
         guard builder.system == .main else { return }
-        if builder.menu(for: .find) != nil { builder.remove(menu: .find) }
+        // Ours in the place of the system's, as with Close: with the menu taken out, the system still kept the
+        // first ⌘F for itself, though the page had the keys and a ⌘F of its own.
+        let find = UIKeyCommand(title: "Find", action: #selector(findFront(_:)), input: "f", modifierFlags: .command)
+        if builder.menu(for: .find) != nil {
+            builder.replaceChildren(ofMenu: .find) { _ in [find] }
+        } else {
+            builder.insertChild(UIMenu(options: .displayInline, children: [find]), atEndOfMenu: .edit)
+        }
         // ⌘T, ⌘+ and ⌘-: for text one writes with styles, which there is none of here.
         if builder.menu(for: .format) != nil { builder.remove(menu: .format) }
         guard builder.menu(for: .close) != nil else { return }
@@ -62,7 +67,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     /// The system's own Find, should ⌘F still come as that, with nobody holding the keys.
-    override func find(_ sender: Any?) { RootTabBarController.current?.find(sender) }
+    override func find(_ sender: Any?) { findFront(sender) }
+
+    /// The page that has the keys, or else the search of whatever is in front.
+    @objc private func findFront(_ sender: Any?) {
+        PerfProbe.shared.key("menu Find")
+        var holder = UIResponder.first
+        while let page = holder {
+            if let page = page as? FindsWords, page.canFind { return page.find(sender) }
+            holder = page.next
+        }
+        RootTabBarController.current?.find(sender)
+    }
 
     /// An open reader, or else what the system closes.
     @objc private func closeFront(_ sender: Any?) {

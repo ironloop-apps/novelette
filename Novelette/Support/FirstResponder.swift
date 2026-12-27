@@ -1,5 +1,10 @@
 import UIKit
 
+/// A page whose text can be looked through, with the keys while nothing is over it.
+@MainActor protocol FindsWords: UIResponder {
+    var canFind: Bool { get }
+}
+
 extension UIResponder {
     private static weak var found: UIResponder?
 
