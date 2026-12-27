@@ -1849,6 +1849,7 @@ final class ReaderTours: ScreenshotTests {
 }
 
 final class AppTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     func testHistoryAndDiscover() {
         launch()
         tab("History").tap()
@@ -1988,9 +1989,16 @@ final class AppTours: ScreenshotTests {
         snap("33c-recent-searches")
         element("browse.recent.tide").tap()
         XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "a past search runs again")
-        // iPad keeps the field in the bar, with no close button once a search is submitted: clear it.
-        if let close = [app.buttons["Close"], app.buttons["Cancel"]].first(where: { $0.exists && $0.isHittable }) { close.tap() }
-        else { search.buttons.firstMatch.tap() }
+        // An iPad has folded the field away by then: the page says what was searched for, and clears it.
+        if pad {
+            XCTAssertTrue(wait("browse.results.term").label.contains("tide"), "what was searched for")
+            sleep(1)
+            snap("33d-past-search")
+            wait("browse.results.clear").tap()
+        } else {
+            let close = [app.buttons["Close"], app.buttons["Cancel"]].first { $0.exists && $0.isHittable }
+            (close ?? search.buttons.firstMatch).tap()
+        }
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))
