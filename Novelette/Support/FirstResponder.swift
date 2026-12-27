@@ -5,6 +5,15 @@ import UIKit
     var canFind: Bool { get }
 }
 
+extension UIPress {
+    /// ⌘F on a keyboard, with no other key held.
+    var isFind: Bool {
+        guard let key else { return false }
+        return key.charactersIgnoringModifiers.lowercased() == "f"
+            && key.modifierFlags.intersection([.command, .shift, .alternate, .control]) == .command
+    }
+}
+
 extension UIResponder {
     private static weak var found: UIResponder?
 

@@ -89,6 +89,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         RootTabBarController.current?.find(sender)
     }
 
+    /// The end of the way of a key nobody took: a ⌘F the menu let pass is still one.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presses.contains(where: \.isFind) else { return super.pressesBegan(presses, with: event) }
+        PerfProbe.shared.key("passed on")
+        findFront(nil)
+    }
+
     /// An open reader, or else what the system closes.
     @objc private func closeFront(_ sender: Any?) {
         guard !LockCover.shared.isShown else { return }

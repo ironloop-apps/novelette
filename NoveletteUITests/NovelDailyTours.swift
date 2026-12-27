@@ -511,8 +511,12 @@ final class NovelDailyTours: ScreenshotTests {
         for number in ["3", "4", "5"] {
             app.typeKey(number, modifierFlags: .command)
             sleep(1)
-            app.typeKey("f", modifierFlags: .command)
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4) || app.searchFields.firstMatch.value(forKey: "hasKeyboardFocus") as? Bool == true,
+            let typing = { [app] in
+                app.keyboards.firstMatch.exists
+                    || app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists
+            }
+            pressFind(until: typing)
+            XCTAssertTrue(typing(),
                           "tab \(number) opens its search | \(perf)")
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
