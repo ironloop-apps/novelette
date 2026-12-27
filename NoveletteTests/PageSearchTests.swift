@@ -21,6 +21,23 @@ final class PageSearchTests: XCTestCase {
         XCTAssertTrue(PageSearch.finder(in: sheet) === under)
     }
 
+    func testOnlyAPageOnShowAnswers() {
+        let search = PageSearch(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let novel = PageSearch.Mark(), history = PageSearch.Mark()
+        let novelView = UIView(), historyView = UIView()
+        novel.view = novelView
+        history.view = historyView
+        search.put(UUID(), .init(title: "History", isOpen: false, set: { _ in }), at: history)
+        search.put(UUID(), .init(title: "Novel", isOpen: false, set: { _ in }), at: novel)
+        XCTAssertNil(search.current)
+        window.addSubview(historyView)
+        XCTAssertEqual(search.current?.title, "History", "the novel's page came last, but in a tab behind")
+        window.addSubview(novelView)
+        XCTAssertEqual(search.current?.title, "Novel")
+        novelView.removeFromSuperview()
+        XCTAssertEqual(search.current?.title, "History")
+    }
+
     func testOnlyASearchIsFound() {
         let page = UIView()
         let address = UITextField()

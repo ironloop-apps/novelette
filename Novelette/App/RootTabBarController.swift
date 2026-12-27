@@ -245,7 +245,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     @objc private func findOnPage() {
-        PerfProbe.shared.key("tabs find")
+        PerfProbe.shared.key("tabs find: \(PageSearch.shared.current?.title ?? "no page")")
         if let search = PageSearch.shared.current {
             // Open already, as after scrolling through what it found: its field has the keys again.
             guard search.isOpen else { return search.set(true) }

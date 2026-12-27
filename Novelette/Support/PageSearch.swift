@@ -13,17 +13,23 @@ final class PageSearch {
         var set: (Bool) -> Void
     }
 
-    static let shared = PageSearch()
-    private var pages: [(id: UUID, entry: Entry)] = []
-
-    /// The page that came last: one pushed over another shows, and its own going brings that one back.
-    var current: Entry? { pages.last?.entry }
-
-    fileprivate func put(_ id: UUID, _ entry: Entry) {
-        if let i = pages.firstIndex(where: { $0.id == id }) { pages[i].entry = entry } else { pages.append((id, entry)) }
+    /// Where a page is: its view is in the window only while it shows.
+    final class Mark {
+        weak var view: UIView?
     }
 
-    fileprivate func take(_ id: UUID) { pages.removeAll { $0.id == id } }
+    static let shared = PageSearch()
+    private var pages: [(id: UUID, entry: Entry, mark: Mark)] = []
+
+    /// The page that came last: one pushed over another shows, and its own going brings that one back. A page
+    /// of another tab isn't always told that it went, and ⌘F would open a search nobody sees.
+    var current: Entry? { pages.last { $0.mark.view?.window != nil }?.entry }
+
+    func put(_ id: UUID, _ entry: Entry, at mark: Mark) {
+        if let i = pages.firstIndex(where: { $0.id == id }) { pages[i].entry = entry } else { pages.append((id, entry, mark)) }
+    }
+
+    func take(_ id: UUID) { pages.removeAll { $0.id == id } }
 
     /// The search field on show gets the keys. Only a search: ⌘F is no way into a form.
     @discardableResult
@@ -86,16 +92,31 @@ private struct FindsHere: UIViewRepresentable {
     func updateUIView(_ view: FindAnchor, context: Context) { view.find = find }
 }
 
+private struct MarksPage: UIViewRepresentable {
+    let mark: PageSearch.Mark
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        mark.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { mark.view = view }
+}
+
 private struct SearchedByKey: ViewModifier {
     let title: String
     let ownField: Bool
     let on: Bool
     @Binding var open: Bool
     @State private var id = UUID()
+    @State private var mark = PageSearch.Mark()
     @State private var shows = false
 
     func body(content: Content) -> some View {
         content
+            .background { MarksPage(mark: mark).accessibilityHidden(true) }
             .onAppear { shows = true; tell() }
             .onDisappear { shows = false; PageSearch.shared.take(id) }
             .onChange(of: open) { _, _ in tell() }
@@ -104,7 +125,7 @@ private struct SearchedByKey: ViewModifier {
 
     private func tell() {
         guard shows, on else { return PageSearch.shared.take(id) }
-        PageSearch.shared.put(id, .init(title: title, isOpen: open, ownField: ownField, set: { open = $0 }))
+        PageSearch.shared.put(id, .init(title: title, isOpen: open, ownField: ownField, set: { open = $0 }), at: mark)
     }
 }
 
