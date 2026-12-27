@@ -31,14 +31,15 @@ struct HighlightsInBook: View {
     @State private var noting: WordbankEntry?
 
     var body: some View {
-        let here = SavedPassages.placed(app.wordbank.highlights(in: highlights.book), in: highlights.resources)
-        let list = SavedPassages.inOrder(here, sections: highlights.sections)
+        let placed = SavedPassages.placed(app.wordbank.highlights(in: highlights.book), in: highlights.resources)
+        let list = SavedPassages.inOrder(placed, sections: highlights.sections)
+        // Once for all of the rows.
+        let names: [String: String] = SavedPassages.chapters(sections: highlights.sections, contents: contents)
+        let sections = Set<String>(highlights.sections)
         List(list) { entry in
-            let here = isHere(entry)
-            Button { open(entry) } label: {
-                PassageRow(entry: entry, line: here ? SavedPassages.chapter(of: entry.resourceId, sections: highlights.sections, contents: contents)
-                           : "Its page isn't in this copy of the book any more.")
-            }
+            let here: Bool = isHere(entry, in: sections)
+            let line: String? = here ? names[entry.resourceId ?? ""] : "Its page isn't in this copy of the book any more."
+            Button { open(entry) } label: { PassageRow(entry: entry, line: line) }
             .buttonStyle(.plain)
             .disabled(!here)
             .swipeActions {
@@ -63,10 +64,10 @@ struct HighlightsInBook: View {
     }
 
     /// Whether its section is in this copy of the book.
-    private func isHere(_ entry: WordbankEntry) -> Bool {
-        guard !highlights.sections.isEmpty else { return true }
+    private func isHere(_ entry: WordbankEntry, in sections: Set<String>) -> Bool {
+        guard !sections.isEmpty else { return true }
         guard let resource = entry.resourceId else { return false }
-        return highlights.sections.contains(resource)
+        return sections.contains(resource)
     }
 
     private func open(_ entry: WordbankEntry) {
@@ -129,6 +130,7 @@ struct HighlightSheet: View {
     @State private var before = ""
     @State private var shown = false
     @State private var copied = false
+    @State private var author: String?
     @FocusState private var writing: Bool
 
     var body: some View {
@@ -143,7 +145,7 @@ struct HighlightSheet: View {
                             .accessibilityIdentifier("highlight.note")
                     }
                     Section {
-                        ShareLink(item: SavedPassages.shared(entry, author: app.author(of: entry))) { Label("Share", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: SavedPassages.shared(entry, author: author)) { Label("Share", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("highlight.share")
                         Button { UIPasteboard.general.string = entry.word; copied = true } label: {
                             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -168,6 +170,7 @@ struct HighlightSheet: View {
             before = entry.note ?? ""
             note = before
             shown = true
+            author = app.author(of: entry)
             if writes { writing = true }
         }
         // However it is closed, and before iOS may close the app.
@@ -186,6 +189,9 @@ extension AppModel {
     /// Who wrote what an entry is from, as far as this device knows.
     func author(of entry: WordbankEntry) -> String? {
         if let id = entry.publicationId { return publications.first { $0.id == id }?.author }
-        return entry.chapter.flatMap { novelEntry($0.novelId).detail?.author }
+        guard let novel = entry.chapter?.novelId else { return nil }
+        if let page = novelPages[novel] { return page.detail?.author }
+        // Not `novelEntry`, which reads the whole chapter list with it.
+        return store.read(NovelDetail.self, key: "novel:\(novel)")?.author
     }
 }

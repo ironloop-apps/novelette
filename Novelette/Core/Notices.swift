@@ -13,6 +13,9 @@ struct ShownNotice: Identifiable {
         let toRead = min(8, max(3, 1.5 + Double(words) * 0.3))
         return undo == nil ? toRead : max(7, toRead)
     }
+
+    /// `assisted`: by VoiceOver or a switch it takes longer to get to its button.
+    func seconds(assisted: Bool) -> Double { assisted && undo != nil ? 30 : seconds }
 }
 
 /// What there is to say, one at a time. While it is `quiet` (a chapter or a book is open, or nobody is
@@ -43,6 +46,8 @@ struct NoticeLine {
             // Taken away before it could be read: once more afterwards.
             if let shown, now.timeIntervalSince(since) < Self.glimpse { waiting = ([shown] + waiting).suffix(Self.most) }
             shown = nil
+            // What was read meanwhile would be taken back with it.
+            for i in waiting.indices { waiting[i].undo = nil }
         } else if shown == nil, !waiting.isEmpty {
             show(waiting.removeFirst(), now)
         }
@@ -58,5 +63,15 @@ struct NoticeLine {
     private mutating func show(_ notice: ShownNotice, _ now: Date) {
         shown = notice
         since = now
+    }
+}
+
+/// Where the bar stands.
+enum NoticePlace {
+    /// How far a keyboard at the foot of the window reaches above its safe area. `keyboard`: in the window's
+    /// own coordinates. One that floats, or has gone below the edge, is not in the way.
+    static func lift(keyboard: CGRect, window: CGRect, inset: CGFloat) -> CGFloat {
+        guard keyboard.height > 0, keyboard.maxY >= window.maxY - 1 else { return 0 }
+        return max(0, window.maxY - keyboard.minY - inset)
     }
 }

@@ -9,17 +9,26 @@ enum CoverRules {
     }
 
     static func titleLines(large: Bool) -> Int { large ? 3 : 2 }
-    static func detailLines(large: Bool) -> Int { large ? 2 : 1 }
+    static func detailLines(large: Bool) -> Int { large ? 3 : 1 }
 
-    /// The List layout's row: its cover's height, or what its text needs. `title` and `detail` are the
+    /// The List layout's second line. With large text its parts are under each other: a line that broke
+    /// between them began with the dot.
+    static func detail(_ text: String?, large: Bool) -> String? {
+        large ? text?.replacingOccurrences(of: separator, with: "\n") : text
+    }
+    static let separator = " · "
+
+    /// The List layout's row: its cover's height, or the most its text needs. `title` and `detail` are the
     /// heights of one line of each.
     static func rowHeight(title: CGFloat, detail: CGFloat, large: Bool) -> CGFloat {
-        let text = title * CGFloat(titleLines(large: large)) + detail * CGFloat(detailLines(large: large)) + textGap + 8
+        let text = title * CGFloat(titleLines(large: large)) + detail * CGFloat(detailLines(large: large)) + textGap + rowInset * 2
         return max(coverHeight, text.rounded(.up))
     }
 
     static let coverHeight: CGFloat = 96
     static let textGap: CGFloat = 4
+    /// Kept free above and below a row's text.
+    static let rowInset: CGFloat = 4
 
     /// What a badge says; nil for none.
     static func badge(_ count: Int?) -> String? {

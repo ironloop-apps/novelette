@@ -257,14 +257,20 @@ final class ListTours: ScreenshotTests {
 
     // MARK: Large text
 
+    /// The first on show: with large text the others are further down.
+    private func firstNovel() -> XCUIElement {
+        let novel = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'library.novel.'")).firstMatch
+        XCTAssertTrue(novel.waitForExistence(timeout: 10), "the shelf is filled")
+        return novel
+    }
+
     func testCoversWithLargeText() {
         launch()
         wait("library.novel.n-ember", 10)
         let usual = element("library.novel.n-ember").frame.width
         app.terminate()
         launch(Self.largeText)
-        wait("library.novel.n-ember", 10)
-        XCTAssertGreaterThan(element("library.novel.n-ember").frame.width, usual * 1.2, "wider covers, with room for a title")
+        XCTAssertGreaterThan(firstNovel().frame.width, usual * 1.2, "wider covers, with room for a title")
         eachWay("large-text-covers") { named in assertApart(frames("library.novel."), named) }
         app.segmentedControls.buttons["Books"].tap()
         scrollTo("book.b-1")
@@ -273,11 +279,14 @@ final class ListTours: ScreenshotTests {
 
     func testRowsWithLargeText() {
         launch(Self.largeText + ["-library.layout.list", "YES"])
-        wait("library.novel.n-ember", 10)
+        _ = firstNovel()
         eachWay("large-text-rows") { named in
             let rows = frames("library.novel.")
             XCTAssertGreaterThan(rows.first?.height ?? 0, 110, "\(named): a row is as high as its text")
             assertApart(rows, named)
+            // No empty band under the shorter of them: a title of two lines, and one of one.
+            let heights: [CGFloat] = rows.map { $0.height }
+            if !pad { XCTAssertGreaterThan(heights.max() ?? 0, (heights.min() ?? 0) + 20, "\(named): each fits its own text") }
         }
     }
 }

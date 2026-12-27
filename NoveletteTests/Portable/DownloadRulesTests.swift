@@ -49,4 +49,11 @@ final class DownloadRulesTests: XCTestCase {
         XCTAssertEqual(DownloadRules.kept(10), 10)
         XCTAssertTrue(DownloadRules.keptChoices.contains(DownloadRules.keptDefault))
     }
+
+    func testHowManyAreKept() {
+        XCTAssertEqual(DownloadRules.kept(next: 5, before: 0, unread: [40, 2, 0, nil]), 12)
+        XCTAssertEqual(DownloadRules.kept(next: 20, before: 3, unread: [40, 10, 2]), 24, "only what is new")
+        XCTAssertEqual(DownloadRules.kept(next: 3, before: 20, unread: [40, nil]), 0, "fewer fetches nothing")
+        XCTAssertEqual(DownloadRules.kept(next: 5, before: 0, unread: []), 0)
+    }
 }

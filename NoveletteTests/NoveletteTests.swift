@@ -171,6 +171,19 @@ final class WordbankTests: XCTestCase {
 }
 
 final class BookPackageTests: XCTestCase {
+    @MainActor
+    func testHowManyBooksAreComing() {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let books = BookPackages(store: store)
+        books.api = APIClient(transport: SampleTransport(), credentials: Credentials(baseURL: "https://sample.example", apiKey: "k"))
+        for id in ["b-1", "b-2"] { books.download(Publication(id: id, title: id, activeRevisionId: "r")) }
+        XCTAssertEqual(books.coming, 2)
+        books.cancel("b-1")
+        XCTAssertEqual(books.coming, 1)
+        books.cancel("b-2")
+        XCTAssertEqual(books.coming, 0)
+    }
+
     func testAssetPathsAreFoundOnceWithoutQueries() {
         let html = #"<img src="/api/v1/publications/b-1/assets/r9"><p style="background:url('/api/v1/publications/b-1/assets/r10?x=1')">"#
             + #"<img src="/api/v1/publications/b-1/assets/r9">"#

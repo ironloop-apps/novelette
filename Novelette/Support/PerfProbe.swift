@@ -68,12 +68,27 @@ final class PerfProbe {
         shown[name] = now
     }
 
+    /// What keys and menus came to, the latest last, and who has the keys as this is read.
+    private var keys: [String] = []
+    func key(_ what: String) {
+        guard enabled else { return }
+        keys = Array((keys + [what]).suffix(8))
+    }
+
+    private var keyState: String {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        let came = keys.isEmpty ? "none" : keys.joined(separator: " > ")
+        let holder = UIResponder.first.map { String(describing: type(of: $0)) } ?? "nobody"
+        let front = window.map { String(describing: type(of: $0)) } ?? "no window"
+        return "keys: \(came), held by \(holder) in \(front)"
+    }
+
     func resetStall() { maxStall = 0 }
 
     /// "name=0.123s; …; stall=0.456s" for the probe element.
     var summary: String {
         (results.sorted { $0.key < $1.key }.map { "\($0.key)=\(String(format: "%.3f", $0.value))s" }
-         + ["stall=\(String(format: "%.3f", maxStall))s"]).joined(separator: "; ")
+         + ["stall=\(String(format: "%.3f", maxStall))s", keyState]).joined(separator: "; ")
     }
 
     /// A background thread pings the main thread every 20 ms; the longest wait is the worst stall.

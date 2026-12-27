@@ -45,13 +45,48 @@ final class SavedPassagesTests: XCTestCase {
 
     func testTheChapterOfAHighlight() {
         let contents: [(title: String, resource: String?)] = [("Part 1", nil), ("One", "r1"), ("A scene", "r1"), ("Two", "r3")]
-        func name(_ r: String?) -> String? { SavedPassages.chapter(of: r, sections: ["r0", "r1", "r2", "r3"], contents: contents) }
-        XCTAssertEqual(name("r1"), "One")
-        XCTAssertEqual(name("r2"), "One", "a section without a name goes on from the one before")
-        XCTAssertEqual(name("r3"), "Two")
-        XCTAssertNil(name("r0"))
-        XCTAssertNil(name("old"))
-        XCTAssertNil(name(nil))
+        let names = SavedPassages.chapters(sections: ["r0", "r1", "r2", "r3"], contents: contents)
+        XCTAssertEqual(names["r1"], "One")
+        XCTAssertEqual(names["r2"], "One", "a section without a name goes on from the one before")
+        XCTAssertEqual(names["r3"], "Two")
+        XCTAssertNil(names["r0"])
+        XCTAssertNil(names["old"])
+    }
+
+    /// One entry this version can't read: the others are here, and it is still in the file afterwards.
+    func testOneBadEntryTakesNothingWithIt() throws {
+        let strange = #"{"id":"x","kind":"clip","word":"a sound","seconds":2.5,"from":{"n":3,"on":true,"by":null},"tags":["a"]}"#
+        let good = String(decoding: try JSONEncoder().encode(entry("a line", title: "Ember", chapter: spot, saved: 5)), as: UTF8.self)
+        let file = "[" + strange + "," + good + "]"
+        var saved = try JSONDecoder().decode(SavedEntries.self, from: Data(file.utf8))
+        XCTAssertEqual(saved.entries.map(\.word), ["a line"])
+        XCTAssertEqual(saved.unread.count, 1)
+        saved.entries.insert(entry("another"), at: 0)
+
+        let again = try JSONDecoder().decode(SavedEntries.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(again.entries, saved.entries)
+        XCTAssertEqual(again.unread, saved.unread)
+        XCTAssertEqual(again.unread.first, try JSONDecoder().decode(KeptJSON.self, from: Data(strange.utf8)), "as it was")
+        // With nothing strange in it an older version reads it as before.
+        let plain = try JSONEncoder().encode(SavedEntries(entries: saved.entries))
+        XCTAssertEqual(try JSONDecoder().decode([WordbankEntry].self, from: plain), saved.entries)
+    }
+
+    /// Not a list at all: a copy is kept before anything is written over it, and outlives another server.
+    func testADamagedFileIsKept() throws {
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.setAside(key: "wordbank")
+        XCTAssertNil(store.read(Int.self, key: "wordbank-unread"), "nothing there yet")
+        store.write(7, key: "wordbank")
+        XCTAssertNil(store.read(SavedEntries.self, key: "wordbank"))
+        store.setAside(key: "wordbank")
+        store.write(SavedEntries(entries: [entry("a line")]), key: "wordbank")
+        store.setAside(key: "wordbank")
+        store.write(1, key: "wordbank-sync")
+        store.wipe()
+        XCTAssertEqual(store.read(Int.self, key: "wordbank-unread"), 7, "the first copy stays")
+        XCTAssertEqual(store.read(SavedEntries.self, key: "wordbank")?.entries.count, 1)
+        XCTAssertNil(store.read(Int.self, key: "wordbank-sync"))
     }
 
     /// What an older version wrote is read, and an older version reads what this one writes.

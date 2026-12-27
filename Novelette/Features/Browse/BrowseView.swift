@@ -75,11 +75,15 @@ struct BrowseView: View {
             Section {
                 ForEach(recents, id: \.self) { term in
                     Button {
-                        query = term
+                        // Typed into the field as from the keyboard. Only told of them, an iPad's was still
+                        // empty as it was left, and folded away: nothing said what had been searched for.
+                        if app.isPad, let field = UIResponder.first as? UITextField {
+                            field.selectAll(nil)
+                            field.insertText(term)
+                        }
+                        if query != term { query = term }
                         Task {
-                            // As submitting from the keyboard does: the results get the whole screen. Not before the
-                            // field has the words: left empty, an iPad's folds away, and nothing said what was
-                            // searched for or cleared it.
+                            // As submitting from the keyboard does: the results get the whole screen.
                             try? await Task.sleep(for: .milliseconds(50))
                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             await search()

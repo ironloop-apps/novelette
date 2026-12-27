@@ -310,7 +310,8 @@ enum SavedSyncLogic {
 
     /// Before anything is sent. An older version of the app may have been back on this device: it writes
     /// the list without what it doesn't know. A note it dropped is put back, one written in it counts from
-    /// now, and an entry it left out is asked for again. Only what was deleted here is deleted elsewhere.
+    /// now, and an entry it left out is asked for again. So is one this version can't read (see SavedEntries),
+    /// which isn't in the list and so isn't sent either. Only what was deleted here is deleted elsewhere.
     static func mend(_ entries: inout [WordbankEntry], _ state: inout SavedSyncState, now: Date) -> Bool {
         var mended = false
         for i in entries.indices where entries[i].noteAt == nil {

@@ -165,13 +165,6 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         return selectedViewController
     }
 
-    /// Where the Library's title bar stands, once it has been laid out.
-    fileprivate var libraryBar: CGFloat? {
-        guard library.isViewLoaded else { return nil }
-        let top = library.navigationBar.frame.minY
-        return (10...60).contains(top) ? top : nil
-    }
-
     /// The Library is asked for as such (a notification's novel); on an iPad it is in a holder.
     override var selectedViewController: UIViewController? {
         get { super.selectedViewController }
@@ -351,55 +344,39 @@ final class TabHostingController: UIHostingController<AnyView> {
         set { storedTabBarItem = newValue }
     }
 
-    /// Its screen is a list beside its page. Until the window has been turned, the system starts both under the
-    /// tabs' row, or a bar lower still, and not in that row as every other tab's.
+    /// Its screen is a list beside its page. Upright, the system starts both under the tabs' row, which the
+    /// list's title would run into; but laid out before the tab has its place, as the first time, a bar lower
+    /// still, over an empty band. So they are laid out once more then, and left where the system has them.
     var columns = false
+    private var again = 2
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        guard columns else { return }
-        view.layoutIfNeeded()
-        level()
+        layOutAgain()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // Its columns are laid out after it.
-        if columns { DispatchQueue.main.async { [weak self] in self?.level() } }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        layOutAgain()
     }
 
-    /// Where the columns' title bars are, and where the other tabs have theirs.
-    var edges: (bars: CGFloat, others: CGFloat)? {
-        guard #available(iOS 26.0, *), let tabs = tabBarController as? RootTabBarController, let window = view.window,
-              let bar = RootTabBarController.navigationControllers(in: self).first(where: { $0.viewIfLoaded?.window != nil && !$0.isNavigationBarHidden })?.navigationBar
-        else { return nil }
-        return (bar.convert(bar.bounds, to: tabs.view).minY, tabs.libraryBar ?? window.safeAreaInsets.top)
-    }
-
-    /// The window and the tabs as they were when the columns were last moved, and how often for those.
-    private var levelled = CGRect.null
-    private var moves = 0
-
-    /// Moves the columns up into the row. Turned, or with the sidebar out, the system has it right itself:
-    /// looked at afresh then. Few tries, as nothing says that it follows.
-    private func level() {
-        guard #available(iOS 26.0, *), let guide = tabBarController?.contentLayoutGuide.layoutFrame, edges != nil else { return }
-        if guide != levelled {
-            (levelled, moves) = (guide, 0)
-            if additionalSafeAreaInsets.top != 0 { additionalSafeAreaInsets.top = 0; view.layoutIfNeeded() }
+    /// Twice in all: as it comes, and once it is there.
+    private func layOutAgain() {
+        guard columns, again > 0 else { return }
+        again -= 1
+        for top: CGFloat in [1, 0] {
+            additionalSafeAreaInsets.top = top
+            view.layoutIfNeeded()
         }
-        guard let edges else { return }
-        let low = edges.bars - edges.others
-        // A few points are the difference between two kinds of bar.
-        guard abs(low) > 12 else { moves = 0; return }
-        guard moves < 4 else { return }
-        let top = min(0, additionalSafeAreaInsets.top - low)
-        guard top != additionalSafeAreaInsets.top else { return }
-        moves += 1
-        additionalSafeAreaInsets.top = top
+    }
+
+    /// Where the columns' title bars are.
+    fileprivate var bars: CGFloat? {
+        guard let bar = RootTabBarController.navigationControllers(in: self).first(where: { $0.viewIfLoaded?.window != nil && !$0.isNavigationBarHidden })?.navigationBar
+        else { return nil }
+        return bar.convert(bar.bounds, to: nil).minY
     }
 }
-
 
 /// For the UI tests: the animations still running in every window when the label is read,
 /// as "view type: keys", to find what keeps the app from settling.
@@ -429,9 +406,7 @@ private final class AnimationProbe: UIView {
             }
             if let list = firstList(top.view) { parts.append("list \(f(list.convert(list.bounds, to: top.view)))") }
         }
-        if let page = tabs.shown as? TabHostingController, page.columns, let edges = page.edges {
-            parts.append("title bars \(r(edges.bars)) others \(r(edges.others)) moved \(r(page.additionalSafeAreaInsets.top))")
-        }
+        if let page = tabs.shown as? TabHostingController, page.columns, let bars = page.bars { parts.append("title bars \(r(bars))") }
         return parts.joined(separator: " | ")
     }
 

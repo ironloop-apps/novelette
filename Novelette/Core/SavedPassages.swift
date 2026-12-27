@@ -45,6 +45,101 @@ struct ChapterSpot: Codable, Hashable {
     var offset: Int
 }
 
+/// The file they are kept in, a plain list. An entry that can't be read (by another version, or damaged)
+/// neither takes the others with it nor is lost: it is written back as it was.
+struct SavedEntries {
+    var entries: [WordbankEntry]
+    var unread: [KeptJSON] = []
+}
+
+extension SavedEntries: Codable {
+    private enum One: Decodable {
+        case entry(WordbankEntry)
+        case unread(KeptJSON)
+
+        init(from decoder: Decoder) throws {
+            if let entry = try? WordbankEntry(from: decoder) {
+                self = .entry(entry)
+            } else {
+                self = .unread(try KeptJSON(from: decoder))
+            }
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        var entries: [WordbankEntry] = []
+        var unread: [KeptJSON] = []
+        var places: [UUID: Int] = [:]
+        for one in try [One](from: decoder) {
+            switch one {
+            case .entry(let entry):
+                if let i = places[entry.id] {
+                    Self.join(entry, into: &entries[i])
+                } else {
+                    places[entry.id] = entries.count
+                    entries.append(entry)
+                }
+            case .unread(let json): unread.append(json)
+            }
+        }
+        self.init(entries: entries, unread: unread)
+    }
+
+    /// While one couldn't be read the server's copy of it may have come down. Once it can be, they are one
+    /// again, with the later note.
+    private static func join(_ entry: WordbankEntry, into other: inout WordbankEntry) {
+        let at: Date? = SavedSyncLogic.noteTime(entry)
+        guard SavedSyncLogic.ms(at) > SavedSyncLogic.ms(SavedSyncLogic.noteTime(other)) else { return }
+        other.note = entry.note
+        other.noteAt = at
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var list = encoder.unkeyedContainer()
+        for entry in entries { try list.encode(entry) }
+        for json in unread { try list.encode(json) }
+    }
+}
+
+/// Any JSON, kept as it came.
+enum KeptJSON: Codable, Equatable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case text(String)
+    case list([KeptJSON])
+    case fields([String: KeptJSON])
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            self = .null
+        } else if let bool = try? value.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let number = try? value.decode(Double.self) {
+            self = .number(number)
+        } else if let text = try? value.decode(String.self) {
+            self = .text(text)
+        } else if let list = try? value.decode([KeptJSON].self) {
+            self = .list(list)
+        } else {
+            self = .fields(try value.decode([String: KeptJSON].self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .bool(let bool): try value.encode(bool)
+        case .number(let number): try value.encode(number)
+        case .text(let text): try value.encode(text)
+        case .list(let list): try value.encode(list)
+        case .fields(let fields): try value.encode(fields)
+        }
+    }
+}
+
 /// What is saved, in the order and under the names it is shown with.
 enum SavedPassages {
     /// Where an entry leads.
@@ -119,13 +214,17 @@ enum SavedPassages {
         return list.sorted { key($0) != key($1) ? key($0) < key($1) : $0.createdAt < $1.createdAt }
     }
 
-    /// The name of the chapter a resource belongs to: its own entry in the contents, or the last before it.
-    static func chapter(of resource: String?, sections: [String], contents: [(title: String, resource: String?)]) -> String? {
-        guard let resource, let at = sections.firstIndex(of: resource) else { return nil }
-        for i in stride(from: at, through: 0, by: -1) {
-            if let named = contents.first(where: { $0.resource == sections[i] }) { return named.title }
+    /// The name of the chapter each resource belongs to: its own entry in the contents, or the last before it.
+    static func chapters(sections: [String], contents: [(title: String, resource: String?)]) -> [String: String] {
+        var titles: [String: String] = [:]
+        for entry in contents { if let resource = entry.resource, titles[resource] == nil { titles[resource] = entry.title } }
+        var names: [String: String] = [:]
+        var last: String?
+        for section in sections {
+            if let title = titles[section] { last = title }
+            if names[section] == nil, let last { names[section] = last }
         }
-        return nil
+        return names
     }
 
     /// One of them to send to somebody: the quote and where it is from. A word comes before its sentence.

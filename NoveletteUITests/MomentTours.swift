@@ -237,10 +237,8 @@ final class MomentTours: ScreenshotTests {
         }
         XCUIDevice.shared.orientation = .portrait
         sleep(1)
-        let field = app.searchFields.firstMatch
-        if !field.exists { app.swipeDown() }
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
+        // By its name: beside it on an iPad is the search in Settings.
+        let field = openSearch("Words, Titles")
         field.typeText("lighthouse bells")
         XCTAssertTrue(element("wordbank.entry.a cold teacup").waitForNonExistence(timeout: 5))
         XCTAssertTrue(element("wordbank.entry.the bells of the lower town").exists, "by its words and its title")
@@ -251,8 +249,11 @@ final class MomentTours: ScreenshotTests {
         waitForState(containing: "n-ember-c1")
         sleep(1)
         XCTAssertFalse(readerState.contains("page 1 "), "at the passage, not at the chapter's start: \(readerState)")
-        XCTAssertTrue(wait("ask.back", 10).label.contains("Back to"), "only looked at")
+        XCTAssertTrue(wait("ask.back", 10).label.contains("Back to Ch. 3"), "only looked at: \(element("ask.back").label)")
         snap("wordbank-03-in-the-novel")
+        element("ask.back").tap()
+        waitForState(containing: "n-ember-c3", timeout: 10)
+        XCTAssertTrue(element("ask.back").waitForNonExistence(timeout: 5), "back where it was being read")
     }
 
     /// What another device highlighted is in the list, with its note; one the book's new file doesn't have
@@ -363,7 +364,14 @@ final class MomentTours: ScreenshotTests {
         sleep(1)
         snap("end-10-theories-from-page")
         XCTAssertFalse(element("ending.close").exists, "there is no book open to close")
-        scrollTo("clue.0.planted", up: true).tap()
+        let clue = scrollTo("clue.0.planted", up: true)
+        // It can come to rest under the bar, which then takes the tap.
+        if clue.frame.minY < element("brief.done").frame.maxY + 8 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+            sleep(1)
+        }
+        clue.tap()
         waitForBookPage(timeout: 60)
         XCTAssertTrue(wait("ask.back", 15).exists)
         showBookControls()

@@ -264,6 +264,69 @@ final class SavedSyncTests: XCTestCase {
         XCTAssertEqual(other.shows, device.shows)
     }
 
+    /// Kept in the file but not in the list: not sent, and not deleted anywhere. What the server has of one
+    /// comes down again, and once it can be read here the two are one.
+    func testAnEntryThatCantBeRead() throws {
+        let server = Server(), device = Device(server), other = Device(server)
+        device.save("line", 1, note: "mine")
+        device.save("other", 2)
+        device.sync()
+        other.sync()
+        device.save("never sent", 3)
+        device.write("written since", on: "line", 4)
+
+        let known = #""kind":"passage""#, strange = #""kind":"clip""#
+        var parts: [String] = []
+        for e in device.entries {
+            let text = String(decoding: try JSONEncoder().encode(e), as: UTF8.self)
+            parts.append(e.word == "other" ? text : text.replacingOccurrences(of: known, with: strange))
+        }
+        let file = "[" + parts.joined(separator: ",") + "]"
+        var saved = try JSONDecoder().decode(SavedEntries.self, from: Data(file.utf8))
+        XCTAssertEqual(saved.entries.map(\.word), ["other"])
+        XCTAssertEqual(saved.unread.count, 2)
+
+        device.entries = saved.entries
+        _ = SavedSyncLogic.mend(&device.entries, &device.state, now: Self.at(50))
+        XCTAssertNil(SavedSyncLogic.next(device.entries, device.state), "neither sent nor deleted")
+        device.sync()
+        other.sync()
+        XCTAssertEqual(other.shows, ["line|mine", "other|"])
+        XCTAssertTrue(other.removed.isEmpty)
+        XCTAssertEqual(server.rows.count, 2)
+        XCTAssertEqual(device.shows, ["line|mine", "other|"], "the server's copy is shown meanwhile")
+        let since = device.state.since
+        _ = SavedSyncLogic.mend(&device.entries, &device.state, now: Self.at(60))
+        XCTAssertGreaterThan(since, 0)
+        XCTAssertEqual(device.state.since, since, "the whole list isn't asked for every time")
+
+        saved.entries = device.entries
+        let kept = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        let later = try JSONDecoder().decode(SavedEntries.self, from: Data(kept.replacingOccurrences(of: strange, with: known).utf8))
+        XCTAssertTrue(later.unread.isEmpty)
+        XCTAssertEqual(later.entries.count, 3, "one of each")
+        device.entries = later.entries
+        device.sync()
+        other.sync()
+        XCTAssertEqual(device.shows, ["line|written since", "never sent|", "other|"])
+        XCTAssertEqual(other.shows, device.shows)
+    }
+
+    /// The whole file couldn't be read: the list starts empty, and that deletes nothing.
+    func testADamagedFileDeletesNothing() {
+        let server = Server(), device = Device(server), other = Device(server)
+        device.save("line", 1, note: "mine")
+        device.save("other", 2)
+        device.sync()
+        other.sync()
+        device.entries = []
+        device.sync()
+        other.sync()
+        XCTAssertEqual(device.shows, ["line|mine", "other|"])
+        XCTAssertEqual(other.shows, device.shows)
+        XCTAssertTrue(other.removed.isEmpty)
+    }
+
     func testAServerPutBackToAnOlderCopy() {
         let server = Server(), device = Device(server)
         device.save("old", 1)

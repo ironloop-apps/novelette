@@ -13,7 +13,13 @@ final class CoverRulesTests: XCTestCase {
     func testARowIsItsCoverUntilItsTextNeedsMore() {
         XCTAssertEqual(CoverRules.rowHeight(title: 20.3, detail: 17.9, large: false), 96, "as it always was")
         XCTAssertEqual(CoverRules.rowHeight(title: 27.4, detail: 25.1, large: false), 96, "the largest ordinary size still fits")
-        XCTAssertEqual(CoverRules.rowHeight(title: 33.4, detail: 29.8, large: true), 172)
+        XCTAssertEqual(CoverRules.rowHeight(title: 33.4, detail: 29.8, large: true), 202)
+    }
+
+    func testNoLineBeginsWithTheDot() {
+        XCTAssertEqual(CoverRules.detail("Lantern Hall · Completed", large: false), "Lantern Hall · Completed")
+        XCTAssertEqual(CoverRules.detail("Lantern Hall · Completed", large: true), "Lantern Hall\nCompleted")
+        XCTAssertNil(CoverRules.detail(nil, large: true))
     }
 
     func testBadges() {

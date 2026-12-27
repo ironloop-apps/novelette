@@ -79,9 +79,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// ⌘W. From iOS 26 on it is the menu bar's Close and gets here before anybody's own shortcut for it, to
-/// close the window unless somebody on the way up from the page takes it: an open reader, also one that is
-/// still loading.
+/// The app's own window. From iOS 26 on something can ask it to close: with a reader open, also one that is
+/// still loading, that closes instead. ⌘W comes from the menu (see AppDelegate).
 final class AppWindow: UIWindow {
     private var reader: ReaderHostingController? {
         var top = rootViewController
@@ -90,8 +89,18 @@ final class AppWindow: UIWindow {
         return reader
     }
 
+    /// False without one, or with something open over it.
+    func closeReader() -> Bool {
+        guard let close = reader?.close else { return false }
+        close()
+        return true
+    }
+
     @available(iOS 26.0, *)
-    override func performClose(_ sender: Any?) { reader?.close?() }
+    override func performClose(_ sender: Any?) {
+        let closed = closeReader()
+        PerfProbe.shared.key("window close: \(closed)")
+    }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if #available(iOS 26.0, *), action == #selector(performClose(_:)) { return reader != nil }

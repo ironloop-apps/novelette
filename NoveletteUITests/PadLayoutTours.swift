@@ -80,7 +80,7 @@ final class PadLayoutTours: ScreenshotTests {
         app.segmentedControls.buttons["Books"].tap()
         wait("shelf.continue", 15)
         bothSides("library-books") { flat, named in
-            XCTAssertEqual(element("library.shelf").frame.minY, tops[flat] ?? 0, accuracy: 3, "\(named): starts where the novels do")
+            XCTAssertEqual(element("library.shelf").frame.minY, tops[flat] ?? 0, accuracy: 3, "\(named): starts where the novels do | \(element("library.metrics").label)")
             let cover = first("shelf.continue.").frame
             XCTAssertEqual(cover.minX, margin, accuracy: 3, named)
             XCTAssertGreaterThan(cover.width, 150, "\(named): the shelf's covers are as large as the grid's")
@@ -298,10 +298,13 @@ final class PadLayoutTours: ScreenshotTests {
         guard let row = rows.max(by: { $0.width < $1.width }) else { return XCTFail("\(named): no page beside the list", file: file, line: line) }
         XCTAssertLessThan(row.minX, list.maxX + 40, "\(named): the page starts at the list", file: file, line: line)
         XCTAssertGreaterThan(row.maxX, width - 40, "\(named): and goes to the edge", file: file, line: line)
-        // In the tabs' row, as every other tab; not a bar lower.
-        for title in app.navigationBars.allElementsBoundByIndex.map(\.frame) {
-            XCTAssertLessThan(title.minY, 60, "\(named): starts where the other tabs do | \(element("app.animations").label)", file: file, line: line)
+        // In the tabs' row or, upright, right under it, where the system has it; not a bar lower. And it stays.
+        let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame)
+        for title in bars {
+            XCTAssertLessThan(title.minY, 100, "\(named): no empty band over the titles | \(element("app.animations").label)", file: file, line: line)
         }
+        sleep(1)
+        XCTAssertEqual(app.navigationBars.allElementsBoundByIndex.map(\.frame.minY), bars.map(\.minY), "\(named): nothing moves", file: file, line: line)
         let tabs = five.map { tab($0).frame }
         for title in app.navigationBars.staticTexts.allElementsBoundByIndex where title.frame.width > 0 {
             XCTAssertFalse(tabs.contains { $0.intersects(title.frame) }, "\(named): \(title.label) is under the tabs", file: file, line: line)
@@ -629,7 +632,8 @@ final class PadLayoutTours: ScreenshotTests {
             sleep(2)
             let named = side == .landscapeLeft ? "on its side" : "upright"
             app.typeKey("f", modifierFlags: .command)
-            let field = wait("find.field", 6)
+            let field = element("find.field")
+            XCTAssertTrue(field.waitForExistence(timeout: 6), "\(named): Command-F opens Find | \(perf)")
             if !element("find.result.0").exists {
                 field.tap()
                 field.typeText("warm map\n")
