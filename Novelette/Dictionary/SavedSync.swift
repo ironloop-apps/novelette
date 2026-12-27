@@ -46,8 +46,21 @@ final class SavedSync {
             }
         }
         wordbank.take { SavedSyncLogic.mend(&$0, &state, now: Date()) }
+        var sent = true
         do {
-            guard try await push(wordbank, mine), try await pull(wordbank, mine) else { return }
+            guard try await push(wordbank, mine) else { return }
+        } catch APIError.status(404) {
+            if mine == server { unavailable = true }
+            return
+        } catch APIError.unauthorized {
+            return
+        } catch {
+            // What can't be sent just now is no reason not to hear of the others.
+            sent = false
+        }
+        guard mine == server else { return }
+        do {
+            guard try await pull(wordbank, mine), sent else { return }
             // The server turned out to lack some.
             _ = try await push(wordbank, mine)
         } catch APIError.status(404) {
@@ -59,9 +72,20 @@ final class SavedSync {
 
     /// False: the server was changed meanwhile.
     private func push(_ wordbank: Wordbank, _ mine: Int) async throws -> Bool {
-        while let push = SavedSyncLogic.next(wordbank.entries, state) {
-            let reply = try await api.sendSaved(push)
+        var most: Int?
+        while let push = SavedSyncLogic.next(wordbank.entries, state, most: most) {
+            SavedSyncLogic.sending(push, &state)
+            save()
+            let reply: SavedPushReply
+            do {
+                reply = try await api.sendSaved(push)
+            } catch APIError.status(let code) where SavedSyncLogic.isAboutContents(code) {
+                guard mine == server else { return false }
+                tell(SavedSyncLogic.turnedDown(push, &most, &state))
+                continue
+            }
             guard mine == server else { return false }
+            most = SavedSyncLogic.more(than: most)
             var news = SavedNews()
             wordbank.take { list in
                 news = SavedSyncLogic.pushed(push, reply, &list, &state)

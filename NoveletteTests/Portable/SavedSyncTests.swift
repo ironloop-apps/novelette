@@ -2,16 +2,27 @@ import XCTest
 @testable import Novelette
 
 /// Two devices and a server, all in memory. The server follows the real one's rules (its own tests are
-/// with it) as far as these need: what is the same is one, the later note stands, deleted stays deleted.
+/// with it) as far as these need: what is the same is one,
+/// a note written over another replaces it, deleted stays deleted but for a note written since.
 final class SavedSyncTests: XCTestCase {
     private final class Server {
         struct Row { var seq: Int; var record: SavedRecord; var deletedAt: Date? }
         var rows: [String: Row] = [:]
+        /// Those given out, which a copy of the database has with it.
+        var numbers: Set<Int> = []
+        /// Goes on as the clock does, also when an older copy is put back.
         private var last = 0
+        /// What it can't keep.
+        var refuses: (SavedRecord) -> Bool = { _ in false }
+        /// What makes it answer 400.
+        var breaks: (SavedPush) -> Bool = { _ in false }
 
         private func put(_ record: SavedRecord, deletedAt: Date? = nil) {
             last += 1
-            rows[record.id] = Row(seq: last, record: record, deletedAt: deletedAt)
+            numbers.insert(last)
+            var kept = record
+            kept.noteSeen = nil
+            rows[record.id] = Row(seq: last, record: kept, deletedAt: deletedAt)
         }
 
         private func isSame(_ a: SavedRecord, _ b: SavedRecord) -> Bool {
@@ -21,36 +32,53 @@ final class SavedSyncTests: XCTestCase {
         private func resolve(_ id: String) -> String { rows[id]?.record.joined ?? id }
 
         private func later(_ old: SavedRecord, _ new: SavedRecord) -> SavedRecord {
-            guard let at = PlaceLogic.date(new.noteAt), SavedSyncLogic.ms(at) > SavedSyncLogic.ms(PlaceLogic.date(old.noteAt)) else { return old }
+            guard let at = PlaceLogic.date(new.noteAt) else { return old }
+            if let seen = new.noteSeen, let here = old.noteAt, !seen.contains(here) { return both(old, new) }
+            guard SavedSyncLogic.ms(at) > SavedSyncLogic.ms(PlaceLogic.date(old.noteAt)) else { return old }
             var record = old
             (record.note, record.noteAt) = (new.note, new.noteAt)
             return record
         }
 
         private func both(_ old: SavedRecord, _ new: SavedRecord) -> SavedRecord {
-            let a = old.note ?? "", b = new.note ?? ""
-            guard !a.isEmpty, !b.isEmpty, a != b else { return later(old, new) }
+            guard old.noteAt != nil || new.noteAt != nil else { return old }
             var record = old
-            let at = max(PlaceLogic.date(old.noteAt) ?? .distantPast, PlaceLogic.date(new.noteAt) ?? .distantPast)
-            record.note = a + "\n\n" + b
-            record.noteAt = SavedSyncLogic.stamp(at.addingTimeInterval(0.001))
+            let one = SavedSyncLogic.both(old.note, PlaceLogic.date(old.noteAt) ?? .distantPast, new.note, PlaceLogic.date(new.noteAt) ?? .distantPast)
+            record.note = one.note ?? ""
+            record.noteAt = SavedSyncLogic.stamp(one.at)
             return record
         }
 
+        private func isNoted(_ r: SavedRecord, after when: Date?) -> Bool {
+            !(r.note ?? "").isEmpty && SavedSyncLogic.ms(PlaceLogic.date(r.noteAt)) > SavedSyncLogic.ms(when)
+        }
+
         func post(_ push: SavedPush) -> SavedPushReply {
-            var joined: [String: String] = [:], deleted: [String] = []
+            var joined: [String: String] = [:], deleted: [String] = [], refused: [String] = []
             for d in push.deleted {
                 let id = resolve(d.id)
                 if rows[id]?.record.deleted == true { continue }
+                if let row = rows[id], isNoted(row.record, after: PlaceLogic.date(d.at)) { put(row.record); continue }
                 // The text goes; the test keeps it to compare.
                 var gone = rows[id]?.record ?? SavedRecord(id: id)
                 gone.deleted = true
                 put(gone, deletedAt: PlaceLogic.date(d.at))
             }
             for e in push.entries {
+                if refuses(e) { refused.append(e.id); continue }
                 let id = resolve(e.id)
                 if let row = rows[id] {
-                    if row.record.deleted == true { deleted.append(e.id); continue }
+                    if row.record.deleted == true {
+                        if isNoted(e, after: row.deletedAt) {
+                            var back = e
+                            back.id = id
+                            put(back)
+                            if id != e.id { joined[e.id] = id }
+                        } else {
+                            deleted.append(e.id)
+                        }
+                        continue
+                    }
                     let merged = later(row.record, e)
                     if merged != row.record { put(merged) }
                     if id != e.id { joined[e.id] = id }
@@ -60,16 +88,16 @@ final class SavedSyncTests: XCTestCase {
                     put(alias)
                     put(both(row.record, e))
                     joined[e.id] = row.record.id
-                } else if rows.values.contains(where: { isBuried(e, $0) }) {
+                } else if let row = rows.values.first(where: { $0.seq > push.since && isBuried(e, $0) }) {
                     var gone = SavedRecord(id: e.id)
                     gone.deleted = true
-                    put(gone)
+                    put(gone, deletedAt: row.deletedAt)
                     deleted.append(e.id)
                 } else {
                     put(e)
                 }
             }
-            return SavedPushReply(joined: joined, deleted: deleted)
+            return SavedPushReply(joined: joined, deleted: deleted, refused: refused)
         }
 
         private func isBuried(_ e: SavedRecord, _ row: Row) -> Bool {
@@ -78,7 +106,7 @@ final class SavedSyncTests: XCTestCase {
         }
 
         func get(since asked: Int, limit: Int = 2) -> SavedPage {
-            let since = asked > last ? 0 : asked
+            let since = numbers.contains(asked) ? asked : 0
             let found = rows.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq }
             let items = found.prefix(limit).map { (row: Row) -> SavedRecord in
                 guard row.record.deleted == true else { return row.record }
@@ -95,6 +123,7 @@ final class SavedSyncTests: XCTestCase {
         var entries: [WordbankEntry] = []
         var state = SavedSyncState()
         var removed: [UUID] = []
+        var refused: [UUID] = []
 
         init(_ server: Server) { self.server = server }
 
@@ -118,12 +147,20 @@ final class SavedSyncTests: XCTestCase {
 
         private func push() {
             var rounds = 0
-            while let push = SavedSyncLogic.next(entries, state) {
+            var most: Int?
+            while let push = SavedSyncLogic.next(entries, state, most: most) {
+                rounds += 1
+                XCTAssertLessThan(rounds, 30, "it goes on sending")
+                if rounds >= 30 { return }
+                SavedSyncLogic.sending(push, &state)
+                if server.breaks(push) {
+                    refused += SavedSyncLogic.turnedDown(push, &most, &state).refused
+                    continue
+                }
+                most = SavedSyncLogic.more(than: most)
                 let news = SavedSyncLogic.pushed(push, server.post(push), &entries, &state)
                 removed += news.removed
-                rounds += 1
-                XCTAssertLessThan(rounds, 20, "it goes on sending")
-                if rounds >= 20 { return }
+                refused += news.refused
             }
         }
 
@@ -209,11 +246,192 @@ final class SavedSyncTests: XCTestCase {
         inEveryOrder("again", known: ["line"], pad: [{ $0.delete("line", 10) }, { $0.save("line", 12) }, sync], phone: [sync, sync], ends: [["line|"]])
     }
 
-    func testTheLaterNoteStands() {
+    func testTwoNotesWrittenApartAreBothKept() {
         inEveryOrder("both write", known: ["line"], pad: [{ $0.write("early", on: "line", 10) }, sync], phone: [{ $0.write("late", on: "line", 20) }, sync],
-                     ends: [["line|late"]])
-        inEveryOrder("cleared", known: ["line"], pad: [{ $0.write("early", on: "line", 10) }, sync], phone: [{ $0.write("", on: "line", 20) }, sync, sync],
-                     ends: [["line|"]])
+                     ends: [["line|early\n\nlate"], ["line|late\n\nearly"]])
+        inEveryOrder("cleared unseen", known: ["line"], pad: [{ $0.write("early", on: "line", 10) }, sync], phone: [{ $0.write("", on: "line", 20) }, sync],
+                     ends: [["line|early"]])
+    }
+
+    func testANoteWrittenOverAnotherReplacesIt() {
+        let server = Server(), pad = Device(server), phone = Device(server)
+        pad.save("line", 1, note: "PAD")
+        phone.save("line", 2, note: "PHONE")
+        pad.sync()
+        phone.sync()
+        // The iPad hasn't seen the phone's yet.
+        pad.write("PAD again", on: "line", 10)
+        pad.sync()
+        phone.sync()
+        XCTAssertEqual(pad.shows, phone.shows)
+        XCTAssertTrue(pad.shows[0].contains("PHONE") && pad.shows[0].contains("PAD again"), pad.shows[0])
+        phone.write("tidied up", on: "line", 20)
+        phone.sync()
+        pad.sync()
+        XCTAssertEqual(pad.shows, ["line|tidied up"])
+        pad.write("", on: "line", 30)
+        pad.sync()
+        phone.sync()
+        XCTAssertEqual(phone.shows, ["line|"])
+    }
+
+    /// The first push fails and the list still comes down: what isn't sent yet is not lost to the other's.
+    func testAnotherNoteComesBeforeThisOneIsSent() {
+        let server = Server(), pad = Device(server), phone = Device(server)
+        pad.save("line", 1)
+        pad.sync()
+        phone.sync()
+        phone.write("phone", on: "line", 10)
+        phone.sync()
+        pad.write("pad", on: "line", 8)
+        let news = SavedSyncLogic.received(server.get(since: pad.state.since, limit: 50).items ?? [], &pad.entries, &pad.state)
+        XCTAssertTrue(news.changed)
+        XCTAssertEqual(pad.shows, ["line|phone\n\npad"])
+        pad.sync()
+        phone.sync()
+        XCTAssertEqual(phone.shows, ["line|phone\n\npad"])
+        XCTAssertEqual(pad.shows, phone.shows)
+    }
+
+    /// The server took a note and its answer was lost: written again, it isn't another's.
+    func testALostAnswerDoublesNoNote() throws {
+        let server = Server(), device = Device(server)
+        device.save("line", 1)
+        device.sync()
+        device.write("first", on: "line", 5)
+        let push = try XCTUnwrap(SavedSyncLogic.next(device.entries, device.state))
+        SavedSyncLogic.sending(push, &device.state)
+        _ = server.post(push)
+        device.write("second", on: "line", 6)
+        device.sync()
+        XCTAssertEqual(device.shows, ["line|second"])
+        XCTAssertEqual(server.rows.values.first?.record.note, "second")
+    }
+
+    /// Two entries turn out to be one while a note on the one that goes isn't sent yet.
+    func testAnUnsentNoteGoesOverToTheOneThatStays() {
+        var kept = Self.highlight("line", 1), other = Self.highlight("line", 2)
+        (kept.note, kept.noteAt) = ("theirs", Self.at(20))
+        (other.note, other.noteAt) = ("mine", Self.at(15))
+        var entries = [other, kept], state = SavedSyncState()
+        state.sent[kept.id.uuidString] = SavedSyncState.Sent(note: "theirs", noteAt: Self.at(20))
+        state.sent[other.id.uuidString] = SavedSyncState.Sent(note: "older", noteAt: Self.at(10))
+        let news = SavedSyncLogic.received([SavedRecord(id: other.id.uuidString, joined: kept.id.uuidString)], &entries, &state)
+        XCTAssertEqual(news.joined, [SavedNews.Joined(from: other.id, into: kept.id)])
+        XCTAssertEqual(entries.map(\.id), [kept.id])
+        XCTAssertEqual(entries.first?.note, "theirs\n\nmine")
+        XCTAssertEqual(SavedSyncLogic.next(entries, state)?.entries.first?.noteSeen, [SavedSyncLogic.stamp(Self.at(20))])
+    }
+
+    /// Another device's note came in while the sheet was open.
+    func testANoteWrittenInASheetLeftOpen() {
+        var e = Self.highlight("line", 1)
+        XCTAssertEqual(SavedSyncLogic.written("new", over: "", on: e), "new")
+        e.note = "old"
+        XCTAssertEqual(SavedSyncLogic.written("new", over: "old", on: e), "new")
+        XCTAssertNil(SavedSyncLogic.written(" ", over: "old", on: e))
+        e.note = "theirs"
+        XCTAssertEqual(SavedSyncLogic.written("new", over: "old", on: e), "theirs\n\nnew")
+        XCTAssertEqual(SavedSyncLogic.written("", over: "old", on: e), "theirs", "cleared, but not that one")
+    }
+
+    // MARK: Deletions, notes and clocks
+
+    func testANoteWrittenAfterTheDeletionBringsItBack() {
+        inEveryOrder("later", known: ["line"], pad: [{ $0.delete("line", 10) }, sync], phone: [{ $0.write("kept", on: "line", 11) }, sync], ends: [["line|kept"]])
+        inEveryOrder("earlier", known: ["line"], pad: [{ $0.delete("line", 10) }, sync], phone: [{ $0.write("before", on: "line", 9) }, sync], ends: [[]])
+    }
+
+    /// The deletion comes down before the note is sent: the server decides, not this device.
+    func testAnUnsentNoteOnADeletedOne() {
+        for (minute, end) in [(11.0, ["line|mine"]), (9.0, [])] as [(Double, [String])] {
+            let server = Server(), pad = Device(server), phone = Device(server)
+            pad.save("line", 1)
+            pad.sync()
+            phone.sync()
+            pad.delete("line", 10)
+            pad.sync()
+            phone.write("mine", on: "line", minute)
+            let news = SavedSyncLogic.received(server.get(since: phone.state.since, limit: 50).items ?? [], &phone.entries, &phone.state)
+            XCTAssertTrue(news.removed.isEmpty)
+            XCTAssertEqual(phone.shows, ["line|mine"])
+            phone.sync()
+            pad.sync()
+            XCTAssertEqual(phone.shows, end)
+            XCTAssertEqual(pad.shows, end)
+            XCTAssertTrue(pad.state.deletes.isEmpty)
+        }
+    }
+
+    func testHighlightedAgainWithASlowClock() {
+        let server = Server(), pad = Device(server), phone = Device(server)
+        pad.save("line", 1)
+        pad.sync()
+        phone.sync()
+        pad.delete("line", 60)
+        pad.sync()
+        phone.sync()
+        XCTAssertEqual(phone.shows, [])
+        phone.save("line", 45)
+        phone.sync()
+        pad.sync()
+        XCTAssertEqual(phone.shows, ["line|"], "it had heard of the deletion")
+        XCTAssertEqual(pad.shows, phone.shows)
+    }
+
+    // MARK: What the server doesn't take
+
+    func testWhatCantBeKeptIsSaidOnce() {
+        let server = Server(), pad = Device(server), phone = Device(server)
+        server.refuses = { ($0.note ?? "").count > 10 }
+        pad.save("long", 1, note: "far too long a note")
+        pad.save("line", 2)
+        for _ in 0..<3 { pad.sync() }
+        phone.sync()
+        XCTAssertEqual(pad.refused, pad.entries.filter { $0.word == "long" }.map(\.id))
+        XCTAssertEqual(phone.shows, ["line|"])
+        XCTAssertNil(SavedSyncLogic.next(pad.entries, pad.state), "not sent again as it is")
+        pad.write("shorter", on: "long", 5)
+        pad.sync()
+        phone.sync()
+        XCTAssertEqual(phone.shows, ["line|", "long|shorter"])
+        XCTAssertEqual(pad.refused.count, 1)
+    }
+
+    /// One entry makes the whole request fail: the others go up all the same.
+    func testOneThatBreaksTheRequest() {
+        let server = Server(), pad = Device(server), phone = Device(server)
+        server.breaks = { $0.entries.contains { $0.word == "bad" } }
+        pad.save("gone", 0)
+        pad.sync()
+        pad.delete("gone", 1)
+        for (i, text) in ["a", "b", "bad", "c", "d", "e"].enumerated() { pad.save(text, Double(i + 2)) }
+        for _ in 0..<2 { pad.sync() }
+        phone.sync()
+        XCTAssertEqual(phone.shows, ["a|", "b|", "c|", "d|", "e|"])
+        XCTAssertEqual(pad.refused.count, 1)
+        XCTAssertEqual(pad.shows.count, 6, "it stays here")
+        XCTAssertTrue(pad.state.deletes.isEmpty)
+        XCTAssertTrue(SavedSyncLogic.isAboutContents(400))
+        XCTAssertFalse(SavedSyncLogic.isAboutContents(429), "that is about now")
+    }
+
+    func testTheNoticeOfWhatCantBeSent() {
+        let one = Self.highlight("a line", 1), other = Self.highlight(String(repeating: "long ", count: 30), 2)
+        XCTAssertNil(SavedSyncLogic.notice(ofRefused: [], in: [one]))
+        XCTAssertEqual(SavedSyncLogic.notice(ofRefused: [one.id], in: [one, other])?.hasPrefix("\u{201C}a line\u{201D} couldn't be sent"), true)
+        XCTAssertLessThan(SavedSyncLogic.notice(ofRefused: [other.id], in: [one, other])?.count ?? 999, 120)
+        XCTAssertEqual(SavedSyncLogic.notice(ofRefused: [one.id, other.id], in: [one, other])?.hasPrefix("2 saved"), true)
+    }
+
+    func testTheListStaysInOrder() {
+        var entries = [5.0, 3, 1].map { Self.highlight("\($0)", $0) }
+        var state = SavedSyncState()
+        let new = [2.0, 6, 0, 4].map { SavedSyncLogic.record(Self.highlight("\($0)", $0)) }
+        let gone = SavedRecord(id: entries[1].id.uuidString, deleted: true)
+        let news = SavedSyncLogic.received(new + [gone], &entries, &state)
+        XCTAssertEqual(entries.map(\.word), ["6.0", "5.0", "4.0", "2.0", "1.0", "0.0"])
+        XCTAssertEqual(news.removed.count, 1)
     }
 
     // MARK: One device
@@ -328,18 +546,26 @@ final class SavedSyncTests: XCTestCase {
     }
 
     func testAServerPutBackToAnOlderCopy() {
-        let server = Server(), device = Device(server)
+        let server = Server(), device = Device(server), other = Device(server)
         device.save("old", 1)
         device.sync()
-        let copy = server.rows
+        other.sync()
+        let copy = (rows: server.rows, numbers: server.numbers)
         device.save("new", 2)
         device.delete("old", 3)
         device.sync()
-        server.rows = copy
-        device.sync(now: Self.at(100).addingTimeInterval(8 * 86_400))
-        device.sync(now: Self.at(100).addingTimeInterval(8 * 86_400))
-        XCTAssertEqual(device.shows, ["new|"])
-        XCTAssertEqual(server.rows.values.filter { $0.record.deleted != true }.map { $0.record.word ?? "" }, ["new"], "sent again, and the deleted one deleted")
+        other.sync()
+        (server.rows, server.numbers) = copy
+        // One writes before the other looks.
+        device.save("since", 4)
+        device.sync()
+        other.sync()
+        XCTAssertTrue(other.shows.contains("since|"))
+        for _ in 0..<2 { device.sync(); other.sync() }
+        XCTAssertEqual(device.shows, ["new|", "since|"])
+        XCTAssertEqual(other.shows, device.shows)
+        let left = server.rows.values.filter { $0.record.deleted != true }.map { $0.record.word ?? "" }
+        XCTAssertEqual(left.sorted(), ["new", "since"], "sent again, and the deleted one deleted")
     }
 
     func testTimes() {

@@ -61,10 +61,12 @@ final class Wordbank {
         onEdit?([id])
     }
 
-    func setNote(_ note: String, on old: UUID) {
+    /// `before`: the note it was written over. If another device's came in meanwhile, both are kept.
+    func setNote(_ note: String, on old: UUID, over before: String) {
         let id = joined[old] ?? old
-        let kept = SavedPassages.note(note)
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].note != kept else { return }
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        let kept = SavedSyncLogic.written(note, over: before, on: entries[i])
+        guard entries[i].note != kept else { return }
         let at = SavedSyncLogic.editTime(after: entries[i], now: Date())
         entries[i].note = kept
         entries[i].noteAt = at

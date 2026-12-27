@@ -180,8 +180,8 @@ struct HighlightSheet: View {
 
     private func keep() {
         guard shown, note != before else { return }
+        app.wordbank.setNote(note, on: entry.id, over: before)
         before = note
-        app.wordbank.setNote(note, on: entry.id)
     }
 }
 

@@ -618,10 +618,11 @@ final class AppModel {
         wordbankSync.wordbank = wordbank
         wordbankSync.saved = savedSync
         savedSync.wordbank = wordbank
-        savedSync.onNews = { [weak wordbank, weak wordbankSync, weak practice] news in
+        savedSync.onNews = { [weak self, weak wordbank, weak wordbankSync, weak practice] news in
             wordbank?.heard(news)
             wordbankSync?.heard(news)
             practice?.heard(news)
+            if let text = SavedSyncLogic.notice(ofRefused: news.refused, in: wordbank?.entries ?? []) { self?.say(text) }
         }
         wordbank.onEdit = { [weak savedSync, weak wordbankSync, weak practice] deleted in
             savedSync?.deleted(deleted)
