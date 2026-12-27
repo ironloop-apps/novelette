@@ -480,6 +480,17 @@ final class PeopleTours: ScreenshotTests {
         return named.count > 0 ? named.element(boundBy: named.count - 1) : app.navigationBars.element(boundBy: app.navigationBars.count - 1).buttons.element(boundBy: 0)
     }
 
+    /// A kind of tie in the strip at the foot, which on an iPhone is longer than the screen.
+    private func kind(_ which: String) -> XCUIElement {
+        let chip = wait("castmap.kind.\(which)")
+        for _ in 0..<5 where !app.frame.insetBy(dx: 8, dy: 0).contains(chip.frame) {
+            let y = chip.frame.midY, left = chip.frame.minX < app.frame.minX + 8, w = app.frame.width
+            at(CGPoint(x: w * (left ? 0.35 : 0.65), y: y)).press(forDuration: 0.05, thenDragTo: at(CGPoint(x: w * (left ? 0.65 : 0.35), y: y)), withVelocity: .default, thenHoldForDuration: 0.3)
+            usleep(500_000)
+        }
+        return chip
+    }
+
     private func drag(from: CGPoint, to: CGPoint) {
         let screen = app.coordinate(withNormalizedOffset: .zero)
         screen.withOffset(CGVector(dx: from.x, dy: from.y))
@@ -531,7 +542,7 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertFalse(element("castmap.card").exists, "the whole map again, and nobody chosen")
         XCTAssertEqual(name("Wren Halloway").frame.midX, whole.midX, accuracy: 2)
 
-        wait("castmap.kind.family").tap()
+        kind("family").tap()
         sleep(1)
         XCTAssertTrue(element("castmap.kind.family").isSelected)
         snap("cast-\(tag)-family")
@@ -716,34 +727,72 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("find.mentions", 20).exists, "and the map makes way for it")
     }
 
-    /// Lists and cards at their top: elsewhere a drag there closes a sheet, here only the bar does.
-    func testOnlyTheBarClosesTheMap() {
+    /// The drawn map keeps every drag for itself. A list or a card is like in any other sheet: at its top a
+    /// drag down closes it, further down it scrolls. And the bar always does.
+    func testADragClosesTheMapFromAListNotFromTheMap() {
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
-        openMapFromMenu()
-        func pull(_ id: String, _ what: String) {
-            let frame = wait(id).frame, y = frame.minY + min(frame.height / 2, 60)
-            drag(from: CGPoint(x: frame.midX, y: y), to: CGPoint(x: frame.midX, y: min(y + 400, app.frame.maxY - 20)))
+        func pull(_ frame: CGRect, by way: CGFloat = 400) {
+            let y = frame.minY + min(frame.height / 2, 60)
+            drag(from: CGPoint(x: frame.midX, y: y), to: CGPoint(x: frame.midX, y: min(y + way, app.frame.maxY - 20)))
+        }
+        func assertClosed(_ what: String) {
+            XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5), "a drag down on \(what) at its top closes the map")
+            XCTAssertTrue(wait("book.web").exists, "to the page")
             sleep(1)
-            XCTAssertTrue(element(id).exists, "a drag down on \(what) leaves the map open")
         }
-        if pad {
-            choose("Wren Halloway")
-            // At the foot (11 inch upright) a drag down puts the card away.
-            if element("castmap.card").frame.minX > app.frame.midX { pull("castmap.card", "the card") }
+        for side in sides {
+            turn(side)
+            openMapFromMenu()
+            let picture = element("castmap.everyone").frame
+            drag(from: CGPoint(x: picture.midX, y: picture.minY + 40), to: CGPoint(x: picture.midX, y: picture.maxY - 30))
+            sleep(1)
+            XCTAssertTrue(element("castmap.everyone").exists, "a drag down on the map leaves it open, \(called(side))")
+            wait("castmap.fit").tap()
+            sleep(1)
+            if pad {
+                choose("Wren Halloway")
+                let card = element("castmap.card").frame
+                // At the foot (11 inch upright) a drag down puts only the card away.
+                if card.minX > app.frame.midX {
+                    pull(card)
+                    assertClosed("the card, \(called(side)),")
+                    openMapFromMenu()
+                } else {
+                    wait("castmap.card.close").tap()
+                }
+            }
+
+            // Further down it scrolls.
+            wait("castmap.list.open").tap()
+            let list = wait("castmap.list").frame
+            sleep(1)
+            drag(from: CGPoint(x: list.midX, y: list.minY + list.height * 0.7), to: CGPoint(x: list.midX, y: list.minY + list.height * 0.2))
+            sleep(2)
+            let tile = element("castmap.tile.The Halloways")
+            XCTAssertTrue(!tile.exists || tile.frame.minY < list.minY, "the list is scrolled")
+            pull(CGRect(x: list.minX, y: list.midY, width: list.width, height: 40), by: 90)
+            sleep(1)
+            XCTAssertTrue(element("castmap.list").exists, "further down a drag scrolls the list, \(called(side))")
+            back()
+            wait("castmap.list.open").tap()
+            wait("castmap.tile.The Halloways")
+            sleep(1)
+            pull(element("castmap.tile.The Halloways").frame)
+            assertClosed("the list, \(called(side)),")
+
+            openMapFromMenu()
+            wait("castmap.list.open").tap()
+            wait("castmap.tile.The Halloways").tap()
+            let row = wait("castmap.row.Corin Halloway")
+            sleep(1)
+            pull(row.frame)
+            assertClosed("a group, \(called(side)),")
+
+            openMapFromMenu()
+            let bar = app.navigationBars["Cast Map"].frame
+            drag(from: CGPoint(x: bar.minX + bar.width * 0.3, y: bar.midY), to: CGPoint(x: bar.minX + bar.width * 0.3, y: app.frame.height * 0.95))
+            assertClosed("the bar, \(called(side)),")
         }
-        wait("castmap.list.open").tap()
-        sleep(1)
-        pull("castmap.tile.The Halloways", "the list")
-        element("castmap.tile.The Halloways").tap()
-        sleep(1)
-        pull("castmap.row.Corin Halloway", "a group")
-        back()
-        back()
-        wait("castmap.everyone")
-        sleep(1)
-        let bar = app.navigationBars["Cast Map"].frame
-        drag(from: CGPoint(x: bar.minX + bar.width * 0.3, y: bar.midY), to: CGPoint(x: bar.minX + bar.width * 0.3, y: app.frame.height * 0.95))
-        XCTAssertTrue(element("castmap.everyone").waitForNonExistence(timeout: 5), "and from the bar it closes")
     }
 
     // Walks through it, with what they cost
@@ -860,12 +909,12 @@ final class PeopleTours: ScreenshotTests {
         let after = wait("castmap.name.The clerk").frame
         XCTAssertGreaterThan(hypot(after.midX - before.midX, after.midY - before.midY), 25, "moved from \(before) to \(after)")
         snap("walk-c-3-around")
-        wait("castmap.kind.enemy").tap()
+        kind("enemy").tap()
         wait("castmap.list.open").tap()
         sleep(1)
         XCTAssertFalse(element("castmap.row.Pim Aldergate").exists, "the list keeps the filter")
         snap("walk-c-4-list-enemies")
-        wait("castmap.kind.enemy").tap()
+        kind("enemy").tap()
         XCTAssertTrue(wait("castmap.tile.The Halloways").exists)
         sleep(1)
         snap("walk-c-5-list")

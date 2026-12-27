@@ -1063,8 +1063,8 @@ extension View {
     }
 }
 
-/// On what a page of the map shows under its bar: no drag on it pulls the sheet, also where a list or a
-/// card has nothing more to scroll. The bar is left to the sheet.
+/// Behind a drawn map: no drag on that pulls the sheet. A list or a card over it is let go of: at its top a
+/// drag down closes the sheet, as anywhere, and further down it scrolls.
 struct SheetHold: UIViewRepresentable {
     func makeUIView(context: Context) -> Holder { Holder() }
     func updateUIView(_ view: Holder, context: Context) {}
@@ -1095,7 +1095,15 @@ struct SheetHold: UIViewRepresentable {
 
         func letGo() { pan.view?.removeGestureRecognizer(pan) }
 
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { touch.location(in: self).y >= 0 }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard bounds.contains(touch.location(in: self)) else { return false }
+            var under = touch.view
+            while let view = under, view !== pan.view {
+                if view is UIScrollView { return view is CastScrollView }
+                under = view.superview
+            }
+            return true
+        }
 
         /// Sideways is the way back.
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
