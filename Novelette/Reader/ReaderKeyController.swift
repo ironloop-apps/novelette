@@ -127,8 +127,8 @@ class ReaderKeyController: UIViewController {
     @objc private func keyUp() { hideControls(); keyLine(forward: false) }
     @objc private func keyNextChapter() { Task { await model.next() } }
     @objc private func keyPreviousChapter() { Task { await model.previous() } }
-    @objc private func keyClose() { model.leave?() }
-    @objc private func keyFind() { find() }
+    @objc private func keyClose() { PerfProbe.shared.key("page close"); model.leave?() }
+    @objc private func keyFind() { PerfProbe.shared.key("page find"); find() }
     @objc private func keyFindNext() { finder.findNext() }
     @objc private func keyFindPrevious() { finder.findPrevious() }
     @objc private func keyContents() { model.showChapters = true }

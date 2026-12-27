@@ -11,7 +11,7 @@ import UserNotifications
 /// server side needs no change. The Expo project id comes from the server (or Settings →
 /// Notifications when it doesn't say), never from this repository.
 @main
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// The one app model, made at launch (also a background launch, as the SwiftUI App made it
     /// before) and shared by the scene's screens.
     var app: AppModel?
@@ -34,6 +34,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             MainActor.assumeIsolated { BackgroundRefresh.register() }
         }
         return true
+    }
+
+    /// Keys that are also in the system's own menus could come to nothing on an iPad: the first ⌘F in a book, ⌘W
+    /// while a chapter loads. What the pages do themselves is out of those menus, and Close has a taker that is
+    /// always there. The app changes them, not a page: they are there before any page is.
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .main else { return }
+        builder.remove(menu: .find)
+        // ⌘T, ⌘+ and ⌘-: for text one writes with styles, which there is none of here.
+        builder.remove(menu: .format)
+        guard builder.menu(for: .close) != nil else { return }
+        builder.replaceChildren(ofMenu: .close) { _ in
+            [UIKeyCommand(title: "Close", action: #selector(closeFront(_:)), input: "w", modifierFlags: .command)]
+        }
+    }
+
+    /// An open reader, or else what the system closes.
+    @objc private func closeFront(_ sender: Any?) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let closed = windows.contains { ($0 as? AppWindow)?.closeReader() == true }
+        PerfProbe.shared.key("menu Close: \(closed)")
+        if !closed, #available(iOS 26.0, *) {
+            UIApplication.shared.sendAction(#selector(UIResponder.performClose(_:)), to: nil, from: sender, for: nil)
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

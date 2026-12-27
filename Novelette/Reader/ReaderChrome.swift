@@ -54,7 +54,7 @@ final class ReaderCloseKeyController: UIViewController {
         return commands
     }
 
-    @objc private func keyClose() { close?() }
+    @objc private func keyClose() { PerfProbe.shared.key("loading close"); close?() }
 }
 
 /// The reader's controls as standard bars, shared by the chapter reader and the book reader:

@@ -383,10 +383,10 @@ final class LibraryViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
-        if collectionView.bounds.width != measuredWidth { openBarHeight = 0; updateHeaderHeight() }
+        if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
         // Corrected in the layout pass itself, before the frame is drawn: settled a turn of the
         // run loop later, the first frames at launch showed the grid off its top (seen on a phone).
-        if holding { settleNow() }
+        if holding { settleNow(force: holdForced) }
         updateMetricsProbe()
     }
 
@@ -756,8 +756,17 @@ final class LibraryViewController: UIViewController {
     private var readerScrolled = false
     /// The search field's height when fully out, as seen; what a part-folded field lacks.
     private var openFieldHeight: CGFloat = 0
-    /// iPad: the bar's height with its large title out, as seen at this width.
+    /// iPad: the bar's height with its large title out, as seen; the same whichever way it is held, and
+    /// another in a narrow window.
     private var openBarHeight: CGFloat = 0
+    private var openBarClass = UIUserInterfaceSizeClass.unspecified
+
+    private func noteBar() -> CGFloat {
+        let bar = navigationController?.navigationBar.bounds.height ?? 0
+        if openBarClass != traitCollection.horizontalSizeClass { (openBarClass, openBarHeight) = (traitCollection.horizontalSizeClass, 0) }
+        openBarHeight = max(openBarHeight, bar)
+        return bar
+    }
 
     /// Rests the grid at its true top, with the large title and the search field out, as a tap
     /// on the status bar would. Measured on the simulator: the space above the grid grows after
@@ -777,10 +786,12 @@ final class LibraryViewController: UIViewController {
     /// Keeps the grid at its top for a moment, through UIKit's later layout passes.
     private func holdAtTop(force: Bool = false) {
         guard force || !readerScrolled else { return }
+        // A shelf just switched to is still put at its very top as its header grows.
+        let forced = force || (holding && holdForced)
         settleUntil = Date().addingTimeInterval(0.8)
-        holdForced = force
-        settleNow(force: force)
-        settleAtTop(force: force)
+        holdForced = forced
+        settleNow(force: forced)
+        settleAtTop(force: forced)
     }
 
     /// Settles now and once more after this turn of the run loop.
@@ -806,8 +817,7 @@ final class LibraryViewController: UIViewController {
                 // An iPad's field is in the row of buttons and folds nothing: pulled for it, the shelf
                 // switched to rested 20 points low. There it is the large title that can be folded away.
                 if self.app.isPad, self.navigationItem.searchBarPlacement != .stacked {
-                    let bar = self.navigationController?.navigationBar.bounds.height ?? 0
-                    self.openBarHeight = max(self.openBarHeight, bar)
+                    let bar = self.noteBar()
                     if force, self.navigationItem.searchController?.isActive != true, self.openBarHeight - bar > 4 { top -= self.openBarHeight - bar }
                 } else if let field = self.navigationItem.searchController?.searchBar {
                     self.openFieldHeight = max(self.openFieldHeight, field.bounds.height)
@@ -969,6 +979,8 @@ final class LibraryViewController: UIViewController {
         guard new != shelf else { return }
         // Selecting belongs to the novels shelf; leaving it ends the selection.
         if isEditing { setEditing(false, animated: true) }
+        // As it is before the covers go: with none, the bar folds its title.
+        if app.isPad, navigationItem.searchBarPlacement != .stacked { _ = noteBar() }
         shelf = new
         let key = "shelf.\(new == .novels ? "novels" : "books")"
         PerfProbe.shared.begin(key)

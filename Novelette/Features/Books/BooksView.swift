@@ -4690,9 +4690,9 @@ final class BookWKWebView: WKWebView {
     @objc private func keyUp() { onKey?(.line(-1)) }
     @objc private func keyNextSection() { onKey?(.chapter(1)) }
     @objc private func keyPreviousSection() { onKey?(.chapter(-1)) }
-    @objc private func keyFind() { onKey?(.find) }
+    @objc private func keyFind() { PerfProbe.shared.key("book find"); onKey?(.find) }
     @objc private func keyEscape() { onKey?(.escape) }
-    @objc private func keyClose() { onKey?(.close) }
+    @objc private func keyClose() { PerfProbe.shared.key("book close"); onKey?(.close) }
 
     /// The page lays itself out from the screen's insets (env(safe-area-inset-*)), not the
     /// reader's bars: they come and go over the page and must not reflow the book.
@@ -4705,7 +4705,6 @@ final class BookWKWebView: WKWebView {
 
     override func buildMenu(with builder: UIMenuBuilder) {
         if builder.system == .main {
-            builder.remove(menu: .find)
             super.buildMenu(with: builder)
             return
         }
