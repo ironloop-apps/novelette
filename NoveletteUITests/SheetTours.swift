@@ -219,15 +219,13 @@ final class SheetTours: ScreenshotTests {
         drag(from: CGPoint(x: frame.midX, y: frame.midY - 100), to: CGPoint(x: frame.midX, y: frame.midY + 100))
         sleep(1)
         XCTAssertTrue(list.exists, "further down, a drag scrolls")
-        // Back up with short swipes, which may close it already; what counts is the drag at the top.
-        let top = app.buttons["Places and Things"]
-        for _ in 0..<12 where list.exists && !(top.exists && top.isHittable) { list.swipeDown(); usleep(400_000) }
-        if list.exists {
-            XCTAssertTrue(waitHittable(top), "back at its top")
-            sleep(1)
-            let bar = app.navigationBars["People"].frame
-            drag(from: CGPoint(x: bar.midX + 30, y: bar.maxY + 130), to: CGPoint(x: bar.midX + 30, y: app.frame.height * 0.97))
-        }
+        // Back up to where the first card is clear of the bar: a little further down it lies under the bar,
+        // and a drag still scrolls.
+        let first = element("people.map"), bar = app.navigationBars["People"].frame
+        for _ in 0..<12 where list.exists && !(first.exists && first.frame.minY >= bar.maxY) { list.swipeDown(); sleep(1) }
+        XCTAssertTrue(list.exists, "scrolling back up doesn't close it")
+        XCTAssertTrue(first.exists && first.frame.minY >= bar.maxY, "back at its top")
+        drag(from: CGPoint(x: bar.midX + 30, y: bar.maxY + 130), to: CGPoint(x: bar.midX + 30, y: app.frame.height * 0.97))
         XCTAssertTrue(list.waitForNonExistence(timeout: 5), "and at the top it closes")
     }
 
@@ -310,26 +308,38 @@ final class SheetTours: ScreenshotTests {
     func testBookPagePanelsUpright() throws { try bookPagePanels(.portrait) }
     func testBookPagePanelsOnItsSide() throws { try bookPagePanels(.landscapeLeft) }
 
+    func testBookPageToolsUpright() throws { try bookPageTools(.portrait) }
+    func testBookPageToolsOnItsSide() throws { try bookPageTools(.landscapeLeft) }
+
+    private func more(_ id: String, _ title: String) {
+        wait("bookdetail.more").tap()
+        // A menu's entries come without their identifiers; the page's own tools, under the menu, have
+        // the same names and theirs.
+        let entry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR (label == %@ AND identifier == '')", id, title)).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 6), "the page's menu has \(title)")
+        entry.tap()
+    }
+
     private func bookPagePanels(_ side: UIDeviceOrientation) throws {
         try needsPad()
         launch()
         openBookPage()
-        func more(_ id: String, _ title: String) {
-            wait("bookdetail.more").tap()
-            // A menu's entries come without their identifiers; the page's own tools, under the menu, have
-            // the same names and theirs.
-            let entry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR (label == %@ AND identifier == '')", id, title)).firstMatch
-            XCTAssertTrue(entry.waitForExistence(timeout: 6), "the page's menu has \(title)")
-            entry.tap()
-        }
         checkAll([
             Thing(title: "Contents", marker: "contents.nav-0", done: "contents.done") { self.wait("bookdetail.goto").tap() },
-            Thing(title: "Catch Up", marker: "catchup.list", done: "catchup.done") { more("book.catchUp", "Catch Up") },
-            Thing(title: "People", marker: "who.list", done: "who.done") { more("book.who", "People") },
-            Thing(title: "Cast Map", marker: "castmap.everyone", done: "castmap.done", top: false, full: true) { more("book.castMap", "Cast Map") },
-            Thing(title: "Ask", marker: "ask.field", done: "ask.done") { more("book.ask", "Ask") },
-            Thing(title: "My Theories", marker: "theories.field", done: "theories.done") { more("book.theories", "My Theories") },
-            Thing(title: "Find in Book", marker: "find.done", done: "find.done") { more("book.find", "Find in Book") },
+            Thing(title: "Catch Up", marker: "catchup.list", done: "catchup.done") { self.more("book.catchUp", "Catch Up") },
+            Thing(title: "People", marker: "who.list", done: "who.done") { self.more("book.who", "People") },
+            Thing(title: "Cast Map", marker: "castmap.everyone", done: "castmap.done", top: false, full: true) { self.more("book.castMap", "Cast Map") },
+        ], sides: [side])
+    }
+
+    private func bookPageTools(_ side: UIDeviceOrientation) throws {
+        try needsPad()
+        launch()
+        openBookPage()
+        checkAll([
+            Thing(title: "Ask", marker: "ask.field", done: "ask.done") { self.more("book.ask", "Ask") },
+            Thing(title: "My Theories", marker: "theories.field", done: "theories.done") { self.more("book.theories", "My Theories") },
+            Thing(title: "Find in Book", marker: "find.done", done: "find.done") { self.more("book.find", "Find in Book") },
         ], sides: [side])
         app.terminate()
         launch()
@@ -377,7 +387,10 @@ final class SheetTours: ScreenshotTests {
         ])
     }
 
-    func testBookShelfPanels() throws {
+    func testBookShelfPanelsUpright() throws { try bookShelfPanels(.portrait) }
+    func testBookShelfPanelsOnItsSide() throws { try bookShelfPanels(.landscapeLeft) }
+
+    private func bookShelfPanels(_ side: UIDeviceOrientation) throws {
         try needsPad()
         launch(["-aiBooks"])
         wait("library.shelf", 10)
@@ -388,7 +401,7 @@ final class SheetTours: ScreenshotTests {
             Thing(title: "Search Inside Books", marker: "find.done", done: "find.done") { self.scrollTo("shelf.tools.search", up: true).tap() },
             Thing(title: "Year in Books", marker: "year.done", done: "year.done") { self.scrollTo("shelf.tools.year", up: true).tap() },
             Thing(title: "The Glass Lantern", marker: "getsheet.done", done: "getsheet.done") { self.scrollTo("shelf.discover.101").tap() },
-        ])
+        ], sides: [side])
     }
 
     func testPractice() throws {

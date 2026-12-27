@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // How everything that opens over a page looks and closes. On iPhone nothing changes: half height or
 // full, as each asks. On iPad there are two sheets, both real ones in the middle of the window, so
@@ -146,26 +147,25 @@ private struct DragCloses: ViewModifier {
     }
 }
 
-/// The drag itself, on the popover's own view. The system has none for one that hangs from a word. Whatever scrolls under the finger
-/// has to be at its top, so that further down a drag only scrolls.
+/// The drag itself. The system has none for a popover that hangs from a word. It is followed from its touch,
+/// on the window: a recogniser on the popover's own view was never asked to begin, and that view is
+/// SwiftUI's to arrange.
 private struct PopoverDrag: UIViewRepresentable {
     let close: () -> Void
 
     func makeUIView(context: Context) -> Finder { Finder(close: close) }
-    func updateUIView(_ view: Finder, context: Context) { view.close = close }
+    func updateUIView(_ view: Finder, context: Context) { view.finger.close = close }
     static func dismantleUIView(_ view: Finder, coordinator: ()) { view.letGo() }
 
-    final class Finder: UIView, UIGestureRecognizerDelegate {
-        var close: () -> Void
-        private let pan = UIPanGestureRecognizer()
+    /// Lies behind what the popover shows, as large as that.
+    final class Finder: UIView {
+        let finger: PopoverFinger
 
         init(close: @escaping () -> Void) {
-            self.close = close
+            finger = PopoverFinger(close: close)
             super.init(frame: .zero)
             isUserInteractionEnabled = false
-            pan.addTarget(self, action: #selector(dragged(_:)))
-            pan.delegate = self
-            pan.cancelsTouchesInView = false
+            finger.card = self
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -173,44 +173,84 @@ private struct PopoverDrag: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             letGo()
-            guard window != nil else { return }
-            // The view of the controller this is shown by, which is all of the popover's content. Not asked
-            // whether something presented it: while it is on its way in, that isn't certain yet.
-            var root = superview
-            while let view = root, !(view.next is UIViewController) { root = view.superview }
-            root?.addGestureRecognizer(pan)
+            guard let window else { return }
+            window.addGestureRecognizer(finger)
+            PerfProbe.shared.record("popover.on.\(type(of: window))", 1)
         }
 
-        func letGo() { pan.view?.removeGestureRecognizer(pan) }
+        func letGo() { finger.view?.removeGestureRecognizer(finger) }
+    }
+}
 
-        override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard g === pan, let root = pan.view else { return super.gestureRecognizerShouldBegin(g) }
-            let closing = isClosing(in: root)
-            PerfProbe.shared.record("popover.drag", closing ? 1 : 0)
-            return closing
+/// Whatever scrolls under the finger has to be at its top as it comes down, so that further down a drag
+/// only scrolls.
+private final class PopoverFinger: UIGestureRecognizer {
+    var close: () -> Void
+    weak var card: UIView?
+    private var finger: UITouch?
+    private var start = CGPoint.zero
+    private var drag: CloseDrag?
+
+    init(close: @escaping () -> Void) {
+        self.close = close
+        super.init(target: nil, action: nil)
+    }
+
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+    override func reset() {
+        super.reset()
+        finger = nil
+        drag = nil
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard finger == nil, touches.count == 1, let touch = touches.first else { drag?.taken(); return }
+        finger = touch
+        start = touch.location(in: nil)
+        let closes = self.closes(from: touch)
+        // For the tours: what was touched, and whether a drag from there closes.
+        PerfProbe.shared.record("popover.touch.\(touch.view.map { String(describing: type(of: $0)) } ?? "nothing")", closes ? 1 : 0)
+        drag = closes ? CloseDrag(at: touch.timestamp) : nil
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger), var drag else { return }
+        let now = CACurrentMediaTime(), counted = drag.counts
+        // Each with its own time: a busy app is told of many at once.
+        for touch in event.coalescedTouches(for: finger) ?? [finger] {
+            let at = touch.location(in: nil)
+            drag.moved(dx: at.x - start.x, dy: at.y - start.y, at: touch.timestamp, now: now) { _, _ in true }
         }
+        if drag.counts, !counted { PerfProbe.shared.record("popover.drag", 1) }
+        self.drag = drag
+    }
 
-        private func isClosing(in root: UIView) -> Bool {
-            let speed = pan.velocity(in: root)
-            guard PageClose.isDown(dx: speed.x, dy: speed.y) else { return false }
-            var under = root.hitTest(pan.location(in: root), with: nil)
-            while let view = under, view !== root {
-                // A slider or a wheel has the finger to itself.
-                if view is UISlider || view is UIPickerView { return false }
-                if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
-                   scroll.contentOffset.y > 1 - scroll.adjustedContentInset.top { return false }
-                under = view.superview
-            }
-            return true
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        let closes = drag?.closes(at: finger.timestamp) == true
+        if drag?.counts == true { PerfProbe.shared.record("popover.close", closes ? 1 : 0) }
+        // Recognised, it keeps the button it was let go over from being pressed.
+        state = closes ? .recognized : .failed
+        if closes { close() }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+    private func closes(from touch: UITouch) -> Bool {
+        guard let card, card.bounds.contains(touch.location(in: card)) else { return false }
+        // Something that came up over the popover stands in the window beside it.
+        var top: UIView = card
+        while let next = top.superview, !(next is UIWindow) { top = next }
+        guard let touched = touch.view, touched.isDescendant(of: top) else { return false }
+        var under: UIView? = touched
+        while let view = under, view !== top {
+            // A slider or a wheel has the finger to itself.
+            if view is UISlider || view is UIPickerView { return false }
+            if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
+               scroll.contentOffset.y > 1 - scroll.adjustedContentInset.top { return false }
+            under = view.superview
         }
-
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-
-        @objc private func dragged(_ g: UIPanGestureRecognizer) {
-            guard g.state == .ended, let root = g.view else { return }
-            let closes = PageClose.commits(dy: g.translation(in: root).y, velocity: g.velocity(in: root).y)
-            PerfProbe.shared.record("popover.close", closes ? 1 : 0)
-            if closes { close() }
-        }
+        return true
     }
 }
