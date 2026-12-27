@@ -279,9 +279,8 @@ struct CastMapView: View {
             chosen = choice(of: restore, in: made.cast)
             closeUps = restore.chosenCloseUps(in: made.cast)
             // Before the map is there: it opens at that place rather than moving to it.
-            camera.start = restore.spot.map {
-                CastCamera.Spot(scale: CGFloat($0.scale), origin: CGPoint(x: $0.originX, y: $0.originY), view: CGSize(width: $0.viewWidth, height: $0.viewHeight), fit: $0.fit ?? WholeMap.Fit())
-            }
+            camera.start = restore.spot.map(CastCamera.Spot.init)
+            camera.back = restore.before.map(CastCamera.Spot.init)
         } else if let start = source.start {
             // The one asked for stands out on the whole map too, when Back leads there.
             if let i = made.place(of: start) { chosen = .person(i) } else { path = [] }
@@ -331,7 +330,7 @@ struct CastMapView: View {
         }
         // Not looked at since it was opened again on a step from it: still where it was to open.
         let spot = (camera.settled ?? camera.start).map { CastMapReturn.Spot($0) }
-        return CastMapReturn(spot: spot, chosen: choice, path: path.map(\.coreStep), closeUps: closeUps.filter { path.contains(.closeUp($0.key)) }, kinds: kinds)
+        return CastMapReturn(spot: spot, before: choice == nil ? nil : camera.back.map { CastMapReturn.Spot($0) }, chosen: choice, path: path.map(\.coreStep), closeUps: closeUps.filter { path.contains(.closeUp($0.key)) }, kinds: kinds)
     }
 
     /// Everybody at the same places, with the names in another size or with what came since. The last

@@ -403,7 +403,7 @@ final class PadLayoutTours: ScreenshotTests {
         XCTAssertTrue(first("castmap.name.").waitForExistence(timeout: 15))
         sleep(2)
         let who = element("castmap.name.Wren Halloway").frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: who.midX, dy: who.midY)).tap()
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: who.midX, dy: who.minY + 12)).tap()
         wait("castmap.card", 5)
         func measure(_ named: String) {
             let sheet = app.navigationBars.element(boundBy: app.navigationBars.count - 1).frame, card = wait("castmap.card", 5).frame
@@ -415,6 +415,7 @@ final class PadLayoutTours: ScreenshotTests {
         }
         bothSides("cast-map") { _, named in
             measure(named)
+            assertWrensPeopleAreClear(named)
             let search = wait("castmap.search").frame, whole = wait("castmap.fit").frame, map = element("castmap.everyone").frame
             XCTAssertLessThan(search.minX - map.minX, 80, "\(named): the search starts where the kinds of tie do")
             XCTAssertLessThan(map.maxX - whole.maxX, 40, "\(named): and its row goes to the other edge")

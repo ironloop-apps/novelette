@@ -360,6 +360,102 @@ struct WholeMap: Sendable {
     }
 }
 
+// MARK: Looking at somebody
+
+/// Where the map is looked at from: a point of it is on the screen at `origin` and `scale` times itself.
+struct MapSight: Equatable, Sendable {
+    typealias Point = MapShape.Point
+    typealias Size = MapShape.Size
+    typealias Rect = MapShape.Rect
+
+    var scale: Double
+    var origin: Point
+
+    /// Somebody chosen, or two for the line between them, and what there is to see of them.
+    struct Subject: Equatable, Sendable {
+        /// Places in the cast: whoever is chosen, and everybody they are tied to.
+        var chosen: [Int]
+        var tied: [Int] = []
+        /// Those of them on the page that is being read.
+        var here: Set<Int> = []
+        /// Their lines, with the size of what is written on each.
+        var lines: [Line] = []
+        struct Line: Equatable, Sendable { var a: Int, b: Int; var bend: Point; var word: Size }
+    }
+
+    /// The least share of the names that has to have room for everybody to be worth going so far out.
+    static let named = 0.6
+    /// Nor further out than this: the dots of a group run into each other.
+    static let least = 0.2
+    static let edge = 8.0
+
+    /// Everybody of `subject` with their names in the part of the window a card leaves free (`room`), moved
+    /// and further out than now only as far as that takes. With too many of them to be read like that: the
+    /// ones on this page; and if that is too much as well, whoever is chosen. `seen`: who it was made for.
+    static func showing(_ subject: Subject, on map: WholeMap, plates: WholeMap.Plates, levels: [Double?], room: Rect, from now: MapSight) -> (sight: MapSight, seen: [Int]) {
+        guard let first = subject.chosen.first, room.width > 2 * edge, room.height > 2 * edge, now.scale > 0 else { return (now, []) }
+        let all = subject.chosen + subject.tied, inside = Rect(x: room.x + edge, y: room.y + edge, width: room.width - 2 * edge, height: room.height - 2 * edge)
+        var tries = [all, subject.chosen + subject.tied.filter(subject.here.contains), subject.chosen]
+        if tries[1].count == all.count { tries.remove(at: 1) }
+        for (n, people) in tries.enumerated() {
+            let reach = Reach(people, of: subject, on: map, plates: plates)
+            var scale = now.scale
+            if !reach.fits(inside, at: scale) {
+                var low = 0.0, high = scale
+                for _ in 0..<30 { let k = (low + high) / 2; if reach.fits(inside, at: k) { low = k } else { high = k } }
+                scale = low
+            }
+            let last = n == tries.count - 1
+            func isWritten(_ i: Int) -> Bool { levels[i].map { $0 <= scale + 1e-6 } ?? false }
+            let readable = scale >= least && subject.chosen.allSatisfy(isWritten) && Double(people.filter(isWritten).count) >= named * Double(people.count)
+            // Nothing is gone out for that was to be seen from here already.
+            guard scale == now.scale || readable || last else { continue }
+            if last, !readable { scale = max(scale, min(now.scale, least)) }
+            // Whoever is chosen stays where they are on the screen, and gives way only as far as needed.
+            let at = map.places[first], ends = reach.ends(at: scale)
+            var origin = Point(x: now.origin.x + at.x * (now.scale - scale), y: now.origin.y + at.y * (now.scale - scale))
+            origin.x += shift(ends.minX + origin.x, ends.maxX + origin.x, into: inside.minX, inside.maxX)
+            origin.y += shift(ends.minY + origin.y, ends.maxY + origin.y, into: inside.minY, inside.maxY)
+            return (MapSight(scale: scale, origin: origin), people)
+        }
+        return (now, [])
+    }
+
+    private static func shift(_ from: Double, _ to: Double, into low: Double, _ high: Double) -> Double {
+        if to - from > high - low { return (low + high - from - to) / 2 }
+        return from < low ? low - from : to > high ? high - to : 0
+    }
+
+    /// How much room some people take, with their names, their lines and the words on those.
+    private struct Reach {
+        private var marks: [(at: Point, left: Double, up: Double, down: Double, radius: Double)] = []
+
+        init(_ people: [Int], of subject: Subject, on map: WholeMap, plates: WholeMap.Plates) {
+            for i in people { marks.append((map.places[i], plates.names[i].width / 2 + NameLevels.gap, 4, NameLevels.gap + plates.names[i].height, plates.radii[i])) }
+            let seen = Set(people)
+            for line in subject.lines where seen.contains(line.a) && seen.contains(line.b) {
+                for t in [0.25, 0.5, 0.75] {
+                    let word = t == 0.5 ? line.word : Size(width: 4, height: 4)
+                    marks.append((WholeMap.along(map.places[line.a], line.bend, map.places[line.b], t), word.width / 2, word.height / 2, word.height / 2, 0))
+                }
+            }
+        }
+
+        /// From the map's own corner.
+        func ends(at k: Double) -> Rect {
+            var (left, right, top, bottom) = (Double.infinity, -Double.infinity, Double.infinity, -Double.infinity)
+            for m in marks {
+                let r = m.radius * NameLevels.growth(k), half = max(m.left, r + 4)
+                left = min(left, m.at.x * k - half); right = max(right, m.at.x * k + half)
+                top = min(top, m.at.y * k - r - m.up); bottom = max(bottom, m.at.y * k + r + m.down)
+            }
+            return Rect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+
+        func fits(_ room: Rect, at k: Double) -> Bool { let e = ends(at: k); return e.width <= room.width && e.height <= room.height }
+    }
+}
+
 /// Which names are written at which zoom. A name has the same size on the screen at every zoom, and
 /// once it is there it stays while one goes nearer.
 enum NameLevels {

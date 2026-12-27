@@ -56,7 +56,7 @@ struct WholeMapPage: View {
         let covered = chosen == nil ? UIEdgeInsets.zero : beside ? UIEdgeInsets(top: 0, left: 0, bottom: 0, right: MapChosenCard.width + 12) : UIEdgeInsets(top: 0, left: 0, bottom: cardHeight, right: 0)
         return ZStack {
             WholeCanvas(picture: picture, look: look, camera: camera, chosen: chosen, page: page, surface: surface ?? Color(.systemGroupedBackground))
-            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), fit: picture.fit, camera: camera, covered: covered, chosen: chosenPlace(picture), still: reduceMotion,
+            CastScroll(size: CGSize(width: picture.map.size.width, height: picture.map.size.height), fit: picture.fit, camera: camera, covered: covered, aim: aim(picture, look), still: reduceMotion,
                        tapped: { tapped($0, picture, look) }, held: { held($0, picture, look) })
                 .accessibilityHidden(true)
             WholeNames(picture: picture, look: look, camera: camera, chosen: chosen, page: page, choose: { choose(.person($0)) }, open: open)
@@ -96,22 +96,21 @@ struct WholeMapPage: View {
         typing.wrappedValue = false
         switch picture.touched(p, look, camera) {
         case .person(let i)?:
-            return .now(place(i, picture)) { choose(.person(i)) }
+            return .now { choose(.person(i)) }
         case .tie(let i)?: return .later { choose(.tie(i)) }
         case .group(let g)?: return .later { open(g) }
         case nil: return .later { choose(nil) }
         }
     }
 
-    /// Somebody's dot and name on the map.
-    private func place(_ i: Int, _ picture: WholePicture) -> CGRect {
-        let at = picture.map.places[i]
-        return CGRect(x: at.x - 40, y: at.y - 15, width: 80, height: 60)
-    }
-
-    private func chosenPlace(_ picture: WholePicture) -> CGRect? {
-        guard case .person(let i)? = chosen, picture.map.places.indices.contains(i) else { return nil }
-        return place(i, picture)
+    /// Who is chosen and who is lit with them, to be seen beside the card.
+    private func aim(_ picture: WholePicture, _ look: MapLook) -> CastScrollView.Aim? {
+        guard let chosen, let subject = look.subject(picture, chosen: chosen, page: page) else { return nil }
+        let (map, plates, levels) = (picture.map, picture.plates, look.names)
+        return CastScrollView.Aim(choice: chosen, subject: subject) { room, now in
+            let (sight, seen) = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: now)
+            return seen.isEmpty ? nil : sight
+        }
     }
 
     private func held(_ p: CGPoint, _ picture: WholePicture, _ look: MapLook) -> CastScrollView.Held? {
@@ -139,8 +138,9 @@ struct WholeMapPage: View {
     private func found(_ i: Int) {
         query = ""
         typing.wrappedValue = false
+        let already = chosen == .person(i)
         choose(.person(i))
-        camera.fly(to: picture.raw.places[i])
+        camera.fly(to: picture.raw.places[i], chosen: already)
     }
 
     private var results: some View {
@@ -211,17 +211,18 @@ private struct WholeNames: View {
             let screen = CGRect(origin: .zero, size: space.size)
             if let spot = camera.settled {
                 ForEach(Array(picture.cast.people.enumerated()), id: \.offset) { i, person in
-                    let at = place(picture.map.places[i], spot), side = max(24, 2 * CGFloat(picture.radii[i]))
+                    let at = place(picture.map.places[i], spot)
                     if screen.contains(at) {
+                        let own = room(i, at, spot)
                         Color.clear
-                            .frame(width: side, height: side)
+                            .frame(width: own.width, height: own.height)
                             .accessibilityElement()
                             .accessibilityLabel(person.name)
                             .accessibilityValue(CastMapLogic.summary(of: i, in: picture.cast) + (page.contains(i) ? ", on this page" : ""))
                             .accessibilityAddTraits(chosen == .person(i) ? [.isButton, .isSelected] : .isButton)
                             .accessibilityAction { choose(i) }
                             .accessibilityIdentifier("castmap.name.\(person.name)")
-                            .position(at)
+                            .position(x: own.midX, y: own.midY)
                     }
                 }
                 ForEach(Array(picture.labels.enumerated()), id: \.offset) { i, label in
@@ -242,6 +243,13 @@ private struct WholeNames: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// The dot, and the name where it is written.
+    private func room(_ i: Int, _ at: CGPoint, _ spot: CastCamera.Spot) -> CGRect {
+        let side = max(24, 2 * CGFloat(picture.radii[i])), dot = CGRect(x: at.x - side / 2, y: at.y - side / 2, width: side, height: side)
+        guard CastDrawingStyle.shown(look.names[i], at: Double(spot.scale)) > 0 else { return dot }
+        return dot.union(NameLevels.rect(picture.sizes[i], under: MapShape.Point(x: Double(at.x), y: Double(at.y)), radius: picture.radii[i] * NameLevels.growth(Double(spot.scale))).cgRect)
     }
 
     private func place(_ p: MapShape.Point, _ spot: CastCamera.Spot) -> CGPoint {
