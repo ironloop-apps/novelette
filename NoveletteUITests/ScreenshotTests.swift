@@ -181,8 +181,9 @@ class ScreenshotTests: XCTestCase {
                 app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.3 : 0.7, dy: y))
                     .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.7 : 0.3, dy: y)))
             }
-            let x = e.frame.midX
-            return x > 0 && x < screen.width && e.isHittable
+            // The last points at the bottom are the system's, for going home: a tap there opens nothing.
+            let at = CGPoint(x: e.frame.midX, y: e.frame.midY)
+            return at.x > 0 && at.x < screen.width && at.y < screen.height - 24 && e.isHittable
         }
         var tries = 0
         if up { while !canTap() && tries < 16 { drag(high, low); tries += 1 } }
