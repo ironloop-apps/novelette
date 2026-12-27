@@ -19,7 +19,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         delegate?.app = app
         self.app = app
 
-        let window = UIWindow(windowScene: scene)
+        let window = AppWindow(windowScene: scene)
         // The tours can't put the app beside another one: they ask for a window as narrow as that.
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-uiTesting"), let i = arguments.firstIndex(of: "-windowWidth"), i + 1 < arguments.count, let width = Double(arguments[i + 1]) {
@@ -74,5 +74,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         app?.scenePhase = phase
         if phase == .background { app?.rememberOpenBook() }
         lock?.phaseChanged(to: phase)
+    }
+}
+
+/// ⌘W. From iOS 26 on it is the menu bar's Close and gets here before anybody's own shortcut for it, to
+/// close the window unless somebody on the way up from the page takes it: an open reader, also one that is
+/// still loading.
+final class AppWindow: UIWindow {
+    private var reader: ReaderHostingController? {
+        var top = rootViewController
+        while let next = top?.presentedViewController { top = next }
+        guard let reader = top as? ReaderHostingController, reader.isBare, !reader.isBeingDismissed else { return nil }
+        return reader
+    }
+
+    @available(iOS 26.0, *)
+    override func performClose(_ sender: Any?) { reader?.close?() }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if #available(iOS 26.0, *), action == #selector(performClose(_:)) { return reader != nil }
+        return super.canPerformAction(action, withSender: sender)
     }
 }

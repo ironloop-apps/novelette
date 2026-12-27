@@ -1738,7 +1738,7 @@ final class ReaderTours: ScreenshotTests {
     }
 
     /// The bar's scrubber moves through the chapter, in both modes, and leaves the controls showing.
-    /// An iPad keyboard: arrows and space through the pages, ⌘[ to close; tabs by number.
+    /// An iPad keyboard: arrows and space through the pages, ⌘[ or ⌘W to close; tabs by number.
     func testKeyboardTurnsPagesAndCloses() {
         launch(["-readerMode", "paged"])
         openFirstNovel()
@@ -1771,8 +1771,8 @@ final class ReaderTours: ScreenshotTests {
         app.typeKey(" ", modifierFlags: [])
         sleep(1)
         XCTAssertNotEqual(element("reader.anchor").label, top, "space scrolls on")
-        app.typeKey("[", modifierFlags: .command)
-        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 4), "Command-[ closes the scrolling reader | \(perf)")
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(element("reader.scroll").waitForNonExistence(timeout: 4), "Command-W closes the scrolling reader | \(perf)")
     }
 
     func testScrubberMovesThroughChapter() {
