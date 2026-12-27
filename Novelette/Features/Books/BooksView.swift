@@ -5669,35 +5669,6 @@ struct BookWebView: UIViewRepresentable {
 
 // MARK: Sheets
 
-struct HighlightSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let entry: WordbankEntry
-    let remove: () -> Void
-    @State private var copied = false
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("“\(entry.word)”").font(.title3)
-                HStack {
-                    Button { UIPasteboard.general.string = entry.word; copied = true } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        .glassButton()
-                        .sensoryFeedback(.success, trigger: copied)
-                    Button(role: .destructive) { remove(); dismiss() } label: { Label("Remove Highlight", systemImage: "trash") }
-                        .glassButton()
-                }
-                Spacer()
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .navigationTitle("Highlight")
-            .themedBackground()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("highlight.done") } }
-        }
-        .smallSheet([.fraction(0.3), .medium])
-    }
-}
-
 /// One still page for the book curl.
 final class SnapshotPage: UIViewController {
     private let image: UIImage

@@ -255,6 +255,34 @@ final class MomentTours: ScreenshotTests {
         snap("wordbank-03-in-the-novel")
     }
 
+    /// A long press on a highlight: shared, copied, noted, gone to or deleted. The note is on its row.
+    func testNoteOnAHighlight() {
+        launch(["-savedPassages"])
+        tab("Settings").tap()
+        scrollTo("settings.wordbank").tap()
+        wait("wordbank.kind").buttons["Highlights"].tap()
+        let row = wait("wordbank.entry.a cold teacup")
+        row.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Add Note"].waitForExistence(timeout: 5))
+        for item in ["Go to Page", "Share", "Copy", "Delete"] { XCTAssertTrue(app.buttons[item].exists, item) }
+        sleep(1)
+        snap("note-01-menu")
+        app.buttons["Add Note"].tap()
+        let field = wait("highlight.note")
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true { sleep(1); field.tap() }
+        field.typeText("Whose cup is it?")
+        sleep(1)
+        snap("note-02-sheet")
+        wait("highlight.done").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(wait("wordbank.entry.a cold teacup").label.contains("Whose cup is it?"), "on its row")
+        sleep(1)
+        snap("note-03-row")
+        element("wordbank.entry.the ink had not yet stopped smoking").press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Add Note"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Go to Page"].exists, "its page wasn't kept")
+    }
+
     /// The volume between isn't in the library: found, chosen, and its copies asked for. Nothing is
     /// downloaded before one of them is picked.
     func testGetTheNextVolume() {

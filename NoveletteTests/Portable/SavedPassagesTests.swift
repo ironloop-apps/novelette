@@ -64,6 +64,31 @@ final class SavedPassagesTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([WordbankEntry].self, from: now)[0].chapter, spot)
     }
 
+    // MARK: Sharing and notes
+
+    func testSharingOne() {
+        let quote = entry(" A quiet line. ", title: "Notes", book: "b1")
+        XCTAssertEqual(SavedPassages.shared(quote, author: "Ada Fenwick"), "“A quiet line.”\n— Notes, Ada Fenwick")
+        XCTAssertEqual(SavedPassages.shared(quote, author: " "), "“A quiet line.”\n— Notes")
+        XCTAssertEqual(SavedPassages.shared(entry("A quiet line"), author: "Ada"), "“A quiet line”")
+        var word = entry("burning", kind: .word, title: "Notes")
+        XCTAssertEqual(SavedPassages.shared(word, author: nil), "burning\n— Notes")
+        word.sentence = "The lamp was burning."
+        XCTAssertEqual(SavedPassages.shared(word, author: nil), "burning\n“The lamp was burning.”\n— Notes")
+        word.sentence = "Burning"
+        XCTAssertEqual(SavedPassages.shared(word, author: nil), "burning\n— Notes")
+    }
+
+    func testNotes() throws {
+        XCTAssertNil(SavedPassages.note(" \n"))
+        XCTAssertEqual(SavedPassages.note(" Ask Tom. \n"), "Ask Tom.")
+        var noted = entry("a line", title: "Notes")
+        noted.note = "Compare the storm"
+        XCTAssertEqual(SavedPassages.search("storm", in: [noted, entry("a line")]).count, 1, "found by the note")
+        XCTAssertFalse(SavedPassages.shared(noted, author: nil).contains("storm"), "one's own words aren't shared with the quote")
+        XCTAssertEqual(try JSONDecoder().decode(WordbankEntry.self, from: JSONEncoder().encode(noted)).note, "Compare the storm")
+    }
+
     // MARK: Opening one
 
     func testAPassageIsOnlyLookedAt() {

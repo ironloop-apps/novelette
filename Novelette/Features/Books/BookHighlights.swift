@@ -27,6 +27,7 @@ struct HighlightsInBook: View {
     @Environment(AppModel.self) private var app
     let highlights: BookHighlights
     let contents: [(title: String, resource: String?)]
+    @State private var noting: WordbankEntry?
 
     var body: some View {
         let list = SavedPassages.inOrder(app.wordbank.highlights(in: highlights.book), sections: highlights.sections)
@@ -41,8 +42,14 @@ struct HighlightsInBook: View {
             .swipeActions {
                 Button(role: .destructive) { highlights.remove(entry) } label: { Label("Delete", systemImage: "trash") }
             }
+            .contextMenu {
+                SavedMenu(entry: entry, open: here ? { open(entry) } : nil, note: { noting = entry }, delete: { highlights.remove(entry) })
+            }
             .accessibilityIdentifier("contents.highlight.\(entry.word)")
             .readerCards()
+        }
+        .sheet(item: $noting) { entry in
+            HighlightSheet(entry: entry, remove: { highlights.remove(entry) }, writes: true).environment(app)
         }
         .overlay {
             if list.isEmpty {
@@ -67,9 +74,99 @@ struct PassageRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("“\(entry.word)”").foregroundStyle(.primary).lineLimit(4)
+            if let note = entry.note {
+                Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.primary).lineLimit(3)
+            }
             if let line { Text(line).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// What a long press on something saved offers.
+struct SavedMenu: View {
+    @Environment(AppModel.self) private var app
+    let entry: WordbankEntry
+    /// Nil where there is no page to go to.
+    let open: (() -> Void)?
+    /// Only a highlight has a note.
+    var note: (() -> Void)? = nil
+    let delete: () -> Void
+
+    var body: some View {
+        if let open { Button(action: open) { Label("Go to Page", systemImage: "book") } }
+        ShareLink(item: SavedPassages.shared(entry, author: app.author(of: entry))) { Label("Share", systemImage: "square.and.arrow.up") }
+        Button { UIPasteboard.general.string = entry.word } label: { Label("Copy", systemImage: "doc.on.doc") }
+        if let note { Button(action: note) { Label(entry.note == nil ? "Add Note" : "Edit Note", systemImage: "note.text") } }
+        Divider()
+        Button(role: .destructive, action: delete) { Label("Delete", systemImage: "trash") }
+    }
+}
+
+/// One highlight: its words, the reader's note on them, and what can be done with it.
+struct HighlightSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    let entry: WordbankEntry
+    let remove: () -> Void
+    /// Opened to write the note.
+    var writes = false
+    @State private var note = ""
+    @State private var shown = false
+    @State private var copied = false
+    @FocusState private var writing: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    Section { Text("“\(entry.word)”").font(.title3).textSelection(.enabled) }
+                    Section("Note") {
+                        TextField("Add a Note", text: $note, axis: .vertical)
+                            .lineLimit(2...10)
+                            .focused($writing)
+                            .accessibilityIdentifier("highlight.note")
+                    }
+                    Section {
+                        ShareLink(item: SavedPassages.shared(entry, author: app.author(of: entry))) { Label("Share", systemImage: "square.and.arrow.up") }
+                            .accessibilityIdentifier("highlight.share")
+                        Button { UIPasteboard.general.string = entry.word; copied = true } label: {
+                            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        }
+                        .sensoryFeedback(.success, trigger: copied)
+                        .accessibilityIdentifier("highlight.copy")
+                        Button(role: .destructive) { remove(); dismiss() } label: { Label("Remove Highlight", systemImage: "trash") }
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("highlight.remove")
+                    }
+                }
+                .readerCards()
+            }
+            .navigationTitle("Highlight")
+            .themedBackground()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("highlight.done") } }
+        }
+        .smallSheet()
+        .onAppear {
+            guard !shown else { return }
+            (note, shown) = (entry.note ?? "", true)
+            if writes { writing = true }
+        }
+        // However it is closed, and before iOS may close the app.
+        .onDisappear(perform: keep)
+        .onChange(of: phase) { _, now in if now != .active { keep() } }
+    }
+
+    private func keep() { if shown { app.wordbank.setNote(note, on: entry.id) } }
+}
+
+extension AppModel {
+    /// Who wrote what an entry is from, as far as this device knows.
+    func author(of entry: WordbankEntry) -> String? {
+        if let id = entry.publicationId { return publications.first { $0.id == id }?.author }
+        return entry.chapter.flatMap { novelEntry($0.novelId).detail?.author }
     }
 }

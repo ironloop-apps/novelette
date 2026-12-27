@@ -20,6 +20,8 @@ struct WordbankEntry: Codable, Hashable, Identifiable {
     var createdAt: Date
     /// Saved in a web novel; absent in one saved by an older version, which kept only the title.
     var chapter: ChapterSpot? = nil
+    /// The reader's own words on a highlight.
+    var note: String? = nil
 
     /// Whether there is a page to go back to.
     var opens: Bool { chapter != nil || publicationId != nil && resourceId != nil }
@@ -77,12 +79,12 @@ enum SavedPassages {
         return order.compactMap { found[$0] }
     }
 
-    /// Those with every word of the search somewhere in them: the words, their sentence or their title.
+    /// Those with every word of the search somewhere in them: the words, their sentence, title or note.
     static func search(_ query: String, in list: [WordbankEntry]) -> [WordbankEntry] {
         let wanted = fold(query).split(whereSeparator: \.isWhitespace)
         guard !wanted.isEmpty else { return list }
         return list.filter { e in
-            let text = fold([e.word, e.lemma, e.sentence, e.publicationTitle, e.chapter?.title].compactMap { $0 }.joined(separator: "\n"))
+            let text = fold([e.word, e.lemma, e.sentence, e.publicationTitle, e.chapter?.title, e.note].compactMap { $0 }.joined(separator: "\n"))
             return wanted.allSatisfy(text.contains)
         }
     }
@@ -102,6 +104,24 @@ enum SavedPassages {
             if let named = contents.first(where: { $0.resource == sections[i] }) { return named.title }
         }
         return nil
+    }
+
+    /// One of them to send to somebody: the quote and where it is from. A word comes before its sentence.
+    static func shared(_ e: WordbankEntry, author: String?) -> String {
+        let words = e.word.trimmingCharacters(in: .whitespacesAndNewlines), sentence = e.sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = e.kind == .passage ? ["“\(words)”"] : [words]
+        if e.kind == .word, !sentence.isEmpty, fold(sentence) != fold(words) { lines.append("“\(sentence)”") }
+        if let title = title(e) {
+            let author = author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            lines.append("— " + (author.isEmpty ? title : "\(title), \(author)"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A note as it is kept: nil for one with nothing in it.
+    static func note(_ text: String) -> String? {
+        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? nil : note
     }
 
     private static func title(_ e: WordbankEntry) -> String? {

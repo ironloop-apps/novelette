@@ -41,6 +41,14 @@ final class Wordbank {
         onEdit?([id])
     }
 
+    /// Notes stay on this device, as the highlights do: nothing to send.
+    func setNote(_ note: String, on id: UUID) {
+        let kept = SavedPassages.note(note)
+        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].note != kept else { return }
+        entries[i].note = kept
+        save()
+    }
+
     func clear(kind: WordbankEntry.Kind) {
         let gone = entries.filter { $0.kind == kind }.map(\.id)
         entries.removeAll { $0.kind == kind }
@@ -71,7 +79,7 @@ final class Wordbank {
     /// Highlights are quotes, not cards.
     nonisolated static func quotes(_ list: [WordbankEntry]) -> String {
         list.map { e in
-            "“\(e.word.trimmingCharacters(in: .whitespacesAndNewlines))”" + (e.publicationTitle.map { "\n— \(flatten($0))" } ?? "")
+            "“\(e.word.trimmingCharacters(in: .whitespacesAndNewlines))”" + (e.publicationTitle.map { "\n— \(flatten($0))" } ?? "") + (e.note.map { "\nNote: \($0)" } ?? "")
         }.joined(separator: "\n\n")
     }
 

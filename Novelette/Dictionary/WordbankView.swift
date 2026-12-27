@@ -12,6 +12,7 @@ struct WordbankView: View {
     @State private var cannotOpen = false
     @State private var confirmClear = false
     @State private var practising = false
+    @State private var noting: WordbankEntry?
 
     private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
 
@@ -47,6 +48,9 @@ struct WordbankView: View {
             if app.ai.on(.wordPractice) { await app.practice.sync() }
         }
         .sheet(isPresented: $practising) { WordPracticeView().environment(app).smallSheet([.large]) }
+        .sheet(item: $noting) { entry in
+            HighlightSheet(entry: entry, remove: { app.wordbank.delete(entry.id) }, writes: true).environment(app)
+        }
         .topBar {
             Picker("Kind", selection: $kind) {
                 Text("Words").tag(WordbankEntry.Kind.word)
@@ -103,6 +107,10 @@ struct WordbankView: View {
         }
         .swipeActions {
             Button(role: .destructive) { app.wordbank.delete(entry.id) } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            SavedMenu(entry: entry, open: entry.opens ? { open(entry) } : nil, note: entry.kind == .passage ? { noting = entry } : nil,
+                      delete: { app.wordbank.delete(entry.id) })
         }
         .accessibilityIdentifier("wordbank.entry.\(entry.word)")
     }
