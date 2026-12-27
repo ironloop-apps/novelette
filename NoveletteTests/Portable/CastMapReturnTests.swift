@@ -23,6 +23,12 @@ final class CastMapReturnTests: XCTestCase {
         let middle = try XCTUnwrap(CastMapReturn.Spot(scale: 2, originX: -120, originY: -80, viewWidth: 800, viewHeight: 600).middle)
         XCTAssertEqual(middle.x, 260)
         XCTAssertEqual(middle.y, 190)
+        // Drawn out for an iPad on its side, it is still the same place of the map.
+        let wide = WholeMap.Fit(stretchX: 1.6, stretchY: 1, moveX: 30, moveY: -10), at = MapShape.Point(x: 320, y: 210), seen = wide.of(at)
+        let spot = CastMapReturn.Spot(scale: 2, originX: 400 - seen.x * 2, originY: 300 - seen.y * 2, viewWidth: 800, viewHeight: 600, fit: wide)
+        let back = try XCTUnwrap(spot.middle)
+        XCTAssertEqual(back.x, at.x, accuracy: 0.001); XCTAssertEqual(back.y, at.y, accuracy: 0.001)
+        XCTAssertEqual(try JSONDecoder().decode(CastMapReturn.Spot.self, from: JSONEncoder().encode(spot)), spot)
         XCTAssertNil(CastMapReturn.Spot(scale: 0, originX: 0, originY: 0, viewWidth: 800, viewHeight: 600).middle)
         XCTAssertNil(CastMapReturn.Spot(scale: 1.5, originX: 0, originY: 0, viewWidth: 0, viewHeight: 600).middle)
         XCTAssertNil(CastMapReturn.Spot(scale: 1.5, originX: 0, originY: 0, viewWidth: 800, viewHeight: -1).middle)

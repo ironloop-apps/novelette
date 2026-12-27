@@ -35,7 +35,7 @@ final class WholeMapTests: XCTestCase {
     }
 
     private func place(_ cast: Cast, kept: [String: WholeMap.Home] = [:], wide: Bool = false) -> WholeMap {
-        WholeMap.place(cast, groups: PeopleGroups.make(cast), kept: kept, aspect: WholeMap.aspect(wide: wide))
+        WholeMap.place(cast, groups: PeopleGroups.make(cast), kept: kept, aspect: wide ? 1 : 0.7)
     }
 
     /// The room a person has: the dot and the name under it.
@@ -66,6 +66,56 @@ final class WholeMapTests: XCTestCase {
             }
         }
         XCTAssertTrue(place(Cast(people: [], ties: [])).places.isEmpty)
+    }
+
+    private func plates(_ cast: Cast, _ map: WholeMap, _ scale: Double = 1) -> WholeMap.Plates {
+        let groups = PeopleGroups.make(cast)
+        return .init(names: cast.people.map { size($0.name, scale) }, radii: NameLevels.radii(cast),
+                     labels: map.areas.map { Size(width: Double(groups[$0.group].name.count) * 6.4 * scale + 4, height: 15 * scale) })
+    }
+
+    /// Everybody is on the screen with all of their name, also the ones at the edge, and the map uses
+    /// the room there is, whichever way the screen is held.
+    func testEverybodyAndTheirNamesFitTheWindow() {
+        let windows = [Size(width: 393, height: 610), Size(width: 375, height: 420), Size(width: 860, height: 1040), Size(width: 762, height: 980), Size(width: 1240, height: 740), Size(width: 320, height: 900)]
+        for n in [2, 3, 8, 25, 80, 200] {
+            let cast = cast(n), groups = PeopleGroups.make(cast)
+            for wide in [false, true] {
+                let map = WholeMap.place(cast, groups: groups, wide: wide) { self.plates(cast, $0) }
+                XCTAssertEqual(map.homes, WholeMap.place(cast, groups: groups, wide: wide) { self.plates(cast, $0) }.homes, "always the same choice")
+                XCTAssertEqual(map.places, WholeMap.place(cast, groups: groups, kept: map.homes, wide: wide) { self.plates(cast, $0) }.places, "and opened again")
+                for window in windows {
+                    for text in [1.0, 1.8] {
+                        let plates = plates(cast, map, text), seen = map.fitted(to: window, plates: plates), what = "\(n) people in \(window), text \(text)"
+                        let screen = Rect(x: 0, y: 0, width: window.width, height: window.height)
+                        func on(_ r: Rect) -> Bool { r.minX >= screen.minX - 0.01 && r.minY >= screen.minY - 0.01 && r.maxX <= screen.maxX + 0.01 && r.maxY <= screen.maxY + 0.01 }
+                        XCTAssertEqual(seen.map.size.width * seen.scale, window.width, accuracy: 0.01, what)
+                        XCTAssertEqual(seen.map.size.height * seen.scale, window.height, accuracy: 0.01, what)
+                        for i in map.places.indices {
+                            let at = zoomed(seen.map.places[i], seen.scale), r = plates.radii[i] * NameLevels.growth(seen.scale)
+                            XCTAssertTrue(on(NameLevels.rect(plates.names[i], under: at, radius: r)), "\(what): \(cast.people[i].name) is cut")
+                            XCTAssertTrue(on(Rect(centre: at, size: Size(width: 2 * r, height: 2 * r))), what)
+                            let back = seen.fit.undo(seen.map.places[i])
+                            XCTAssertEqual(back.x, map.places[i].x, accuracy: 0.001); XCTAssertEqual(back.y, map.places[i].y, accuracy: 0.001)
+                        }
+                        for (area, label) in zip(seen.map.areas, plates.labels) {
+                            let r = area.top.map { plates.radii[$0] }.max()! * NameLevels.growth(seen.scale)
+                            XCTAssertTrue(on(NameLevels.rect(label, over: zoomed(area.label, seen.scale), radius: r)), "\(what): a group's name is cut")
+                        }
+                        // Drawn out, nobody comes nearer to anybody.
+                        XCTAssertGreaterThanOrEqual(min(seen.fit.stretchX, seen.fit.stretchY), 1 - 1e-9, what)
+                        XCTAssertLessThanOrEqual(max(seen.fit.stretchX, seen.fit.stretchY), WholeMap.most + 1e-9, what)
+                    }
+                }
+            }
+        }
+        // As tall as an iPhone, not a band in the middle of it.
+        for n in [25, 80, 200] {
+            let cast = cast(n), map = WholeMap.place(cast, groups: PeopleGroups.make(cast), wide: false) { self.plates(cast, $0) }
+            let seen = map.fitted(to: windows[0], plates: plates(cast, map)), ys = seen.map.places.map { $0.y * seen.scale }
+            XCTAssertGreaterThan(ys.max()! - ys.min()!, windows[0].height * 0.8, "\(n) people")
+        }
+        XCTAssertEqual(place(cast(8)).fitted(to: Size(width: 0, height: 0), plates: plates(cast(8), place(cast(8)))).fit, WholeMap.Fit(), "no window yet")
     }
 
     func testPeopleWhoBelongTogetherStandTogether() {
@@ -110,6 +160,26 @@ final class WholeMapTests: XCTestCase {
         XCTAssertGreaterThan(seen, 500)
         XCTAssertGreaterThan(Double(stayed) / Double(seen), 0.95, "nearly everybody stays exactly where they were")
         XCTAssertLessThan(place(cast(120), kept: kept).size.height, place(cast(120)).size.height * 1.8, "and the map doesn't run away")
+    }
+
+    /// Grown chapter by chapter, which is how a reader comes to it, everybody is about as large on the
+    /// screen as on a map made at once.
+    func testAGrownMapFillsTheScreenToo() {
+        for wide in [false, true] {
+            for n in [25, 80] {
+                var kept: [String: WholeMap.Home] = [:], grown: WholeMap?
+                for section in 1...(n / 4 + 1) {
+                    let now = cast(n, sections: section), map = WholeMap.place(now, groups: PeopleGroups.make(now), kept: kept, wide: wide) { self.plates(now, $0) }
+                    (kept, grown) = (map.homes, map)
+                }
+                let all = cast(n), fresh = WholeMap.place(all, groups: PeopleGroups.make(all), wide: wide) { self.plates(all, $0) }
+                guard let grown else { return XCTFail("no map") }
+                for window in WholeMap.windows(wide: wide) {
+                    let a = grown.fitted(to: window, plates: plates(all, grown)).scale, b = fresh.fitted(to: window, plates: plates(all, fresh)).scale
+                    XCTAssertGreaterThan(a, b * 0.7, "\(n) people in \(window)")
+                }
+            }
+        }
     }
 
     /// What is kept of another edition, or of a cast that has gone, does no harm.
@@ -228,7 +298,7 @@ final class WholeMapTests: XCTestCase {
         for n in [25, 80, 200] {
             let start = Date()
             let cast = cast(n), groups = PeopleGroups.make(cast)
-            let map = WholeMap.place(cast, groups: groups, aspect: WholeMap.aspect(wide: true)), placed = Date()
+            let map = WholeMap.place(cast, groups: groups, aspect: 1), placed = Date()
             _ = NameLevels.levels(places: map.places, radii: NameLevels.radii(cast), names: cast.people.map { size($0.name, 1) }, order: NameLevels.order(cast), dots: Array(cast.people.indices))
             print("whole map of \(n): \(Int(placed.timeIntervalSince(start) * 1000)) ms, names \(Int(Date().timeIntervalSince(placed) * 1000)) ms")
             // Unoptimised here; the app's own build is many times faster.

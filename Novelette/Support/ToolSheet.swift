@@ -35,12 +35,60 @@ private struct ToolSheet: ViewModifier {
                     content.presentationDetents([.large]).presentationSizing(.form).presentationDragIndicator(.visible)
                 } else {
                     content.presentationDetents([.large]).presentationSizing(ToolSizing()).presentationDragIndicator(.visible)
+                        .background { SheetFill(size: CGSize(width: ToolSheetSize.width, height: ToolSheetSize.height)).accessibilityHidden(true) }
                 }
             } else {
                 content.presentationDetents([.large]).presentationDragIndicator(.visible)
             }
         }
         .closesByEscape()
+    }
+}
+
+/// The size again, said to the sheet itself. A sheet that comes after a popover from the same page (Ask,
+/// Mentions and the map from the card of a name) is given the system's small form instead of the size
+/// asked for with `presentationSizing`.
+struct SheetFill: UIViewRepresentable {
+    let size: CGSize
+
+    func makeUIView(context: Context) -> Filler { Filler() }
+    func updateUIView(_ view: Filler, context: Context) {
+        view.wanted = size
+        view.setNeedsLayout()
+    }
+
+    final class Filler: UIView {
+        var wanted = CGSize.zero
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // Not while the sheet is itself being laid out.
+            DispatchQueue.main.async { [weak self] in self?.fill() }
+        }
+
+        private func fill() {
+            guard let window, wanted.width > 0 else { return }
+            var next: UIResponder? = self
+            while let responder = next, !(responder is UIViewController) { next = responder.next }
+            guard var sheet = next as? UIViewController else { return }
+            while let parent = sheet.parent { sheet = parent }
+            guard sheet.presentingViewController != nil, sheet.modalPresentationStyle != .popover, !sheet.isBeingDismissed else { return }
+            // In a narrow window a sheet is as wide as that, and the size is right already where it was listened to.
+            let room = min(wanted.width, window.bounds.width - 60), width = sheet.view.bounds.width
+            guard width < room - 20, width < window.bounds.width - 1, sheet.preferredContentSize != wanted else { return }
+            sheet.preferredContentSize = wanted
+        }
     }
 }
 
