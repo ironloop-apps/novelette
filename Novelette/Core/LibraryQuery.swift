@@ -38,6 +38,8 @@ struct NovelShelfQuery: Equatable {
     var status = StatusFilter.any
     var source = ""
     var sourceExclude = false
+    /// Only those with chapters on this device.
+    var downloadedOnly = false
     /// Category id (or `uncategorized`) to include (+1) or exclude (-1).
     var categoryFilters: [Int: Int] = [:]
     var text = ""
@@ -45,11 +47,11 @@ struct NovelShelfQuery: Equatable {
     var oldestFirst = false
 
     var activeFilters: Int {
-        (update == .all ? 0 : 1) + (status == .any ? 0 : 1) + (source.isEmpty ? 0 : 1) + categoryFilters.count
+        (update == .all ? 0 : 1) + (status == .any ? 0 : 1) + (source.isEmpty ? 0 : 1) + (downloadedOnly ? 1 : 0) + categoryFilters.count
     }
 
     mutating func clearFilters() {
-        update = .all; status = .any; source = ""; sourceExclude = false; categoryFilters = [:]
+        update = .all; status = .any; source = ""; sourceExclude = false; downloadedOnly = false; categoryFilters = [:]
     }
 
     /// A category filter steps through include, exclude, then off.
@@ -61,8 +63,9 @@ struct NovelShelfQuery: Equatable {
         }
     }
 
-    func apply(to library: [LibraryNovel], sourceNames: [String: String] = [:]) -> [LibraryNovel] {
-        var list = library
+    /// `downloaded`: the novels with chapters on this device.
+    func apply(to library: [LibraryNovel], sourceNames: [String: String] = [:], downloaded: Set<String> = []) -> [LibraryNovel] {
+        var list = downloadedOnly ? library.filter { downloaded.contains($0.id) } : library
         if let category {
             list = list.filter { category == Self.uncategorized ? ($0.categoryIds ?? []).isEmpty : $0.categoryIds?.contains(category) == true }
         }
@@ -147,16 +150,24 @@ struct BookShelfQuery: Equatable {
     var view = ViewAs.books
     var reversed = false
     var source = ""
+    /// Only those on this device.
+    var downloadedOnly = false
+
+    var activeFilters: Int { (source.isEmpty ? 0 : 1) + (downloadedOnly ? 1 : 0) }
+
+    mutating func clearFilters() { source = ""; downloadedOnly = false }
 
     /// A titled shelf; the All Books view has one, untitled.
     struct Group: Equatable { let title: String; let books: [Publication] }
 
-    func shown(_ books: [Publication]) -> [Publication] {
+    /// `downloaded`: the books on this device.
+    func shown(_ books: [Publication], downloaded: Set<String> = []) -> [Publication] {
         var list = text.isEmpty ? books : books.filter {
             $0.title.localizedCaseInsensitiveContains(text) || ($0.author ?? "").localizedCaseInsensitiveContains(text)
                 || ($0.seriesTitle ?? "").localizedCaseInsensitiveContains(text)
         }
         if !source.isEmpty { list = list.filter { $0.source == source } }
+        if downloadedOnly { list = list.filter { downloaded.contains($0.id) } }
         func stamp(_ s: String?) -> Date { WireDate.parse(s) ?? .distantPast }
         func progress(_ b: Publication) -> Double { b.finished == true ? 1 : (b.totalProgression ?? 0) }
         let sorted: [Publication]
@@ -174,8 +185,8 @@ struct BookShelfQuery: Equatable {
     }
 
     /// The shelves to show, and (in the series view) how many books are left out for being in none.
-    func groups(_ books: [Publication]) -> (groups: [Group], loose: Int) {
-        let list = shown(books)
+    func groups(_ books: [Publication], downloaded: Set<String> = []) -> (groups: [Group], loose: Int) {
+        let list = shown(books, downloaded: downloaded)
         switch view {
         case .books:
             return ([Group(title: "", books: list)], 0)

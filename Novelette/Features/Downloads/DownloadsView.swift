@@ -32,12 +32,19 @@ struct DownloadsView: View {
         .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
+    private var keptNote: String {
+        let kept = app.library.filter { app.isKept($0.id) }.count
+        let whose = kept == 0 ? "For novels with Keep Next on This Device in their menu." : "For the \(kept == 1 ? "novel" : "\(kept) novels") with Keep Next on This Device."
+        return whose + " The next unread chapters are downloaded on Wi-Fi. Choosing fewer deletes nothing."
+    }
+
     var body: some View {
         // Worked out once per redraw, not once for every place it is read.
         let groups = self.groups
+        @Bindable var app = app
         return List {
             if app.downloads.pendingCount > 0 || !app.downloads.failed.isEmpty {
-                Section("Queue") {
+                Section {
                     if let active = app.downloads.active {
                         HStack {
                             ProgressView().controlSize(.small)
@@ -76,6 +83,10 @@ struct DownloadsView: View {
                     if !app.downloads.failed.isEmpty {
                         Button("Retry Failed") { app.downloads.retryFailed() }
                     }
+                } header: {
+                    Text("Queue")
+                } footer: {
+                    if app.downloads.pendingCount > 0 { Text(DownloadRules.stay) }
                 }
             }
             Section {
@@ -106,6 +117,16 @@ struct DownloadsView: View {
                 Text("Offline Chapters")
             } footer: {
                 Text(ByteCountFormatter.string(fromByteCount: diskSize, countStyle: .file) + " on this device")
+            }
+            Section {
+                Picker("Keep Next", selection: $app.keptCount) {
+                    ForEach(DownloadRules.keptChoices, id: \.self) { Text("\($0) Chapters").tag($0) }
+                }
+                .accessibilityIdentifier("downloads.keptCount")
+            } header: {
+                Text("Kept by Themselves")
+            } footer: {
+                Text(keptNote)
             }
             BookDownloadsSection()
             if !groups.isEmpty {

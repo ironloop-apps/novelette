@@ -117,6 +117,91 @@ final class LibraryTours: ScreenshotTests {
         snap("library-notice-after-reading")
     }
 
+    // MARK: On this device
+
+    private func downloadTen(of novel: String) {
+        wait("library.novel.\(novel)", 10).press(forDuration: 1.2)
+        let menu = menuItem(nil, "Download")
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        menu.tap()
+        let ten = menuItem(nil, "Next 10 Chapters")
+        XCTAssertTrue(ten.waitForExistence(timeout: 4))
+        ten.tap()
+    }
+
+    /// The covers show what is on this device, and one filter leaves only those, on both shelves.
+    func testDownloadedMarkAndFilter() {
+        launch()
+        downloadTen(of: "n-tide")
+        let said = wait("notice.text", 8).label
+        XCTAssertTrue(said.contains("Keep Novelette open until it's done"), said)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        let cover = element("library.novel.n-tide")
+        let here = expectation(for: NSPredicate(format: "label CONTAINS 'downloaded'"), evaluatedWith: cover)
+        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 15), .completed, cover.label)
+        XCTAssertFalse(element("library.novel.n-ember").label.contains("downloaded"))
+        XCTAssertTrue(element("library.downloads").waitForNonExistence(timeout: 15), "nothing is on its way any more")
+        eachWay("downloaded-mark") { named in XCTAssertTrue(cover.label.contains("downloaded"), named) }
+
+        openLibraryMenu("library.filter", "Filter")
+        let filter = menuItem("library.filter.downloaded", "Downloaded")
+        XCTAssertTrue(filter.waitForExistence(timeout: 4))
+        snap("library-filter-menu")
+        filter.tap()
+        sleep(1)
+        closeMenu()
+        XCTAssertTrue(element("library.novel.n-ember").waitForNonExistence(timeout: 5), "not on this device")
+        XCTAssertTrue(cover.exists)
+        eachWay("downloaded-only") { named in XCTAssertTrue(cover.exists, named) }
+        openLibraryMore()
+        app.buttons["Clear Filters"].tap()
+        XCTAssertTrue(element("library.novel.n-ember").waitForExistence(timeout: 5))
+
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1")
+        openLibraryMenu("library.filter.downloaded", "Downloaded")
+        sleep(1)
+        closeMenu()
+        XCTAssertTrue(app.staticTexts["No books are on this device."].waitForExistence(timeout: 5))
+        snap("library-no-books-here")
+        app.buttons["Clear Filters"].firstMatch.tap()
+        XCTAssertTrue(element("book.b-1").waitForExistence(timeout: 5))
+    }
+
+    /// While something is on its way the Library says how far it is, and leads to Downloads.
+    func testQueuePillAndKeptCount() {
+        launch(["-slowChapters"])
+        downloadTen(of: "n-tide")
+        let pill = wait("library.downloads", 8)
+        XCTAssertTrue(pill.label.contains("of 10"), pill.label)
+        eachWay("queue-pill") { named in
+            XCTAssertTrue(pill.exists && pill.isHittable, named)
+            XCTAssertLessThan(pill.frame.maxX, app.frame.width - 8, named)
+            XCTAssertFalse(pill.frame.intersects(element("library.category").frame), "\(named): beside the category, not on it")
+        }
+        app.segmentedControls.buttons["Books"].tap()
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), "on both shelves")
+        snap("library-queue-pill-books")
+        app.segmentedControls.buttons["Novels"].tap()
+        pill.tap()
+        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Keep Novelette open until it's done."].waitForExistence(timeout: 5))
+        eachWay("downloads") { named in XCTAssertTrue(app.buttons["Cancel All"].exists, named) }
+        app.buttons["Cancel All"].tap()
+        scrollTo("downloads.keptCount")
+        XCTAssertTrue(element("downloads.keptCount").label.contains("5") || app.staticTexts["5 Chapters"].exists || app.buttons["5 Chapters"].exists, "five, until chosen otherwise")
+        element("downloads.keptCount").tap()
+        let ten = menuItem(nil, "10 Chapters")
+        XCTAssertTrue(ten.waitForExistence(timeout: 4))
+        ten.tap()
+        sleep(1)
+        snap("library-kept-count")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5), "cancelled")
+        wait("library.novel.n-ember").press(forDuration: 1.2)
+        offers(["Keep Next 10 on This Device"], "Library")
+    }
+
     // MARK: Menus and search
 
     private func offers(_ titles: [String], _ named: String, file: StaticString = #filePath, line: UInt = #line) {

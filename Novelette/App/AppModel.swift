@@ -573,6 +573,7 @@ final class AppModel {
         self.blurNsfwCovers = defaults.object(forKey: "covers.blurNsfw") as? Bool ?? true
         // The tours download when they mean to.
         self.keepBooksOffline = defaults.object(forKey: "books.keepOffline") as? Bool ?? (!testing || arguments.contains("-keepOffline"))
+        self.keptCount = DownloadRules.kept(defaults.object(forKey: "downloads.keptCount") as? Int)
         self.gridColumns = defaults.object(forKey: "library.columns") as? Int ?? 3
         self.gridDensity = GridDensity(rawValue: defaults.string(forKey: "grid.density") ?? "") ?? .compact
         self.customColumnsPhone = defaults.object(forKey: "grid.custom.phone") as? Int ?? 3
@@ -588,6 +589,11 @@ final class AppModel {
         self.practice = WordPractice(api: api, store: store)
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
+        // Asked for in an open book, it is seen there.
+        books.onAsked = { [weak self] book in
+            guard let self, self.bookRequest == nil else { return }
+            self.say(DownloadRules.saidBook(book.title))
+        }
         outbox.onRefused = { [weak self] count in
             self?.say((count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
                 + " The server didn't take \(count == 1 ? "it" : "them").")
@@ -939,7 +945,15 @@ final class AppModel {
 
     // MARK: Kept on this device
 
-    static let keptCount = 5
+    /// How many of each: chosen in Downloads, for this device.
+    var keptCount: Int {
+        didSet {
+            guard keptCount != oldValue else { return }
+            defaults.set(keptCount, forKey: "downloads.keptCount")
+            keptSeen = [:]
+            keepAhead()
+        }
+    }
     /// Novels whose next unread chapters are downloaded to this device by themselves. The server's
     /// own auto-download only fills the server's cache.
     private(set) var keptNovels: Set<String>
@@ -954,7 +968,7 @@ final class AppModel {
         store.write(keptNovels.sorted(), key: "kept-novels")
         for id in ids { keptSeen[id] = nil }
         if on {
-            if !quietly { say("The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi.") }
+            if !quietly { say("The next \(keptCount) unread chapters are downloaded here by themselves, on Wi-Fi.") }
             keepAhead()
         }
     }
@@ -979,7 +993,7 @@ final class AppModel {
                 guard !list.isEmpty, keptNovels.contains(novel.id) else { continue }
                 keptSeen[novel.id] = state
                 // One that failed is missing too, and asked for again now.
-                downloads.enqueue(ReadMarks.missing(ofNext: Self.keptCount, in: list) {
+                downloads.enqueue(ReadMarks.missing(ofNext: keptCount, in: list) {
                     downloads.isDownloaded($0) || downloads.isQueued($0)
                 }, novelTitle: novel.title)
             }

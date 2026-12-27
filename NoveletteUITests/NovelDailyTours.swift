@@ -236,7 +236,7 @@ final class NovelDailyTours: ScreenshotTests {
         menuItem(nil, "Next 10 Chapters of Each").tap()
         let ask = app.alerts.matching(NSPredicate(format: "label CONTAINS '20 chapters of 2 novels'")).firstMatch
         XCTAssertTrue(ask.waitForExistence(timeout: 10), "one summary for both")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Keep the app open'")).firstMatch.exists, "and what it takes")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Keep Novelette open'")).firstMatch.exists, "and what it takes")
         snap("day-15-bulk-summary")
         ask.buttons["Download"].tap()
         XCTAssertTrue(waitHittable(wait("library.more", 5)))

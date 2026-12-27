@@ -32,6 +32,7 @@ final class LibraryViewController: UIViewController {
         static let sourceExclude = "library.filter.sourceExclude", categories = "library.filter.categories"
         static let bookSort = "books.sort", bookView = "books.view", bookSource = "books.filter.source"
         static let bookReversed = "books.sort.reversed"
+        static let downloaded = "library.filter.downloaded", bookDownloaded = "books.filter.downloaded"
     }
 
     private var novels: [LibraryNovel] = []
@@ -40,8 +41,8 @@ final class LibraryViewController: UIViewController {
     /// What each list was last worked out from: it is worked out again only when one of these changes.
     private var novelInputs: NovelInputs?
     private var bookInputs: BookInputs?
-    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery; var sources: [String: String] }
-    private struct BookInputs: Equatable { var books: [Publication]; var query: BookShelfQuery }
+    private struct NovelInputs: Equatable { var library: [LibraryNovel]; var query: NovelShelfQuery; var sources: [String: String]; var downloaded: Set<String> }
+    private struct BookInputs: Equatable { var books: [Publication]; var query: BookShelfQuery; var downloaded: Set<String> }
     private var downloaded: Set<String> = []
     private var downloadRevision = -1
     private var gridInputs: [AnyHashable] = []
@@ -117,12 +118,14 @@ final class LibraryViewController: UIViewController {
         novels.status = NovelShelfQuery.StatusFilter(rawValue: d.string(forKey: Keys.status) ?? "") ?? .any
         novels.source = d.string(forKey: Keys.source) ?? ""
         novels.sourceExclude = d.bool(forKey: Keys.sourceExclude)
+        novels.downloadedOnly = d.bool(forKey: Keys.downloaded)
         novels.categoryFilters = NovelShelfQuery.decodeFilters(d.string(forKey: Keys.categories) ?? "{}")
         novelQuery = novels
         var books = BookShelfQuery()
         books.sort = BookShelfQuery.Sort(rawValue: d.string(forKey: Keys.bookSort) ?? "") ?? .lastRead
         books.view = BookShelfQuery.ViewAs(rawValue: d.string(forKey: Keys.bookView) ?? "") ?? .books
         books.source = d.string(forKey: Keys.bookSource) ?? ""
+        books.downloadedOnly = d.bool(forKey: Keys.bookDownloaded)
         // Its own direction; until one is chosen, the one both shelves used to share.
         books.reversed = d.object(forKey: Keys.bookReversed) as? Bool ?? novels.oldestFirst
         bookQuery = books
@@ -246,7 +249,7 @@ final class LibraryViewController: UIViewController {
 
     /// The shelves' height in the header row: only on the Books shelf, and not while searching or filtering.
     private func shelvesHeight() -> CGFloat {
-        guard shelf == .books, bookQuery.text.isEmpty, bookQuery.source.isEmpty else { return 0 }
+        guard shelf == .books, bookQuery.text.isEmpty, bookQuery.activeFilters == 0 else { return 0 }
         return ShelfLayout.height(app.shelves, pad: app.roomy, traits: traitCollection)
     }
 
@@ -267,6 +270,11 @@ final class LibraryViewController: UIViewController {
         // The search controller holds its updater weakly; the page's view holds `search`.
 
         navigation.pushViewController(page, animated: true)
+    }
+
+    private func openDownloads() {
+        endSelecting()
+        navigation?.push(.downloads)
     }
 
     private func openBookPage(_ book: Publication) {
@@ -321,6 +329,7 @@ final class LibraryViewController: UIViewController {
             self.header = header
             header.onShelf = { [weak self] shelf in self?.switchShelf(to: shelf) }
             header.categoryItems = { [weak self] in self?.categoryMenuElements() ?? [] }
+            header.onDownloads = { [weak self] in self?.openDownloads() }
             header.attachShelves(self.shelvesHost.view)
             header.configure(self.headerContent())
         }
@@ -357,8 +366,15 @@ final class LibraryViewController: UIViewController {
                                                           withHorizontalFittingPriority: .required,
                                                           verticalFittingPriority: .fittingSizeLevel).height.rounded(.up)
         guard force || abs(height - headerHeight) > 0.5 else { return }
+        let grown = headerHeight > 0 ? height - headerHeight : 0
+        // Scrolled past it: the covers being looked at stay where they are.
+        let past = readerScrolled && collectionView.contentOffset.y + collectionView.adjustedContentInset.top > headerHeight
         headerHeight = height
         (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
+        if past, grown != 0, !force {
+            collectionView.layoutIfNeeded()
+            collectionView.contentOffset.y += grown
+        }
         // A header that grows or shrinks under a grid at its top (the Books shelves arriving
         // after launch, 79 to 887 points) left the grid part way down or the search field folded.
         holdAtTop()
@@ -456,6 +472,7 @@ final class LibraryViewController: UIViewController {
         withObservationTracking {
             _ = app.credentials
             _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
+            _ = app.downloads.place; _ = app.downloads.waiting; _ = app.books.jobs
             _ = app.sourceNames; _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush; _ = app.openAnswerFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
@@ -581,6 +598,7 @@ final class LibraryViewController: UIViewController {
         if new.update != old.update { defaults.set(new.update.rawValue, forKey: Keys.update) }
         if new.status != old.status { defaults.set(new.status.rawValue, forKey: Keys.status) }
         if new.source != old.source { defaults.set(new.source, forKey: Keys.source) }
+        if new.downloadedOnly != old.downloadedOnly { defaults.set(new.downloadedOnly, forKey: Keys.downloaded) }
         if new.sourceExclude != old.sourceExclude { defaults.set(new.sourceExclude, forKey: Keys.sourceExclude) }
         if new.categoryFilters != old.categoryFilters {
             defaults.set(NovelShelfQuery.encodeFilters(new.categoryFilters), forKey: Keys.categories)
@@ -593,6 +611,7 @@ final class LibraryViewController: UIViewController {
         if new.reversed != old.reversed { defaults.set(new.reversed, forKey: Keys.bookReversed) }
         if new.view != old.view { defaults.set(new.view.rawValue, forKey: Keys.bookView) }
         if new.source != old.source { defaults.set(new.source, forKey: Keys.bookSource) }
+        if new.downloadedOnly != old.downloadedOnly { defaults.set(new.downloadedOnly, forKey: Keys.bookDownloaded) }
     }
 
     // MARK: Refreshing
@@ -624,21 +643,28 @@ final class LibraryViewController: UIViewController {
     }
 
     private func updateNovels() {
-        let inputs = NovelInputs(library: app.library, query: novelQuery, sources: app.sourceNames)
+        if app.downloads.revision != downloadRevision {
+            downloadRevision = app.downloads.revision
+            downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
+        }
+        // A download changes the list only where it is about downloads.
+        let here = novelQuery.downloadedOnly ? downloaded : []
+        let inputs = NovelInputs(library: app.library, query: novelQuery, sources: app.sourceNames, downloaded: here)
         guard inputs != novelInputs else { return }
         novelInputs = inputs
         PerfProbe.shared.begin("library.update")
         let query = novelQuery, library = app.library, names = app.sourceNames
-        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library, sourceNames: names) }
+        novels = PerfProbe.shared.measure("library.compute") { query.apply(to: library, sourceNames: names, downloaded: here) }
         // Ends once the main thread is free again: the cost of the grid taking the change.
         DispatchQueue.main.async { PerfProbe.shared.end("library.update") }
     }
 
     private func updateBooks() {
-        let inputs = BookInputs(books: app.publications, query: bookQuery)
+        let here = bookQuery.downloadedOnly ? Set(app.books.installed.keys) : []
+        let inputs = BookInputs(books: app.publications, query: bookQuery, downloaded: here)
         guard inputs != bookInputs else { return }
         bookInputs = inputs
-        let shelves = bookQuery.groups(app.publications)
+        let shelves = bookQuery.groups(app.publications, downloaded: here)
         bookGroups = shelves.groups
         looseBooks = shelves.loose
     }
@@ -646,10 +672,6 @@ final class LibraryViewController: UIViewController {
     private func currentSections() -> [CoverGridSection] {
         switch shelf {
         case .novels:
-            if app.downloads.revision != downloadRevision {
-                downloadRevision = app.downloads.revision
-                downloaded = Set(app.store.downloadIndex().values.map(\.novelId))
-            }
             return [CoverGridSection(title: "", items: novels.map(novelItem))]
         case .books:
             let installed = app.books.installed
@@ -811,6 +833,7 @@ final class LibraryViewController: UIViewController {
                 + "Choose All Books under View As to see \(looseBooks == 1 ? "it" : "them")."
         }()
         return LibraryHeaderView.Content(shelf: shelf, category: shelf == .novels && !app.categories.isEmpty ? categoryTitle : nil,
+                                         pill: DownloadPill(place: app.downloads.place, waiting: app.downloads.waiting, books: app.books.coming),
                                          // Only once a fetch has failed: while the first fetch runs, the saved copy is just a head start.
                                          offline: app.showingCachedLibrary && app.libraryError != nil, note: note, shelves: shelvesHeight())
     }
@@ -855,8 +878,9 @@ final class LibraryViewController: UIViewController {
                     actions.append(.init(title: "Show All Novels") { [weak self] in self?.selectCategory(nil) })
                 }
                 emptyView.show(image: "line.3.horizontal.decrease.circle", title: "No Matches",
-                               text: novelQuery.category != nil && novelQuery.activeFilters == 0
-                                   ? "No novels in this category." : "No novels match the current filters.",
+                               text: novelQuery.category != nil && novelQuery.activeFilters == 0 ? "No novels in this category."
+                                   : novelQuery.downloadedOnly && novelQuery.activeFilters == 1 ? "No chapters of these novels are on this device."
+                                   : "No novels match the current filters.",
                                actions: actions)
             } else {
                 emptyView.hide()
@@ -872,10 +896,11 @@ final class LibraryViewController: UIViewController {
                                actions: failed ? [.init(title: "Try Again") { [weak self] in Task { await self?.app.loadPublications(force: true) } }] : [])
             } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.text.isEmpty {
                 showNoResults(bookQuery.text)
-            } else if bookGroups.allSatisfy(\.books.isEmpty) && !bookQuery.source.isEmpty {
-                // The chosen source has no books left: the filter is remembered, so say so.
-                emptyView.show(image: "line.3.horizontal.decrease.circle", title: "No Matches", text: "No books match the current filter.",
-                               actions: [.init(title: "Clear Filters") { [weak self] in self?.bookQuery.source = ""; self?.refresh(animated: true) }])
+            } else if bookGroups.allSatisfy(\.books.isEmpty) && bookQuery.activeFilters > 0 {
+                // The chosen source has no books left, or none is downloaded: the filter is remembered, so say so.
+                emptyView.show(image: "line.3.horizontal.decrease.circle", title: "No Matches",
+                               text: bookQuery.source.isEmpty ? "No books are on this device." : "No books match the current filter.",
+                               actions: [.init(title: "Clear Filters") { [weak self] in self?.bookQuery.clearFilters(); self?.refresh(animated: true) }])
             } else {
                 emptyView.hide()
             }
@@ -908,7 +933,7 @@ final class LibraryViewController: UIViewController {
 
     /// On iOS 26 the More button turns into a filter glyph while filters are on, as Aidoku's does.
     private func updateMoreButton() {
-        let filtering = shelf == .novels ? novelQuery.activeFilters > 0 : !bookQuery.source.isEmpty
+        let filtering = shelf == .novels ? novelQuery.activeFilters > 0 : bookQuery.activeFilters > 0
         if #available(iOS 26.0, *) {
             guard moreItem.isSelected != filtering else { return }
             moreItem.isSelected = filtering
@@ -1001,7 +1026,19 @@ final class LibraryViewController: UIViewController {
             }
             elements.append(UIMenu(options: .displayInline, children: children))
         } else {
-            elements.append(UIMenu(options: .displayInline, children: [bookSortMenu(), bookViewMenu(), bookSourceMenu()]))
+            var children: [UIMenuElement] = [bookSortMenu(), bookViewMenu(), bookSourceMenu(),
+                                             downloadedAction(bookQuery.downloadedOnly) { [weak self] in
+                                                 self?.bookQuery.downloadedOnly.toggle()
+                                                 self?.refresh(animated: true)
+                                                 self?.refreshOpenMenu()
+                                             }]
+            if bookQuery.activeFilters > 0 {
+                children.append(UIAction(title: "Clear Filters", image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { [weak self] _ in
+                    self?.bookQuery.clearFilters()
+                    self?.refresh(animated: true)
+                })
+            }
+            elements.append(UIMenu(options: .displayInline, children: children))
         }
         return elements
     }
@@ -1057,12 +1094,19 @@ final class LibraryViewController: UIViewController {
                       }])
     }
 
+    /// Only what is on this device, on either shelf.
+    private func downloadedAction(_ on: Bool, change: @escaping () -> Void) -> UIAction {
+        UIAction(title: "Downloaded", image: UIImage(systemName: "arrow.down.circle"), identifier: UIAction.Identifier("library.filter.downloaded"),
+                 attributes: .keepsMenuPresented, state: on ? .on : .off) { _ in change() }
+    }
+
     /// Filters keep the menu open while they are chosen, as in Aidoku; the open menu is redrawn
     /// after each so its checkmarks follow.
     private func filterMenu() -> UIMenu {
         var names: [String] = []
         if novelQuery.update != .all { names.append(novelQuery.update.rawValue) }
         if novelQuery.status != .any { names.append(novelQuery.status.rawValue) }
+        if novelQuery.downloadedOnly { names.append("Downloaded") }
         if !novelQuery.source.isEmpty { names.append(novelQuery.sourceExclude ? "Not \(app.sourceName(novelQuery.source))" : app.sourceName(novelQuery.source)) }
         if !novelQuery.categoryFilters.isEmpty { names.append("Categories") }
         let chapters = [NovelShelfQuery.UpdateFilter.updates, .caughtUp].map { filter in
@@ -1083,6 +1127,9 @@ final class LibraryViewController: UIViewController {
                       image: UIImage(systemName: "line.3.horizontal.decrease"), identifier: UIMenu.Identifier("library.filter"),
                       children: [UIMenu(title: "Chapters", options: .displayInline, children: chapters),
                                  UIMenu(title: "Status", options: .displayInline, children: status),
+                                 UIMenu(title: "On This Device", options: .displayInline, children: [
+                                     downloadedAction(novelQuery.downloadedOnly) { [weak self] in self?.changeFilter { $0.downloadedOnly.toggle() } },
+                                 ]),
                                  sourceFilterMenu(), categoryFilterMenu()])
     }
 
@@ -1276,7 +1323,7 @@ final class LibraryViewController: UIViewController {
             })
         }
         if picked.contains(where: { !app.isKept($0.id) }) {
-            settings.append(UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "ipad.and.arrow.forward")) { [weak self] _ in
+            settings.append(UIAction(title: "Keep Next \(app.keptCount) on This Device", image: UIImage(systemName: "ipad.and.arrow.forward")) { [weak self] _ in
                 self?.app.setKept(ids, true)
                 self?.endSelecting()
             })
@@ -1444,7 +1491,7 @@ final class LibraryViewController: UIViewController {
                 self.app.attempt { try await self.app.setNotify(novel.id, on) }
             },
             // To this device, and to the server's cache: two different things.
-            UIAction(title: "Keep Next \(AppModel.keptCount) on This Device", image: UIImage(systemName: "arrow.down.circle"),
+            UIAction(title: "Keep Next \(app.keptCount) on This Device", image: UIImage(systemName: "arrow.down.circle"),
                      state: app.isKept(novel.id) ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.app.setKept([novel.id], !self.app.isKept(novel.id))
@@ -1543,10 +1590,10 @@ final class LibraryViewController: UIViewController {
             guard plan.without == 0 else { return app.say(plan.error ?? "No chapters yet.") }
             let queue: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
-                self.app.say(DownloadQueue.said(self.app.start(plan)))
+                self.app.say(DownloadRules.said(self.app.start(plan)))
             }
-            guard plan.count > DownloadQueue.askAbove else { return queue() }
-            let alert = UIAlertController(title: "Download \(plan.count) chapters?", message: DownloadQueue.takesTime,
+            guard plan.count > DownloadRules.askAbove else { return queue() }
+            let alert = UIAlertController(title: "Download \(plan.count) chapters?", message: DownloadRules.takesTime,
                                           preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in queue() })
@@ -1575,12 +1622,13 @@ final class LibraryViewController: UIViewController {
         guard plan.count > 0 else {
             return app.say((["Nothing new to download."] + lines).joined(separator: " "))
         }
-        lines.append(DownloadQueue.takesTime)
+        lines.append(DownloadRules.takesTime)
         let alert = UIAlertController(title: "Download \(plan.count) \(plan.count == 1 ? "chapter" : "chapters") of \(some) \(some == 1 ? "novel" : "novels")?",
                                       message: lines.joined(separator: "\n\n"), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
-            self?.app.start(plan)
+            guard let self else { return }
+            self.app.say(DownloadRules.said(self.app.start(plan)))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         })
         presenter.present(alert, animated: true)

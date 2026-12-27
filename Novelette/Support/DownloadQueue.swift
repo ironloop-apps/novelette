@@ -46,13 +46,9 @@ final class DownloadQueue {
         return made
     }
 
-    /// More than this at once asks first.
-    static let askAbove = 100
-    /// Said before a large one. iOS gives an app that was left about half a minute.
-    static let takesTime = "They download one after another. Keep the app open and the screen on until they are done: iOS stops them soon after you leave, and they go on when you are back."
-    static func said(_ queued: Int) -> String {
-        queued == 0 ? "Nothing new to download" : "\(queued) \(queued == 1 ? "chapter" : "chapters") queued"
-    }
+    private var count = DownloadCount()
+    /// Which one of how many it is at; nil with nothing on its way.
+    var place: (at: Int, of: Int)? { count.place(pending: pendingCount) }
 
     var pendingCount: Int { queue.count + (active == nil ? 0 : 1) }
 
@@ -66,6 +62,7 @@ final class DownloadQueue {
         guard !new.isEmpty else { return 0 }
         let ids = Set(new.map(\.id))
         failed.removeAll { ids.contains($0.id) }
+        count.added(new.count, pending: pendingCount)
         queue += new.map { Job(id: $0.id, novelId: $0.novelId, title: $0.title, novelTitle: novelTitle, number: $0.number) }
         persist()
         resume()
@@ -125,12 +122,13 @@ final class DownloadQueue {
     /// How many were still to come.
     @discardableResult
     func cancel(novel id: String) -> Int {
-        let count = queue.filter { $0.novelId == id }.count + (active?.novelId == id ? 1 : 0)
+        let gone = queue.filter { $0.novelId == id }.count + (active?.novelId == id ? 1 : 0)
+        count.removed(gone)
         queue.removeAll { $0.novelId == id }
         failed.removeAll { $0.novelId == id }
         if active?.novelId == id { active = nil }
         persist()
-        return count
+        return gone
     }
 
     func dismissFailed(_ job: Job) { failed.removeAll { $0.id == job.id }; persist() }
@@ -303,6 +301,7 @@ final class DownloadQueue {
     }
 
     func retryFailed() {
+        count.added(failed.count, pending: pendingCount)
         queue += failed.map { var job = $0; job.tried = nil; return job }
         failed = []
         persist()

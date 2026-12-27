@@ -92,9 +92,16 @@ final class BookPackages {
 
     /// `unasked`: the book being read is kept by itself. One that fails is tried again another time,
     /// without a word.
+    /// The person asked for a book's download, which has just begun.
+    @ObservationIgnored var onAsked: ((Publication) -> Void)?
+
+    /// Those on their way.
+    var coming: Int { jobs.values.reduce(0) { $0 + ($1.failed == nil ? 1 : 0) } }
+
     func download(_ book: Publication, unasked: Bool = false) {
         if !unasked { decline(book.id, false) }
         guard tasks[book.id] == nil, let api else { return }
+        if !unasked { onAsked?(book) }
         jobs[book.id] = Job(done: 0, total: 1)
         tasks[book.id] = Task { [weak self] in
             await self?.run(book, api: api)

@@ -32,6 +32,24 @@ final class LibraryQueryTests: XCTestCase {
         XCTAssertEqual(ids(NovelShelfQuery(source: "a", sourceExclude: true)), ["tide"])
     }
 
+    func testOnlyWhatIsOnThisDevice() {
+        var query = NovelShelfQuery(downloadedOnly: true)
+        XCTAssertEqual(query.apply(to: library, downloaded: ["lamp", "tide", "gone"]).map(\.id), ["lamp", "tide"])
+        XCTAssertEqual(ids(query), [], "nothing is")
+        XCTAssertEqual(query.activeFilters, 1)
+        query.status = .completed
+        query.update = .updates
+        XCTAssertEqual(query.apply(to: library, downloaded: ["lamp", "tide"]).map(\.id), ["lamp"], "with the others")
+        query.clearFilters()
+        XCTAssertEqual(ids(query).count, 3)
+        let books = [book("a", source: "x"), book("b", source: "y")]
+        var shelf = BookShelfQuery(downloadedOnly: true)
+        XCTAssertEqual(shelf.groups(books, downloaded: ["b"]).groups.first?.books.map(\.id), ["b"])
+        XCTAssertEqual(shelf.activeFilters, 1)
+        shelf.clearFilters()
+        XCTAssertEqual(shelf.shown(books).count, 2)
+    }
+
     func testCategoryFiltersIncludeAndExclude() {
         var query = NovelShelfQuery()
         query.cycleCategoryFilter(2)

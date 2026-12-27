@@ -215,6 +215,7 @@ final class CoverCell: UICollectionViewCell {
     private let titleLabel = UILabel()
     private let badge = CountBadge()
     private let finishedMark = UIImageView()
+    private let offlineMark = UIImageView()
     private let progressTrack = UIView()
     private let progressFill = UIView()
     private var fillWidth: NSLayoutConstraint?
@@ -247,6 +248,9 @@ final class CoverCell: UICollectionViewCell {
         finishedMark.image = UIImage(systemName: "checkmark.circle.fill",
                                      withConfiguration: UIImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
         fitText()
+        // On this device: small, as in Apple's lists, in the corner that is free of the others.
+        offlineMark.image = UIImage(systemName: "arrow.down.circle.fill",
+                                    withConfiguration: UIImage.SymbolConfiguration(paletteColors: [.white, UIColor(white: 0, alpha: 0.55)]))
         finishedMark.layer.shadowColor = UIColor.black.cgColor
         finishedMark.layer.shadowOpacity = 0.3
         finishedMark.layer.shadowRadius = 2
@@ -263,10 +267,10 @@ final class CoverCell: UICollectionViewCell {
         dimView.alpha = 0
         check.isHidden = true
 
-        for v in [art, shade, titleLabel, progressTrack, progressFill, badge, finishedMark, highlightView, dimView, check] as [UIView] {
+        for v in [art, shade, titleLabel, progressTrack, progressFill, badge, offlineMark, finishedMark, highlightView, dimView, check] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
-        for v in [art, shade, titleLabel, progressTrack, badge, finishedMark, highlightView, dimView, check] as [UIView] {
+        for v in [art, shade, titleLabel, progressTrack, badge, offlineMark, finishedMark, highlightView, dimView, check] as [UIView] {
             contentView.addSubview(v)
         }
         func fill(_ v: UIView) -> [NSLayoutConstraint] {
@@ -286,6 +290,8 @@ final class CoverCell: UICollectionViewCell {
             progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
             badge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
             badge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
+            offlineMark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
+            offlineMark.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 5),
             finishedMark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
             finishedMark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
             check.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
@@ -306,6 +312,7 @@ final class CoverCell: UICollectionViewCell {
         titleLabel.numberOfLines = CoverRules.titleLines(large: large)
         shade.gradient.locations = large ? [0.25, 1] : [0.55, 1]
         finishedMark.preferredSymbolConfiguration = .init(pointSize: CountBadge.scaled(20, in: traitCollection), weight: .semibold)
+        offlineMark.preferredSymbolConfiguration = .init(pointSize: CountBadge.scaled(17, in: traitCollection), weight: .medium)
     }
 
     override func prepareForReuse() {
@@ -320,6 +327,7 @@ final class CoverCell: UICollectionViewCell {
         titleLabel.textColor = titleColor ?? .white
         art.show(item, api: api)
         badge.count = item.badge
+        offlineMark.isHidden = !item.offline
         finishedMark.isHidden = !item.finished
         progressTrack.isHidden = item.finished || item.progress == nil
         // A width constraint, so the fill sizes with the cover whenever that is laid out.
@@ -385,6 +393,8 @@ final class CoverListCell: UICollectionViewCell {
     private let detailLabel = UILabel()
     private let badge = CountBadge()
     private let finishedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+    private let offlineMark = UIImageView(image: UIImage(systemName: "arrow.down.circle.fill"))
+    private let detailRow = UIStackView()
     private let check = SelectionCheck()
     private var artLeading: NSLayoutConstraint?
     private var item: CoverGridItem?
@@ -403,6 +413,7 @@ final class CoverListCell: UICollectionViewCell {
         titleLabel.adjustsFontForContentSizeCategory = true
         detailLabel.font = .preferredFont(forTextStyle: .subheadline)
         detailLabel.adjustsFontForContentSizeCategory = true
+        offlineMark.preferredSymbolConfiguration = .init(textStyle: .footnote)
         detailLabel.textColor = .secondaryLabel
         finishedMark.tintColor = .systemGreen
         fitText()
@@ -411,7 +422,15 @@ final class CoverListCell: UICollectionViewCell {
         check.layer.shadowOpacity = 0
         check.ring = .tertiaryLabel
 
-        let text = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        // Before the detail, as in Apple's lists.
+        offlineMark.tintColor = .secondaryLabel
+        offlineMark.setContentHuggingPriority(.required, for: .horizontal)
+        offlineMark.setContentCompressionResistancePriority(.required, for: .horizontal)
+        detailRow.addArrangedSubview(offlineMark)
+        detailRow.addArrangedSubview(detailLabel)
+        detailRow.alignment = .firstBaseline
+        detailRow.spacing = 4
+        let text = UIStackView(arrangedSubviews: [titleLabel, detailRow])
         text.axis = .vertical
         text.spacing = CoverRules.textGap
         let trailing = UIStackView(arrangedSubviews: [badge, finishedMark])
@@ -460,7 +479,9 @@ final class CoverListCell: UICollectionViewCell {
         titleLabel.text = item.title
         titleLabel.textColor = titleColor ?? .label
         detailLabel.text = item.detail
+        offlineMark.isHidden = !item.offline
         detailLabel.isHidden = (item.detail ?? "").isEmpty
+        detailRow.isHidden = detailLabel.isHidden && !item.offline
         art.show(item, api: api)
         badge.count = item.badge
         finishedMark.isHidden = !item.finished

@@ -222,7 +222,7 @@ struct NovelDetailPage: View {
                     action.image = UIImage(systemName: "trash")
                 } else {
                     action = UIContextualAction(style: .normal, title: "Download") { _, _, done in
-                        app.downloads.enqueue([chapter], novelTitle: title); done(true)
+                        queue([chapter]); done(true)
                     }
                     action.image = UIImage(systemName: "arrow.down.circle")
                     action.backgroundColor = .systemIndigo
@@ -255,7 +255,7 @@ struct NovelDetailPage: View {
         .alert("Download \(asking.count) chapters?", isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             Button("Download") { [asking] in queue(asking) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(DownloadQueue.takesTime) }
+        } message: { Text(DownloadRules.takesTime) }
         .navigationTitle(title)
         .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -632,7 +632,7 @@ struct NovelDetailPage: View {
         if app.downloads.isDownloaded(chapter.id) {
             offline.append(UIAction(title: "Delete Download", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in app.downloads.delete([chapter]) })
         } else {
-            offline.append(UIAction(title: "Download", image: UIImage(systemName: "arrow.down.circle")) { _ in app.downloads.enqueue([chapter], novelTitle: title) })
+            offline.append(UIAction(title: "Download", image: UIImage(systemName: "arrow.down.circle")) { _ in queue([chapter]) })
         }
         offline.append(UIAction(title: "Download From Here", image: UIImage(systemName: "arrow.down.circle")) { _ in
             download(chaptersFrom(chapter))
@@ -767,7 +767,7 @@ struct NovelDetailPage: View {
                             app.attempt { try await app.setNotify(novelId, on) }
                         })) { Label("Notify New Chapters", systemImage: "bell") }
                         Toggle(isOn: Binding(get: { app.isKept(novelId) }, set: { on in app.setKept([novelId], on) })) {
-                            Label("Keep Next \(AppModel.keptCount) on This Device", systemImage: "arrow.down.circle")
+                            Label("Keep Next \(app.keptCount) on This Device", systemImage: "arrow.down.circle")
                         }
                         Toggle(isOn: Binding(get: { entry.autoDownloadNewChapters }, set: { on in
                             app.attempt { try await app.setAutoDownload(novelId, on) }
@@ -898,11 +898,11 @@ struct NovelDetailPage: View {
 
     private func download(_ list: [ChapterSummary]) {
         let new = list.filter { !app.downloads.isDownloaded($0.id) && !app.downloads.isQueued($0.id) }
-        if new.count > DownloadQueue.askAbove { asking = new } else { queue(new) }
+        if new.count > DownloadRules.askAbove { asking = new } else { queue(new) }
     }
 
     private func queue(_ list: [ChapterSummary]) {
-        app.say(DownloadQueue.said(app.downloads.enqueue(list, novelTitle: title)))
+        app.say(DownloadRules.said(app.downloads.enqueue(list, novelTitle: title)))
     }
 
     private func loadShelves() async {

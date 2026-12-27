@@ -11,6 +11,8 @@ final class LibraryHeaderView: UICollectionReusableView {
         var shelf: LibraryShelf
         /// The category on show, or nil for no category row.
         var category: String?
+        /// What is being downloaded, at the end of that row.
+        var pill: DownloadPill?
         var offline: Bool
         var note: String?
         /// Room for the AI shelves under the row (0 for none); the shelves are SwiftUI, sized ahead.
@@ -20,6 +22,8 @@ final class LibraryHeaderView: UICollectionReusableView {
     let shelfControl = UISegmentedControl(items: LibraryShelf.allCases.map(\.rawValue))
     let categoryButton = UIButton(configuration: .plain())
     private let categoryRow = UIView()
+    private let pill = PillButton(configuration: .tinted())
+    private var besidePill: NSLayoutConstraint?
     private let offlineLabel = UILabel()
     private let noteLabel = UILabel()
     /// Full width, unlike the row above: shelves scroll from edge to edge.
@@ -30,6 +34,7 @@ final class LibraryHeaderView: UICollectionReusableView {
     /// The category menu's items, built each time it opens, so its checkmarks are current and the
     /// menu is never replaced while it is open.
     var categoryItems: (() -> [UIMenuElement])?
+    var onDownloads: (() -> Void)?
 
     /// The shelf a new header starts on. UIKit puts a new header in the window before its
     /// registration configures it (traced at launch), so a header made with no selection showed
@@ -64,6 +69,26 @@ final class LibraryHeaderView: UICollectionReusableView {
         categoryButton.translatesAutoresizingMaskIntoConstraints = false
         categoryRow.addSubview(categoryButton)
 
+        pill.configuration?.cornerStyle = .capsule
+        pill.configuration?.imagePadding = 5
+        pill.configuration?.contentInsets = .init(top: 6, leading: 10, bottom: 6, trailing: 12)
+        pill.configuration?.preferredSymbolConfigurationForImage = .init(textStyle: .subheadline)
+        pill.configuration?.titleLineBreakMode = .byTruncatingTail
+        pill.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            // Digits of one width, so that it doesn't twitch as it counts.
+            attributes.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .medium))
+            return attributes
+        }
+        pill.addAction(UIAction { [weak self] _ in self?.onDownloads?() }, for: .touchUpInside)
+        pill.accessibilityIdentifier = "library.downloads"
+        pill.accessibilityHint = "Opens Downloads"
+        pill.isHidden = true
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        categoryRow.addSubview(pill)
+        besidePill = categoryButton.trailingAnchor.constraint(lessThanOrEqualTo: pill.leadingAnchor, constant: -12)
+
         offlineLabel.font = .preferredFont(forTextStyle: .caption1)
         offlineLabel.adjustsFontForContentSizeCategory = true
         offlineLabel.textColor = .secondaryLabel
@@ -92,6 +117,8 @@ final class LibraryHeaderView: UICollectionReusableView {
         categoryTop.priority = UILayoutPriority(rawValue: 749)
         let categoryBottom = categoryButton.bottomAnchor.constraint(lessThanOrEqualTo: categoryRow.bottomAnchor)
         categoryBottom.priority = UILayoutPriority(rawValue: 749)
+        let pillTop = pill.topAnchor.constraint(greaterThanOrEqualTo: categoryRow.topAnchor)
+        pillTop.priority = UILayoutPriority(rawValue: 749)
         shelvesSlot.translatesAutoresizingMaskIntoConstraints = false
         // Nothing drawn outside it while its height catches up with the shelves.
         shelvesSlot.clipsToBounds = true
@@ -113,6 +140,10 @@ final class LibraryHeaderView: UICollectionReusableView {
             categoryButton.leadingAnchor.constraint(equalTo: categoryRow.leadingAnchor),
             categoryButton.trailingAnchor.constraint(lessThanOrEqualTo: categoryRow.trailingAnchor),
             categoryButton.centerYAnchor.constraint(equalTo: categoryRow.centerYAnchor),
+            pill.trailingAnchor.constraint(equalTo: categoryRow.trailingAnchor),
+            pill.centerYAnchor.constraint(equalTo: categoryRow.centerYAnchor),
+            pill.leadingAnchor.constraint(greaterThanOrEqualTo: categoryRow.leadingAnchor),
+            pillTop,
         ])
     }
 
@@ -146,6 +177,8 @@ final class LibraryHeaderView: UICollectionReusableView {
     func invalidateTextSizes() {
         categoryButton.setNeedsUpdateConfiguration()
         categoryButton.invalidateIntrinsicContentSize()
+        pill.setNeedsUpdateConfiguration()
+        pill.invalidateIntrinsicContentSize()
     }
 
     func configure(_ content: Content) {
@@ -163,7 +196,15 @@ final class LibraryHeaderView: UICollectionReusableView {
                 shelfControl.layoutIfNeeded()
             }
         }
-        categoryRow.isHidden = content.category == nil
+        categoryRow.isHidden = content.category == nil && content.pill == nil
+        categoryButton.isHidden = content.category == nil
+        pill.isHidden = content.pill == nil
+        besidePill?.isActive = content.pill != nil
+        if let shown = content.pill {
+            pill.configuration?.title = shown.text
+            pill.configuration?.image = UIImage(systemName: shown.symbol)
+            pill.accessibilityLabel = shown.spoken
+        }
         categoryButton.configuration?.title = content.category
         offlineLabel.isHidden = !content.offline
         noteLabel.text = content.note
@@ -199,6 +240,13 @@ final class LibraryHeaderView: UICollectionReusableView {
             shelves.leadingAnchor.constraint(equalTo: shelvesSlot.leadingAnchor),
             shelves.trailingAnchor.constraint(equalTo: shelvesSlot.trailingAnchor),
         ])
+    }
+}
+
+/// Smaller to the eye than to the finger.
+private final class PillButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)
     }
 }
 

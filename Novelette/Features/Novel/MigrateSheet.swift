@@ -152,7 +152,7 @@ struct MigrateSheet: View {
             if done.text.isEmpty { onDone(done.target) } else { moved = done }
         } catch {
             // The results stay, to try again or pick another.
-            app.say("It couldn't be moved. " + ChapterTrouble.move(error))
+            app.say(ChapterTrouble.move(error))
         }
     }
 }

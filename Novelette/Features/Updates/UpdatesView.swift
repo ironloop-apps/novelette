@@ -116,7 +116,7 @@ struct UpdatesView: View {
     private func download(_ novel: NovelSummary) {
         Task {
             let plan = await app.planDownload([novel.id], ahead: Self.ahead)
-            app.say(plan.without > 0 ? plan.error ?? "No chapters yet" : DownloadQueue.said(app.start(plan)))
+            app.say(plan.without > 0 ? plan.error ?? "No chapters yet" : DownloadRules.said(app.start(plan)))
         }
     }
 
