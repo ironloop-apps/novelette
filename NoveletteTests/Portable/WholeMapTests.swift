@@ -118,6 +118,125 @@ final class WholeMapTests: XCTestCase {
         XCTAssertEqual(place(cast(8)).fitted(to: Size(width: 0, height: 0), plates: plates(cast(8), place(cast(8)))).fit, WholeMap.Fit(), "no window yet")
     }
 
+    // MARK: Looking at somebody
+
+    /// What the app makes of somebody chosen: their lines, and from which zoom each of theirs is named.
+    private func subject(_ chosen: [Int], _ cast: Cast, _ map: WholeMap, _ plates: WholeMap.Plates, here: Set<Int> = []) -> (MapSight.Subject, [Double?]) {
+        let ties = cast.ties.indices.filter { let t = cast.ties[$0]; return chosen.count == 1 ? t.a == chosen[0] || t.b == chosen[0] : chosen.contains(t.a) && chosen.contains(t.b) }
+        let tied = NameLevels.order(cast).filter { i in !chosen.contains(i) && ties.contains { cast.ties[$0].a == i || cast.ties[$0].b == i } }
+        let order = chosen + tied
+        let levels = NameLevels.levels(places: map.places, radii: plates.radii, names: plates.names, order: order, dots: order, leading: chosen.count)
+        return (.init(chosen: chosen, tied: tied, here: here, lines: ties.map { .init(a: cast.ties[$0].a, b: cast.ties[$0].b, bend: map.bends[$0], word: Size(width: 80, height: 15)) }), levels.people)
+    }
+
+    /// The dot and the name of somebody, where they are on the screen.
+    private func marks(_ i: Int, _ map: WholeMap, _ plates: WholeMap.Plates, _ sight: MapSight) -> [Rect] {
+        let at = Point(x: map.places[i].x * sight.scale + sight.origin.x, y: map.places[i].y * sight.scale + sight.origin.y), r = plates.radii[i] * NameLevels.growth(sight.scale)
+        return [Rect(centre: at, size: Size(width: 2 * r, height: 2 * r)), NameLevels.rect(plates.names[i], under: at, radius: r)]
+    }
+
+    private func isIn(_ room: Rect, _ r: Rect) -> Bool { r.minX >= room.minX - 0.01 && r.minY >= room.minY - 0.01 && r.maxX <= room.maxX + 0.01 && r.maxY <= room.maxY + 0.01 }
+
+    /// What a card leaves free of a window: beside it on a wide one, over it on another.
+    private func free(_ window: Size) -> Rect {
+        PageShape.cardBeside(width: window.width, card: 332) ? Rect(x: 0, y: 0, width: window.width - 332, height: window.height) : Rect(x: 0, y: 0, width: window.width, height: window.height - 210)
+    }
+
+    /// Whoever is chosen, wherever the map was: they and everybody they are tied to are clear of the card
+    /// with their names, and the map has not gone further than that takes.
+    func testTheChosenAndTheirsAreClearOfTheCard() {
+        let windows = [Size(width: 393, height: 610), Size(width: 375, height: 420), Size(width: 860, height: 1040), Size(width: 762, height: 980), Size(width: 1240, height: 740), Size(width: 320, height: 900)]
+        for n in [2, 3, 8, 25, 80, 200] {
+            let cast = cast(n), groups = PeopleGroups.make(cast)
+            for window in windows {
+                let raw = WholeMap.place(cast, groups: groups, wide: window.width > window.height) { self.plates(cast, $0) }
+                for text in [1.0, 1.7] {
+                    let plates = plates(cast, raw, text), (map, _, whole) = raw.fitted(to: window, plates: plates), room = free(window)
+                    var left = 0
+                    for i in cast.people.indices {
+                        let (subject, levels) = subject([i], cast, map, plates), all = [i] + subject.tied, at = map.places[i]
+                        let near = max(whole, 1.6)
+                        let starts = [MapSight(scale: whole, origin: Point(x: 0, y: 0)), MapSight(scale: near, origin: Point(x: window.width * 0.8 - at.x * near, y: window.height * 0.9 - at.y * near))]
+                        for now in starts {
+                            let what = "\(cast.people[i].name) of \(n) in \(window), text \(text), from \(now.scale)"
+                            let (sight, seen) = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: now)
+                            XCTAssertLessThanOrEqual(sight.scale, now.scale, "\(what): never nearer")
+                            XCTAssertTrue(seen.contains(i), what)
+                            for person in seen { for r in marks(person, map, plates, sight) { XCTAssertTrue(isIn(room, r), "\(what): \(cast.people[person].name) is under the card or cut") } }
+                            if seen.count < all.count { left += 1 }
+                            if now.scale == near, seen.count == all.count, sight.scale < now.scale {
+                                // A little nearer, and they would not all fit.
+                                let k = sight.scale * 1.03, rects = all.flatMap { marks($0, map, plates, MapSight(scale: k, origin: Point(x: 0, y: 0))) }
+                                let ends = subject.lines.flatMap { line in [0.25, 0.5, 0.75].map { t -> Rect in
+                                    let p = WholeMap.along(map.places[line.a], line.bend, map.places[line.b], t)
+                                    return Rect(centre: zoomed(p, k), size: t == 0.5 ? line.word : Size(width: 4, height: 4))
+                                } } + rects
+                                let wide = ends.map(\.maxX).max()! - ends.map(\.minX).min()!, tall = ends.map(\.maxY).max()! - ends.map(\.minY).min()!
+                                XCTAssertTrue(wide > room.width - 2 * MapSight.edge - 14 || tall > room.height - 2 * MapSight.edge - 14, "\(what): further out than needed")
+                            }
+                            // Asked again from there, nothing moves.
+                            let again = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: sight).sight
+                            XCTAssertEqual(again.scale, sight.scale, accuracy: 1e-6, what)
+                            XCTAssertEqual(again.origin.x, sight.origin.x, accuracy: 0.01, what); XCTAssertEqual(again.origin.y, sight.origin.y, accuracy: 0.01, what)
+                        }
+                    }
+                    // On a small screen, or among two hundred, a few have too many to be read at once.
+                    if text == 1, n <= 80, window.width > 700 { XCTAssertEqual(left, 0, "\(n) people in \(window)") }
+                    XCTAssertLessThanOrEqual(Double(left), Double(2 * n) * 0.25, "\(n) people in \(window), text \(text)")
+                }
+            }
+        }
+    }
+
+    /// Everybody of theirs is well clear already: the map stays exactly where it is.
+    func testNothingMovesThatNeedNot() {
+        let cast = cast(8), map = place(cast), plates = plates(cast, map), room = Rect(x: 0, y: 0, width: 900, height: 1200)
+        let (subject, levels) = subject([0], cast, map, plates), now = MapSight(scale: 1, origin: Point(x: 60, y: 70))
+        XCTAssertEqual(MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: now).sight, now)
+        // Only the way that is needed, and no more of it than that.
+        let pushed = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: MapSight(scale: 1, origin: Point(x: 60, y: 2000))).sight
+        XCTAssertEqual(pushed.scale, 1); XCTAssertEqual(pushed.origin.x, 60)
+        let lowest = ([0] + subject.tied).flatMap { marks($0, map, plates, pushed) }.map(\.maxY).max()!
+        XCTAssertEqual(lowest, room.maxY - MapSight.edge, accuracy: 0.5)
+    }
+
+    /// Somebody tied to a hundred and twenty: on a phone those of this page, and never without them.
+    func testTooManyToBeRead() {
+        let names = ["Wren Halloway"] + (1...120).map { "Ferryman Number \($0)" }
+        let edges = names.dropFirst().map { PublicationRelations.Edge(a: names[0], b: $0, kind: "ally") }
+        let cast = CastMapLogic.cast(relations: PublicationRelations(upto: 1, edges: edges),
+                                     who: PublicationWho(upto: 1, items: names.map { .init(name: $0, description: "", mentions: $0 == names[0] ? 90 : 2, kind: "person") }))
+        let window = Size(width: 393, height: 610), raw = WholeMap.place(cast, groups: PeopleGroups.make(cast), wide: false) { self.plates(cast, $0) }
+        let plates = plates(cast, raw), (map, _, whole) = raw.fitted(to: window, plates: plates), room = free(window), now = MapSight(scale: whole, origin: Point(x: 0, y: 0))
+        let wren = cast.people.firstIndex { $0.name == names[0] }!
+        // Two of this page who stand near her.
+        let near = cast.people.indices.filter { $0 != wren }.sorted { hypot(map.places[$0].x - map.places[wren].x, map.places[$0].y - map.places[wren].y) < hypot(map.places[$1].x - map.places[wren].x, map.places[$1].y - map.places[wren].y) }
+        for page in [Set(near.prefix(2)), []] {
+            let (subject, levels) = subject([wren], cast, map, plates, here: page)
+            let (sight, seen) = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: now)
+            XCTAssertEqual(Set(seen), page.union([wren]), "not all of them")
+            XCTAssertGreaterThanOrEqual(sight.scale, min(whole, MapSight.least))
+            for person in seen { for r in marks(person, map, plates, sight) { XCTAssertTrue(isIn(room, r), cast.people[person].name) } }
+        }
+    }
+
+    /// The line between two: both of its ends. And a card over nearly everything moves nothing.
+    func testALineAndNoRoom() {
+        let cast = cast(25), window = Size(width: 393, height: 610), raw = WholeMap.place(cast, groups: PeopleGroups.make(cast), wide: false) { self.plates(cast, $0) }
+        let plates = plates(cast, raw), (map, _, whole) = raw.fitted(to: window, plates: plates), now = MapSight(scale: whole, origin: Point(x: 0, y: 0))
+        for tie in cast.ties {
+            let (subject, levels) = subject([tie.a, tie.b], cast, map, plates)
+            let (sight, seen) = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: free(window), from: now)
+            XCTAssertEqual(seen, [tie.a, tie.b])
+            for person in seen { for r in marks(person, map, plates, sight) { XCTAssertTrue(isIn(free(window), r), cast.people[person].name) } }
+        }
+        let (subject, levels) = subject([0], cast, map, plates)
+        for room in [Rect(x: 0, y: 0, width: 393, height: 10), Rect(x: 0, y: 0, width: 0, height: 610), Rect(x: 0, y: 0, width: 393, height: -40)] {
+            let none = MapSight.showing(subject, on: map, plates: plates, levels: levels, room: room, from: now)
+            XCTAssertEqual(none.sight, now); XCTAssertTrue(none.seen.isEmpty)
+        }
+    }
+
     func testPeopleWhoBelongTogetherStandTogether() {
         let cast = cast(80), map = place(cast), groups = PeopleGroups.make(cast)
         func away(_ a: Int, _ b: Int) -> Double { hypot(map.places[a].x - map.places[b].x, map.places[a].y - map.places[b].y) }

@@ -36,7 +36,7 @@ struct WholePicture: Sendable {
     /// As this window shows it (`fitted`), and how that comes from `raw`.
     private(set) var map: WholeMap
     private(set) var fit = WholeMap.Fit()
-    private let plates: WholeMap.Plates
+    let plates: WholeMap.Plates
     let groups: [PeopleGroup]
     let groupOf: [Int?]
     let letters: MapLetters
@@ -197,6 +197,22 @@ struct MapLook {
         var tops = [Double?](repeating: nil, count: picture.labels.count)
         for (i, level) in zip(labelled, levels.labels) { tops[i] = level }
         labels = tops
+    }
+}
+
+extension MapLook {
+    /// nil: they are not on this map.
+    func subject(_ picture: WholePicture, chosen: MapChoice, page: Set<Int>) -> MapSight.Subject? {
+        let ties = picture.cast.ties, words = Dictionary(self.words.map { ($0.tie, $0.size) }, uniquingKeysWith: { a, _ in a })
+        let lines = mine.map { MapSight.Subject.Line(a: ties[$0].a, b: ties[$0].b, bend: picture.map.bends[$0], word: words[$0] ?? MapShape.Size(width: 4, height: 4)) }
+        switch chosen {
+        case .person(let i):
+            guard bright.indices.contains(i) else { return nil }
+            return MapSight.Subject(chosen: [i], tied: bright.indices.filter { bright[$0] && $0 != i }, here: page, lines: lines)
+        case .tie(let i):
+            guard ties.indices.contains(i) else { return nil }
+            return MapSight.Subject(chosen: [ties[i].a, ties[i].b], here: page, lines: lines)
+        }
     }
 }
 
@@ -396,17 +412,25 @@ final class CastCamera {
     fileprivate(set) var settled: Spot?
     /// Where to open, instead of on the whole map: as it was left. Taken by the first layout.
     @ObservationIgnored var start: Spot?
+    /// Where the map was before somebody was chosen: closing their card goes back there.
+    @ObservationIgnored var back: Spot?
     @ObservationIgnored fileprivate weak var view: CastScrollView?
 
     func onScreen(_ p: MapShape.Point) -> CGPoint { CGPoint(x: CGFloat(p.x) * scale + origin.x, y: CGFloat(p.y) * scale + origin.y) }
     /// The whole map again.
     func fit() { view?.fit() }
     func zoom(by factor: CGFloat) { view?.zoom(by: factor) }
-    /// To somebody, near enough to read the names around them. Here and below as the map is laid out,
-    /// not as one window shows it.
-    func fly(to p: MapShape.Point) { view?.fly(to: p) }
+    /// To somebody, near enough to read the names around them; `chosen`: they are already, so no choice
+    /// follows. Here and below as the map is laid out, not as one window shows it.
+    func fly(to p: MapShape.Point, chosen: Bool = false) { view?.find(p, chosen: chosen) }
     /// To a part of the map, all of it on the screen.
     func fly(to r: MapShape.Rect) { view?.fly(to: r) }
+}
+
+extension CastCamera.Spot {
+    init(_ spot: CastMapReturn.Spot) {
+        self.init(scale: CGFloat(spot.scale), origin: CGPoint(x: spot.originX, y: spot.originY), view: CGSize(width: spot.viewWidth, height: spot.viewHeight), fit: spot.fit ?? WholeMap.Fit())
+    }
 }
 
 extension CastMapReturn.Spot {
@@ -423,11 +447,10 @@ struct CastScroll: UIViewRepresentable {
     let camera: CastCamera
     /// What the card covers, at the foot or at the side.
     let covered: UIEdgeInsets
-    /// Whoever is chosen: not left under the card when the map opens on them or turns.
-    let chosen: CGRect?
+    /// Whoever or whatever is chosen: they and theirs are seen beside the card.
+    let aim: CastScrollView.Aim?
     /// Reduce Motion: jumps instead of gliding.
     let still: Bool
-    /// A tap; what to keep clear of the card that comes up for it. nil: nothing there, or nothing that stays.
     let tapped: (CGPoint) -> CastScrollView.Tapped
     /// Holding somebody.
     let held: (CGPoint) -> CastScrollView.Held?
@@ -443,30 +466,47 @@ struct CastScroll: UIViewRepresentable {
         view.still = still
         view.tapped = tapped
         view.held = held
-        view.chosen = chosen
-        view.show(size: size, fit: fit, covered: covered)
+        view.show(size: size, fit: fit, covered: covered, aim: aim)
     }
 }
 
 final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
     /// What a tap does.
     enum Tapped {
-        /// Somebody, at once; their place on the map is kept clear of the card.
-        case now(CGRect, () -> Void)
+        /// Somebody, at once.
+        case now(() -> Void)
         /// Anything else, unless a second tap follows.
         case later(() -> Void)
     }
     struct Held { var name: String; var at: CGPoint; var menu: MapMenu }
+    /// Somebody chosen, and from where to look so that they and theirs are in a part of the window.
+    struct Aim {
+        let choice: MapChoice
+        let subject: MapSight.Subject
+        /// nil: the card leaves no room to show anybody in.
+        let sight: (_ room: MapShape.Rect, _ now: MapSight) -> MapSight?
+    }
+    private struct Place { var spot: CastCamera.Spot; var whole: Bool }
 
     weak var camera: CastCamera?
     var tapped: ((CGPoint) -> Tapped)?
     var held: ((CGPoint) -> Held?)?
     var still = false
-    var chosen: CGRect?
 
-    private var wanted: CGRect?
-    /// Laid out anew, so that the card may lie over the chosen one.
-    private var unchecked = false
+    private var aim: Aim?
+    /// Before anybody was chosen.
+    private var back: Place? { didSet { export() } }
+    /// A hand moved the map since: it stays there, until the next choice or the next window.
+    private var loose = false { didSet { export() } }
+    /// Moved by hand with a card open, when the window became another one: put away and opened again, it
+    /// is there again.
+    private var left: (spot: CastCamera.Spot, back: Place?)?
+    /// Somebody found by search is looked at from here rather than from where the map was.
+    private var found: (at: MapShape.Point, fresh: Bool)?
+    /// Room outside the map, where the card leaves somebody at its edge no other.
+    private var slack = UIEdgeInsets.zero
+    /// The zoom of the whole map the last time it was laid out.
+    private var fitted: CGFloat = 0
     private var check: DispatchWorkItem?
     private var later: DispatchWorkItem?
     private var rest: DispatchWorkItem?
@@ -486,7 +526,9 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     private var arranging = false
     /// The place it was opened at, until a hand moves it: sizes still change while the sheet comes up.
     private var kept: CastCamera.Spot?
-    private var glide: (link: CADisplayLink, start: CFTimeInterval, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
+    /// Zooms and the points of the map that are at `pivot` on the screen: a card that is measured on the
+    /// way doesn't move them.
+    private var glide: (link: CADisplayLink, start: CFTimeInterval, pivot: CGPoint, from: (CGFloat, CGPoint), to: (CGFloat, CGPoint))?
     /// Where it was on its way to, when the window changed under it.
     private var heading: (scale: CGFloat, centre: MapShape.Point)?
 
@@ -515,7 +557,23 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     required init?(coder: NSCoder) { nil }
 
-    func show(size: CGSize, fit: WholeMap.Fit, covered: UIEdgeInsets) {
+    func show(size: CGSize, fit: WholeMap.Fit, covered: UIEdgeInsets, aim new: Aim?) {
+        let old = aim
+        if new?.choice != old?.choice, new != nil {
+            // From one to the next it is still the same place to go back to.
+            if laidOut == .zero {
+                back = camera?.back.map { Place(spot: $0, whole: false) }
+            } else {
+                if old == nil && back == nil || loose { back = here }
+                kept = nil
+            }
+            loose = false
+            left = nil
+            if found?.fresh == false { found = nil }
+            found?.fresh = false
+        }
+        aim = new
+        if new?.subject != old?.subject { setNeedsLayout() }
         if size != self.size || fit != drawn {
             // Where it was going, before the map under it is another one.
             interrupt()
@@ -530,6 +588,78 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             self.covered = covered
             setNeedsLayout()
         }
+        if new == nil, old != nil { release() }
+    }
+
+    private func export() { camera?.back = loose ? nil : back?.spot }
+
+    private var goal: (scale: CGFloat, offset: CGPoint) {
+        guard let glide else { return (zoomScale, contentOffset) }
+        let (scale, p) = glide.to
+        return (scale, CGPoint(x: p.x * scale - glide.pivot.x, y: p.y * scale - glide.pivot.y))
+    }
+
+    /// Where the map is, or where it is on its way to.
+    private var here: Place {
+        let (scale, offset) = goal
+        return Place(spot: CastCamera.Spot(scale: scale, origin: CGPoint(x: -offset.x, y: -offset.y), view: laidOut, fit: drawn), whole: scale <= fitted * 1.01)
+    }
+
+    /// The same place in the window there is now.
+    private func sight(of place: Place) -> MapSight {
+        let spot = place.spot, same = spot.view == bounds.size && spot.fit == drawn
+        if place.whole || (same && spot.scale <= fitScale * 1.01) {
+            return MapSight(scale: Double(fitScale), origin: MapShape.Point(x: Double(bounds.width - size.width * fitScale) / 2, y: Double(bounds.height - size.height * fitScale) / 2))
+        }
+        if same { return MapSight(scale: Double(spot.scale), origin: MapShape.Point(x: Double(spot.origin.x), y: Double(spot.origin.y))) }
+        let scale = min(max(spot.scale, fitScale), maximumZoomScale), at = CastMapReturn.Spot(spot).middle.map(on) ?? CGPoint(x: size.width / 2, y: size.height / 2)
+        // Within the map: this is where it is once the card has gone.
+        func within(_ x: CGFloat, _ room: CGFloat, _ all: CGFloat) -> Double { Double(all <= room ? (room - all) / 2 : min(0, max(room - all, x))) }
+        return MapSight(scale: Double(scale), origin: MapShape.Point(x: within(bounds.width / 2 - at.x * scale, bounds.width, size.width * scale),
+                                                                     y: within(bounds.height / 2 - at.y * scale, bounds.height, size.height * scale)))
+    }
+
+    /// From where to look at who is chosen: from where the map was, moved and further out as far as they
+    /// and theirs need beside the card. nil: nobody is, their card isn't measured yet, or a hand has the map.
+    private var target: MapSight? {
+        guard let aim, !loose, covered != .zero else { return nil }
+        let room = MapShape.Rect(x: 0, y: 0, width: Double(bounds.width - covered.right), height: Double(bounds.height - covered.bottom))
+        var from = back.map(sight) ?? MapSight(scale: Double(zoomScale), origin: MapShape.Point(x: Double(-contentOffset.x), y: Double(-contentOffset.y)))
+        if let found {
+            let scale = max(from.scale, 1.1), at = drawn.of(found.at)
+            from = MapSight(scale: scale, origin: MapShape.Point(x: room.width / 2 - at.x * scale, y: room.height / 2 - at.y * scale))
+        }
+        return aim.sight(room, from)
+    }
+
+    private func follow() {
+        guard aim != nil, !loose, covered != .zero, kept == nil, !isTracking, window != nil else { return }
+        if back == nil { back = here }
+        guard let target else { return }
+        let (scale, at) = goal
+        if abs(CGFloat(target.scale) - scale) < 0.002 * scale, abs(CGFloat(target.origin.x) + at.x) < 1, abs(CGFloat(target.origin.y) + at.y) < 1 { return }
+        go(to: target)
+    }
+
+    /// Nobody is chosen any more: back to what was seen before; where a hand moved the map to, it stays.
+    private func release() {
+        let place = loose ? nil : back
+        (back, loose, left, found) = (nil, false, nil, nil)
+        if let place, laidOut != .zero {
+            // Turned back later, it is there again too.
+            if place.spot.view != bounds.size {
+                stood.removeAll { $0.view == place.spot.view && $0.fit == place.spot.fit }
+                stood.append(place.spot)
+            }
+            go(to: sight(of: place))
+        } else if let to = glide?.to {
+            // Started while the card was still there: to the same place in all of the window.
+            go(to: to.0, centring: to.1, asked: false)
+        } else if laidOut != .zero, !isTracking {
+            slack = .zero
+            minimumZoomScale = min(fitScale, zoomScale)
+            if zoomScale < fitScale { fit() } else if offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre, asked: false) }
+        }
     }
 
     override func layoutSubviews() {
@@ -542,32 +672,26 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             laidOut = bounds.size
             refitted = false
             arrange(first: first)
-            unchecked = true
             checkLater()
         } else if contentInset != insets(zoomScale) {
             contentInset = insets(zoomScale)
             // The card has gone: nothing is left standing outside the map.
-            if let kept { contentOffset = offset(of: kept) } else if wanted == nil, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre, asked: false) }
+            if let kept { contentOffset = offset(of: kept) } else if aim == nil || loose, glide == nil, !isTracking, offset(centring: centre, at: zoomScale) != contentOffset { go(to: zoomScale, centring: centre, asked: false) }
         }
-        if let r = wanted, covered != .zero {
-            wanted = nil
-            uncover(r, asked: true)
-        }
+        follow()
         // Not while SwiftUI is still laying out what draws from it.
         DispatchQueue.main.async { [weak self] in self?.report() }
     }
 
-    /// Once the card is there and measured: the chosen one, if it lies under it, comes into the clear. Not
-    /// one that was moved off the screen, nor on a map opened again as it was left.
+    /// A map opened again as it was left stays so. In another window than it was left in, once that has
+    /// its size, the chosen one and theirs are shown beside the card as after any turn.
     private func checkLater() {
         check?.cancel()
-        guard unchecked, window != nil else { return }
+        guard kept != nil, aim != nil, window != nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.window != nil else { return }
-            self.unchecked = false
-            guard let r = self.chosen, self.covered != .zero, !self.isTracking, self.glide == nil, self.kept?.view != self.bounds.size else { return }
-            let at = CGPoint(x: r.midX * self.zoomScale - self.contentOffset.x, y: r.midY * self.zoomScale - self.contentOffset.y)
-            if CGRect(origin: .zero, size: self.bounds.size).contains(at) { self.uncover(r, asked: false) }
+            guard let self, self.window != nil, let kept = self.kept, kept.view != self.bounds.size else { return }
+            self.kept = nil
+            self.follow()
         }
         check = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
@@ -576,6 +700,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     override func didMoveToWindow() {
         super.didMoveToWindow()
         checkLater()
+        setNeedsLayout()
     }
 
     // MARK: Zoom
@@ -584,11 +709,23 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     /// The whole map; or, when the screen turned, what was looked at before.
     private func arrange(first: Bool) {
+        // On its way to somebody it goes on to them in the new window.
+        let flying = glide != nil && aim != nil && !loose
         interrupt()
-        let scale = zoomScale, at = middle, whole = first || scale <= minimumZoomScale * 1.01
+        let scale = zoomScale, at = middle, whole = first || scale <= fitted * 1.01
         if !first, let last, last.view != bounds.size || last.fit != drawn {
-            stood.removeAll { $0.view == last.view && $0.fit == last.fit }
-            stood.append(last)
+            if aim == nil {
+                stood.removeAll { $0.view == last.view && $0.fit == last.fit }
+                stood.append(last)
+            } else if loose {
+                // In the new window they are shown beside the card again, whatever was moved in the old one.
+                left = (last, back)
+                back = Place(spot: last, whole: whole)
+                loose = false
+            }
+        }
+        if let left, left.spot.view == bounds.size, left.spot.fit == drawn {
+            (back, loose) = (left.back, true)
         }
         minimumZoomScale = 0.01
         maximumZoomScale = 10
@@ -599,7 +736,21 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
             kept = camera?.start
             camera?.start = nil
         }
-        let most = max(Self.nearest, fitScale * 2), before = kept ?? stood.last { $0.view == bounds.size && $0.fit == drawn }
+        fitted = fitScale
+        slack = .zero
+        if first, kept == nil, aim != nil, back == nil {
+            back = Place(spot: CastCamera.Spot(scale: fitScale, origin: .zero, view: bounds.size, fit: drawn), whole: true)
+        }
+        let most = max(Self.nearest, fitScale * 2)
+        if kept == nil, !flying, let target {
+            maximumZoomScale = most
+            return put(target)
+        }
+        let before = kept ?? (loose ? left?.spot : aim == nil ? stood.last { $0.view == bounds.size && $0.fit == drawn } : nil)
+        if let before, before.view == bounds.size, before.fit == drawn {
+            maximumZoomScale = most
+            return put(MapSight(scale: Double(before.scale), origin: MapShape.Point(x: Double(before.origin.x), y: Double(before.origin.y))))
+        }
         zoomScale = before.map { min(max($0.scale, fitScale), most) } ?? (whole ? fitScale : min(max(scale, fitScale), most))
         minimumZoomScale = fitScale
         maximumZoomScale = most
@@ -619,7 +770,9 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     /// The window changes under a flight: where to is kept for the new one. To the whole map: whatever its zoom is there.
     private func interrupt() {
         guard let to = glide?.to else { return }
-        heading = (to.0 <= minimumZoomScale * 1.01 ? 0 : to.0, drawn.undo(MapShape.Point(x: Double(to.1.x), y: Double(to.1.y))))
+        // Looking at somebody, that is worked out anew.
+        guard aim == nil || loose else { return stopGlide() }
+        heading = (to.0 <= fitted * 1.01 ? 0 : to.0, drawn.undo(MapShape.Point(x: Double(to.1.x), y: Double(to.1.y))))
         stopGlide()
     }
 
@@ -636,7 +789,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     /// Centres a map smaller than the screen; more room where the card is, so that all of it can be moved clear.
     private func insets(_ scale: CGFloat) -> UIEdgeInsets {
         let h = max(0, (bounds.width - size.width * scale) / 2), v = max(0, (bounds.height - size.height * scale) / 2)
-        return UIEdgeInsets(top: v, left: h, bottom: v + covered.bottom, right: h + covered.right)
+        return UIEdgeInsets(top: v + slack.top, left: h + slack.left, bottom: v + covered.bottom + slack.bottom, right: h + covered.right + slack.right)
     }
 
     private var clear: CGPoint { CGPoint(x: (bounds.width - covered.right) / 2, y: (bounds.height - covered.bottom) / 2) }
@@ -652,22 +805,30 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     private var centre: CGPoint { CGPoint(x: (contentOffset.x + clear.x) / zoomScale, y: (contentOffset.y + clear.y) / zoomScale) }
 
-    func fit() { go(to: fitScale, centring: CGPoint(x: size.width / 2, y: size.height / 2)) }
-    func zoom(by factor: CGFloat) { go(to: zoomScale * factor, centring: centre) }
-    func fly(to p: MapShape.Point) { go(to: max(zoomScale, 1.1), centring: on(p), slowly: true) }
+    func fit() {
+        taken()
+        back = nil
+        go(to: fitScale, centring: CGPoint(x: size.width / 2, y: size.height / 2))
+    }
+    func zoom(by factor: CGFloat) {
+        guard factor > 1 || zoomScale > fitScale * 1.001 else { return }
+        let at = centre
+        taken()
+        go(to: zoomScale * factor, centring: at)
+    }
+    /// To somebody who is being chosen: from near enough to read the names around them, and with theirs.
+    func find(_ p: MapShape.Point, chosen: Bool) {
+        if back == nil || loose { back = here }
+        loose = false
+        found = (p, !chosen)
+        go(to: max(zoomScale, 1.1), centring: on(p), slowly: true)
+    }
     func fly(to r: MapShape.Rect) {
+        taken()
+        back = nil
         let r = drawn.of(r).cgRect
         let room = CGSize(width: bounds.width - covered.right - 24, height: bounds.height - covered.bottom - 24)
         go(to: min(room.width / r.width, room.height / r.height, 1.6), centring: CGPoint(x: r.midX, y: r.midY), slowly: true)
-    }
-
-    /// `asked`: for a tap, not because the window is another one.
-    private func uncover(_ r: CGRect, asked: Bool) {
-        // A double tap is still zooming in on it: arrive with it in the clear.
-        if let glide { return go(to: glide.to.0, centring: CGPoint(x: r.midX, y: r.midY)) }
-        let seen = CGRect(x: 0, y: 0, width: bounds.width - covered.right, height: bounds.height - covered.bottom).insetBy(dx: 8, dy: 8)
-        let there = CGRect(x: r.minX * zoomScale - contentOffset.x, y: r.minY * zoomScale - contentOffset.y, width: r.width * zoomScale, height: r.height * zoomScale)
-        if !seen.contains(CGPoint(x: there.midX, y: there.midY)) || there.maxY > seen.maxY { go(to: zoomScale, centring: CGPoint(x: r.midX, y: r.midY), asked: asked) }
     }
 
     private func go(to wanted: CGFloat, centring p: CGPoint, slowly: Bool = false, asked: Bool = true) {
@@ -675,20 +836,65 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         stopGlide()
         heading = nil
         kept = nil
+        slack = .zero
         if asked { stood = [] }
-        let scale = min(max(wanted, minimumZoomScale), maximumZoomScale)
-        if still { return move(scale, p) }
+        start(min(max(wanted, fitScale), maximumZoomScale), p, slowly: slowly)
+    }
+
+    /// To exactly there, also further out than the whole map, or beyond its edge.
+    private func go(to sight: MapSight) {
+        guard size.width > 0, bounds.width > 0 else { return }
+        stopGlide()
+        heading = nil
+        kept = nil
+        let scale = min(CGFloat(sight.scale), maximumZoomScale)
+        slack = room(for: sight)
+        start(scale, CGPoint(x: (clear.x - CGFloat(sight.origin.x)) / scale, y: (clear.y - CGFloat(sight.origin.y)) / scale), slowly: false)
+    }
+
+    /// The same without a flight, for a window that is just being laid out.
+    private func put(_ sight: MapSight) {
+        zoomScale = min(CGFloat(sight.scale), maximumZoomScale)
+        minimumZoomScale = min(fitScale, zoomScale)
+        place(sight)
+    }
+
+    private func place(_ sight: MapSight) {
+        slack = room(for: sight)
+        contentInset = insets(zoomScale)
+        contentOffset = CGPoint(x: -CGFloat(sight.origin.x), y: -CGFloat(sight.origin.y))
+    }
+
+    /// What it takes for the map to stand there, beyond where it could be moved to.
+    private func room(for sight: MapSight) -> UIEdgeInsets {
+        slack = .zero
+        let scale = min(CGFloat(sight.scale), maximumZoomScale), inset = insets(scale), x = -CGFloat(sight.origin.x), y = -CGFloat(sight.origin.y)
+        return UIEdgeInsets(top: max(0, -inset.top - y), left: max(0, -inset.left - x),
+                            bottom: max(0, y - (size.height * scale + inset.bottom - bounds.height)), right: max(0, x - (size.width * scale + inset.right - bounds.width)))
+    }
+
+    private func start(_ scale: CGFloat, _ p: CGPoint, slowly: Bool) {
+        minimumZoomScale = min(fitScale, zoomScale, scale)
+        // As near to there as the map may be moved.
+        let at = offset(centring: p, at: scale), pivot = clear
+        let p = CGPoint(x: (at.x + pivot.x) / scale, y: (at.y + pivot.y) / scale)
+        if still {
+            move(scale, p, pivot)
+            minimumZoomScale = min(fitScale, scale)
+            return
+        }
         pace = slowly ? 0.45 : 0.32
         let link = CADisplayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
-        glide = (link, CACurrentMediaTime(), (zoomScale, centre), (scale, p))
+        glide = (link, CACurrentMediaTime(), pivot, (zoomScale, centre), (scale, p))
+        // What the way there takes, not yet what the end of it does.
+        place(MapSight(scale: Double(zoomScale), origin: MapShape.Point(x: Double(-contentOffset.x), y: Double(-contentOffset.y))))
     }
     private var pace = 0.32
 
-    private func move(_ scale: CGFloat, _ p: CGPoint) {
+    private func move(_ scale: CGFloat, _ p: CGPoint, _ pivot: CGPoint) {
         zoomScale = scale
-        contentInset = insets(scale)
-        contentOffset = offset(centring: p, at: scale)
+        place(MapSight(scale: Double(scale), origin: MapShape.Point(x: Double(pivot.x - p.x * scale), y: Double(pivot.y - p.y * scale))))
         report()
     }
 
@@ -699,8 +905,11 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         let (from, to) = (glide.from, glide.to)
         let growth: CGFloat = pow(to.0 / from.0, e)
         let x = from.1.x + (to.1.x - from.1.x) * e, y = from.1.y + (to.1.y - from.1.y) * e
-        move(from.0 * growth, CGPoint(x: x, y: y))
-        if t >= 1 { stopGlide() }
+        move(from.0 * growth, CGPoint(x: x, y: y), glide.pivot)
+        if t >= 1 {
+            stopGlide()
+            minimumZoomScale = min(fitScale, to.0)
+        }
     }
 
     private func stopGlide() {
@@ -711,7 +920,11 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         // A step was opened over it while it glided: it arrives at once, so that Back finds it there.
-        if newWindow == nil, let to = glide?.to { stopGlide(); move(to.0, to.1) }
+        if newWindow == nil, let way = glide {
+            stopGlide()
+            move(way.to.0, way.to.1, way.pivot)
+            minimumZoomScale = min(fitScale, way.to.0)
+        }
     }
 
     // MARK: Touches
@@ -726,10 +939,7 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         let p = recognizer.location(in: self)
         later?.cancel()
         switch tapped?(CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y)) {
-        case .now(let place, let act)?:
-            wanted = place
-            act()
-            setNeedsLayout()
+        case .now(let act)?: act()
         case .later(let act)?:
             // The first tap of a double tap must not put the card away.
             let work = DispatchWorkItem(block: act)
@@ -741,8 +951,13 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
 
     @objc private func doubleTap(_ recognizer: UITapGestureRecognizer) {
         later?.cancel()
-        let near = max(1.2, fitScale * 1.8)
-        if zoomScale < near - 0.05 { go(to: near, centring: recognizer.location(in: sheet)) } else { fit() }
+        let near = max(1.2, fitScale * 1.8), at = recognizer.location(in: sheet)
+        if zoomScale < near - 0.05 {
+            taken()
+            go(to: near, centring: at)
+        } else {
+            fit()
+        }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { sheet }
@@ -754,7 +969,9 @@ final class CastScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogni
         heading = nil
         kept = nil
         stood = []
-        unchecked = false
+        left = nil
+        found = nil
+        if aim != nil { loose = true }
         check?.cancel()
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { if !arranging { report() } }

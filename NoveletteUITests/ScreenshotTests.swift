@@ -194,6 +194,20 @@ class ScreenshotTests: XCTestCase {
         return e
     }
 
+    /// With 25 people on the Cast Map and Wren chosen: she and the twelve she is tied to are on the map
+    /// with their names, and none of them is under her card.
+    func assertWrensPeopleAreClear(_ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        let map = wait("castmap.everyone").frame.insetBy(dx: -1, dy: -1), card = wait("castmap.card", 5).frame
+        for who in ["Wren Halloway", "The clerk", "Isolde Halloway", "Corin Halloway", "Old Bram Halloway", "Lantern Hall", "Odalys Venn", "The harbour master", "Captain Ysolde Crake",
+                    "Magister Orrin Thule", "Inspector Halvard Stroud", "Constable Ines Farrow", "Lady Perpetua Ashdown"] {
+            let name = element("castmap.name.\(who)")
+            guard name.exists else { XCTFail("\(named): \(who) is off the map", file: file, line: line); continue }
+            let frame = name.frame
+            XCTAssertFalse(frame.intersects(card), "\(named): \(who) at \(frame) is under the card at \(card)", file: file, line: line)
+            XCTAssertTrue(map.contains(frame), "\(named): \(who) at \(frame) is cut by the edge of \(map)", file: file, line: line)
+        }
+    }
+
     /// Closes an iPad popover the way a person does: a tap outside it.
     func dismissPopover() {
         let region = app.otherElements["PopoverDismissRegion"]

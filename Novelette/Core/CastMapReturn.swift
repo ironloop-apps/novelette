@@ -37,6 +37,8 @@ struct CastMapReturn: Codable, Hashable, Sendable {
     }
 
     var spot: Spot?
+    /// Where it was before somebody was chosen: closing their card leads there.
+    var before: Spot? = nil
     var chosen: Choice?
     var path: [Step] = []
     /// Who was chosen in each close-up on the way, by whose close-up it is.

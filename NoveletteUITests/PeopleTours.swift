@@ -454,11 +454,13 @@ final class PeopleTours: ScreenshotTests {
 
     private var onTheMap: Int { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'castmap.name.'")).count }
     private func name(_ who: String) -> XCUIElement { element("castmap.name.\(who)") }
-    private func middle(_ what: XCUIElement) -> XCUICoordinate { what.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+    /// Somebody's dot; under it, in the same frame, is their name where that is written.
+    private func dot(_ who: String) -> CGPoint { let frame = name(who).frame; return CGPoint(x: frame.midX, y: frame.minY + 12) }
+    private func at(_ p: CGPoint) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.x, dy: p.y)) }
 
     private func choose(_ who: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(name(who).waitForExistence(timeout: 8), "\(who) is on the map", file: file, line: line)
-        middle(name(who)).tap()
+        at(dot(who)).tap()
         taps += 1
         XCTAssertTrue(element("castmap.card").waitForExistence(timeout: 5), "a tap says who \(who) is", file: file, line: line)
         sleep(1)
@@ -617,6 +619,57 @@ final class PeopleTours: ScreenshotTests {
         snap("cast-33-large-text-close-up")
     }
 
+    // Somebody chosen, with theirs
+
+    /// Beside the card or over it: whoever is chosen and all of theirs, from the whole map, from nearer, and
+    /// turned; without the card, the map is where it was.
+    func testTheChosenAreSeenWithTheirs() {
+        openTheBook(["-cast", "25", "-readerTheme", "sepia"])
+        openMapFromMenu()
+        func assertBack(_ few: [String], _ before: [CGPoint], _ named: String) {
+            wait("castmap.card.close").tap()
+            XCTAssertTrue(element("castmap.card").waitForNonExistence(timeout: 5))
+            sleep(1)
+            for (who, was) in zip(few, before) {
+                XCTAssertTrue(name(who).exists, "\(named): \(who) is back")
+                XCTAssertEqual(dot(who).x, was.x, accuracy: 2, "\(named): \(who)"); XCTAssertEqual(dot(who).y, was.y, accuracy: 2, "\(named): \(who)")
+            }
+        }
+        let few = ["Wren Halloway", "The clerk"]
+        for side in sides {
+            turn(side)
+            let whole = few.map(dot)
+            choose("Wren Halloway")
+            assertWrensPeopleAreClear("\(called(side)), from the whole map")
+            snap("cast-50-\(called(side))-whole")
+            // From her to somebody of hers it is still the same map to go back to.
+            choose("The clerk")
+            XCTAssertFalse(name("The clerk").frame.intersects(element("castmap.card").frame), "nor is he under his")
+            assertBack(few, whole, "\(called(side)), the whole map")
+            XCTAssertEqual(onTheMap, 25)
+        }
+        turn(.portrait)
+        element("castmap.everyone").pinch(withScale: 1.5, velocity: 1)
+        sleep(1)
+        let near = dot("Wren Halloway"), there = onTheMap
+        choose("Wren Halloway")
+        assertWrensPeopleAreClear("from nearer")
+        snap("cast-51-from-nearer")
+        assertBack(["Wren Halloway"], [near], "from nearer")
+        XCTAssertEqual(onTheMap, there, "at the same zoom")
+        guard pad else { return }
+        wait("castmap.fit").tap()
+        sleep(1)
+        choose("Wren Halloway")
+        for side in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            turn(side)
+            assertWrensPeopleAreClear("turned, \(called(side))")
+        }
+        wait("castmap.card.close").tap()
+        sleep(1)
+        XCTAssertEqual(onTheMap, 25, "and the whole map after it")
+    }
+
     // What a finger means
 
     func testEveryTapMeansOneThing() {
@@ -639,11 +692,10 @@ final class PeopleTours: ScreenshotTests {
         // The line between two people, from near.
         wait("castmap.group.The Venns").tap()
         sleep(2)
-        let a = name("Odalys Venn").frame, b = name("Teodor Venn").frame
+        let a = dot("Odalys Venn"), b = dot("Teodor Venn")
         // It bends a little to one side.
         for bow in [0.12, -0.12, 0.18, -0.18, 0.08, -0.08] where !element("castmap.tie").exists {
-            let x = (a.midX + b.midX) / 2 - (b.midY - a.midY) * bow, y = (a.midY + b.midY) / 2 + (b.midX - a.midX) * bow
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+            at(CGPoint(x: (a.x + b.x) / 2 - (b.y - a.y) * bow, y: (a.y + b.y) / 2 + (b.x - a.x) * bow)).tap()
             sleep(1)
         }
         XCTAssertTrue(wait("castmap.tie").label.lowercased().contains("family"), "what is between the two")
@@ -654,7 +706,7 @@ final class PeopleTours: ScreenshotTests {
         wait("castmap.card.close").tap()
         sleep(1)
         // Holding somebody: as in People.
-        middle(name("Odalys Venn")).press(forDuration: 1.2)
+        at(dot("Odalys Venn")).press(forDuration: 1.2)
         let mentions = menuItem(nil, "Find Every Mention")
         XCTAssertTrue(mentions.waitForExistence(timeout: 5), "holding somebody offers more")
         XCTAssertTrue(menuItem(nil, "Show Only Their People").exists)
@@ -841,7 +893,7 @@ final class PeopleTours: ScreenshotTests {
             turn(.landscapeLeft)
             XCTAssertTrue(name("Wren Halloway").isSelected, "turned, she is still chosen")
             XCTAssertGreaterThan(element("castmap.card").frame.midX, app.frame.midX, "her card at the side")
-            XCTAssertGreaterThanOrEqual(onTheMap, before - 1, "and nobody was pushed off the screen")
+            assertWrensPeopleAreClear("turned with her card open")
             snap("walk-d-1-on-its-side")
             wait("castmap.closeup").tap()
             wait("castmap.centre.Wren Halloway")
