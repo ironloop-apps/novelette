@@ -624,6 +624,7 @@ final class AppModel {
             practice?.heard(news)
             if let text = SavedSyncLogic.notice(ofRefused: news.refused, in: wordbank?.entries ?? []) { self?.say(text) }
         }
+        wordbank.onAdd = { [weak savedSync] id in savedSync?.made(id) }
         wordbank.onEdit = { [weak savedSync, weak wordbankSync, weak practice] deleted in
             savedSync?.deleted(deleted)
             wordbankSync?.edited(deleted: deleted)

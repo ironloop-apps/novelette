@@ -26,6 +26,12 @@ final class SavedSync {
         self.state = store.read(SavedSyncState.self, key: "saved-sync") ?? SavedSyncState()
     }
 
+    /// Saved here just now.
+    func made(_ id: UUID) {
+        SavedSyncLogic.made(id, &state)
+        save()
+    }
+
     /// Noted at once, so they are not forgotten when the app is closed before it can say so.
     func deleted(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
@@ -72,8 +78,8 @@ final class SavedSync {
 
     /// False: the server was changed meanwhile.
     private func push(_ wordbank: Wordbank, _ mine: Int) async throws -> Bool {
-        var most: Int?
-        while let push = SavedSyncLogic.next(wordbank.entries, state, most: most) {
+        var run = SavedRun()
+        while let push = SavedSyncLogic.next(wordbank.entries, state, run) {
             SavedSyncLogic.sending(push, &state)
             save()
             let reply: SavedPushReply
@@ -81,14 +87,15 @@ final class SavedSync {
                 reply = try await api.sendSaved(push)
             } catch APIError.status(let code) where SavedSyncLogic.isAboutContents(code) {
                 guard mine == server else { return false }
-                tell(SavedSyncLogic.turnedDown(push, &most, &state))
+                SavedSyncLogic.turnedDown(push, &run)
+                // Nothing at all is taken: another time.
+                if run.isOver { throw APIError.status(code) }
                 continue
             }
             guard mine == server else { return false }
-            most = SavedSyncLogic.more(than: most)
-            var news = SavedNews()
+            var news = SavedSyncLogic.taken(&run, &state)
             wordbank.take { list in
-                news = SavedSyncLogic.pushed(push, reply, &list, &state)
+                news.add(SavedSyncLogic.pushed(push, reply, &list, &state))
                 return !news.isEmpty
             }
             tell(news)

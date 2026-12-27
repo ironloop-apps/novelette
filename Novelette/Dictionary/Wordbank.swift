@@ -17,6 +17,8 @@ final class Wordbank {
     @ObservationIgnored private var unread: [KeptJSON] = []
     /// Told after every change, with the ids removed, so the server's copy follows.
     @ObservationIgnored var onEdit: ((_ deleted: [UUID]) -> Void)?
+    /// Told of each one saved here, before `onEdit`.
+    @ObservationIgnored var onAdd: ((UUID) -> Void)?
     @ObservationIgnored weak var page: ShowsHighlights?
     /// Entries that turned out to be another device's: a sheet open on one still has its old id.
     @ObservationIgnored private var joined: [UUID: UUID] = [:]
@@ -51,6 +53,7 @@ final class Wordbank {
     func add(_ entry: WordbankEntry) {
         entries.insert(entry, at: 0)
         save()
+        onAdd?(entry.id)
         onEdit?([])
     }
 

@@ -25,13 +25,23 @@ struct SavedRecord: Codable, Hashable {
     /// With `noteAt`: the note as it was then, none meaning it was cleared. Without: nothing is said of it.
     var note: String?
     var noteAt: String?
-    /// Only sent: the `noteAt` of each note this one was written over. One written without having seen the
-    /// server's is kept beside it. Left out where this device knows nothing of the server's.
-    var noteSeen: [String]?
+    /// Only from the server: the `noteAt` of each note this one has in it, or was written over.
+    var noteHas: [String]?
+    /// Only sent: the notes this one was written over, the latest first. One written without having seen the
+    /// server's is kept beside it.
+    var noteSeen: [SavedNote]?
+    /// Only sent: how far this device had heard of the others when it made the entry. What it saves after it
+    /// heard of a deletion is new, even where its clock says otherwise.
+    var since: Int?
     var placeLost: Bool?
     var deleted: Bool?
     /// The entry this one is the same as.
     var joined: String?
+}
+
+struct SavedNote: Codable, Hashable {
+    var note: String?
+    var at: String
 }
 
 /// What one request sends.
@@ -42,9 +52,6 @@ struct SavedPush: Codable, Equatable {
     }
     var entries: [SavedRecord] = []
     var deleted: [Deletion] = []
-    /// How far this device has heard of the others: what it saves after it heard of a deletion is new, even
-    /// where its clock says otherwise.
-    var since = 0
 
     var count: Int { entries.count + deleted.count }
 }
@@ -72,16 +79,19 @@ struct SavedSyncState: Codable, Equatable {
     struct Sent: Codable, Equatable {
         var note: String?
         var noteAt: Date?
-        /// Of notes that were sent without an answer: the server may have those too.
-        var tried: [Date]?
     }
     var sent: [String: Sent] = [:]
+    /// Notes that were sent and not answered, the latest last: the server may have those too.
+    var tried: [String: [Sent]]?
+    /// Of what was made here and isn't sent yet: the server's count at that time.
+    var heard: [String: Int]?
     /// Deleted here, and the server doesn't know yet.
     var deletes: [String: Date] = [:]
     /// Deleted here, and it does. Kept for a server that is put back to an older copy of itself, however
     /// old: so none of these is ever safe to forget, but one that came back with a later note.
     var gone: [String: Date] = [:]
-    /// What the server can't keep, by the time of its note then: sent again only with another note.
+    /// What the server can't keep, by the time of its note then: sent again with another note, and once in a
+    /// while to see (`askAgain`).
     var refused: [String: Int64]?
     /// The server's count as far as it has been read.
     var since = 0
@@ -113,8 +123,22 @@ struct SavedNews: Equatable {
     }
 }
 
+/// One go at sending everything.
+struct SavedRun: Equatable {
+    /// How much at once, after the server took nothing of more.
+    fileprivate(set) var most: Int?
+    /// Turned down alone. Whether that is about it, or the server turns down everything, shows by sending
+    /// another one.
+    fileprivate(set) var doubted: SavedPush?
+    /// Deletions left out of this run.
+    fileprivate(set) var skipped: Set<String> = []
+    /// Everything is turned down.
+    fileprivate(set) var isOver = false
+}
+
 enum SavedSyncLogic {
     static let batch = 100
+    static let askAgain: Int64 = -1
     static let deletions = 500
     /// How often the whole list is gone through, to mend what was missed.
     static let checkEvery: TimeInterval = 7 * 86_400
@@ -148,36 +172,56 @@ enum SavedSyncLogic {
         return max(now, before.addingTimeInterval(0.001))
     }
 
-    /// Two notes written apart are both kept, `a` first. Where neither has all of it, the result is a moment
-    /// later than both, so every device takes it. The server does the same.
-    static func both(_ a: String?, _ aAt: Date, _ b: String?, _ bAt: Date) -> (note: String?, at: Date) {
+    /// Two notes written apart are both kept, `a` first. `over`: what `b` was written over, the latest first.
+    /// Where the result is neither, it is a moment later than both, so every device takes it. The server does
+    /// the same.
+    static func both(_ a: String?, _ aAt: Date, _ b: String?, _ bAt: Date, over: [SavedSyncState.Sent] = []) -> (note: String?, at: Date) {
         let first = a ?? "", second = b ?? ""
         let isSecondLater: Bool = ms(bAt) > ms(aAt)
         let later: String = isSecondLater ? second : first
         let laterAt: Date = isSecondLater ? bAt : aAt
-        let all: String
-        if second.isEmpty || first.contains(second) {
-            all = first
-        } else if first.isEmpty || second.contains(first) {
-            all = second
-        } else {
-            all = first + "\n\n" + second
-        }
+        let all = folded(second, into: first, over: over.compactMap(\.note))
         let at: Date = all == later ? laterAt : laterAt.addingTimeInterval(0.001)
         return (SavedPassages.note(all), at)
+    }
+
+    private static let gap = "\n\n"
+
+    /// Whether `note` stands in `text`, as paragraphs of its own.
+    private static func has(_ text: String, _ note: String) -> Bool {
+        note.isEmpty || (gap + text + gap).contains(gap + note + gap)
+    }
+
+    /// `note` goes under what is here, or in the place of what it was written over where that is in here too.
+    private static func folded(_ note: String, into here: String, over: [String]) -> String {
+        if has(note, here) { return note }
+        for old in over where !old.isEmpty && has(here, old) {
+            let rest = replaced(old, in: here, by: gap)
+            if has(rest, note) { return rest }
+            if has(note, rest) { return note }
+            return replaced(old, in: here, by: gap + note + gap)
+        }
+        return has(here, note) ? here : here + gap + note
+    }
+
+    private static func replaced(_ old: String, in here: String, by new: String) -> String {
+        var text = gap + here + gap
+        if let place = text.range(of: gap + old + gap) { text.replaceSubrange(place, with: new) }
+        if text.hasPrefix(gap) { text.removeFirst(gap.count) }
+        if text.hasSuffix(gap) { text.removeLast(gap.count) }
+        return text
     }
 
     /// The note to keep of one written here over `before`, which may not be the entry's any more.
     static func written(_ note: String, over before: String, on e: WordbankEntry) -> String? {
         let new = SavedPassages.note(note)
         guard let now = e.note, now != SavedPassages.note(before) else { return new }
-        return both(now, e.createdAt, new, e.createdAt).note
+        return both(now, e.createdAt, new, e.createdAt, over: [SavedSyncState.Sent(note: before)]).note
     }
 
     // MARK: Sending
 
-    /// `sent`: what the server is known to have of it.
-    static func record(_ e: WordbankEntry, over sent: SavedSyncState.Sent? = nil) -> SavedRecord {
+    static func record(_ e: WordbankEntry, _ state: SavedSyncState = SavedSyncState()) -> SavedRecord {
         var r = SavedRecord(id: e.id.uuidString)
         r.kind = e.kind.rawValue
         r.word = e.word
@@ -196,74 +240,109 @@ enum SavedSyncLogic {
         if let at = noteTime(e) {
             r.note = e.note ?? ""
             r.noteAt = stamp(at)
-            if let sent {
-                var seen: [Date] = sent.tried ?? []
-                if let before = sent.noteAt { seen.append(before) }
-                r.noteSeen = seen.map(stamp)
+            r.noteSeen = known(r.id, state).compactMap { (sent: SavedSyncState.Sent) -> SavedNote? in
+                guard let before = sent.noteAt else { return nil }
+                return SavedNote(note: sent.note, at: stamp(before))
             }
         }
+        r.since = state.heard?[r.id]
         return r
     }
 
+    /// This device's notes that the server has or may have, the latest first.
+    private static func known(_ id: String, _ state: SavedSyncState) -> [SavedSyncState.Sent] {
+        var all: [SavedSyncState.Sent] = (state.tried?[id] ?? []).reversed()
+        if let sent = state.sent[id] { all.append(sent) }
+        return all
+    }
+
     /// The next request: deletions, then what is new or has a later note than the server's. Nil when it
-    /// has everything. `most`: how much of it at once, after the server took nothing of more.
-    static func next(_ entries: [WordbankEntry], _ state: SavedSyncState, most: Int? = nil) -> SavedPush? {
-        var push = SavedPush(since: state.since)
-        for id in state.deletes.keys.sorted().prefix(most ?? deletions) {
+    /// has everything, or this run can't go on.
+    static func next(_ entries: [WordbankEntry], _ state: SavedSyncState, _ run: SavedRun = SavedRun()) -> SavedPush? {
+        if run.isOver { return nil }
+        if let doubted = run.doubted { return other(than: doubted, entries, state) }
+        var push = SavedPush()
+        let ids = state.deletes.keys.filter { !run.skipped.contains($0) }.sorted()
+        for id in ids.prefix(run.most ?? deletions) {
             push.deleted.append(SavedPush.Deletion(id: id, at: stamp(state.deletes[id] ?? Date())))
         }
         // All deletions go before any entry: words highlighted again would count as the ones just deleted.
-        if state.deletes.count <= push.deleted.count {
+        if ids.count == push.deleted.count {
             var room: Int = batch
-            if let most { room = most - push.deleted.count }
+            if let most = run.most { room = most - push.deleted.count }
             for e in entries {
                 if push.entries.count >= room { break }
-                let sent = state.sent[e.id.uuidString]
-                if isDue(e, sent, state) { push.entries.append(record(e, over: sent)) }
+                if isDue(e, state) { push.entries.append(record(e, state)) }
             }
         }
         return push.count == 0 ? nil : push
     }
 
-    private static func isDue(_ e: WordbankEntry, _ sent: SavedSyncState.Sent?, _ state: SavedSyncState) -> Bool {
+    private static func isDue(_ e: WordbankEntry, _ state: SavedSyncState) -> Bool {
+        let id = e.id.uuidString
         let at: Int64 = ms(noteTime(e))
-        if let refused = state.refused?[e.id.uuidString] { return at > refused }
-        guard let sent else { return true }
+        if let refused = state.refused?[id] { return refused == askAgain || at > refused }
+        guard let sent = state.sent[id] else { return true }
         return at > ms(sent.noteAt)
     }
 
-    /// `push` is on its way, and maybe its answer never comes: the notes in it are then known for this
-    /// device's own.
+    /// One the server took before, or else any. To send it again changes nothing. Nil: there is no other, so
+    /// nothing can be said of this one, and it is asked again next time.
+    private static func other(than doubted: SavedPush, _ entries: [WordbankEntry], _ state: SavedSyncState) -> SavedPush? {
+        var found: WordbankEntry?
+        for e in entries {
+            let id = e.id.uuidString
+            if state.refused?[id] != nil || doubted.entries.contains(where: { $0.id == id }) { continue }
+            if state.sent[id] != nil {
+                found = e
+                break
+            }
+            if found == nil { found = e }
+        }
+        guard let found else { return nil }
+        return SavedPush(entries: [record(found, state)])
+    }
+
+    /// `push` is on its way, and maybe its answer never comes.
     static func sending(_ push: SavedPush, _ state: inout SavedSyncState) {
         for r in push.entries {
-            guard var sent = state.sent[r.id], let at = PlaceLogic.date(r.noteAt) else { continue }
-            let tried: [Date] = sent.tried ?? []
-            if tried.contains(at) { continue }
-            sent.tried = tried + [at]
-            state.sent[r.id] = sent
+            guard let at = PlaceLogic.date(r.noteAt) else { continue }
+            var tried: [SavedSyncState.Sent] = state.tried?[r.id] ?? []
+            if tried.contains(where: { ms($0.noteAt) == ms(at) }) { continue }
+            tried.append(SavedSyncState.Sent(note: note(r), noteAt: at))
+            var all: [String: [SavedSyncState.Sent]] = state.tried ?? [:]
+            all[r.id] = Array(tried.suffix(5))
+            state.tried = all
         }
     }
 
-    /// Whether an answer says that what was sent can't be taken, and not that it can't be just now.
+    /// Whether an answer may be about what was sent, and not about the server's own state.
     static func isAboutContents(_ status: Int) -> Bool { [400, 413, 422].contains(status) }
 
-    /// The server took nothing of `push`, for what is in it: half as much next, down to the one it is about,
-    /// which is left out from then on.
-    static func turnedDown(_ push: SavedPush, _ most: inout Int?, _ state: inout SavedSyncState) -> SavedNews {
-        var news = SavedNews()
-        guard push.count <= 1 else {
-            most = push.count / 2
-            return news
+    /// The server took nothing of `push`: half as much next, down to a single one, and then another single one
+    /// to compare. When that isn't taken either, it is nothing about these, and the run is over.
+    static func turnedDown(_ push: SavedPush, _ run: inout SavedRun) {
+        if run.doubted != nil {
+            run.isOver = true
+        } else if push.count > 1 {
+            run.most = push.count / 2
+        } else {
+            run.doubted = push
         }
-        for d in push.deleted { state.gone[d.id] = state.deletes.removeValue(forKey: d.id) }
-        for r in push.entries { refuse(r, &state, &news) }
-        return news
     }
 
-    /// It took this much: more again next.
-    static func more(than most: Int?) -> Int? {
-        guard let most, most < batch else { return nil }
-        return most * 2
+    /// The server took `push`. If one was in doubt, it is that one it doesn't take: an entry is left out from
+    /// now on, a deletion for this time.
+    static func taken(_ run: inout SavedRun, _ state: inout SavedSyncState) -> SavedNews {
+        var news = SavedNews()
+        if let doubted = run.doubted {
+            run.doubted = nil
+            for d in doubted.deleted { run.skipped.insert(d.id) }
+            for r in doubted.entries { refuse(r, &state, &news) }
+        } else if let most = run.most {
+            run.most = most < batch ? most * 2 : nil
+        }
+        return news
     }
 
     private static func refuse(_ r: SavedRecord, _ state: inout SavedSyncState, _ news: inout SavedNews) {
@@ -298,7 +377,9 @@ enum SavedSyncLogic {
             } else {
                 state.refused?[r.id] = nil
                 state.sent[r.id] = SavedSyncState.Sent(note: note(r), noteAt: PlaceLogic.date(r.noteAt))
+                state.heard?[r.id] = nil
             }
+            state.tried?[r.id] = nil
         }
         var list = SavedList(entries)
         for (from, into) in (reply.joined ?? [:]).sorted(by: { $0.key < $1.key }) {
@@ -311,11 +392,21 @@ enum SavedSyncLogic {
 
     private static func note(_ r: SavedRecord) -> String? { r.note.flatMap(SavedPassages.note) }
 
-    // MARK: Deleting here
+    // MARK: Changes here
+
+    /// Saved here just now.
+    static func made(_ id: UUID, _ state: inout SavedSyncState) {
+        guard state.since > 0 else { return }
+        var heard: [String: Int] = state.heard ?? [:]
+        heard[id.uuidString] = state.since
+        state.heard = heard
+    }
 
     static func deleted(_ ids: [UUID], now: Date, _ state: inout SavedSyncState) {
         for id in ids.map(\.uuidString) {
             state.sent[id] = nil
+            state.tried?[id] = nil
+            state.heard?[id] = nil
             state.refused?[id] = nil
             if state.deletes[id] == nil { state.deletes[id] = now }
         }
@@ -355,20 +446,25 @@ enum SavedSyncLogic {
 
     private static func take(_ r: SavedRecord, _ id: UUID, _ list: inout SavedList, _ state: inout SavedSyncState, _ news: inout SavedNews) {
         let theirs = PlaceLogic.date(r.noteAt)
-        let before = state.sent[r.id]
         if let old = list[id] {
             var e = old
             fill(&e, from: r)
             if let theirs {
-                let mine = noteTime(old)
-                if let mine, let before, ms(mine) > ms(before.noteAt), !isSeen(theirs, before) {
+                let over = known(r.id, state)
+                let mine: Int64 = ms(noteTime(old))
+                let isUnsent: Bool = mine > ms(state.sent[r.id]?.noteAt)
+                // It went up all the same, without an answer, and is in theirs or was when that was written.
+                let isInTheirs: Bool = (r.noteHas ?? []).contains { ms(PlaceLogic.date($0)) == mine }
+                let isOverTheirs: Bool = over.contains { ms($0.noteAt) == ms(theirs) }
+                if isUnsent, !isInTheirs, !isOverTheirs, let at = noteTime(old) {
                     // One written here isn't sent yet, and another device wrote one meanwhile.
-                    let one = both(note(r), theirs, old.note, mine)
+                    let one = both(note(r), theirs, old.note, at, over: over)
                     e.note = one.note
                     e.noteAt = one.at
-                } else if ms(theirs) >= ms(mine) {
+                } else if isInTheirs || ms(theirs) >= mine {
                     e.note = note(r)
                     e.noteAt = theirs
+                    state.tried?[r.id] = nil
                 }
             }
             if e != old {
@@ -380,12 +476,7 @@ enum SavedSyncLogic {
             list.add(new)
             news.changed = true
         }
-        state.sent[r.id] = SavedSyncState.Sent(note: note(r), noteAt: theirs, tried: before?.tried)
-    }
-
-    private static func isSeen(_ at: Date, _ sent: SavedSyncState.Sent) -> Bool {
-        if ms(at) == ms(sent.noteAt) { return true }
-        return (sent.tried ?? []).contains { ms($0) == ms(at) }
+        state.sent[r.id] = SavedSyncState.Sent(note: note(r), noteAt: theirs)
     }
 
     private static func entry(_ r: SavedRecord, _ id: UUID) -> WordbankEntry? {
@@ -424,6 +515,8 @@ enum SavedSyncLogic {
         // A note was written here that the server doesn't have: it is sent, and the server says whether it was
         // written after the deletion.
         if e.note != nil, ms(noteTime(e)) > ms(sent?.noteAt) { return }
+        state.tried?[id] = nil
+        state.heard?[id] = nil
         list.remove(known)
         news.removed.append(known)
     }
@@ -431,7 +524,10 @@ enum SavedSyncLogic {
     /// Two are one. A note not sent yet and a deletion go over to the one that stays.
     private static func join(_ from: String, _ into: String, _ list: inout SavedList, _ state: inout SavedSyncState, _ news: inout SavedNews) {
         guard let fromId = UUID(uuidString: from), let intoId = UUID(uuidString: into), fromId != intoId else { return }
+        let over = known(from, state)
         let sent = state.sent.removeValue(forKey: from)
+        let tried = state.tried?.removeValue(forKey: from)
+        state.heard?[from] = nil
         if let when = state.deletes.removeValue(forKey: from) {
             state.deletes[into] = state.deletes[into] ?? when
             state.sent[into] = nil
@@ -445,10 +541,11 @@ enum SavedSyncLogic {
         guard var kept = list[intoId] else {
             list.rename(fromId, to: intoId)
             if let sent { state.sent[into] = sent }
+            if let tried { state.tried?[into] = tried }
             return
         }
         if old.note != nil, let mine = noteTime(old), ms(mine) > ms(sent?.noteAt) {
-            let one = both(kept.note, noteTime(kept) ?? .distantPast, old.note, mine)
+            let one = both(kept.note, noteTime(kept) ?? .distantPast, old.note, mine, over: over)
             kept.note = one.note
             kept.noteAt = one.at
             list.put(kept)
@@ -491,6 +588,8 @@ enum SavedSyncLogic {
     /// copy put back): it goes up again.
     static func checked(_ seen: Set<String>, _ state: inout SavedSyncState, now: Date) {
         for id in state.sent.keys.filter({ !seen.contains($0) }) { state.sent[id] = nil }
+        // Said before of these, so not again; but maybe the server takes them by now.
+        state.refused = state.refused?.mapValues { _ in askAgain }
         state.checkedAt = now
     }
 }
