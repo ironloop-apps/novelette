@@ -511,7 +511,7 @@ final class NovelDailyTours: ScreenshotTests {
         for number in ["3", "4", "5"] {
             app.typeKey(number, modifierFlags: .command)
             sleep(1)
-            let typing = { [app] in
+            let typing = { [app = app!] in
                 app.keyboards.firstMatch.exists
                     || app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists
             }
