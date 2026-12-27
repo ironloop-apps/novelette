@@ -80,8 +80,11 @@ final class Wordbank {
 
     /// Highlights are quotes, not cards.
     nonisolated static func quotes(_ list: [WordbankEntry]) -> String {
-        list.map { e in
-            "“\(e.word.trimmingCharacters(in: .whitespacesAndNewlines))”" + (e.publicationTitle.map { "\n— \(flatten($0))" } ?? "") + (e.note.map { "\nNote: \($0)" } ?? "")
+        list.map { (e: WordbankEntry) -> String in
+            var text = "“" + e.word.trimmingCharacters(in: .whitespacesAndNewlines) + "”"
+            if let title = e.publicationTitle { text += "\n— " + flatten(title) }
+            if let note = e.note { text += "\nNote: " + note }
+            return text
         }.joined(separator: "\n\n")
     }
 

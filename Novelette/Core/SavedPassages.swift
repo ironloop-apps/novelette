@@ -70,9 +70,16 @@ enum SavedPassages {
         for e in list { if let spot = e.chapter, let title = title(e) { novels[fold(title)] = spot.novelId } }
         var order: [String] = [], found: [String: Group] = [:]
         for e in list {
-            let name = title(e)
-            let id = e.publicationId.map { "book:\($0)" } ?? (e.chapter?.novelId ?? name.flatMap { novels[fold($0)] }).map { "novel:\($0)" }
-                ?? name.map { "title:\(fold($0))" } ?? ""
+            let name = title(e), folded = name.map(fold)
+            // Step by step: as one expression the compiler took seconds over it.
+            let id: String
+            if let book = e.publicationId {
+                id = "book:" + book
+            } else if let novel = e.chapter?.novelId ?? folded.flatMap({ novels[$0] }) {
+                id = "novel:" + novel
+            } else {
+                id = folded.map { "title:" + $0 } ?? ""
+            }
             if found[id] == nil { order.append(id); found[id] = Group(id: id, title: name, entries: []) }
             found[id]?.entries.append(e)
         }

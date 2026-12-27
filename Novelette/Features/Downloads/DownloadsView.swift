@@ -34,7 +34,9 @@ struct DownloadsView: View {
 
     private var keptNote: String {
         let kept = app.library.filter { app.isKept($0.id) }.count
-        let whose = kept == 0 ? "For novels with Keep Next on This Device in their menu." : "For the \(kept == 1 ? "novel" : "\(kept) novels") with Keep Next on This Device."
+        var whose = "For the \(kept) novels with Keep Next on This Device."
+        if kept == 0 { whose = "For novels with Keep Next on This Device in their menu." }
+        if kept == 1 { whose = "For the novel with Keep Next on This Device." }
         return whose + " The next unread chapters are downloaded on Wi-Fi. Choosing fewer deletes nothing."
     }
 

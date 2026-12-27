@@ -260,11 +260,13 @@ struct SampleTransport: Transport {
         case path == "/api/v1/admin/history" && ProcessInfo.processInfo.arguments.contains("-longHistory") && (q["page"] ?? "1") != "1":
             let page = Int(q["page"] ?? "") ?? 2
             let novel = Sample.novels[page == 2 ? 5 : 7]
-            return ok(["items": [[
+            let read = Sample.iso(hoursAgo: Double(page * 480))
+            let row: J = [
                 "day": Sample.day(daysAgo: page * 20), "novelId": novel.id, "novelTitle": novel.title, "novelCover": "sample://\(novel.id)",
                 "source": "sample", "chapterCount": 1, "lastChapterNumber": 7, "lastChapterId": "\(novel.id)-c7", "lastChapterTitle": "Chapter 7",
-                "firstReadAt": Sample.iso(hoursAgo: Double(page * 480)), "lastReadAt": Sample.iso(hoursAgo: Double(page * 480)),
-            ] as J] as [J], "hasMore": page < 3])
+                "firstReadAt": read, "lastReadAt": read,
+            ]
+            return ok(["items": [row], "hasMore": page < 3])
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
                 "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
