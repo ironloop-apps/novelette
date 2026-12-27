@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Words and highlights saved while reading, under the book or novel each is from.
 struct WordbankView: View {
-    /// On an iPad as its sidebar has it, where it is a place of its own too.
-    @MainActor static let title = UIDevice.current.userInterfaceIdiom == .pad ? "Highlights & Words" : "Wordbank"
+    /// The same name in Settings, in an iPad's sidebar and on the page.
+    static let title = "Highlights & Words"
     @Environment(AppModel.self) private var app
     @State private var kind = WordbankEntry.Kind.word
     @State private var query = ""
