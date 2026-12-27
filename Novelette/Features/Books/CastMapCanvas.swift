@@ -1057,14 +1057,50 @@ struct MapMenuItems: View {
 
 extension View {
     /// Takes drags up and down for itself, so that the sheet isn't pulled by something that looks like
-    /// a map or a card. `moved` and `ended`: how far, and how fast at the end.
-    func mapDrag(moved: @escaping (CGFloat) -> Void = { _ in }, ended: @escaping (CGFloat, CGFloat) -> Void = { _, _ in }) -> some View {
-        modifier(MapDrag(moved: moved, ended: ended))
+    /// a map or a card. `moved` and `ended`: how far, and how fast at the end. `begins`: whether this one,
+    /// down or up, is taken; what scrolls inside has the others.
+    func mapDrag(begins: ((_ down: Bool) -> Bool)? = nil, moved: @escaping (CGFloat) -> Void = { _ in }, ended: @escaping (CGFloat, CGFloat) -> Void = { _, _ in }) -> some View {
+        modifier(MapDrag(begins: begins, moved: moved, ended: ended))
+    }
+
+    /// A card over the map goes away with a drag down, and is back where it was after a short one. The map
+    /// stays. `beside`: at the side its text scrolls, and only from its top is the card pulled.
+    func cardPull(beside: Bool, close: (() -> Void)?) -> some View { modifier(CardPull(beside: beside, close: close)) }
+}
+
+private struct CardPull: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let beside: Bool
+    let close: (() -> Void)?
+    @State private var pulled: CGFloat = 0
+    @State private var atTop = true
+
+    func body(content: Content) -> some View {
+        reporting(content)
+            .offset(y: pulled)
+            .mapDrag(begins: beside ? { down in down && atTop } : nil, moved: { if close != nil { pulled = max(0, $0) } }, ended: { way, more in
+                guard let close, way + more > 70, way > 12 else {
+                    withAnimation(reduceMotion ? nil : .snappy) { pulled = 0 }
+                    return
+                }
+                guard beside, !reduceMotion else { return close() }
+                // The way it was pulled, not out at the side as after its button.
+                withAnimation(.easeIn(duration: 0.2)) { pulled = 1600 } completion: { close() }
+            })
+            .accessibilityAction(.escape) { close?() }
+    }
+
+    @ViewBuilder private func reporting(_ content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y <= 1 - $0.contentInsets.top } action: { _, now in atTop = now }
+        } else {
+            content
+        }
     }
 }
 
-/// Behind a drawn map: no drag on that pulls the sheet. A list or a card over it is let go of: at its top a
-/// drag down closes the sheet, as anywhere, and further down it scrolls.
+/// Behind a drawn map: no drag on that pulls the sheet. A list over it is let go of: at its top a drag down
+/// closes the sheet, as anywhere, and further down it scrolls.
 struct SheetHold: UIViewRepresentable {
     func makeUIView(context: Context) -> Holder { Holder() }
     func updateUIView(_ view: Holder, context: Context) {}
@@ -1124,12 +1160,16 @@ struct SheetHold: UIViewRepresentable {
 }
 
 private struct MapDrag: ViewModifier {
+    let begins: ((Bool) -> Bool)?
     let moved: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
-            content.gesture(OwnPan(moved: moved, ended: ended))
+            content.gesture(OwnPan(begins: begins, moved: moved, ended: ended))
+        } else if begins != nil {
+            // Before iOS 18 a drag of its own would keep the text from scrolling: there is the button.
+            content
         } else {
             content.gesture(DragGesture(minimumDistance: 10).onChanged { moved($0.translation.height) }
                 .onEnded { ended($0.translation.height, $0.predictedEndTranslation.height - $0.translation.height) })
@@ -1139,15 +1179,17 @@ private struct MapDrag: ViewModifier {
 
 @available(iOS 18, *)
 private struct OwnPan: UIGestureRecognizerRepresentable {
+    let begins: ((Bool) -> Bool)?
     let moved: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var begins: ((Bool) -> Bool)?
         /// Sideways is the way back.
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
             let speed = pan.velocity(in: pan.view)
-            return abs(speed.y) > abs(speed.x)
+            return abs(speed.y) > abs(speed.x) && begins?(speed.y > 0) ?? true
         }
         func gestureRecognizer(_ mine: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
@@ -1160,8 +1202,11 @@ private struct OwnPan: UIGestureRecognizerRepresentable {
         let pan = UIPanGestureRecognizer()
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
+        context.coordinator.begins = begins
         return pan
     }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) { context.coordinator.begins = begins }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         let way = recognizer.translation(in: recognizer.view).y

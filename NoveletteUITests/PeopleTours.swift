@@ -474,7 +474,11 @@ final class PeopleTours: ScreenshotTests {
 
     private func choose(_ who: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(name(who).waitForExistence(timeout: 8), "\(who) is on the map", file: file, line: line)
-        at(dot(who)).tap()
+        let card = element("castmap.card"), spot = dot(who)
+        if card.exists, card.frame.contains(spot) {
+            return XCTFail("\(who) at \(spot) lies under the card at \(card.frame): a tap there is the card's. Choose somebody it leaves clear", file: file, line: line)
+        }
+        at(spot).tap()
         taps += 1
         XCTAssertTrue(element("castmap.card").waitForExistence(timeout: 5), "a tap says who \(who) is", file: file, line: line)
         sleep(1)
@@ -701,7 +705,8 @@ final class PeopleTours: ScreenshotTests {
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
         openMapFromMenu()
         choose("The clerk")
-        choose("Teodor Venn")
+        // One of his, whom his card leaves clear.
+        choose("Wren Halloway")
         XCTAssertFalse(name("The clerk").isSelected, "another tap, another person")
         // On nothing.
         let picture = element("castmap.everyone").frame
@@ -741,8 +746,9 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(wait("find.mentions", 20).exists, "and the map makes way for it")
     }
 
-    /// The drawn map keeps every drag for itself. A list or a card is like in any other sheet: at its top a
-    /// drag down closes it, further down it scrolls. And the bar always does.
+    /// The drawn map keeps every drag for itself, and a drag down on a card over it puts the card away. A list
+    /// is like in any other sheet: at its top a drag down closes it, further down it scrolls. And the bar
+    /// always does.
     func testADragClosesTheMapFromAListNotFromTheMap() {
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
         func pull(_ frame: CGRect, by way: CGFloat = 400) {
@@ -765,15 +771,19 @@ final class PeopleTours: ScreenshotTests {
             sleep(1)
             if pad {
                 choose("Wren Halloway")
+                // At the side, or on 11 inch upright at the foot.
                 let card = element("castmap.card").frame
-                // At the foot (11 inch upright) a drag down puts only the card away.
-                if card.minX > app.frame.midX {
-                    pull(card)
-                    assertClosed("the card, \(called(side)),")
-                    openMapFromMenu()
-                } else {
-                    wait("castmap.card.close").tap()
-                }
+                let from = CGPoint(x: card.midX, y: card.minY + min(card.height / 2, 60))
+                // Slowly, and held before it is let go.
+                at(from).press(forDuration: 0.05, thenDragTo: at(CGPoint(x: from.x, y: from.y + 40)), withVelocity: .slow, thenHoldForDuration: 0.5)
+                sleep(1)
+                XCTAssertTrue(element("castmap.card").exists, "a short drag leaves the card, \(called(side))")
+                XCTAssertEqual(element("castmap.card").frame.minY, card.minY, accuracy: 2, "back where it was")
+                pull(card)
+                XCTAssertTrue(element("castmap.card").waitForNonExistence(timeout: 5), "a drag down puts the card away, \(called(side))")
+                XCTAssertTrue(element("castmap.everyone").exists, "and the map stays")
+                XCTAssertFalse(name("Wren Halloway").isSelected, "with nobody chosen")
+                sleep(1)
             }
 
             // Further down it scrolls.

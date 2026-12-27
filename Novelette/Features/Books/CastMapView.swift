@@ -47,9 +47,9 @@ extension View {
     }
 }
 
-/// A large sheet: it closes with a drag down on its bar or on a list or a card at its top, a tap beside
-/// it, Done, and Esc once nothing else is open on it. A drag on a drawn map is never the sheet's
-/// (CastScrollView, `mapDrag`, SheetHold).
+/// A large sheet: it closes with a drag down on its bar or on a list at its top, a tap beside it, Done, and
+/// Esc once nothing else is open on it. A drag on a drawn map or on a card over it is never the sheet's
+/// (CastScrollView, `mapDrag`, `cardPull`, SheetHold).
 private struct CastMapPresenter: ViewModifier {
     @Environment(\.readerSurface) private var surface
     @Environment(\.readerCard) private var card
@@ -443,7 +443,6 @@ extension MapMenu {
 struct MapChosenCard: View {
     @Environment(\.readerCard) private var paper
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let card: PersonCard
     let hands: MapHands
@@ -454,7 +453,6 @@ struct MapChosenCard: View {
     let closeUp: (() -> Void)?
     /// Nobody chosen again; nil: there is always somebody.
     let close: (() -> Void)?
-    @State private var pulled: CGFloat = 0
 
     static let width: CGFloat = 320
     static func goesBeside(_ width: CGFloat) -> Bool { PageShape.cardBeside(width: Double(width), card: Double(Self.width) + 12) }
@@ -472,6 +470,7 @@ struct MapChosenCard: View {
             .overlay(alignment: .topTrailing) { closing }
             .frame(width: Self.width)
             .modifier(Plate(paper: paper))
+            .cardPull(beside: true, close: close)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 // At the largest text sizes the lines would leave the map no room: they are one tap away.
@@ -490,15 +489,7 @@ struct MapChosenCard: View {
             .modifier(Plate(paper: paper))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-            .offset(y: pulled)
-            .mapDrag(moved: { if close != nil { pulled = max(0, $0) } }, ended: { way, more in
-                if let close, way + more > 70, way > 12 {
-                    close()
-                } else {
-                    withAnimation(reduceMotion ? nil : .snappy) { pulled = 0 }
-                }
-            })
-            .accessibilityAction(.escape) { close?() }
+            .cardPull(beside: false, close: close)
         }
     }
 
@@ -596,7 +587,7 @@ private struct CloseUpPage: View {
     private func card(_ middle: String, beside: Bool) -> some View {
         let shown = chosen ?? middle
         return MapChosenCard(card: hands.card(of: shown, on: map), hands: hands, focus: chosen == nil ? nil : hands.ties(of: shown).first { $0.other == middle }, beside: beside,
-                             closeUp: chosen == nil ? nil : { hands.open(.closeUp(shown)) }, close: chosen == nil ? nil : { choose(nil) })
+                             closeUp: chosen == nil ? nil : { hands.open(.closeUp(shown)) }, close: chosen == nil ? nil : { if chosen == shown { choose(nil) } })
             .id(shown)
             .transition(.opacity)
     }

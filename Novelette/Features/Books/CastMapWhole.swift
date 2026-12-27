@@ -80,9 +80,9 @@ struct WholeMapPage: View {
             switch choice {
             case .person(let i):
                 let name = cast.people[i].name
-                MapChosenCard(card: hands.card(of: name, on: map), hands: hands, beside: beside, closeUp: { hands.open(.closeUp(name)) }, close: { choose(nil) })
+                MapChosenCard(card: hands.card(of: name, on: map), hands: hands, beside: beside, closeUp: { hands.open(.closeUp(name)) }, close: { if chosen == choice { choose(nil) } })
             case .tie(let i):
-                MapTieCard(a: cast.ties[i].a, b: cast.ties[i].b, map: map, hands: hands, choose: { choose(.person($0)) }, close: { choose(nil) })
+                MapTieCard(a: cast.ties[i].a, b: cast.ties[i].b, map: map, hands: hands, beside: beside, choose: { choose(.person($0)) }, close: { if chosen == choice { choose(nil) } })
                     .frame(width: beside ? MapChosenCard.width : nil)
             }
         }
@@ -265,6 +265,7 @@ private struct MapTieCard: View {
     let b: Int
     let map: MapCast
     let hands: MapHands
+    let beside: Bool
     let choose: (Int) -> Void
     let close: () -> Void
 
@@ -308,9 +309,9 @@ private struct MapTieCard: View {
         .shadow(color: .black.opacity(0.12), radius: 12, y: 3)
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .mapDrag(ended: { way, more in if way + more > 70, way > 12 { close() } })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("castmap.card")
+        .cardPull(beside: beside, close: close)
     }
 
     private func person(_ i: Int) -> some View {
