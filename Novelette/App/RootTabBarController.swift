@@ -248,7 +248,14 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         PerfProbe.shared.key("tabs find")
         if let search = PageSearch.shared.current {
             // Open already, as after scrolling through what it found: its field has the keys again.
-            if search.isOpen { PageSearch.focusField(in: selectedStack?.view) } else { search.set(true) }
+            guard search.isOpen else { return search.set(true) }
+            if search.ownField {
+                PageSearch.field(in: selectedStack?.view, where: { _ in true })?.becomeFirstResponder()
+            } else if !PageSearch.focusSearch(in: shown?.view) {
+                // An iPad folded its field away: open it anew.
+                search.set(false)
+                DispatchQueue.main.async { search.set(true) }
+            }
             return
         }
         guard let search = pageSearch else { return }
@@ -260,7 +267,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     override func find(_ sender: Any?) {
         PerfProbe.shared.key("system find")
         if presentedViewController != nil {
-            PageSearch.focusFieldInFront()
+            PageSearch.findInFront()
         } else if shown === library, library.topViewController === library.library {
             findInLibrary()
         } else {

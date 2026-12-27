@@ -183,6 +183,7 @@ struct BrowseView: View {
             Button("Clear") { query = "" }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
+                .accessibilityLabel("Clear Search")
                 .accessibilityIdentifier("browse.results.clear")
         }
         .padding(.horizontal, ShelfMetrics.margin)

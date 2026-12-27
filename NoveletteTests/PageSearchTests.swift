@@ -6,10 +6,22 @@ import XCTest
 @MainActor
 final class PageSearchTests: XCTestCase {
     private func field(in page: UIView) -> UITextField? {
-        PageSearch.field(in: page, where: { $0 is UISearchTextField }) ?? PageSearch.field(in: page, where: { _ in true })
+        PageSearch.field(in: page, where: { $0 is UISearchTextField })
     }
 
-    func testTheSearchComesBeforeOtherFields() {
+    func testASheetFindsAsItsFrontPageSays() {
+        let sheet = UIView()
+        XCTAssertNil(PageSearch.finder(in: sheet))
+        let under = FindAnchor(), over = FindAnchor()
+        sheet.addSubview(under)
+        XCTAssertTrue(PageSearch.finder(in: sheet) === under)
+        sheet.addSubview(over)
+        XCTAssertTrue(PageSearch.finder(in: sheet) === over)
+        over.isHidden = true
+        XCTAssertTrue(PageSearch.finder(in: sheet) === under)
+    }
+
+    func testOnlyASearchIsFound() {
         let page = UIView()
         let address = UITextField()
         let box = UIView()
@@ -19,7 +31,7 @@ final class PageSearchTests: XCTestCase {
         box.addSubview(search)
         XCTAssertTrue(field(in: page) === search)
         search.removeFromSuperview()
-        XCTAssertTrue(field(in: page) === address)
+        XCTAssertNil(field(in: page), "an address is not a search")
     }
 
     func testNoFieldThatCannotBeSeen() {
