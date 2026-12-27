@@ -13,10 +13,14 @@ struct HistoryView: View {
     /// A delete or clear the server refused.
     @State private var actionError: String?
 
+    @State private var query = ""
+    @State private var searchOpen = false
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
     private var days: [(String, [HistoryGroup])] {
         var order: [String] = []
         var map: [String: [HistoryGroup]] = [:]
-        for g in groups {
+        for g in HistoryLogic.matching(groups, query) {
             if map[g.day] == nil { order.append(g.day) }
             map[g.day, default: []].append(g)
         }
@@ -24,7 +28,8 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        RoutedStack {
+        let days = self.days
+        return RoutedStack {
             List {
                 ForEach(days, id: \.0) { day, items in
                     Section {
@@ -44,19 +49,20 @@ struct HistoryView: View {
                     .listSectionSeparator(app.roomy ? .hidden : .automatic)
                 }
                 if hasMore {
-                    ProgressView().frame(maxWidth: .infinity)
+                    // A search goes on through the earlier days until what it finds fills the screen.
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        if searching { Text("Looking through earlier days").font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                    .frame(maxWidth: .infinity)
                         // Keyed to the page: a short page leaves this row on screen, and it must ask again.
                         .task(id: page) { await load(page: page + 1) }
                 }
             }
             .modifier(HistoryStyle(pad: app.roomy))
-            .overlay {
-                if !loaded { ProgressView() }
-                else if groups.isEmpty {
-                    ContentUnavailableView(error == nil ? "No history yet" : "Couldn't load history",
-                                           systemImage: "clock", description: Text(error ?? "Chapters you read appear here."))
-                }
-            }
+            .overlay { emptyPage(found: !days.isEmpty) }
+            .searchable(text: $query, isPresented: $searchOpen, prompt: "Novels, Chapters")
+            .searchedByKey("Search History", open: $searchOpen)
             .navigationTitle("History")
             .themedBackground()
             .toolbar {
@@ -98,6 +104,8 @@ struct HistoryView: View {
             .onChange(of: app.readerClosed) { _, _ in Task { await load(page: 1, merge: true) } }
             // Tapped again at the top: straight back into the last chapter read.
             .onChange(of: app.historyReselected) { _, _ in
+                // While searching it leads back to the whole list.
+                guard !searchOpen, !searching else { query = ""; searchOpen = false; return }
                 guard let last = groups.first, let chapter = resume(last) else { return }
                 app.read(novel: last.novelId, title: last.novelTitle, chapter: chapter, from: zoomSource(last))
             }
@@ -110,6 +118,21 @@ struct HistoryView: View {
             .alert("Couldn't Change History", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(actionError ?? "") }
+        }
+    }
+
+    @ViewBuilder private func emptyPage(found: Bool) -> some View {
+        if !loaded {
+            ProgressView()
+        } else if groups.isEmpty {
+            ContentUnavailableView(error == nil ? "No history yet" : "Couldn't load history",
+                                   systemImage: "clock", description: Text(error ?? "Chapters you read appear here."))
+        } else if searching, !found, !hasMore {
+            if let error {
+                ContentUnavailableView("Couldn't look further back", systemImage: "magnifyingglass", description: Text(error))
+            } else {
+                ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
+            }
         }
     }
 
@@ -141,9 +164,7 @@ struct HistoryView: View {
             }
             if g.chapterCount > 1 {
                 Button {
-                    withAnimation {
-                        if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id); Task { await loadDay(g) } }
-                    }
+                    toggle(g)
                 } label: {
                     Image(systemName: expanded.contains(g.id) ? "chevron.up.circle" : "chevron.down.circle").font(.title3)
                         .rowButton()
@@ -153,9 +174,7 @@ struct HistoryView: View {
                 .accessibilityIdentifier("history.expand.\(g.novelId)")
             }
             if let chapter = resume(g) {
-                Button {
-                    app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
-                } label: {
+                Button { read(g, chapter) } label: {
                     Image(systemName: "play.circle.fill").font(.title2).rowButton()
                 }
                 .buttonStyle(.borderless)
@@ -164,25 +183,48 @@ struct HistoryView: View {
             }
         }
         .swipeActions {
-            Button(role: .destructive) {
-                guard let index = groups.firstIndex(where: { $0.id == g.id }) else { return }
-                groups.remove(at: index)
-                Task {
-                    do { try await app.api.deleteHistoryDay(novel: g.novelId, day: g.day) }
-                    catch {
-                        // Still on the server: put it back rather than let it return later.
-                        if !groups.contains(where: { $0.id == g.id }) { groups.insert(g, at: min(index, groups.count)) }
-                        actionError = error.localizedDescription
-                    }
+            Button(role: .destructive) { delete(g) } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            if let chapter = resume(g) {
+                Button { read(g, chapter) } label: { Label("Continue Reading", systemImage: "book") }
+            }
+            OpenNovelButton(id: g.novelId, title: g.novelTitle)
+            if g.chapterCount > 1 {
+                Button { toggle(g) } label: {
+                    Label(expanded.contains(g.id) ? "Hide Chapters" : "Show Chapters", systemImage: "list.bullet")
                 }
-            } label: { Label("Delete", systemImage: "trash") }
+            }
+            Divider()
+            Button(role: .destructive) { delete(g) } label: { Label("Delete from History", systemImage: "trash") }
+        }
+    }
+
+    private func read(_ g: HistoryGroup, _ chapter: String) {
+        app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
+    }
+
+    private func toggle(_ g: HistoryGroup) {
+        withAnimation {
+            if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id); Task { await loadDay(g) } }
+        }
+    }
+
+    private func delete(_ g: HistoryGroup) {
+        guard let index = groups.firstIndex(where: { $0.id == g.id }) else { return }
+        groups.remove(at: index)
+        Task {
+            do { try await app.api.deleteHistoryDay(novel: g.novelId, day: g.day) }
+            catch {
+                // Still on the server: put it back rather than let it return later.
+                if !groups.contains(where: { $0.id == g.id }) { groups.insert(g, at: min(index, groups.count)) }
+                actionError = error.localizedDescription
+            }
         }
     }
 
     private func entryRow(_ entry: HistoryEntry, group: HistoryGroup) -> some View {
-        Button {
-            app.read(novel: entry.novelId, title: entry.novelTitle, chapter: entry.chapterId, from: zoomSource(group))
-        } label: {
+        Button { read(group, entry.chapterId) } label: {
             HStack {
                 Text(entry.chapterTitle).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
                 Spacer()
@@ -193,20 +235,27 @@ struct HistoryView: View {
         }
         .buttonStyle(.plain)
         .swipeActions {
-            Button(role: .destructive) {
-                entries[group.id]?.removeAll { $0.id == entry.id }
-                Task {
-                    do {
-                        try await app.api.deleteHistoryEntry(chapter: entry.chapterId)
-                        if entries[group.id]?.isEmpty == true { groups.removeAll { $0.id == group.id } }
-                        // The day's count and latest chapter come from the server.
-                        await load(page: 1, merge: true)
-                    } catch {
-                        actionError = error.localizedDescription
-                        await loadDay(group)
-                    }
-                }
-            } label: { Label("Remove", systemImage: "trash") }
+            Button(role: .destructive) { remove(entry, of: group) } label: { Label("Remove", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button { read(group, entry.chapterId) } label: { Label("Read This Chapter", systemImage: "book") }
+            Divider()
+            Button(role: .destructive) { remove(entry, of: group) } label: { Label("Remove from History", systemImage: "trash") }
+        }
+    }
+
+    private func remove(_ entry: HistoryEntry, of group: HistoryGroup) {
+        entries[group.id]?.removeAll { $0.id == entry.id }
+        Task {
+            do {
+                try await app.api.deleteHistoryEntry(chapter: entry.chapterId)
+                if entries[group.id]?.isEmpty == true { groups.removeAll { $0.id == group.id } }
+                // The day's count and latest chapter come from the server.
+                await load(page: 1, merge: true)
+            } catch {
+                actionError = error.localizedDescription
+                await loadDay(group)
+            }
         }
     }
 

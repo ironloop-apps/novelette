@@ -253,13 +253,22 @@ struct SampleTransport: Transport {
         // `-historyOffline`: only what was saved last time.
         case path == "/api/v1/admin/history" && ProcessInfo.processInfo.arguments.contains("-historyOffline"):
             throw URLError(.notConnectedToInternet)
+        // `-longHistory`: two more pages, each with one novel not on the first.
+        case path == "/api/v1/admin/history" && ProcessInfo.processInfo.arguments.contains("-longHistory") && (q["page"] ?? "1") != "1":
+            let page = Int(q["page"] ?? "") ?? 2
+            let novel = Sample.novels[page == 2 ? 5 : 7]
+            return ok(["items": [[
+                "day": Sample.day(daysAgo: page * 20), "novelId": novel.id, "novelTitle": novel.title, "novelCover": "sample://\(novel.id)",
+                "source": "sample", "chapterCount": 1, "lastChapterNumber": 7, "lastChapterId": "\(novel.id)-c7", "lastChapterTitle": "Chapter 7",
+                "firstReadAt": Sample.iso(hoursAgo: Double(page * 480)), "lastReadAt": Sample.iso(hoursAgo: Double(page * 480)),
+            ] as J] as [J], "hasMore": page < 3])
         case path == "/api/v1/admin/history":
             return ok(["items": Sample.novels.prefix(5).enumerated().map { i, n -> J in [
                 "day": Sample.day(daysAgo: i / 2), "novelId": n.id, "novelTitle": n.title, "novelCover": "sample://\(n.id)",
                 "source": "sample", "chapterCount": i + 1, "lastChapterNumber": 3 + i, "lastChapterId": "\(n.id)-c\(3 + i)",
                 "lastChapterTitle": "Chapter \(3 + i)", "firstReadAt": Sample.iso(hoursAgo: Double(i * 12 + 2)),
                 "lastReadAt": Sample.iso(hoursAgo: Double(i * 12 + 1)),
-            ] }, "hasMore": false])
+            ] }, "hasMore": ProcessInfo.processInfo.arguments.contains("-longHistory")])
         case path == "/api/v1/admin/sources":
             let sources: [J] = [
                 ["key": "lanternhall", "name": "Lantern Hall", "enabled": true, "supportedListings": [["key": "latest", "label": "Latest"], ["key": "popular", "label": "Popular"]] as [J]],

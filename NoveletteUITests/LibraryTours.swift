@@ -72,6 +72,59 @@ final class LibraryTours: ScreenshotTests {
         }
     }
 
+    // MARK: Menus and search
+
+    private func offers(_ titles: [String], _ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        for title in titles {
+            XCTAssertTrue(menuItem(nil, title).waitForExistence(timeout: 4), "\(named): \(title)", file: file, line: line)
+        }
+    }
+
+    /// What a swipe does is in the long-press menu too.
+    func testUpdatesMenu() {
+        launch()
+        tab("Updates").tap()
+        let row = wait("updates.n-ember", 10)
+        row.press(forDuration: 1.2)
+        offers(["Continue Reading", "Open Novel", "Mark Read", "Download Next 10 Chapters"], "Updates")
+        snap("library-updates-menu")
+        menuItem(nil, "Mark Read").tap()
+        XCTAssertTrue(wait("notice.text", 6).label.contains("marked read"))
+        wait("notice.undo").tap()
+        XCTAssertTrue(wait("updates.read.n-ember", 5).exists)
+        row.press(forDuration: 1.2)
+        offers(["Open Novel"], "Updates again")
+        menuItem(nil, "Open Novel").tap()
+        XCTAssertTrue(wait("novel.title", 8).exists)
+    }
+
+    func testHistoryMenuAndSearch() {
+        launch(["-longHistory"])
+        tab("History").tap()
+        let row = wait("history.resume.n-tide", 10)
+        app.staticTexts["Tidewright"].firstMatch.press(forDuration: 1.2)
+        offers(["Continue Reading", "Open Novel", "Show Chapters", "Delete from History"], "History")
+        snap("library-history-menu")
+        menuItem(nil, "Show Chapters").tap()
+        XCTAssertTrue(app.staticTexts["Chapter 2"].waitForExistence(timeout: 5))
+        app.staticTexts["Tidewright"].firstMatch.press(forDuration: 1.2)
+        offers(["Hide Chapters"], "opened")
+        menuItem(nil, "Delete from History").tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "gone from the day")
+
+        // One read long ago, on the third page of the server's list.
+        openSearch().typeText("quill")
+        XCTAssertTrue(wait("history.resume.n-quill", 10).exists)
+        XCTAssertFalse(element("history.resume.n-ember").exists, "only what was looked for")
+        eachWay("history-search") { named in XCTAssertTrue(element("history.resume.n-quill").exists, named) }
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText(" owl")
+        XCTAssertTrue(element("history.resume.n-quill").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No Results'")).firstMatch.waitForExistence(timeout: 5))
+        snap("library-history-nothing")
+    }
+
     // MARK: Large text
 
     func testCoversWithLargeText() {

@@ -7,4 +7,15 @@ enum HistoryLogic {
         let newest = rows.first { $0.novelId == row.novelId }?.id == row.id
         return newest ? place ?? row.lastChapterId : row.lastChapterId
     }
+
+    /// The rows a search leaves: every word of it is in the novel's title or in the name of the chapter
+    /// last read that day, whatever its case and accents. Nothing typed leaves them all.
+    static func matching(_ rows: [HistoryGroup], _ query: String) -> [HistoryGroup] {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return rows }
+        return rows.filter { row in
+            let text = row.novelTitle + " " + (row.lastChapterTitle ?? "")
+            return words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
 }

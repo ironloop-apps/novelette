@@ -154,6 +154,17 @@ struct RowLink<Label: View>: View {
     }
 }
 
+/// A row's page from its long-press menu, which has the row's other actions.
+struct OpenNovelButton: View {
+    @Environment(\.router) private var router
+    let id: String
+    let title: String
+
+    var body: some View {
+        Button { router?.push(.novel(id: id, title: title)) } label: { Label("Open Novel", systemImage: "text.book.closed") }
+    }
+}
+
 extension View {
     /// The symbol of a button at the end of a row, with room for a finger around it.
     func rowButton() -> some View {

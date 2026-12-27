@@ -68,9 +68,7 @@ struct UpdatesView: View {
                 .accessibilityIdentifier("updates.\(novel.id)")
             // Straight into the next chapter, as in History.
             if !caughtUp, let chapter = app.progress[novel.id]?.resumeChapterId {
-                Button {
-                    app.read(novel: novel.id, title: novel.title, chapter: chapter, from: zoomSource(novel))
-                } label: {
+                Button { read(novel, chapter) } label: {
                     Image(systemName: "play.circle.fill").font(.title2).rowButton()
                 }
                 .buttonStyle(.borderless)
@@ -84,6 +82,24 @@ struct UpdatesView: View {
                 Button { download(novel) } label: { Label("Download", systemImage: "arrow.down.circle") }.tint(.indigo)
             }
         }
+        // The same for whoever doesn't think of swiping.
+        .contextMenu {
+            if !caughtUp, let chapter = app.progress[novel.id]?.resumeChapterId {
+                Button { read(novel, chapter) } label: { Label("Continue Reading", systemImage: "book") }
+            }
+            OpenNovelButton(id: novel.id, title: novel.title)
+            if !caughtUp {
+                Divider()
+                Button { markRead(novel) } label: { Label("Mark Read", systemImage: "checkmark.circle") }
+                Button { download(novel) } label: { Label("Download Next \(Self.ahead) Chapters", systemImage: "arrow.down.circle") }
+            }
+        }
+    }
+
+    private static let ahead = 10
+
+    private func read(_ novel: NovelSummary, _ chapter: String) {
+        app.read(novel: novel.id, title: novel.title, chapter: chapter, from: zoomSource(novel))
     }
 
     private func zoomSource(_ novel: NovelSummary) -> String { "updates." + novel.id }
@@ -101,7 +117,7 @@ struct UpdatesView: View {
 
     private func download(_ novel: NovelSummary) {
         Task {
-            let plan = await app.planDownload([novel.id], ahead: 10)
+            let plan = await app.planDownload([novel.id], ahead: Self.ahead)
             notice = ShownNotice(text: plan.without > 0 ? plan.error ?? "No chapters yet" : DownloadQueue.said(app.start(plan)))
         }
     }

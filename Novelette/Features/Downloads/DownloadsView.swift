@@ -95,6 +95,11 @@ struct DownloadsView: View {
                         // Not the destructive role, which takes the row away before the answer.
                         Button { deleting = group } label: { Label("Delete", systemImage: "trash") }.tint(.red)
                     }
+                    .contextMenu {
+                        OpenNovelButton(id: group.id, title: group.title)
+                        Divider()
+                        Button(role: .destructive) { deleting = group } label: { Label("Delete Downloads", systemImage: "trash") }
+                    }
                     .accessibilityIdentifier("downloads.novel.\(group.id)")
                 }
             } header: {
