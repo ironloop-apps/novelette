@@ -115,6 +115,8 @@ struct SampleTransport: Transport {
             }
         }
         switch true {
+        case path == "/api/v1/admin/hardcover/search":
+            return ok(["results": SampleExtras.hardcoverHits])
         case path == "/api/v1/dictionaries":
             return ok(["dictionaries": [["id": "sample-en", "name": "Sample English", "publisher": "Novelette tests", "license": "Invented for tests",
                                          "schemaVersion": 1, "words": 4, "bytes": 0, "sha256": "sample", "updatedAt": Sample.iso(hoursAgo: 5)] as J]])
@@ -723,9 +725,12 @@ enum SampleExtras {
         return "ok"
     }()
 
+    /// `-seriesGap`: the second volume of The Lighthouse Years isn't in the library.
+    static let seriesGap = ProcessInfo.processInfo.arguments.contains("-seriesGap")
+
     static let extraBooks: [J] = [
         ["id": "b-3", "title": "Letters to the Keeper", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r3", "source": "shelf",
-         "seriesTitle": "The Lighthouse Years", "seriesIndex": 2, "description": "The second winter at the light, and a reply at last.",
+         "seriesTitle": "The Lighthouse Years", "seriesIndex": seriesGap ? 3 : 2, "description": "The second winter at the light, and a reply at last.",
          "cover": "sample://b-3", "createdAt": Sample.iso(hoursAgo: 40), "updatedAt": Sample.iso(hoursAgo: 40)],
         ["id": "b-4", "title": "The Salt Archive", "author": "Mira Okafor", "format": "epub", "activeRevisionId": "r4", "source": "shelf",
          "description": "A records clerk finds a drowned town's ledgers in a tide cave.", "cover": "sample://b-4",
@@ -740,7 +745,8 @@ enum SampleExtras {
                               "d-101": "The Glass Lantern", "d-102": "Harbour of Small Hours", "d-103": "The Cartographer's Daughter",
                               "d-201": "The Glass Lantern", "d-202": "The Tide Clerk", "d-203": "Ninety Days of Ice", "d-204": "Harbour of Small Hours",
                               "d-205": "Letters Never Posted", "d-206": "The Beekeeper's Ledger", "d-207": "The Long Ascent",
-                              "d-208": "Files from the Drowned Office", "d-209": "Salt and Signal"]
+                              "d-208": "Files from the Drowned Office", "d-209": "Salt and Signal",
+                              "d-301": "What the Fog Kept", "d-302": "A Lamp for the Drowned Boats"]
 
     // MARK: Series
 
@@ -886,6 +892,14 @@ enum SampleExtras {
              "tags": ["Literary Fiction", "Slow Burn"], "source": "genre-popular"],
         ]
     }
+
+    /// What Hardcover finds for the series: one that is here, two that aren't, and somebody else's.
+    static let hardcoverHits: [J] = [
+        ["bookId": 300, "title": "Notes from a Lighthouse", "authors": ["Ada Fenwick"], "year": 2016],
+        ["bookId": 301, "title": "What the Fog Kept", "authors": ["Ada Fenwick"], "year": 2018, "slug": "what-the-fog-kept", "coverUrl": "sample://d-301"],
+        ["bookId": 302, "title": "A Lamp for the Drowned Boats", "authors": ["Ada Fenwick"], "year": 2022, "coverUrl": "sample://d-302"],
+        ["bookId": 303, "title": "Lighthouse Years", "authors": ["Per Holm"], "year": 1998],
+    ]
 
     // MARK: Get it
 

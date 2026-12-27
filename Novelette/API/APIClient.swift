@@ -549,6 +549,11 @@ final class APIClient: @unchecked Sendable {
     func catalogBooks(limit: Int = 200) async throws -> [DiscoverBook] {
         try await get("/api/v1/catalog/books", query: ["limit": String(limit)], as: RecommendationList<DiscoverBook>.self).items ?? []
     }
+    /// Hardcover's books by words: a title, or a series and its author.
+    func hardcoverBooks(_ words: String) async throws -> [HardcoverHit] {
+        struct Found: Codable { var results: [HardcoverHit]? }
+        return try await get("/api/v1/admin/hardcover/search", query: ["q": words], as: Found.self).results ?? []
+    }
     /// Both recommendation lists ranked again now; joins a request already under way.
     func refreshRecommendations() async throws -> RecommendationsRefresh {
         try await send("POST", "/api/v1/recommendations/refresh", body: [String: String]())

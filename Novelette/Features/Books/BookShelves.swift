@@ -191,7 +191,7 @@ final class BookShelves {
 
     /// The request for this book, if there is one.
     func request(for book: DiscoverBook) -> GetRequest? {
-        gets.first { GetLogic.isFor($0, hardcoverId: book.hardcoverId, title: book.title) }
+        gets.first { GetLogic.isFor($0, hardcoverId: book.number, title: book.title) }
     }
 
     func request(_ id: String) -> GetRequest? { gets.first { $0.id == id } }
@@ -756,6 +756,8 @@ struct DiscoverBookSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let book: DiscoverBook
+    /// Reads one that has arrived; without it the app opens it.
+    var open: ((Publication) -> Void)? = nil
     @State private var searching = false
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
@@ -764,11 +766,13 @@ struct DiscoverBookSheet: View {
 
     /// The request for this book, once Get has been tapped.
     private var request: GetRequest? { app.shelves.request(for: book) }
+    private var suggested: Bool { book.source != WantedVolume.source }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
+                Group {
                 Section { header.listRowBackground(Color.clear) }
                 if let request {
                     GetProgressSection(request: request, chosen: $confirm, download: { c in Task { await pick(c) } },
@@ -798,6 +802,8 @@ struct DiscoverBookSheet: View {
                 if let url = book.url.flatMap(URL.init(string:)) {
                     Section { Link(destination: url) { Label("View on Hardcover", systemImage: "safari") } }
                 }
+                }
+                .readerCards()
             }
             // The copies arrive below the book: brought into view, as the App Store scrolls to what a tap started.
             .onChange(of: request.map { GetLogic.phase($0) == .choose } ?? false) { _, choosing in
@@ -810,20 +816,26 @@ struct DiscoverBookSheet: View {
             .themedBackground()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("getsheet.done") }
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Button(role: .destructive) {
-                            app.shelves.dismiss(discover: book)
-                            dismiss()
-                        } label: { Label("Not Interested", systemImage: "hand.thumbsdown") }
-                    } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("getsheet.more")
+                // A volume was asked for, not suggested.
+                if suggested {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Button(role: .destructive) {
+                                app.shelves.dismiss(discover: book)
+                                dismiss()
+                            } label: { Label("Not Interested", systemImage: "hand.thumbsdown") }
+                        } label: { Image(systemName: "ellipsis") }
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("getsheet.more")
+                    }
                 }
             }
         }
         .toolSheet(half: false)
-        .onAppear { app.shelves.watching = true; app.shelves.opened(discover: book.hardcoverId) }
+        .onAppear {
+            app.shelves.watching = true
+            if suggested { app.shelves.opened(discover: book.hardcoverId) }
+        }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")
     }
@@ -868,7 +880,7 @@ struct DiscoverBookSheet: View {
 
     private func search() async {
         searching = true
-        error = await app.shelves.search(title: book.title, author: book.author, hardcoverId: book.hardcoverId).1
+        error = await app.shelves.search(title: book.title, author: book.author, hardcoverId: book.number).1
         searching = false
     }
 
@@ -885,7 +897,7 @@ struct DiscoverBookSheet: View {
             guard let found = (try? await app.api.publication(id)) ?? app.publications.first(where: { $0.id == id }) else { return }
             app.shelves.clearFinished(request.id)
             dismiss()
-            app.open(book: found)
+            if let open { open(found) } else { app.open(book: found) }
         }
     }
 }

@@ -184,6 +184,33 @@ final class MomentTours: ScreenshotTests {
         waitForBookPage(timeout: 60)
     }
 
+    /// The volume between isn't in the library: found, chosen, and its copies asked for. Nothing is
+    /// downloaded before one of them is picked.
+    func testGetTheNextVolume() {
+        launch(["-aiBooks", "-seriesGap", "-readerTheme", "sepia"])
+        openBookPage()
+        readToTheEnd()
+        wait("end.finish").tap()
+        wait("brief.part.0", 25)
+        XCTAssertTrue(scrollTo("end.next.get").label.contains("Get Book 2"))
+        XCTAssertTrue(scrollTo("end.next").label.contains("Read Book 3 Anyway"), "and the one that is here still opens")
+        sleep(1)
+        snap("volume-01-offer")
+        scrollTo("end.next.get", up: true).tap()
+        wait("volume.book.301", 20)
+        XCTAssertFalse(element("volume.book.300").exists, "that one is here")
+        XCTAssertFalse(element("volume.book.303").exists, "another author's")
+        sleep(1)
+        snap("volume-02-which-one")
+        element("volume.book.301").tap()
+        wait("getsheet.get", 15)
+        XCTAssertFalse(element("getsheet.more").exists, "it was asked for, not suggested")
+        element("getsheet.get").tap()
+        wait("get.candidate.c3", 20)
+        sleep(1)
+        snap("volume-03-copies")
+    }
+
     /// From a finished book's page, in the dark; theories turned out, and a book without clues says nothing of them.
     func testTheEndFromTheBooksPage() {
         launch(["-readerTheme", "dark"])

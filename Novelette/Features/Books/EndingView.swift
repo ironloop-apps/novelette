@@ -78,9 +78,13 @@ struct EndingView: View {
     let label: (Int) -> String?
     let doors: EndingDoors
     @State private var finishing = false
+    /// Kept while it is looked for: once it has arrived it isn't wanted any more.
+    @State private var looking: WantedVolume?
 
     private var next: SeriesLogic.NextVolume? { SeriesLogic.nextVolume(after: book, in: app.publications) }
-    private var offersNext: Bool { next != nil || app.shelves.shows(.nextRead) }
+    /// The one that isn't here. Not before the library is: it may only not have come yet.
+    private var wanted: WantedVolume? { app.publicationsLoaded ? SeriesLogic.wanted(after: book, in: app.publications) : nil }
+    private var offersNext: Bool { next != nil || wanted != nil || app.shelves.shows(.nextRead) }
 
     var body: some View {
         let parts = finished ? EndingLogic.parts(on: Set([AIFeature.afterword, .clues, .theories].filter(app.ai.on)), clues: clues?.clues,
@@ -115,6 +119,7 @@ struct EndingView: View {
             }
         }
         .toolSheet(half: false)
+        .sheet(item: $looking) { NextVolumeSheet(wanted: $0, open: doors.open).environment(app) }
         .answersOnScreen(BriefKind.afterword.serverName)
         .task(id: finished) {
             guard finished else { return }
@@ -144,23 +149,27 @@ struct EndingView: View {
 
     @ViewBuilder private var nextSection: some View {
         let session = app.shelves.nextRead
-        if let next {
+        if next != nil || wanted != nil {
             Section {
-                if let missing = next.missingNotice { Text(missing).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.next.missing") }
-                Button { doors.open(next.book) } label: {
-                    HStack(spacing: 12) {
-                        Color.clear.frame(width: 44, height: 66)
-                            .overlay { CoverImage(url: next.book.cover, title: next.book.title) }
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        Text(next.buttonTitle).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
+                if let missing = next?.missingNotice { Text(missing).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("end.next.missing") }
+                if let wanted {
+                    Button { looking = wanted } label: { volumeRow(wanted.buttonTitle) { Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(Color.accentColor) } }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("end.next.get")
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("end.next")
+                if let next {
+                    Button { doors.open(next.book) } label: {
+                        volumeRow(next.buttonTitle) {
+                            Color.clear.frame(height: 66)
+                                .overlay { CoverImage(url: next.book.cover, title: next.book.title) }
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("end.next")
+                }
             } header: { Text("The Next Volume").textCase(nil) }
         }
         if app.shelves.shows(.nextRead) {
@@ -189,6 +198,19 @@ struct EndingView: View {
                 if let brief = session.brief { BriefFooter(brief: brief, kind: .nextRead) }
             }
         }
+    }
+}
+
+extension EndingView {
+    private func volumeRow(_ title: String, @ViewBuilder leading: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            leading().frame(width: 44)
+            Text(title).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
