@@ -12,7 +12,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     // Reading
     case read, goTo, find
     // Understand (AI)
-    case catchUp, who, castMap, timeline, ask, explanation, theories, afterword
+    case catchUp, who, castMap, timeline, world, ask, explanation, theories, afterword
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -26,6 +26,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .who: return [.who]
         case .castMap: return [.connections]
         case .timeline: return [.timeline]
+        case .world: return [.world]
         case .ask: return AIFeature.ask.together
         case .explanation: return [.explain]
         case .theories: return [.theories]
@@ -37,7 +38,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     /// Asks about the book as far as it has been read: only once it has been begun.
     var needsPlace: Bool {
         switch self {
-        case .find, .who, .castMap, .timeline, .ask, .theories: return true
+        case .find, .who, .castMap, .timeline, .world, .ask, .theories: return true
         default: return false
         }
     }
@@ -52,6 +53,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .who: return "People"
         case .castMap: return "Cast Map"
         case .timeline: return "Timeline"
+        case .world: return "How This World Works"
         case .ask: return "Ask"
         case .explanation: return "Explanation"
         case .theories: return "My Theories"
@@ -77,6 +79,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .who: return "person.2"
         case .castMap: return "point.3.connected.trianglepath.dotted"
         case .timeline: return "calendar.day.timeline.left"
+        case .world: return "globe"
         case .ask: return "bubble.left.and.bubble.right"
         case .explanation: return "text.bubble"
         case .theories: return "lightbulb"
@@ -146,6 +149,10 @@ struct BookActionFacts: Equatable {
     var hasContents = false
     /// The book jumps in time and has a Timeline; a book told in order has none.
     var timelineReady = false
+    /// What the book has explained of its world: hidden where it explains nothing.
+    var world = WorldLogic.Offer.hidden
+    /// It has raised questions, for Catch Up.
+    var hasQuestions = false
     /// Somebody met so far is something to somebody: there is a Cast Map.
     var mapReady = false
     /// It was known as the page opened, so that the strip can have it beside People without moving anything.
@@ -157,7 +164,7 @@ struct BookActionFacts: Equatable {
 
 enum BookActions {
     /// The Understand group in its order.
-    static let understanding: [BookAction] = [.catchUp, .who, .castMap, .timeline, .ask, .explanation, .theories, .afterword]
+    static let understanding: [BookAction] = [.catchUp, .who, .castMap, .timeline, .world, .ask, .explanation, .theories, .afterword]
 
     /// The menu, group by group; a group with nothing in it is left out.
     static func sections(_ facts: BookActionFacts) -> [BookActionSection] {
@@ -202,8 +209,9 @@ enum BookActions {
     static func strip(_ facts: BookActionFacts) -> [BookAction] {
         guard facts.context == .bookPage, facts.started else { return [] }
         // What only an answer from the server says there is comes last, or it would push the others aside.
-        let order: [BookAction] = facts.mapKnown ? [.catchUp, .who, .castMap, .ask, .theories, .timeline] : [.catchUp, .who, .ask, .theories, .timeline, .castMap]
-        return order.filter { shows($0, facts) }
+        let order: [BookAction] = facts.mapKnown ? [.catchUp, .who, .castMap, .ask, .theories, .timeline, .world] : [.catchUp, .who, .ask, .theories, .timeline, .castMap, .world]
+        // The menu says that it is still being written; a button here would only promise.
+        return order.filter { shows($0, facts) && ($0 != .world || facts.world == .ready) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {
@@ -215,8 +223,12 @@ enum BookActions {
         if action.needsPlace, !isBegun(facts) { return false }
         switch action {
         // An unopened later volume has the ones before it to catch up on.
-        case .catchUp: return isBegun(facts) ? facts.inSeries || !facts.ai.isDisjoint(with: [.previously, .lost]) : facts.inSeries && facts.ai.contains(.series)
+        case .catchUp:
+            let earlier = facts.inSeries && facts.ai.contains(.series)
+            guard isBegun(facts) else { return earlier }
+            return earlier || !facts.ai.isDisjoint(with: [.previously, .lost]) || facts.hasQuestions && facts.ai.contains(.openQuestions)
         case .timeline: return facts.timelineReady
+        case .world: return facts.world != .hidden
         case .castMap: return facts.mapReady
         case .explanation: return facts.newExplanation
         case .afterword: return facts.finished || facts.atEnd

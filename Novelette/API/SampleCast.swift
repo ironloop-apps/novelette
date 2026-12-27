@@ -223,6 +223,9 @@ enum SampleCast {
         ("The lamps went out like the seven foolish virgins'.", "seven foolish virgins", "allusion", "A slip of the clerk's: in the parable there are five."),
     ]
 
+    /// The last words of three of its scenes, for the good places to stop.
+    static let sceneEnds: [String] = [3, 5, 8].map { asides[$0].line }
+
     static let hasNotes = ProcessInfo.processInfo.arguments.contains("-marginNotes")
     static func marginNotes(position: Int?) -> [String: Any] {
         guard hasNotes, enabled, position ?? 1 == 1 else { return ["notes": [J]()] }

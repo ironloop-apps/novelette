@@ -5,7 +5,7 @@ import Foundation
 
 /// One tool with its own switch. The raw value is the server's name for it.
 enum AIFeature: String, CaseIterable, Codable, Hashable {
-    case previously, lost, series, who, connections, timeline, ask, talk, theories, explain, marginNotes, words, wordPractice
+    case previously, lost, openQuestions, series, who, connections, timeline, world, ask, talk, theories, explain, marginNotes, stops, words, wordPractice
     case afterword, clues, year
     case libraryAsk, before, nextRead, mood, recommendations, tags
 
@@ -17,7 +17,7 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
 
     var group: Group {
         switch self {
-        case .previously, .lost, .series, .who, .connections, .timeline, .ask, .talk, .theories, .explain, .marginNotes, .words, .wordPractice: return .reading
+        case .previously, .lost, .openQuestions, .series, .who, .connections, .timeline, .world, .ask, .talk, .theories, .explain, .marginNotes, .stops, .words, .wordPractice: return .reading
         case .afterword, .clues, .year: return .finished
         case .libraryAsk, .before, .nextRead, .mood, .recommendations, .tags: return .choosing
         }
@@ -29,11 +29,14 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .who: return "People"
         case .connections: return "Cast Map"
         case .timeline: return "Timeline"
+        case .world: return "How This World Works"
         case .lost: return "Catch Up: This Scene"
+        case .openQuestions: return "Catch Up: Still Open"
         case .ask, .talk: return "Ask"
         case .theories: return "My Theories"
         case .explain: return "Explain"
         case .marginNotes: return "Margin Notes"
+        case .stops: return "Good Places to Stop"
         case .words: return "Word Explanations"
         case .wordPractice: return "Word Practice"
         case .afterword: return "After the Last Page"
@@ -55,11 +58,14 @@ enum AIFeature: String, CaseIterable, Codable, Hashable {
         case .who: return "Everyone you've met, and Who Is This? on a selected name."
         case .connections: return "What the people are to each other, on a map and on their cards."
         case .timeline: return "What happened when, in books that jump in time."
+        case .world: return "The magic, science, rules and places a book has explained so far."
         case .lost: return "Where you are, who is there, and what led here."
+        case .openQuestions: return "What the book has asked and not answered yet, and what it has."
         case .ask, .talk: return "Answers about a book, only from what you've read."
         case .theories: return "Your guesses, checked once you finish the book."
         case .explain: return "Explains a passage you select."
         case .marginNotes: return "A small mark beside a word or a hint, with a short note behind it."
+        case .stops: return "How far it is to a scene's end that comes before the chapter's."
         case .words: return "What a saved word means in its sentence."
         case .wordPractice: return "Your saved words again, just before you'd forget them."
         case .afterword: return "The ending explained, once you've finished."
@@ -107,7 +113,7 @@ struct AISwitches: Codable, Equatable {
     /// The server names every tool it has. The newest is offered only once it does, as the app
     /// can be ahead of it; the others are older than the list.
     func known(_ feature: AIFeature) -> Bool { !Self.newest.contains(feature) || features[feature.rawValue] != nil }
-    static let newest: Set<AIFeature> = [.libraryAsk, .marginNotes, .clues]
+    static let newest: Set<AIFeature> = [.libraryAsk, .marginNotes, .clues, .world, .openQuestions, .stops]
 
     /// Whether the tool may show at all.
     func on(_ feature: AIFeature) -> Bool {

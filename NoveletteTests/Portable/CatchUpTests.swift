@@ -15,6 +15,19 @@ final class CatchUpTests: XCTestCase {
         XCTAssertEqual(CatchUpLogic.parts(on: [], hasRecap: true, series: .ready, begun: true), [])
     }
 
+    func testWhatIsStillOpenComesBeforeWhatIsBeingWritten() {
+        let all = CatchUpLogic.features
+        func parts(recap: Bool = true, series: SeriesState = .none, begun: Bool = true, questions: Bool = true, on: Set<AIFeature>? = nil) -> [CatchUpLogic.Part] {
+            CatchUpLogic.parts(on: on ?? all, hasRecap: recap, series: series, begun: begun, questions: questions)
+        }
+        XCTAssertEqual(parts(), [.chapters, .open, .scene])
+        XCTAssertEqual(parts(series: .ready), [.chapters, .open, .scene, .earlier])
+        XCTAssertEqual(parts(recap: false, series: .ready), [.earlier, .open, .scene, .chapters])
+        XCTAssertEqual(parts(questions: false), [.chapters, .scene], "nothing raised, nothing said")
+        XCTAssertEqual(parts(series: .ready, begun: false), [.earlier])
+        XCTAssertEqual(parts(on: [.previously, .lost]), [.chapters, .scene], "switched off")
+    }
+
     func testNeverRead() {
         XCTAssertTrue(CatchUpLogic.neverRead(lastRead: nil, progress: nil, finished: false))
         XCTAssertTrue(CatchUpLogic.neverRead(lastRead: nil, progress: 0, finished: false))

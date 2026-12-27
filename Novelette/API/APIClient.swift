@@ -433,6 +433,14 @@ final class APIClient: @unchecked Sendable {
         let list: MarginNoteList = try await get("/api/v1/publications/\(esc(id))/notes", query: ["position": position.map { String($0) }])
         return list.notes ?? []
     }
+    /// Where scenes end in the section being read and the one after it.
+    func stops(_ id: String) async throws -> [SceneStop] {
+        let list: SceneStopList = try await get("/api/v1/publications/\(esc(id))/stops")
+        return list.stops ?? []
+    }
+    /// What the book has explained of its world, and what it has left open, as far as it has been read.
+    func world(_ id: String) async throws -> BookWorld { try await get("/api/v1/publications/\(esc(id))/world") }
+    func questions(_ id: String) async throws -> BookQuestions { try await get("/api/v1/publications/\(esc(id))/questions") }
     /// Whether the server writes AI recaps, and with which model. 404 on servers without them.
     func aiStatus() async throws -> AIStatus { try await get("/api/v1/admin/llm/status") }
     /// The earlier volumes' recaps and the combined story so far (never this book's own).

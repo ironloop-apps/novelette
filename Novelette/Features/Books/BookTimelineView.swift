@@ -198,35 +198,20 @@ struct BookTimelineView: View {
     private func personFilter(people: [PublicationWho.Item], selected: String?) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                filterChip("All", active: selected == nil, id: "timeline.person.all") {
+                FilterChip(title: "All", active: selected == nil, id: "timeline.person.all") {
                     withAnimation(.snappy) { selectedPerson = nil }
                 }
                 ForEach(people, id: \.name) { person in
-                    filterChip(person.name, active: selected == person.name, id: "timeline.person.\(person.name)") {
+                    FilterChip(title: person.name, active: selected == person.name, id: "timeline.person.\(person.name)") {
                         withAnimation(.snappy) { selectedPerson = selected == person.name ? nil : person.name }
                     }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("timeline.filter")
-    }
-
-    private func filterChip(_ title: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(active ? Color.white : Color.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(active ? Color.accentColor : Color.secondary.opacity(0.16), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier(id)
     }
 
     private func footer(_ timeline: BookTimeline) -> String {

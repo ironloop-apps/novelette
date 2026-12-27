@@ -310,6 +310,8 @@ struct ReaderReadout: View {
     let text: String
     let id: String
     var notice: String?
+    /// A second line under it: a good place to stop.
+    var detail: String?
     /// Tapping the readout cycles what it shows, where there is a choice.
     var tap: (() -> Void)?
 
@@ -322,7 +324,15 @@ struct ReaderReadout: View {
                 .accessibilityIdentifier("reader.notice")
         } else if let tap {
             Button(action: tap) {
-                Text(text).font(.footnote.monospacedDigit())
+                if let detail {
+                    VStack(spacing: 0) {
+                        Text(text).font(.footnote.monospacedDigit())
+                        Text(detail).font(.caption2.monospacedDigit())
+                    }
+                    .lineLimit(1)
+                } else {
+                    Text(text).font(.footnote.monospacedDigit())
+                }
             }
             .tint(Color(palette.secondary))
             .accessibilityIdentifier(id)

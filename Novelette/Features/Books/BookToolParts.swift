@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The tools with a sheet of their own, over the page or from the book's page.
 enum BookTool: String, Identifiable {
-    case theories, timeline
+    case theories, timeline, world
     var id: String { rawValue }
 }
 
@@ -45,6 +45,7 @@ extension BookTool {
         switch action {
         case .theories: self = .theories
         case .timeline: self = .timeline
+        case .world: self = .world
         default: return nil
         }
     }
@@ -201,6 +202,30 @@ struct CitationChips: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Passage \(chip.number), \(chip.label)")
         .accessibilityIdentifier("\(id).cite.\(chip.number)")
+    }
+}
+
+/// One of a row that narrows a list down.
+struct FilterChip: View {
+    let title: String
+    let active: Bool
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(active ? Color.accentColor : Color.secondary.opacity(0.16), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }
 

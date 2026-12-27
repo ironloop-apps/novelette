@@ -134,9 +134,37 @@ final class BookActionsTests: XCTestCase {
         XCTAssertFalse(actions(unread, .understand).contains(.castMap))
     }
 
+    func testTheWorldIsBesideTheTimelineWhereTheBookExplainsOne() {
+        var facts = page()
+        XCTAssertFalse(actions(facts, .understand).contains(.world), "not a word of it in a book that explains nothing")
+        facts.timelineReady = true
+        facts.world = .ready
+        XCTAssertEqual(actions(facts, .understand), [.catchUp, .who, .timeline, .world, .ask, .theories])
+        XCTAssertEqual(BookActions.strip(facts), [.catchUp, .who, .ask, .theories, .timeline, .world])
+        facts.world = .writing
+        XCTAssertTrue(actions(facts, .understand).contains(.world), "the menu can say that it is being written")
+        XCTAssertFalse(BookActions.strip(facts).contains(.world), "a button can't")
+        facts.ai.remove(.world)
+        XCTAssertFalse(actions(facts, .understand).contains(.world))
+        var unread = page(started: false)
+        unread.world = .ready
+        XCTAssertFalse(actions(unread, .understand).contains(.world))
+    }
+
+    func testOpenQuestionsAloneAreReasonEnoughForCatchUp() {
+        var facts = page(ai: [.openQuestions])
+        XCTAssertFalse(actions(facts, .understand).contains(.catchUp), "none raised")
+        facts.inSeries = true
+        XCTAssertFalse(actions(facts, .understand).contains(.catchUp), "earlier books are switched off")
+        facts.hasQuestions = true
+        XCTAssertTrue(actions(facts, .understand).contains(.catchUp))
+        facts.ai = []
+        XCTAssertFalse(actions(facts, .understand).contains(.catchUp))
+    }
+
     func testEveryActionHasWordsAndAnIcon() {
         XCTAssertEqual(BookActions.understanding.map { $0.title(started: true) },
-                       ["Catch Up", "People", "Cast Map", "Timeline", "Ask", "Explanation", "My Theories", "After the Last Page"])
+                       ["Catch Up", "People", "Cast Map", "Timeline", "How This World Works", "Ask", "Explanation", "My Theories", "After the Last Page"])
         for action in BookAction.allCases {
             XCTAssertFalse(action.title(started: true).isEmpty)
             XCTAssertFalse(action.icon.isEmpty)

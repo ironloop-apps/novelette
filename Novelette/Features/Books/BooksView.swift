@@ -81,6 +81,7 @@ struct BookDetailView: View {
     @State private var talk: TalkSession?
     @State private var theories: TheorySession?
     @State private var timeline: TimelineSession?
+    @State private var notebook: NotebookSession?
     @State private var before: BeforeSession?
     /// Catch Up, People, Ask and Find in Book from this page, as far
     /// as the saved place (`place`) and no further.
@@ -175,12 +176,13 @@ struct BookDetailView: View {
                        theories: app.ai.on(.theories) ? theories : nil, label: sectionLabel, doors: endingDoors)
                 .environment(app)
         }
-        .modifier(DetailTools(tool: $tool, theories: theories, timeline: timeline, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
+        .modifier(DetailTools(tool: $tool, theories: theories, timeline: timeline, notebook: notebook, label: sectionLabel, look: lookAt, loadTimeline: loadTimeline,
+                              loadNotebook: loadNotebook, place: "\(started) \(book.finished == true) \(readingOrder.count) \(app.readerClosed)",
                               who: ai?.who, upto: timelineUpto,
                               onDismiss: openPendingTool))
         .modifier(DetailAISheets(showCatchUp: $showCatchUp, showWho: $showWho, showAsk: $showAsk,
                                  showFind: $showFind, ai: ai, asking: asking, lost: lost, find: find, label: sectionLabel, look: lookAt,
-                                 askLost: askLost, series: earlierBooks, openVolume: openEarlier, order: readingOrder, begun: started, people: people, doors: doors, askDraft: $askDraft,
+                                 askLost: askLost, series: earlierBooks, openVolume: openEarlier, order: readingOrder, begun: started, people: people, doors: doors, notebook: notebook, askDraft: $askDraft,
                                  isTheorySaved: detailTheorySaved,
                                  saveAsTheory: canSaveTheory ? detailSaveAsTheory : nil,
                                  loadTheories: loadDetailTheories,
@@ -470,7 +472,8 @@ struct BookDetailView: View {
         if asking?.offered != true { features.subtract(AIFeature.ask.together) }
         return BookActionFacts(context: .bookPage, ai: features, started: started, finished: book.finished == true,
                                inSeries: SeriesLogic.state(earlierBooks) != .none, hasContents: !navigation.isEmpty,
-                               timelineReady: timeline?.isReady == true, mapReady: ai?.mapped == true, mapKnown: ai?.mapKnown == true,
+                               timelineReady: timeline?.isReady == true, world: WorldLogic.offer(notebook?.world), hasQuestions: notebook?.questions?.hasAny == true,
+                               mapReady: ai?.mapped == true, mapKnown: ai?.mapKnown == true,
                                offline: BookOfflineState.of(book, in: app.books))
     }
 
@@ -482,6 +485,7 @@ struct BookDetailView: View {
     private func detail(_ action: BookAction) -> String? {
         switch action {
         case .ask: return asking?.hasNew == true ? "New answer" : nil
+        case .world: return WorldLogic.offer(notebook?.world) == .writing ? "Being written" : nil
         default: return nil
         }
     }
@@ -498,7 +502,7 @@ struct BookDetailView: View {
         case .castMap: openCastMap()
         case .ask: showAsk = true
         case .afterword: showAfterword = true
-        case .theories, .timeline: tool = BookTool(action)
+        case .theories, .timeline, .world: tool = BookTool(action)
         // The reader's (BookActions leaves it out here).
         case .explanation: break
         case .finish:
@@ -621,6 +625,7 @@ struct BookDetailView: View {
         }
         theories = TheorySession(bookId: id, finished: book.finished == true, api: app.api, store: app.store)
         timeline = TimelineSession(bookId: id, api: app.api, store: app.store)
+        notebook = NotebookSession(bookId: id, api: app.api, store: app.store)
         before = BeforeSession(bookId: id, api: app.api, store: app.store)
     }
 
@@ -649,6 +654,17 @@ struct BookDetailView: View {
         }
         let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
         await timeline?.load(position: position, revision: book.activeRevisionId)
+    }
+
+    private func loadNotebook() async {
+        guard started, let notebook else { return }
+        // The server would still tell the whole story.
+        if app.unfinishWaits(book.id) {
+            await app.sendFinished()
+            if app.unfinishWaits(book.id) { notebook.forget(); return }
+        }
+        let position = book.finished == true ? Int.max : app.store.read(Int.self, key: "book-section:\(book.id)")
+        await notebook.load(ai: app.ai, position: position, revision: book.activeRevisionId)
     }
 
     /// The chapter the saved place is in, for the contents.
@@ -741,11 +757,13 @@ struct BookDetailView: View {
     private func placeReset() async {
         castMap = nil
         timeline?.forget()
+        notebook?.forget()
         lost?.reset()
         clues?.forget()
         lostAskedAt = nil
         await reload()
         await loadTimeline()
+        await loadNotebook()
     }
 
     /// The earlier volumes' recaps; offline, the last answer (it covers only earlier books).
@@ -1351,7 +1369,7 @@ final class BookReaderModel {
     }
 
     func pageShown() {
-        if !isShown { askNotes() }
+        if !isShown { askNotes(); askStops() }
         if shownAt == nil { shownAt = Date() }
         isShown = true
     }
@@ -1450,7 +1468,10 @@ final class BookReaderModel {
     var offerAsk: Bool { ai?.offered == true && asking?.offered == true }
     var offerExplain: Bool { offers(.explain) && !(ask?.featureDisabled ?? false) }
     var offerWho: Bool { offers(.who) }
-    var offerCatchUp: Bool { offers(.previously) || offers(.lost) || (offers(.series) && ai?.seriesState != SeriesState.none) }
+    var offerCatchUp: Bool {
+        offers(.previously) || offers(.lost) || (offers(.series) && ai?.seriesState != SeriesState.none)
+            || (offers(.openQuestions) && notebook?.questions?.hasAny == true)
+    }
     /// The ending only for someone who has reached it; the server checks again.
     var offerAfterword: Bool { (offers(.afterword) || offers(.clues)) && (book.finished == true || ai?.reachedEnd == true || pastEnd) }
     private func offers(_ feature: AIFeature) -> Bool { (ai?.offered ?? false) && app.ai.on(feature) }
@@ -1476,6 +1497,24 @@ final class BookReaderModel {
     var talk: TalkSession?
     var theories: TheorySession?
     var timeline: TimelineSession?
+    var notebook: NotebookSession?
+    @ObservationIgnored private var notebookSection: Int?
+    @ObservationIgnored private var notebookSaved: Int?
+
+    /// As far as the section being read. Gone back to an earlier one, what a later one had goes first.
+    func loadNotebook() async {
+        guard let notebook, let own = placePosition else { return }
+        if own < notebookSection ?? 0 { notebook.forget() }
+        notebookSection = own
+        await notebook.load(ai: app.ai, position: finished ? .max : own, revision: revision)
+    }
+
+    /// The first place saved in a section: only now does the server know that the one before is finished.
+    private func askNotebook() {
+        guard visit == nil, let own = placePosition, own != notebookSaved else { return }
+        notebookSaved = own
+        Task { [weak self] in await self?.loadNotebook() }
+    }
 
     /// The section the book is being read at: on a page only looked at, the one left behind.
     var placePosition: Int? {
@@ -1682,6 +1721,8 @@ final class BookReaderModel {
     /// The page within its chapter; nil when scrolling, or with the whole book laid out.
     private var chapterPlace: ChapterPlace?
     private struct ChapterPlace: Equatable { var page: Int; var count: Int }
+    /// How far on a scene ends, as the page counts it for the text as it is set now.
+    private var stopAhead: StopAhead?
     @ObservationIgnored private var chapterPages = ChapterPages()
     /// The last chapter of the story, where thanks or notes follow it.
     @ObservationIgnored private var storyEnd: Int?
@@ -2066,6 +2107,7 @@ final class BookReaderModel {
         save()
         chapterReport = nil
         chapterPlace = nil
+        stopAhead = nil
         sectionIndex = target
         locator = PublicationLocator(revisionId: revision, resourceId: items[target].resource.id, progression: direction > 0 ? 0 : 1)
         if let lastPalette { render(palette: lastPalette) }
@@ -2211,16 +2253,29 @@ final class BookReaderModel {
     /// Small at the foot of the page while the controls are away; nil where something else is said there.
     var footText: String? {
         guard footIsFree, app.reader.mode == .paged, app.reader.showProgress, page != nil else { return nil }
-        guard chapterIndex != nil else { return readoutText(.page) }
-        if let chapterPlace { return PlaceLogic.pagesLeft(chapterPlace.count - chapterPlace.page) }
-        // The whole book laid out: counted where the chapter's end is in this section.
-        if let report = chapterReport, let currentIndex {
-            var end = report
-            end.last = true
-            if chapters.ends(section: currentIndex, report: end) { return PlaceLogic.pagesLeft(report.to - report.page - 1) }
-        }
-        return readoutText(.page)
+        return pagesLeft.map(PlaceLogic.pagesLeft) ?? readoutText(.page)
     }
+
+    /// The pages after this one in its chapter; nil where that can't be told.
+    private var pagesLeft: Int? {
+        guard chapterIndex != nil else { return nil }
+        if let chapterPlace { return chapterPlace.count - chapterPlace.page }
+        // The whole book laid out: counted where the chapter's end is in this section.
+        guard let report = chapterReport, let currentIndex else { return nil }
+        var end = report
+        end.last = true
+        return chapters.ends(section: currentIndex, report: end) ? report.to - report.page - 1 : nil
+    }
+
+    /// Where a scene ends before the chapter does. Not on a page only looked at, nor before the page is
+    /// in its place. Scrolled text has no margin to say it in: there it is with the controls only.
+    var stopText: String? {
+        guard isShown, !visiting, app.ai.on(.stops) else { return nil }
+        // Without the chapter's end, the end of what is laid out of it: that is no further.
+        let left = pagesLeft ?? chapterReport.map { $0.to - $0.page - 1 }
+        return StopLogic.line(stopAhead, pagesLeft: left, scrolling: app.reader.mode == .scroll)
+    }
+    var footStop: String? { footIsFree && app.reader.mode == .paged ? stopText : nil }
 
     func readoutText(_ readout: ReaderSettings.Readout) -> String {
         let shown = availableReadouts.contains(readout) ? readout : (availableReadouts.first ?? .percent)
@@ -2303,7 +2358,7 @@ final class BookReaderModel {
     }
 
     func report(resource: String, progression: Double, total: Double, page: Int?, count: Int?, quote: String? = nil, screen: Double = 0,
-                chapter: ChapterReport? = nil) {
+                chapter: ChapterReport? = nil, stop: StopAhead? = nil) {
         // The place was saved as the book closed: of what comes later only the page of a turn that was under way.
         guard turns.counts() else { return }
         // One section is loaded at a time: a report about another one is from the page being
@@ -2316,6 +2371,7 @@ final class BookReaderModel {
         if self.page != page { self.page = page }
         if pageCount != count { pageCount = count }
         note(chapter, in: resource)
+        if stopAhead != stop { stopAhead = stop }
         let href = items.first { $0.resource.id == resource }?.resource.href
         locator = PublicationLocator(revisionId: revision, resourceId: resource, href: href, progression: progression, totalProgression: total,
                                      highlight: quote?.isEmpty == false ? quote : nil)
@@ -2429,7 +2485,7 @@ final class BookReaderModel {
                     known?.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     held = known
                     if !closed || isStored(now) { writeNote() }
-                    if !closed { askNotes(); askOpening(now) }
+                    if !closed { askNotes(); askStops(); askNotebook(); askOpening(now) }
                 } catch {
                     // Another device may have read on by the time it gets through, so the server is
                     // asked first.
@@ -2510,6 +2566,7 @@ final class BookReaderModel {
             save()
             chapterReport = nil
             chapterPlace = nil
+            stopAhead = nil
             sectionIndex = i
             locator = PublicationLocator(revisionId: revision, resourceId: resource, fragment: fragment, progression: progression, highlight: quote)
             if let lastPalette { render(palette: lastPalette) }
@@ -2587,6 +2644,29 @@ final class BookReaderModel {
         Task { [weak self] in
             if await margin.reach(position: position, progression: progression, length: length) { self?.notesChanged() }
         }
+    }
+
+    // MARK: Good places to stop
+
+    var stops: StopsSession?
+
+    func paintStops() {
+        guard let stops else { return }
+        run(stops.script(for: windowed && items.indices.contains(sectionIndex) ? [items[sectionIndex]] : items))
+    }
+
+    /// The place was saved, the book has just opened, or they were switched on.
+    func askStops() {
+        guard let stops, visit == nil, app.ai.on(.stops), let position = currentPosition else { return }
+        Task { [weak self] in
+            if await stops.reach(position: position) { self?.paintStops() }
+        }
+    }
+
+    /// The page has looked for the ones that just came, and is still where it was.
+    func stopsFound(_ stop: StopAhead?, in resource: String) {
+        guard resource == currentResource, stopAhead != stop else { return }
+        stopAhead = stop
     }
 
     func saveHighlight(_ s: BookSelection) {
@@ -2946,7 +3026,10 @@ enum BookHTML {
           }).sort((a, b) => a.p - b.p || a.i - b.i);
           const here = at.filter(m => m.p <= (paged ? p : y)).pop();
           const next = at.find(m => m.p > (paged ? p : y));
-          if (!paged) return { mark: here ? here.i : -1, last: (next ? next.p : s.getBoundingClientRect().bottom + window.scrollY) <= window.scrollY + window.innerHeight };
+          if (!paged) {
+            const end = next ? next.p : s.getBoundingClientRect().bottom + window.scrollY;
+            return { mark: here ? here.i : -1, last: end <= window.scrollY + window.innerHeight, end };
+          }
           return { last: p >= (next ? next.p : end) - 1, mark: here ? here.i : -1, page: p - start, from: here ? here.p - start : 0, to: (next ? next.p : end) - start, count: end - start,
                    lead: at.length ? at[0].p - start : end - start, tail: at.length ? end - at[at.length - 1].p : end - start };
         }
@@ -2960,7 +3043,7 @@ enum BookHTML {
             const place = placeIn(secs[i], Math.min(Math.max((p - start) / Math.max(end - start, 1), 0), 1));
             const q = place.q, within = place.within;
             lastQuote = q; lastResource = secs[i].dataset.resource; lastFraction = within;
-            post({ type: 'position', token: docToken, resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q, chapter: chapterIn(secs[i], p, start, end),
+            post({ type: 'position', token: docToken, resource: secs[i].dataset.resource, progression: within, total: n > 1 ? p / (n - 1) : 1, page: p + 1, count: n, quote: q, chapter: chapterIn(secs[i], p, start, end), stop: stopAhead(secs[i], 0),
                    debug: 'starts=' + secs.map(sectionStartPage).join(',') + ' tx=' + Math.round(translate()) + ' w=' + W() + ' sw=' + document.body.scrollWidth
                           + ' h=' + window.innerHeight + ' insets=' + insets().join(',') + ' text=' + Math.round(secs[i].offsetHeight)
                           + ' fonts=' + Array.from(document.fonts || []).filter(f => f.status === 'loaded').length + ' reflows=' + reflows + ' notes=' + notes.filter(n => Math.floor((n.e.offsetLeft + 1) / W()) === p).length
@@ -2976,7 +3059,8 @@ enum BookHTML {
             if (q && topAt && !heldFor(current.dataset.resource)) {
               const r = document.createRange(); r.setStart(topAt.node, topAt.index); lastTop = startRect(r).top;
             }
-            post({ type: 'position', token: docToken, resource: current.dataset.resource, progression: within, total, quote: q, chapter: chapterIn(current, 0, 0, 1),
+            const chapter = chapterIn(current, 0, 0, 1);
+            post({ type: 'position', token: docToken, resource: current.dataset.resource, progression: within, total, quote: q, chapter, stop: stopAhead(current, chapter.end),
                    screen: Math.min(window.innerHeight / Math.max(document.body.scrollHeight - window.innerHeight, 1), 1) });
           }
         }
@@ -3387,12 +3471,53 @@ enum BookHTML {
           r.setStart(pieces[0].node, pieces[0].from); r.setEnd(last.node, last.to);
           return r;
         }
+        // A section's text without its white space, and where each character of that stands.
+        function bareOf(whole) {
+          const skip = /[\\s\\u00ad\\u200b]/, bare = { text: '', at: [] };
+          for (let i = 0; i < whole.text.length; i++) if (!skip.test(whole.text[i])) { bare.at.push(i); bare.text += whole.text[i]; }
+          return bare;
+        }
+        // Where scenes end, found by their last words. Nothing of it is drawn: only how far on the next
+        // one is goes to the app.
+        let stops = [];
+        function setStops(list) {
+          stops = [];
+          for (const s of sections()) {
+            const mine = list.filter(t => t.resource === s.dataset.resource); if (!mine.length) continue;
+            const whole = textOf(s), bare = bareOf(whole);
+            for (const t of mine) { const range = onlyOnce(s, t.anchor, whole, bare); if (range) stops.push({ s, range }); }
+          }
+          const s = sections().find(s => s.dataset.resource === lastResource);
+          if (placed && s && peeked === 0) post({ type: 'stops', token: docToken, resource: lastResource, stop: stopAhead(s, paged ? 0 : chapterIn(s, 0, 0, 1).end) });
+        }
+        // The box of a run's last character, as startRect has its first.
+        function endRect(r) {
+          const n = r.endContainer, to = r.endOffset;
+          if (r.collapsed || n.nodeType !== 3 || to < 1) return null;
+          const probe = document.createRange(); probe.setStart(n, to - 1); probe.setEnd(n, to);
+          const rects = probe.getClientRects();
+          return rects.length && rects[rects.length - 1].height ? rects[rects.length - 1] : null;
+        }
+        // How many screens on the next scene ends, 0 for this one, and when scrolling also the chapter,
+        // which ends at `end`. Nothing while the text may still move: the number would be of other pages.
+        function stopAhead(s, end) {
+          if (!stops.length || reflowTimer || (document.fonts && document.fonts.status === 'loading') || Array.from(s.querySelectorAll('img')).some(i => !i.complete)) return null;
+          const screens = y => Math.max(0, Math.ceil((y - window.innerHeight) / Math.max(window.innerHeight - 120, 1)));
+          let ahead = -1;
+          for (const t of stops) {
+            const r = t.s === s ? endRect(t.range) : null; if (!r) continue;
+            // Scrolled by when its last line is among the first on the screen.
+            const n = paged ? Math.floor((docX(r) + 1) / W()) - page : r.bottom < 120 ? -1 : screens(r.bottom);
+            if (n >= 0 && (ahead < 0 || n < ahead)) ahead = n;
+          }
+          if (ahead < 0) return null;
+          return paged ? { ahead } : { ahead, end: screens(end - window.scrollY) };
+        }
         function paintNotes(list) {
           noteBox.textContent = ''; notes = [];
           for (const s of sections()) {
             const mine = list.filter(n => n.resource === s.dataset.resource); if (!mine.length) continue;
-            const whole = textOf(s), skip = /[\\s\\u00ad\\u200b]/, bare = { text: '', at: [] };
-            for (let i = 0; i < whole.text.length; i++) if (!skip.test(whole.text[i])) { bare.at.push(i); bare.text += whole.text[i]; }
+            const whole = textOf(s), bare = bareOf(whole);
             for (const n of mine) {
               const range = onlyOnce(s, n.anchor, whole, bare); if (!range) continue;
               const e = document.createElement('button'); e.className = 'nv-note'; e.dataset.id = n.id; e.setAttribute('aria-label', 'Note on ' + n.anchor);
@@ -3482,7 +3607,7 @@ enum BookHTML {
         function restyle(css) { document.getElementById('nv-text').textContent = css; keepPlace(); }
         let reflowTimer = null;
         let reflows = 0;
-        function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(keepPlace, 80); }
+        function reflowed() { clearTimeout(reflowTimer); reflowTimer = setTimeout(() => { reflowTimer = null; keepPlace(); }, 80); }
         window.addEventListener('resize', reflowed);
         // Insets have no event of their own, and nor has every other settling of the text: whenever
         // the columns or the text in them change size, the pages are counted again.
@@ -4100,6 +4225,7 @@ struct BookReaderView: View {
             .modifier(HeldNameSheet(model: model, wide: wide, height: Self.cardHeight, card: personCard))
             .modifier(NoteSheet(model: model, wide: wide, height: Self.cardHeight, on: app.ai.on(.marginNotes), card: noteCard))
             .modifier(ToolSheets(model: model, palette: palette, tool: $tool, jump: { jumpTo(locator: $0, position: $1) }))
+            .modifier(NotebookFollows(model: model))
             .castMap(isPresented: $showCastMap, source: castMap, people: model?.people, doors: model.map { panelDoors($0) { showCastMap = false } }, onLeave: { leftMap = $0 })
             .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
@@ -4133,6 +4259,8 @@ struct BookReaderView: View {
         m.talk = TalkSession(bookId: request.book.id, api: app.api, store: app.store) { [weak m] in (m?.placePosition, m?.finished ?? false) }
         m.theories = TheorySession(bookId: request.book.id, finished: m.finished, api: app.api, store: app.store)
         m.timeline = TimelineSession(bookId: request.book.id, api: app.api, store: app.store)
+        m.notebook = NotebookSession(bookId: request.book.id, api: app.api, store: app.store)
+        m.stops = StopsSession(bookId: request.book.id, api: app.api, store: app.store)
         model = m
         m.close = { close() }
         await m.load(palette: palette, jump: request.jump, visit: request.visit, castMap: request.castMap)
@@ -4230,13 +4358,15 @@ struct BookReaderView: View {
         if !model.offerTheories { ai.remove(.theories) }
         return BookActionFacts(context: .reader, ai: ai, started: true, finished: model.finished, atEnd: model.offerAfterword,
                                inSeries: model.ai.map { $0.seriesState != .none } ?? false, hasContents: !model.navigation.isEmpty,
-                               timelineReady: model.offerTimeline, mapReady: mapInMenu, newExplanation: model.offerExplain && model.ask?.newExplanation != nil,
+                               timelineReady: model.offerTimeline, world: WorldLogic.offer(model.notebook?.world), hasQuestions: model.notebook?.questions?.hasAny == true,
+                               mapReady: mapInMenu, newExplanation: model.offerExplain && model.ask?.newExplanation != nil,
                                offline: BookOfflineState.of(model.book, in: app.books))
     }
 
     private func readerDetail(_ action: BookAction, _ model: BookReaderModel) -> String? {
         switch action {
         case .ask: return model.asking?.hasNew == true ? "New answer" : nil
+        case .world: return WorldLogic.offer(model.notebook?.world) == .writing ? "Being written" : nil
         case .explanation: return "New"
         default: return nil
         }
@@ -4251,7 +4381,7 @@ struct BookReaderView: View {
         case .castMap: openCastMap()
         case .ask: showAsk = true
         case .afterword: showAfterword = true
-        case .theories, .timeline: tool = BookTool(action)
+        case .theories, .timeline, .world: tool = BookTool(action)
         case .explanation: if let asked = model.ask?.newExplanation { model.explain(asked) }
         case .finish: Task { await model.markFinished() }
         case .download, .updateOffline, .retryOffline: app.books.download(model.book)
@@ -4375,8 +4505,9 @@ private struct BriefSheets: ViewModifier {
             .sheet(isPresented: $showCatchUp, onDismiss: { model?.presentPending() }) {
                 if let model, let ai = model.ai, let doors {
                     CatchUpView(session: ai, series: ai.series, lost: model.lost, ask: { model.askWhereAmI() }, order: model.readingOrder, label: { model.sectionLabel(position: $0) },
-                                people: model.people, doors: doors, begun: !ai.neverRead || model.userNavigated)
+                                people: model.people, doors: doors, notebook: model.notebook, begun: !ai.neverRead || model.userNavigated)
                         .environment(app)
+                        .task { await model.loadNotebook() }
                         .readerPanelScheme(palette)
                         .readerSheetSurface(palette)
                 }
@@ -4427,6 +4558,10 @@ private struct ToolSheets: ViewModifier {
                                      who: model.ai?.who,
                                      upto: model.finished ? .max : model.placePosition)
                 }
+            case .world:
+                if let notebook = model.notebook {
+                    BookWorldView(session: notebook, label: { model.sectionLabel(position: $0) }, reload: { await model.loadNotebook() }, jump: { tool = nil; jump($0, $1) })
+                }
             }
         }
     }
@@ -4434,12 +4569,17 @@ private struct ToolSheets: ViewModifier {
 
 /// The same from the book's page.
 private struct DetailTools: ViewModifier {
+    @Environment(AppModel.self) private var app
     @Binding var tool: BookTool?
     let theories: TheorySession?
     let timeline: TimelineSession?
+    let notebook: NotebookSession?
     let label: (Int) -> String?
     let look: (PublicationLocator?, Int?) -> Void
     let loadTimeline: () async -> Void
+    let loadNotebook: () async -> Void
+    /// Changes with the book's place, and what is told goes with that.
+    let place: String
     let who: PublicationWho?
     let upto: Int?
     let onDismiss: () -> Void
@@ -4456,8 +4596,11 @@ private struct DetailTools: ViewModifier {
                             look(event.resourceId.map { PublicationLocator(revisionId: "", resourceId: $0, progression: 0) }, event.position)
                         }, who: who, upto: upto)
                     }
+                case .world:
+                    if let notebook { BookWorldView(session: notebook, label: label, reload: loadNotebook, jump: { tool = nil; look($0, $1) }) }
                 }
             }
+            .task(id: "\(place) \(notebook != nil) \(app.ai.on(.world)) \(app.ai.on(.openQuestions))") { await loadNotebook() }
     }
 }
 
@@ -4483,6 +4626,7 @@ private struct DetailAISheets: ViewModifier {
     let begun: Bool
     let people: BookPeople?
     let doors: PersonDoors
+    let notebook: NotebookSession?
     @Binding var askDraft: String?
     let isTheorySaved: (String) -> Bool
     let saveAsTheory: ((String) -> Void)?
@@ -4494,7 +4638,7 @@ private struct DetailAISheets: ViewModifier {
         content
             .sheet(isPresented: $showCatchUp) {
                 if let ai {
-                    CatchUpView(session: ai, series: series, lost: lost, ask: askLost, order: order, label: label, people: people, doors: doors, begun: begun, openVolume: openVolume).environment(app)
+                    CatchUpView(session: ai, series: series, lost: lost, ask: askLost, order: order, label: label, people: people, doors: doors, notebook: notebook, begun: begun, openVolume: openVolume).environment(app)
                 }
             }
             .sheet(isPresented: $showWho) {
@@ -4530,12 +4674,12 @@ private struct BookReadout: View {
     let tap: () -> Void
 
     var body: some View {
-        ReaderReadout(palette: palette, text: model?.readoutText(readout) ?? "", id: "book.progress", tap: tap)
+        ReaderReadout(palette: palette, text: model?.readoutText(readout) ?? "", id: "book.progress", detail: model?.stopText, tap: tap)
     }
 }
 
-/// The pages left in the chapter, in the margin under the text; first, where a chapter opens
-/// elsewhere in time, when it is.
+/// The pages left in the chapter, and to a good place to stop, in the margin under the text; first,
+/// where a chapter opens elsewhere in time, when it is.
 private struct BookFoot: View {
     let model: BookReaderModel
     let palette: ReaderPalette
@@ -4544,8 +4688,8 @@ private struct BookFoot: View {
     var body: some View {
         if let line = model.footOpening {
             opening(line).transition(.opacity)
-        } else if let text = model.footText {
-            Text(text)
+        } else if model.footText != nil || model.footStop != nil {
+            PageFootLine(left: model.footText, stop: model.footStop)
                 .font(.caption2.monospacedDigit())
                 // The margin it sits in doesn't grow with the text size.
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -4554,7 +4698,6 @@ private struct BookFoot: View {
                 .padding(.bottom, 8)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .allowsHitTesting(false)
-                .accessibilityIdentifier("book.pagesLeft")
         }
     }
 
@@ -4936,8 +5079,12 @@ struct BookWebView: UIViewRepresentable {
                              total: (body["total"] as? NSNumber)?.doubleValue ?? 0,
                              page: (body["page"] as? NSNumber)?.intValue, count: (body["count"] as? NSNumber)?.intValue,
                              quote: body["quote"] as? String, screen: (body["screen"] as? NSNumber)?.doubleValue ?? 0,
-                             chapter: (body["chapter"] as? [String: Any]).map(Self.chapter))
+                             chapter: (body["chapter"] as? [String: Any]).map(Self.chapter), stop: Self.stop(body["stop"]))
                 pictureEdges()
+            case "stops":
+                guard let resource = body["resource"] as? String,
+                      gate.acceptsPosition(resource: resource, token: (body["token"] as? NSNumber)?.intValue) else { return }
+                model.stopsFound(Self.stop(body["stop"]), in: resource)
             case "boundary":
                 guard placed else { return }
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
@@ -4974,6 +5121,11 @@ struct BookWebView: UIViewRepresentable {
                 model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
             default: break
             }
+        }
+
+        private static func stop(_ body: Any?) -> StopAhead? {
+            guard let body = body as? [String: Any], let ahead = (body["ahead"] as? NSNumber)?.intValue else { return nil }
+            return StopAhead(ahead: ahead, chapterEnd: (body["end"] as? NSNumber)?.intValue)
         }
 
         private static func chapter(_ body: [String: Any]) -> ChapterReport {
@@ -5124,6 +5276,7 @@ struct BookWebView: UIViewRepresentable {
                 self.gate.markPlaced()
                 self.model.paintHighlights()
                 self.model.paintNotes()
+                self.model.paintStops()
                 let waiting = self.queued
                 self.queued = []
                 for script in waiting { _ = try? await web.evaluateJavaScript(script) }

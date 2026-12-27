@@ -434,6 +434,15 @@ struct ReaderSettingsForm: View {
                         Text("A dot in the margin beside a word or a hint worth a note. Off and on again brings back notes you've hidden.")
                     }
                 }
+                if books != false, app.ai.enabled, app.ai.known(.stops) {
+                    Section {
+                        Toggle("Good places to stop", isOn: Binding(get: { app.ai.chosen(.stops) }, set: { app.ai.set(.stops, $0) }))
+                            .accessibilityIdentifier("settings.stops")
+                    } footer: {
+                        Text(app.reader.mode == .paged ? "How many pages on a scene ends, beside the pages left. Only where that comes before the chapter's end."
+                             : "How far on a scene ends, with the controls. Only where that comes before the chapter's end.")
+                    }
+                }
                 if books != false {
                     Section {
                         Toggle("Whole book at once", isOn: $app.reader.wholeBook)

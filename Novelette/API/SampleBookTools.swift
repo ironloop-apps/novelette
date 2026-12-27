@@ -24,6 +24,7 @@ enum SampleBookTools {
         case ("publications", 3) where rest[2] == "theories": found = { theories(method, rest[1], body) }
         case ("publications", 4) where rest[2] == "theories": found = { check(rest[1], body) }
         case ("publications", 3) where rest[2] == "timeline": found = { (200, timeline(rest[1])) }
+        case ("publications", 3) where SampleNotebook.kinds.contains(rest[2]): found = { SampleNotebook.answer(rest[2], book: rest[1]) }
         case ("publications", 3) where rest[2] == "before": found = { (200, before(method, rest[1])) }
         case ("talk", _): found = { turn(method, rest[1], retry: rest.count == 3) }
         case ("theories", _): found = { theory(method, rest[1], body) }

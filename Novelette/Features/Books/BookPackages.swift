@@ -174,6 +174,8 @@ final class BookPackages {
             bytes += Int64(data.count)
             // The notes in its margins, as far as they may be told.
             await MarginNotesSession.keep(book.id, api: api, store: store)
+            await NotebookSession.keep(book.id, revision: content.revisionId, api: api, store: store)
+            await StopsSession.keep(book.id, api: api, store: store)
             installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
             saveIndex()
             jobs[book.id] = nil

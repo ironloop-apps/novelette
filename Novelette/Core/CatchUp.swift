@@ -10,6 +10,8 @@ enum CatchUpLogic {
         case chapters
         /// Where, who and what led here: asked for, and written meanwhile.
         case scene
+        /// What the book has asked and not answered yet.
+        case open
         /// The volumes before this one.
         case earlier
         var id: String { rawValue }
@@ -18,22 +20,26 @@ enum CatchUpLogic {
             switch self {
             case .chapters: return "Last Chapters"
             case .scene: return "This Scene"
+            case .open: return "Still Open"
             case .earlier: return "Earlier Books"
             }
         }
     }
 
     /// The parts it is made of; any one switched on is reason enough for the whole.
-    static let features: Set<AIFeature> = [.previously, .lost, .series]
+    static let features: Set<AIFeature> = [.previously, .lost, .openQuestions, .series]
 
     /// What to show, what is there at once before what takes a while. The last chapters without a
     /// recap come last: all they have to say is why. `begun`: the book has been opened and read in.
-    static func parts(on: Set<AIFeature>, hasRecap: Bool, series: SeriesState, begun: Bool) -> [Part] {
+    /// `questions`: it has raised some.
+    static func parts(on: Set<AIFeature>, hasRecap: Bool, series: SeriesState, begun: Bool, questions: Bool = false) -> [Part] {
         let earlier = on.contains(.series) && series != .none, chapters = begun && on.contains(.previously)
         var parts: [Part] = []
         if chapters, hasRecap { parts.append(.chapters) }
         // Nothing of its own to tell yet: the book before is what one comes from.
         if earlier, !parts.contains(.chapters) { parts.append(.earlier) }
+        // There at once, and short, where the scene is still being written.
+        if begun, questions, on.contains(.openQuestions) { parts.append(.open) }
         if begun, on.contains(.lost) { parts.append(.scene) }
         if earlier, !parts.contains(.earlier) { parts.append(.earlier) }
         if chapters, !hasRecap { parts.append(.chapters) }
