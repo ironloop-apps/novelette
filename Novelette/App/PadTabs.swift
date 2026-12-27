@@ -142,7 +142,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         animator.addCompletion { [weak self] in
             guard let self, let root = self.root else { return }
             let size = root.view.bounds.size
-            if chosen, root.sidebar.isAvailable, size.width > size.height { self.defaults.set(!root.sidebar.isHidden, forKey: Self.sidebarKey) }
+            if chosen, self.form != .compact, size.width > size.height { self.defaults.set(!root.sidebar.isHidden, forKey: Self.sidebarKey) }
             self.settle()
             // The page has another width now.
             root.view.setNeedsLayout()
