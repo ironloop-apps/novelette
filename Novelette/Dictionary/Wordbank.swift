@@ -22,10 +22,12 @@ final class Wordbank {
     }
 
     func contains(word: String, publication: String?, novel: String? = nil) -> Bool {
-        entries.contains {
-            $0.word.caseInsensitiveCompare(word) == .orderedSame && $0.publicationId == publication
-                // One saved before the novel was kept may be from this one.
-                && (novel == nil || $0.novelId == nil || $0.novelId == novel)
+        entries.contains { (entry: WordbankEntry) -> Bool in
+            guard entry.publicationId == publication,
+                  entry.word.caseInsensitiveCompare(word) == .orderedSame else { return false }
+            // One saved before the novel was kept may be from this one.
+            guard let novel, let kept = entry.novelId else { return true }
+            return kept == novel
         }
     }
 
