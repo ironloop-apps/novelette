@@ -63,6 +63,7 @@ struct WholeMapPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .background { SheetHold().accessibilityHidden(true) }
         .overlay(alignment: beside ? .topTrailing : .bottom) {
             if let chosen, !searching {
                 card(chosen, beside: beside)
