@@ -40,10 +40,10 @@ struct CoverGridSection: Hashable {
 enum CoverLayout {
     static let spacing: CGFloat = 12
 
-    static func columns(width: CGFloat, density: AppModel.GridDensity, pad: Bool, custom: Int) -> Int {
+    static func columns(width: CGFloat, density: AppModel.GridDensity, pad: Bool, custom: Int, large: Bool) -> Int {
         switch density {
-        case .standard: return max(1, Int(floor(width / 180)))
-        case .compact: return max(1, Int(floor(width / (pad ? 150 : 120))))
+        case .standard: return CoverRules.columns(width: width, ideal: 180, large: large)
+        case .compact: return CoverRules.columns(width: width, ideal: pad ? 150 : 120, large: large)
         case .custom:
             // Chosen for the whole screen: beside another app, only as many as still make covers
             // worth looking at.
@@ -67,7 +67,12 @@ enum CoverLayout {
     }
 
     static func list(_ environment: NSCollectionLayoutEnvironment, header: Bool) -> NSCollectionLayoutSection {
-        let height: CGFloat = 96
+        // The same for every row, and known ahead: rows that found their height only as they appeared
+        // would move the grid under the finger.
+        let traits = environment.traitCollection
+        let height = CoverRules.rowHeight(title: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight,
+                                          detail: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).lineHeight,
+                                          large: traits.preferredContentSizeCategory.isAccessibilityCategory)
         let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)))
         let group = NSCollectionLayoutGroup.vertical(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)),
                                                      subitems: [item])
@@ -208,7 +213,7 @@ final class CoverCell: UICollectionViewCell {
     private let art = CoverArtView()
     private let shade = GradientView()
     private let titleLabel = UILabel()
-    private let badge = PaddedLabel()
+    private let badge = CountBadge()
     private let finishedMark = UIImageView()
     private let progressTrack = UIView()
     private let progressFill = UIView()
@@ -228,27 +233,20 @@ final class CoverCell: UICollectionViewCell {
         updateBorder()
         // The border's colour is a CGColor, which does not follow light and dark by itself.
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: CoverCell, _: UITraitCollection) in cell.updateBorder() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (cell: CoverCell, _: UITraitCollection) in cell.fitText() }
 
         shade.gradient.colors = [UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 0.7).cgColor]
-        shade.gradient.locations = [0.55, 1]
         shade.isUserInteractionEnabled = false
 
-        titleLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        // Grows with the text size, as far as a word still fits over a cover.
+        titleLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .medium), maximumPointSize: 28)
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .white
-        titleLabel.numberOfLines = 2
-
-        badge.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-        badge.textColor = .white
-        badge.backgroundColor = .tintColor
-        badge.layer.cornerRadius = 10
-        badge.layer.cornerCurve = .continuous
-        badge.clipsToBounds = true
-        badge.textAlignment = .center
 
         // Finished: a filled check on the cover, white ring so it reads on any art.
         finishedMark.image = UIImage(systemName: "checkmark.circle.fill",
                                      withConfiguration: UIImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
-        finishedMark.preferredSymbolConfiguration = .init(pointSize: 20, weight: .semibold)
+        fitText()
         finishedMark.layer.shadowColor = UIColor.black.cgColor
         finishedMark.layer.shadowOpacity = 0.3
         finishedMark.layer.shadowRadius = 2
@@ -288,8 +286,6 @@ final class CoverCell: UICollectionViewCell {
             progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
             badge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
             badge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
-            badge.heightAnchor.constraint(equalToConstant: 20),
-            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
             finishedMark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
             finishedMark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
             check.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
@@ -305,6 +301,13 @@ final class CoverCell: UICollectionViewCell {
         contentView.layer.borderColor = UIColor.quaternarySystemFill.resolvedColor(with: traitCollection).cgColor
     }
 
+    private func fitText() {
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        titleLabel.numberOfLines = CoverRules.titleLines(large: large)
+        shade.gradient.locations = large ? [0.25, 1] : [0.55, 1]
+        finishedMark.preferredSymbolConfiguration = .init(pointSize: CountBadge.scaled(20, in: traitCollection), weight: .semibold)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         art.reset()
@@ -316,12 +319,7 @@ final class CoverCell: UICollectionViewCell {
         titleLabel.text = item.title
         titleLabel.textColor = titleColor ?? .white
         art.show(item, api: api)
-        if let count = item.badge, count > 0 {
-            badge.isHidden = false
-            badge.text = count > 99 ? "99+" : "\(count)"
-        } else {
-            badge.isHidden = true
-        }
+        badge.count = item.badge
         finishedMark.isHidden = !item.finished
         progressTrack.isHidden = item.finished || item.progress == nil
         // A width constraint, so the fill sizes with the cover whenever that is laid out.
@@ -385,7 +383,7 @@ final class CoverListCell: UICollectionViewCell {
     let art = CoverArtView()
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
-    private let badge = PaddedLabel()
+    private let badge = CountBadge()
     private let finishedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
     private let check = SelectionCheck()
     private var artLeading: NSLayoutConstraint?
@@ -399,23 +397,15 @@ final class CoverListCell: UICollectionViewCell {
         art.layer.borderWidth = 1
         updateBorder()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: CoverListCell, _: UITraitCollection) in cell.updateBorder() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (cell: CoverListCell, _: UITraitCollection) in cell.fitText() }
 
         titleLabel.font = .preferredFont(forTextStyle: .body)
         titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.numberOfLines = 2
         detailLabel.font = .preferredFont(forTextStyle: .subheadline)
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = .secondaryLabel
-        badge.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-        badge.textColor = .white
-        badge.backgroundColor = .tintColor
-        badge.layer.cornerRadius = 10
-        badge.layer.cornerCurve = .continuous
-        badge.clipsToBounds = true
-        badge.textAlignment = .center
-        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
         finishedMark.tintColor = .systemGreen
-        finishedMark.preferredSymbolConfiguration = .init(pointSize: 18, weight: .semibold)
+        fitText()
         check.isHidden = true
         // The check sits on the page here, not on art.
         check.layer.shadowOpacity = 0
@@ -423,7 +413,7 @@ final class CoverListCell: UICollectionViewCell {
 
         let text = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
         text.axis = .vertical
-        text.spacing = 4
+        text.spacing = CoverRules.textGap
         let trailing = UIStackView(arrangedSubviews: [badge, finishedMark])
         trailing.axis = .horizontal
         for v in [art, text, trailing, check] as [UIView] {
@@ -436,15 +426,13 @@ final class CoverListCell: UICollectionViewCell {
             check.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artLeading!,
             art.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            art.heightAnchor.constraint(equalTo: contentView.heightAnchor),
+            art.heightAnchor.constraint(equalToConstant: CoverRules.coverHeight),
             art.widthAnchor.constraint(equalTo: art.heightAnchor, multiplier: 2.0 / 3.0),
             text.leadingAnchor.constraint(equalTo: art.trailingAnchor, constant: 12),
             text.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             text.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -10),
             trailing.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            badge.heightAnchor.constraint(equalToConstant: 20),
-            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
         ])
         isAccessibilityElement = true
     }
@@ -453,6 +441,13 @@ final class CoverListCell: UICollectionViewCell {
 
     private func updateBorder() {
         art.layer.borderColor = UIColor.quaternarySystemFill.resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func fitText() {
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        titleLabel.numberOfLines = CoverRules.titleLines(large: large)
+        detailLabel.numberOfLines = CoverRules.detailLines(large: large)
+        finishedMark.preferredSymbolConfiguration = .init(pointSize: CountBadge.scaled(18, in: traitCollection), weight: .semibold)
     }
 
     override func prepareForReuse() {
@@ -467,12 +462,7 @@ final class CoverListCell: UICollectionViewCell {
         detailLabel.text = item.detail
         detailLabel.isHidden = (item.detail ?? "").isEmpty
         art.show(item, api: api)
-        if let count = item.badge, count > 0 {
-            badge.isHidden = false
-            badge.text = count > 99 ? "99+" : "\(count)"
-        } else {
-            badge.isHidden = true
-        }
+        badge.count = item.badge
         finishedMark.isHidden = !item.finished
         accessibilityIdentifier = item.accessibilityId
         updateAccessibility()
@@ -547,9 +537,43 @@ final class ShelfTitleView: UICollectionReusableView {
     }
 }
 
-final class PaddedLabel: UILabel {
-    override var intrinsicContentSize: CGSize {
-        let size = super.intrinsicContentSize
-        return CGSize(width: size.width + 12, height: size.height)
+/// The unread count, in a pill that grows with the text size.
+final class CountBadge: UILabel {
+    var count: Int? {
+        didSet {
+            text = CoverRules.badge(count)
+            isHidden = text == nil
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .monospacedDigitSystemFont(ofSize: 12, weight: .bold), maximumPointSize: Self.largest)
+        adjustsFontForContentSizeCategory = true
+        textColor = .white
+        backgroundColor = .tintColor
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        textAlignment = .center
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            setContentHuggingPriority(.required, for: axis)
+            setContentCompressionResistancePriority(.required, for: axis)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static let largest: CGFloat = 24
+
+    /// What stands beside a badge (the finished mark), grown as much as one.
+    static func scaled(_ size: CGFloat, in traits: UITraitCollection) -> CGFloat {
+        min(UIFontMetrics(forTextStyle: .caption1).scaledValue(for: size, compatibleWith: traits), size * largest / 12)
+    }
+
+    override var intrinsicContentSize: CGSize { CoverRules.badgeSize(text: super.intrinsicContentSize) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
     }
 }

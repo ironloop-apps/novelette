@@ -181,12 +181,13 @@ final class LibraryViewController: UIViewController {
                 self.apply(self.sections, reload: true)
             }
         }
-        // Larger text makes the header row taller.
+        // Larger text makes the header row taller, and the List layout's rows.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: LibraryViewController, _: UITraitCollection) in
             controller.sizingHeader.invalidateTextSizes()
             controller.header?.invalidateTextSizes()
             controller.header?.configure(controller.headerContent())
             controller.updateHeaderHeight(force: true)
+            controller.collectionView.collectionViewLayout.invalidateLayout()
         }
         refresh(animated: false)
         track()
@@ -416,7 +417,8 @@ final class LibraryViewController: UIViewController {
             let titled = self.sections.indices.contains(index) && !self.sections[index].title.isEmpty
             if self.usesList { return CoverLayout.list(environment, header: titled) }
             let columns = CoverLayout.columns(width: environment.container.effectiveContentSize.width, density: self.app.gridDensity,
-                                              pad: self.app.isPad, custom: self.app.isPad ? self.app.customColumnsPad : self.app.customColumnsPhone)
+                                              pad: self.app.isPad, custom: self.app.isPad ? self.app.customColumnsPad : self.app.customColumnsPhone,
+                                              large: environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
             return CoverLayout.grid(environment, columns: columns, header: titled)
         }, configuration: configuration)
     }
