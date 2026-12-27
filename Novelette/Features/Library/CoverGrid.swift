@@ -442,7 +442,12 @@ final class CoverListCell: UICollectionViewCell {
             contentView.addSubview(v)
         }
         artLeading = art.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
+        // Where a row finds its own height (the largest text): no higher than its text or cover needs. With
+        // only least heights it kept the layout's estimate, an empty band around most.
+        let snug = contentView.heightAnchor.constraint(equalToConstant: CoverRules.coverHeight)
+        snug.priority = .defaultLow
         NSLayoutConstraint.activate([
+            snug,
             check.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             check.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artLeading!,

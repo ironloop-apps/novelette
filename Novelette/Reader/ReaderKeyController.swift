@@ -83,14 +83,22 @@ class ReaderKeyController: UIViewController {
     /// The up and down arrows.
     func keyLine(forward: Bool) { keyPage(forward: forward) }
 
+    /// A panel, or a word's definition, has the keys while it is open.
+    private var hasKeys: Bool { presentedViewController == nil && !model.showSettings && !model.showChapters }
+
+    /// ⌘F as the system's own Find (see AppDelegate).
+    override func find(_ sender: Any?) {
+        PerfProbe.shared.key("system find")
+        if hasKeys { find() }
+    }
+
     override var keyCommands: [UIKeyCommand]? {
         // What is typed in the Find bar is typed there; only its own two are kept.
         if finding {
             return [UIKeyCommand(title: "Find Next", action: #selector(keyFindNext), input: "g", modifierFlags: .command),
                     UIKeyCommand(title: "Find Previous", action: #selector(keyFindPrevious), input: "g", modifierFlags: [.command, .shift])]
         }
-        // A panel, or a word's definition, has the keys while it is open.
-        guard presentedViewController == nil, !model.showSettings, !model.showChapters else { return nil }
+        guard hasKeys else { return nil }
         let forward = readsRightToLeft ? UIKeyCommand.inputLeftArrow : UIKeyCommand.inputRightArrow
         let back = readsRightToLeft ? UIKeyCommand.inputRightArrow : UIKeyCommand.inputLeftArrow
         var commands = [

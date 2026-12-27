@@ -207,6 +207,7 @@ struct BookFindView: View {
             .scrollDismissesKeyboard(.interactively)
             .overlay { if !isCrossBook { emptyOrStatusOverlay } }
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
+            .sheetSearchedByKey($fieldFocused)
             .readerSurfaceInside()
             .navigationTitle(isCrossBook ? "Search Inside Books" : "Find in Book")
             .navigationBarTitleDisplayMode(.inline)

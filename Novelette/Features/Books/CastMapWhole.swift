@@ -161,7 +161,6 @@ struct WholeMapPage: View {
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("+", modifiers: .command)
             Button("Zoom In") { camera.zoom(by: 1.4) }.keyboardShortcut("=", modifiers: .command)
             Button("Zoom Out") { camera.zoom(by: 1 / 1.4) }.keyboardShortcut("-", modifiers: .command)
-            Button("Search") { typing.wrappedValue = true }.keyboardShortcut("f", modifiers: .command)
         }
         .opacity(0)
         .accessibilityHidden(true)
@@ -358,6 +357,7 @@ struct MapBar: View {
         }
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
+        .sheetSearchedByKey(typing)
         .readerFieldBar()
     }
 
