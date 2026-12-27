@@ -113,6 +113,33 @@ final class NotebookTests: XCTestCase {
         XCTAssertFalse(questions.told(before: 0).hasAny)
     }
 
+    /// Only who has finished the book is told that it leaves one open; started again, or taken back to
+    /// unfinished, it is a question like any other.
+    func testWhatTheBookLeavesOpenIsSaidAtItsEndOnly() throws {
+        let json = """
+        {"status": "ready", "open": [{"id": "1", "text": "Who rang?", "raised": {"position": 2}, "leftOpen": true}],
+         "answered": [{"id": "2", "text": "Whose boat?", "raised": {"position": 0}, "answer": "The ferryman's.", "answeredAt": {"position": 1}}]}
+        """
+        let questions = try JSONDecoder().decode(BookQuestions.self, from: Data(json.utf8))
+        XCTAssertTrue(questions.endsOpen)
+        // As it is kept with the book's download, where no place is known, and from the reader.
+        for position in [nil, 9, Int.max] {
+            let boundary = NotebookLogic.boundary(questions, position: position)
+            func at(_ wanted: Int) -> BookQuestions? { NotebookLogic.usable(questions, boundary: boundary, cachedRevision: "r", wanted: wanted, revision: "r") }
+            XCTAssertEqual(at(.max), questions)
+            let back = try XCTUnwrap(at(8))
+            XCTAssertEqual(back.stillOpen.map(\.id), ["1"])
+            XCTAssertFalse(back.endsOpen, "not given away before the end")
+            XCTAssertEqual(back.settled.map(\.id), ["2"])
+        }
+        let kept = try JSONDecoder().decode(BookQuestions.self, from: JSONEncoder().encode(questions))
+        XCTAssertEqual(kept, questions)
+        XCTAssertFalse(BookQuestions(status: "ready", open: [.init(id: "1", text: "?", raised: spot(0))]).endsOpen)
+        XCTAssertFalse(BookQuestions(status: "ready").endsOpen)
+        XCTAssertEqual(QuestionLogic.leftTitle(1), "The book leaves this open")
+        XCTAssertEqual(QuestionLogic.leftTitle(2), "The book leaves these open")
+    }
+
     func testAsManySideBySideAsCanBeRead() {
         XCTAssertEqual(NotebookLogic.columns(width: 393, largeText: false), 1)
         XCTAssertEqual(NotebookLogic.columns(width: 760, largeText: false), 2)

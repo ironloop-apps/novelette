@@ -162,7 +162,9 @@ struct BookWorldView: View {
                 }
             }
         }
-        .toolSheet()
+        // At half height there would be room for one entry.
+        .toolSheet(half: false)
+        .presentationDragIndicator(.visible)
     }
 
     private func sections(_ groups: [WorldLogic.Group]) -> some View {
@@ -185,7 +187,8 @@ struct BookWorldView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(entry.name).font(.headline).accessibilityAddTraits(.isHeader)
             Text(entry.text).font(.body).lineSpacing(2).textSelection(.enabled)
-            ToldPlace(lead: "Told in", spot: entry.told, label: label, id: "world.\(entry.id).told", jump: jump)
+            // The text above can be selected, and the button below is as tall as this one: it keeps off both.
+            ToldPlace(lead: "Told in", spot: entry.told, label: label, id: "world.\(entry.id).told", over: (8, before.isEmpty ? 14 : 0), jump: jump)
             if !before.isEmpty {
                 Button {
                     withAnimation(.snappy) { if open { unfolded.remove(entry.id) } else { unfolded.insert(entry.id) } }
@@ -194,18 +197,20 @@ struct BookWorldView: View {
                         Text(WorldLogic.earlierTitle(before.count)).font(.subheadline)
                         Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
                     }
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
+                    // In a button `.secondary` is a pale tint, too pale on sepia.
+                    .foregroundStyle(Color.quietText)
+                    .padding(.vertical, 12)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .padding(.bottom, -8)
                 .accessibilityValue(open ? "Shown" : "Hidden")
                 .accessibilityIdentifier("world.\(entry.id).earlier")
                 if open {
                     ForEach(Array(before.enumerated()), id: \.offset) { i, version in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(version.text).font(.subheadline).foregroundStyle(.secondary)
-                            ToldPlace(lead: "Told in", spot: version.told, label: label, id: "world.\(entry.id).earlier.\(i)", jump: jump)
+                            Text(version.text).font(.subheadline).foregroundStyle(Color.quietText)
+                            ToldPlace(lead: "Told in", spot: version.told, label: label, id: "world.\(entry.id).earlier.\(i)", over: (12, 8), jump: jump)
                         }
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) { Capsule().fill(Color.secondary.opacity(0.3)).frame(width: 2) }
@@ -282,6 +287,7 @@ struct OpenQuestions: View {
             if questions.stillOpen.isEmpty {
                 Text("Nothing is open right now.").font(.subheadline).foregroundStyle(.secondary)
             }
+            if questions.endsOpen { LeftOpenLine(count: questions.stillOpen.count).listRowSeparator(.hidden, edges: .bottom) }
             ForEach(questions.stillOpen.prefix(QuestionLogic.first)) { QuestionRow(question: $0, label: label, jump: jump) }
             if let more = QuestionLogic.more(questions) {
                 NavigationLink {
@@ -294,7 +300,7 @@ struct OpenQuestions: View {
         } header: {
             Text(CatchUpLogic.Part.open.title).textCase(nil).accessibilityIdentifier("catchup.open")
         } footer: {
-            Text("What the book has asked so far, and not answered. " + RecapLogic.attribution(questions.model) + ".")
+            Text((questions.endsOpen ? "What the book asked, and never answered. " : "What the book has asked so far, and not answered. ") + RecapLogic.attribution(questions.model) + ".")
         }
     }
 }
@@ -317,6 +323,8 @@ private struct AllQuestions: View {
                         ForEach(NotebookLogic.rows(open, columns: columns), id: \.first?.id) { row in
                             SideBySide(items: row, columns: columns) { QuestionRow(question: $0, label: label, jump: jump) }
                         }
+                    } header: {
+                        if questions.endsOpen { LeftOpenLine(count: open.count).textCase(nil) }
                     } footer: {
                         if settled.isEmpty { footnote }
                     }
@@ -368,18 +376,31 @@ private struct AllQuestions: View {
     }
 }
 
+/// Over questions of a finished book that it ends without answering.
+private struct LeftOpenLine: View {
+    let count: Int
+
+    var body: some View {
+        Text(QuestionLogic.leftTitle(count))
+            .font(.footnote)
+            .foregroundStyle(Color.quietText)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("questions.left")
+    }
+}
+
 private struct QuestionRow: View {
     let question: BookQuestions.Open
     let label: (Int) -> String?
     let jump: (PublicationLocator?, Int?) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(question.text).font(.body)
             ToldPlace(lead: "Raised in", spot: question.raised, label: label, id: "question.\(question.id).raised", jump: jump)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 4)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question.\(question.id)")
     }
@@ -391,27 +412,56 @@ private struct AnsweredRow: View {
     let jump: (PublicationLocator?, Int?) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(question.text).font(.subheadline.weight(.semibold))
-            Text(question.answer).font(.body)
-            ToldPlace(lead: "Answered in", spot: question.answeredAt, label: label, id: "question.\(question.id).answered", jump: jump)
-            ToldPlace(lead: "Raised in", spot: question.raised, label: label, id: "question.\(question.id).raised", jump: jump)
+        VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(question.text).font(.subheadline.weight(.semibold))
+                Text(question.answer).font(.body)
+            }
+            // Beside each other where both names fit, else close under each other: the first takes its
+            // tap area from above it, the second from below.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 24) {
+                    answered().fixedSize(horizontal: true, vertical: false)
+                    raised().fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    answered(reach: (22, 5), over: (22, 0))
+                    raised(reach: (9, 18), over: (0, 18))
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 4)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question.\(question.id)")
+    }
+
+    private func answered(reach: ToldPlace.Edges = (14, 14), over: ToldPlace.Edges = (14, 14)) -> ToldPlace {
+        ToldPlace(lead: "Answered in", spot: question.answeredAt, label: label, id: "question.\(question.id).answered", reach: reach, over: over, jump: jump)
+    }
+    private func raised(reach: ToldPlace.Edges = (14, 14), over: ToldPlace.Edges = (14, 14)) -> ToldPlace {
+        ToldPlace(lead: "Raised in", spot: question.raised, label: label, id: "question.\(question.id).raised", reach: reach, over: over, jump: jump)
     }
 }
 
 // MARK: Pieces
 
-/// Where the book says it: opens the page there, with the way back.
+private extension Color {
+    /// Second to the text beside it, and still easy to read on every page colour.
+    static let quietText = Color.primary.opacity(0.72)
+}
+
+/// Where the book says it: opens the page there, with the way back. A small line with a tap area of
+/// 44 points: `reach` is how far that goes beyond the line, and `over` how much of it lies over what is
+/// around, taking no room of its own.
 private struct ToldPlace: View {
+    typealias Edges = (top: CGFloat, bottom: CGFloat)
     let lead: String
     let spot: BookClues.Spot
     let label: (Int) -> String?
     let id: String
+    var reach: Edges = (14, 14)
+    var over: Edges = (14, 14)
     let jump: (PublicationLocator?, Int?) -> Void
 
     var body: some View {
@@ -422,11 +472,14 @@ private struct ToldPlace: View {
             }
             .font(.footnote)
             .foregroundStyle(Color.accentColor)
-            .frame(minHeight: 44)
+            .padding(.top, reach.top)
+            .padding(.bottom, reach.bottom)
             .contentShape(Rectangle())
         }
         // Each place of a row is a button of its own.
         .buttonStyle(.borderless)
+        .padding(.top, -over.top)
+        .padding(.bottom, -over.bottom)
         .accessibilityHint("Opens the passage. Your place is kept.")
         .accessibilityIdentifier(id)
     }

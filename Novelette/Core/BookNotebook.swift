@@ -160,6 +160,8 @@ struct BookQuestions: Codable, Hashable {
         var id: String
         var text: String
         var raised: BookClues.Spot
+        /// Said of a finished book only: it ends without the answer.
+        var leftOpen: Bool? = nil
     }
 
     struct Answered: Codable, Hashable, Identifiable {
@@ -180,17 +182,20 @@ struct BookQuestions: Codable, Hashable {
     var stillOpen: [Open] { speaks ? (open ?? []).filter { !WorldLogic.blank($0.text) } : [] }
     var settled: [Answered] { speaks ? (answered ?? []).filter { !WorldLogic.blank($0.text) && !WorldLogic.blank($0.answer) } : [] }
     var hasAny: Bool { !stillOpen.isEmpty || !settled.isEmpty }
+    /// Nothing more is to come: what is open stays so.
+    var endsOpen: Bool { !stillOpen.isEmpty && stillOpen.allSatisfy { $0.leftOpen == true } }
     private var speaks: Bool { status == "ready" || status == "writing" }
 }
 
 extension BookQuestions: ToldSoFar {
-    /// One answered only later is open again.
+    /// One answered only later is open again, and that the book never answers one is known at its end only.
     func told(before position: Int) -> BookQuestions {
         var questions = self
         let raised = (answered ?? []).filter { $0.raised.position < position }
         let again = raised.filter { $0.answeredAt.position >= position }.map { Open(id: $0.id, text: $0.text, raised: $0.raised) }
         questions.answered = raised.filter { $0.answeredAt.position < position }
-        questions.open = ((open ?? []).filter { $0.raised.position < position } + again)
+        let asked = (open ?? []).filter { $0.raised.position < position }.map { Open(id: $0.id, text: $0.text, raised: $0.raised) }
+        questions.open = (asked + again)
             .enumerated().sorted { a, b in
                 if NotebookLogic.before(b.element.raised, a.element.raised) { return true }
                 return NotebookLogic.before(a.element.raised, b.element.raised) ? false : a.offset < b.offset
@@ -199,7 +204,11 @@ extension BookQuestions: ToldSoFar {
         return questions
     }
 
-    var furthest: Int? { ((open ?? []).map(\.raised.position) + (answered ?? []).map(\.answeredAt.position)).max() }
+    /// Beyond every section where the book is known to leave one open: only who has finished it may see that.
+    var furthest: Int? {
+        if (open ?? []).contains(where: { $0.leftOpen == true }) { return Int.max - 1 }
+        return ((open ?? []).map(\.raised.position) + (answered ?? []).map(\.answeredAt.position)).max()
+    }
 }
 
 enum QuestionLogic {
@@ -212,4 +221,7 @@ enum QuestionLogic {
         if open > first { return "All \(open) Questions" }
         return settled == 0 ? nil : settled == 1 ? "1 Answered Question" : "\(settled) Answered Questions"
     }
+
+    /// Over the ones it ends without answering.
+    static func leftTitle(_ count: Int) -> String { count == 1 ? "The book leaves this open" : "The book leaves these open" }
 }

@@ -48,6 +48,13 @@ enum SampleNotebook {
     }
 
     private static func questions(_ book: String) -> J {
+        // The finished one: the book ends without answering one of them.
+        if book == "b-2" {
+            let left: J = ["id": "q8", "text": "Who planted the first tree?", "raised": spot(4, 0.12), "leftOpen": true]
+            let told: J = ["id": "q7", "text": "Will the letter be sent?", "raised": spot(1, 0.03), "answer": "It is, in the last week of the harvest.",
+                           "answeredAt": spot(7, 0.21)]
+            return ["status": "ready", "model": SampleAI.model, "open": [left] as [J], "answered": [told] as [J]]
+        }
         guard book == "b-1" else { return ["status": "ready", "open": [J](), "answered": [J]()] }
         func open(_ id: String, _ text: String, _ quote: Int) -> J { ["id": id, "text": text, "raised": spot(quote, Double(quote) * 0.03)] }
         return ["status": "ready", "model": SampleAI.model, "open": [

@@ -67,12 +67,17 @@ final class NotebookTours: ScreenshotTests {
         let page = element("book.page").label
         openWorld()
         everySide("world-01-list") { named in
-            let first = wait("world.entry.w1").frame, second = wait("world.entry.w2").frame
+            let first = wait("world.entry.w1").frame, second = wait("world.entry.w2").frame, list = element("world.list").frame
             if pad {
                 XCTAssertEqual(first.minY, second.minY, accuracy: 3, "\(named): two beside each other")
-                XCTAssertGreaterThan(second.minX, first.maxX, named)
-                XCTAssertEqual(first.width, second.width, accuracy: 3, "\(named): each as wide")
+                // An entry's own frame is that of what is in it, and text that can be selected counts 16
+                // points more on either side. The columns show in what stands at their left edge.
+                let left = element("world.w1.told").frame, right = wait("world.w2.told").frame
+                XCTAssertGreaterThan(right.minX, first.maxX, "\(named): neither runs into the other")
+                XCTAssertEqual(right.minX - list.midX, 14, accuracy: 3, "\(named): each as wide, 28 apart")
+                XCTAssertEqual(left.minX - list.minX, list.maxX - (2 * right.minX - 28 - left.minX), accuracy: 6, "\(named): in the middle of the sheet")
             } else {
+                XCTAssertLessThan(app.navigationBars["How This World Works"].frame.minY, app.frame.height * 0.2, "\(named): open at its full height")
                 XCTAssertGreaterThan(second.minY, first.maxY - 1, "\(named): one under the other")
             }
         }
@@ -167,7 +172,7 @@ final class NotebookTours: ScreenshotTests {
         wait("book.catchup").tap()
         wait("catchup.list")
         scrollTo("question.q5")
-        everySide("open-01-catch-up")
+        everySide("open-01-catch-up") { named in assertClose("question.q5.raised", named) }
         XCTAssertTrue(scrollTo("questions.all").label.contains("4"), "all of them are a tap away")
         XCTAssertFalse(element("question.q2").exists, "Catch Up has the newest three")
         element("questions.all").tap()
@@ -179,12 +184,45 @@ final class NotebookTours: ScreenshotTests {
         scrollTo("questions.answered").tap()
         scrollTo("question.q1.answered")
         XCTAssertTrue(element("question.q1.raised").exists, "where it was asked and where it was answered")
-        everySide("open-03-answered")
+        everySide("open-03-answered") { named in
+            let answered = element("question.q1.answered").frame, raised = element("question.q1.raised").frame
+            XCTAssertEqual(answered.midY, raised.midY, accuracy: 3, "\(named): short names stand on one line")
+            XCTAssertGreaterThanOrEqual(raised.minX, answered.maxX, named)
+        }
         scrollTo("question.q1.answered").tap()
         XCTAssertTrue(wait("ask.back", 25).exists, "a look, with the way back")
         waitForBookPage("Part 1")
         sleep(1)
         snap("open-04-passage")
+    }
+
+    /// A finished book: what it never answers is said to be left open, in Catch Up and on its own page.
+    func testWhatTheBookLeavesOpen() {
+        launch(["-notebook"])
+        openBookPage("b-2")
+        sleep(2)
+        scrollTo("bookdetail.catchUp").tap()
+        wait("catchup.list")
+        scrollTo("question.q8")
+        XCTAssertEqual(element("questions.left").label, "The book leaves this open")
+        everySide("open-05-left") { named in assertClose("question.q8.raised", named) }
+        scrollTo("questions.all").tap()
+        wait("questions.list")
+        sleep(1)
+        XCTAssertEqual(wait("questions.left").label, "The book leaves this open")
+        XCTAssertTrue(element("question.q8").exists)
+        XCTAssertTrue(element("questions.answered").exists, "the answered ones are folded away under it")
+        everySide("open-06-left-all")
+    }
+
+    /// Where a question was raised stands right under it, and can be tapped all the same.
+    private func assertClose(_ place: String, _ named: String) {
+        let link = wait(place).frame
+        XCTAssertGreaterThanOrEqual(link.height, 43.5, "\(named): as tall as a finger")
+        let question = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '?'")).allElementsBoundByIndex.map { $0.frame }
+            .filter { $0.minY < link.midY && $0.maxY > link.minY - 20 }.max { $0.maxY < $1.maxY }
+        guard let question else { return XCTFail("\(named): no question over \(place)") }
+        XCTAssertLessThan(link.midY - question.maxY, 20, "\(named): no empty space between them")
     }
 
     func testStillOpenSwitchedOff() {
@@ -220,6 +258,12 @@ final class NotebookTours: ScreenshotTests {
         sleep(2)
     }
 
+    private func pageBack() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4)))
+        sleep(2)
+    }
+
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
@@ -246,6 +290,9 @@ final class NotebookTours: ScreenshotTests {
                 XCTAssertEqual(pagesToStop(wait("book.stop").label, "a page on"), before - 1, "one page nearer")
                 snap("stop-02-nearer\(named)")
             }
+            // On the chapter's last pages there may be none ahead: that is as it should be, so back to one.
+            for _ in 0..<3 where !element("book.stop").exists { pageBack() }
+            wait("book.stop")
             showBookControls()
             XCTAssertTrue(wait("book.progress").label.contains("Good stop"), "with the controls too: \(element("book.progress").label)")
             snap("stop-03-controls\(named)")
@@ -263,10 +310,18 @@ final class NotebookTours: ScreenshotTests {
             wait("book.settings").tap()
             wait("settings.mode")
             let row = scrollTo("settings.stops")
+            // Half under the popover's lower edge it counts as in reach, but a tap there does nothing.
+            let panel = app.popovers.firstMatch
+            for _ in 0..<4 where panel.exists && row.frame.maxY > panel.frame.maxY - 60 {
+                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)))
+                sleep(1)
+            }
             snap("stop-05-switch\(named)")
             let inner = row.switches.firstMatch
             if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
             sleep(1)
+            XCTAssertEqual(row.value as? String, "0", "the switch itself is off\(named)")
             closeReaderSettings()
             hideBookControls()
             XCTAssertTrue(wait("book.pagesLeft").exists)
