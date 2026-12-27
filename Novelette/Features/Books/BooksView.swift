@@ -1744,11 +1744,7 @@ final class BookReaderModel {
     func moveChapter(_ direction: Int) {
         guard let i = neighbour(direction) else { return }
         let mark = chapters.marks[i], home = visit?.home
-        // From the end of what was only looked at, as turning the page there (see PlaceVisit).
-        let on = visit.map { visit in
-            !(storyEnd.map { i > $0 } ?? false)
-                && textFraction(resource: mark.resource, progression: 0).map { visit.isPast($0, home: home.flatMap(total(of:))) } == true
-        } ?? true
+        let on = isReadOnInto(i, mark.resource)
         if direction > 0, on, let currentIndex, chapters.ends(section: currentIndex, report: chapterReport) {
             movedOn = Date()
             pick(mark.resource, fragment: mark.fragment)
@@ -2167,6 +2163,14 @@ final class BookReaderModel {
         return textFraction(resource: resource, progression: progression) ?? pageTotal
     }
 
+    /// From the end of what was only looked at, as turning the page there (see PlaceVisit).
+    private func isReadOnInto(_ chapter: Int, _ resource: String) -> Bool {
+        guard let visit else { return true }
+        if let storyEnd, chapter > storyEnd { return false }
+        guard let start = textFraction(resource: resource, progression: 0) else { return false }
+        return visit.isPast(start, home: visit.home.flatMap { total(of: $0) })
+    }
+
     /// How far through the book a place is, also one saved without that.
     private func total(of place: PublicationLocator) -> Double? {
         place.totalProgression ?? textFraction(resource: place.resourceId, progression: place.progression ?? 0)
@@ -2333,7 +2337,10 @@ final class BookReaderModel {
             if windowed, let top = textFraction(resource: resource, progression: 0), let end = textFraction(resource: resource, progression: 1) {
                 height *= end - top
             }
-            let into = items.firstIndex { $0.resource.id == resource }.map { visit?.crossed(into: $0, total: here, home: home) ?? false } ?? false
+            var into = false
+            if let now = items.firstIndex(where: { $0.resource.id == resource }) {
+                into = visit?.crossed(into: now, total: here, home: home) ?? false
+            }
             if visit?.reached(here, home: home, samePage: samePage, screen: height) != true {
                 // What the publisher put after the story isn't read on into.
                 let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
