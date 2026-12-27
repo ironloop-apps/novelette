@@ -371,7 +371,8 @@ final class LibraryViewController: UIViewController {
         let past = readerScrolled && collectionView.contentOffset.y + collectionView.adjustedContentInset.top > headerHeight
         headerHeight = height
         (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
-        if past, grown != 0, !force {
+        // Not under a finger or in a fling, which would stop there.
+        if past, grown != 0, !force, !collectionView.isTracking, !collectionView.isDecelerating {
             collectionView.layoutIfNeeded()
             collectionView.contentOffset.y += grown
         }
@@ -472,7 +473,7 @@ final class LibraryViewController: UIViewController {
         withObservationTracking {
             _ = app.credentials
             _ = app.library; _ = app.categories; _ = app.libraryLoaded; _ = app.libraryError; _ = app.showingCachedLibrary
-            _ = app.downloads.place; _ = app.downloads.waiting; _ = app.books.jobs
+            _ = app.downloads.place; _ = app.downloads.waiting; _ = app.books.coming
             _ = app.sourceNames; _ = app.blurNsfwCovers; _ = app.downloads.revision; _ = app.openNovelFromPush; _ = app.openAnswerFromPush
             _ = app.publications; _ = app.publicationsLoaded; _ = app.publicationsError; _ = app.books.installed
             _ = app.gridDensity; _ = app.customColumnsPhone; _ = app.customColumnsPad
@@ -690,7 +691,7 @@ final class LibraryViewController: UIViewController {
         case .show: blurred = false
         default: blurred = (novel.nsfwCover ?? false) && app.blurNsfwCovers
         }
-        let detail = [app.sourceName(novel.source), novel.status?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [app.sourceName(novel.source), novel.status?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: CoverRules.separator)
         return CoverGridItem(key: "novel:" + novel.id, id: novel.id, title: novel.title, detail: detail, cover: novel.cover,
                              blurred: blurred, badge: novel.unreadCount, offline: downloaded.contains(novel.id),
                              accessibilityId: "library.novel.\(novel.id)")
@@ -698,7 +699,7 @@ final class LibraryViewController: UIViewController {
 
     private func bookItem(_ book: Publication, offline: Bool) -> CoverGridItem {
         let status = book.finished == true ? "Finished" : book.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? "New"
-        let detail = [book.author, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [book.author, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: CoverRules.separator)
         return CoverGridItem(key: "book:" + book.id, id: book.id, title: book.title, detail: detail, status: status, cover: book.cover,
                              offline: offline, progress: book.totalProgression.map { min(1, max(0, $0)) },
                              finished: book.finished == true, accessibilityId: "book.\(book.id)")
@@ -1291,8 +1292,12 @@ final class LibraryViewController: UIViewController {
         updateSelectionUI()
     }
 
+    /// That there can be no more was said for this selection.
+    private var saidLimit = false
+
     private func updateSelectionUI() {
         let count = collectionView.indexPathsForSelectedItems?.count ?? 0
+        if count < 500 { saidLimit = false }
         countLabel.text = "\(count) selected"
         countLabel.sizeToFit()
         removeItem.isEnabled = count > 0
@@ -1336,8 +1341,7 @@ final class LibraryViewController: UIViewController {
         }
         if picked.contains(where: { !app.isKept($0.id) }) {
             settings.append(UIAction(title: "Keep Next \(app.keptCount) on This Device", image: UIImage(systemName: "ipad.and.arrow.forward")) { [weak self] _ in
-                self?.app.setKept(ids, true)
-                self?.endSelecting()
+                self?.keepNext(ids)
             })
         }
         if picked.contains(where: { app.isKept($0.id) }) {
@@ -1613,6 +1617,20 @@ final class LibraryViewController: UIViewController {
         }
     }
 
+    /// For several at once it can come to hundreds of chapters.
+    private func keepNext(_ ids: [String]) {
+        let keep: @MainActor () -> Void = { [weak self] in
+            self?.app.setKept(ids, true)
+            self?.endSelecting()
+        }
+        let most = app.keptChapters(app.keptCount, for: ids.filter { !app.isKept($0) })
+        guard most > DownloadRules.askAbove else { return keep() }
+        let alert = UIAlertController(title: "Download up to \(most) chapters?", message: DownloadRules.takesTime, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Download", style: .default) { _ in keep() })
+        presenter.present(alert, animated: true)
+    }
+
     /// Several novels at once: their lists are looked at first, then one summary says what it comes to.
     private func download(_ ids: [String], ahead: Int) {
         countLabel.text = "Looking at \(ids.count) \(ids.count == 1 ? "novel" : "novels")…"
@@ -1743,8 +1761,8 @@ extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataS
         guard isEditing else { return true }
         if (collectionView.indexPathsForSelectedItems?.count ?? 0) >= 500 {
             // Once, not for every cover a drag passes over.
-            let root: UIViewController = navigationController ?? self
-            if presenter === root { app.say("The server accepts up to 500 novels in one bulk action.") }
+            if !saidLimit { app.say("The server accepts up to 500 novels in one bulk action.") }
+            saidLimit = true
             return false
         }
         return true

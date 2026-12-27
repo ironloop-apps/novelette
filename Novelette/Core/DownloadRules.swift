@@ -21,6 +21,17 @@ enum DownloadRules {
     static let keptChoices = [3, 5, 10, 20]
     /// What was chosen here; anything else counts as not chosen.
     static func kept(_ saved: Int?) -> Int { saved.flatMap { keptChoices.contains($0) ? $0 : nil } ?? keptDefault }
+
+    /// How many chapters keeping the next `new` of these novels comes to at most, where the next `old` were
+    /// kept before. `unread`: of each, nil where it isn't known.
+    static func kept(next new: Int, before old: Int, unread: [Int?]) -> Int {
+        var sum = 0
+        for left in unread {
+            let most = max(0, left ?? new)
+            sum += max(0, min(new, most) - min(old, most))
+        }
+        return sum
+    }
 }
 
 /// How far a queue is, counted from when it was last empty: what is added on the way makes it longer,

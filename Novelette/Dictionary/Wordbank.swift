@@ -6,12 +6,19 @@ import Observation
 final class Wordbank {
     private let store: OfflineStore
     private(set) var entries: [WordbankEntry] = []
+    /// What this version can't read of the file, kept in it.
+    @ObservationIgnored private var unread: [KeptJSON] = []
     /// Told after every change, with the ids removed, so the server's copy follows.
     @ObservationIgnored var onEdit: ((_ deleted: [UUID]) -> Void)?
 
     init(store: OfflineStore) {
         self.store = store
-        entries = store.read([WordbankEntry].self, key: "wordbank") ?? []
+        if let saved = store.read(SavedEntries.self, key: "wordbank") {
+            entries = saved.entries
+            unread = saved.unread
+        } else {
+            store.setAside(key: "wordbank")
+        }
     }
 
     var words: [WordbankEntry] { entries.filter { $0.kind == .word } }
@@ -58,7 +65,7 @@ final class Wordbank {
         onEdit?(gone)
     }
 
-    private func save() { store.write(entries, key: "wordbank") }
+    private func save() { store.write(SavedEntries(entries: entries, unread: unread), key: "wordbank") }
 
     // MARK: Export
 

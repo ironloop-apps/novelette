@@ -14,11 +14,14 @@ final class NoticePresenter {
     private var window: NoticeWindow?
     private var clock: Task<Void, Never>?
     private var again: Task<Void, Never>?
+    /// The keyboard, as the system last told, on the screen.
+    private var keyboard = CGRect.zero
 
     init(app: AppModel, root: RootTabBarController) {
         self.app = app
         self.root = root
         bar.answered = { [weak self] id in self?.end(id) }
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         look()
         track()
     }
@@ -62,7 +65,7 @@ final class NoticePresenter {
         again?.cancel()
         guard quiet, !line.waiting.isEmpty, app.readerRequest == nil, app.bookRequest == nil, app.scenePhase == .active else { return }
         again = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: LockCover.shared.isShown ? 2_000_000_000 : 400_000_000)
             if !Task.isCancelled { self?.look() }
         }
     }
@@ -94,19 +97,65 @@ final class NoticePresenter {
             self.window = window
         }
         // As the app's own: its place on the screen, light or dark, and its colour.
-        window.frame = page.frame
         window.overrideUserInterfaceStyle = page.overrideUserInterfaceStyle
         window.tintColor = page.tintColor
-        bar.lift = lift(in: page)
+        place()
+        window.alpha = somethingAsks ? 0 : 1
         window.isHidden = false
         // There first without it, so that it comes in rather than being there at once.
         window.layoutIfNeeded()
         bar.notice = notice
-        UIAccessibility.post(notification: .announcement, argument: notice.text)
-        clock = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(notice.seconds * 1_000_000_000))
-            if !Task.isCancelled { self?.end(notice.id) }
+        clock = Task { [weak self] in await self?.stand(notice) }
+    }
+
+    /// Its time on the screen, which stops while it has stepped aside.
+    private func stand(_ notice: ShownNotice) async {
+        let step = 0.2
+        var left = notice.seconds(assisted: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
+        var spoken = false
+        while left > 0 {
+            place()
+            let aside = somethingAsks
+            stepAside(aside)
+            if !aside {
+                if !spoken { UIAccessibility.post(notification: .announcement, argument: notice.text) }
+                spoken = true
+                left -= step
+            }
+            try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+            if Task.isCancelled { return }
         }
+        end(notice.id)
+    }
+
+    /// An alert, an action sheet or a menu: they are in the app's own window, under the bar, which would
+    /// take the taps meant for their lowest buttons.
+    private var somethingAsks: Bool {
+        var top = root?.presentedViewController
+        while let next = top?.presentedViewController { top = next }
+        if let alert = top as? UIAlertController, !alert.isBeingDismissed { return true }
+        return ReaderAutoHide.menuOpen
+    }
+
+    /// Unseen, a window takes no touches either.
+    private func stepAside(_ aside: Bool) {
+        guard let window, (window.alpha < 1) != aside else { return }
+        UIView.animate(withDuration: 0.2) { window.alpha = aside ? 0 : 1 }
+    }
+
+    @objc private func keyboardMoves(_ note: Notification) {
+        keyboard = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+        if bar.notice != nil { place() }
+    }
+
+    /// Over the app's window and above what is at its foot, also once it is turned, resized or typed in.
+    private func place() {
+        guard let window, let page = root?.view.window, let screen = page.windowScene?.screen else { return }
+        if window.frame != page.frame { window.frame = page.frame }
+        let keys = NoticePlace.lift(keyboard: page.convert(keyboard, from: screen.coordinateSpace), window: page.bounds,
+                                    inset: page.safeAreaInsets.bottom)
+        let now = max(lift(in: page), keys)
+        if bar.lift != now { bar.lift = now }
     }
 
     /// How far the page on show ends above the screen's own edge: over its tab bar or toolbar.
@@ -149,7 +198,6 @@ private struct NoticeBar: View {
             Color.clear
             if let notice = state.notice {
                 bar(notice)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.frame = $0 }
                     .padding(.horizontal, 16)
                     .padding(.bottom, state.lift + 8)
                     .id(notice.id)
@@ -157,6 +205,9 @@ private struct NoticeBar: View {
             }
         }
         .animation(.snappy, value: state.notice?.id)
+        .animation(.snappy, value: state.lift)
+        // It is lifted over the keyboard here, whether or not the system does it in a window without the focus.
+        .ignoresSafeArea(.keyboard)
     }
 
     private func bar(_ notice: ShownNotice) -> some View {
@@ -180,6 +231,8 @@ private struct NoticeBar: View {
         .contentShape(Rectangle())
         // In the way of what is under it: a tap puts it away.
         .onTapGesture { state.answered(notice.id) }
+        // The glass alone: beside a short one the page takes the touches.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.frame = $0 }
         .frame(maxWidth: 480)
     }
 }

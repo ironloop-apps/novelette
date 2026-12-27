@@ -27,7 +27,15 @@ final class BookPackages {
     @ObservationIgnored var api: APIClient?
     /// Installed packages by publication id. Small: the package bodies stay on disk.
     private(set) var installed: [String: Summary] = [:]
-    private(set) var jobs: [String: Job] = [:]
+    private(set) var jobs: [String: Job] = [:] {
+        didSet {
+            let now = jobs.values.reduce(0) { $0 + ($1.failed == nil ? 1 : 0) }
+            if now != coming { coming = now }
+        }
+    }
+    /// How many are on their way. Kept apart from `jobs`, which change with every file of a book: the
+    /// Library was drawn again for each.
+    private(set) var coming = 0
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
     /// Books whose copy the person removed, or stopped: not fetched again unless asked for.
@@ -94,9 +102,6 @@ final class BookPackages {
     /// without a word.
     /// The person asked for a book's download, which has just begun.
     @ObservationIgnored var onAsked: ((Publication) -> Void)?
-
-    /// Those on their way.
-    var coming: Int { jobs.values.reduce(0) { $0 + ($1.failed == nil ? 1 : 0) } }
 
     func download(_ book: Publication, unasked: Bool = false) {
         if !unasked { decline(book.id, false) }

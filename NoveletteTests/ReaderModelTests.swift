@@ -62,6 +62,26 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
     }
 
+    /// A saved passage opened from the Wordbank, where the novel's list isn't on the device: a look all the
+    /// same, with the way back, and the place stays.
+    func testAPassageWithoutAListIsOnlyLookedAt() async throws {
+        let server = HeldSample()
+        let app = AppModel(arguments: ["-uiTesting"], answers: server)
+        await app.loadLibrary()
+        let place = try XCTUnwrap(app.progress["n-ember"]?.resumeChapterId)
+        let model = ReaderModel(app: app, request: ReaderRequest(novelId: "n-ember", novelTitle: "", chapterId: "n-ember-c9", passage: 20))
+        await model.start()
+        XCTAssertEqual(model.currentId, "n-ember-c9")
+        XCTAssertEqual(model.jump?.offset, 20)
+        XCTAssertEqual(model.look?.home, place)
+        XCTAssertTrue(model.backTitle?.hasPrefix("Back to Ch. ") ?? false, model.backTitle ?? "no way back")
+        XCTAssertFalse(server.wasOpened("n-ember-c9"), "the server's place stays")
+        XCTAssertEqual(app.progress["n-ember"]?.resumeChapterId, place)
+        await model.backToPlace()
+        XCTAssertEqual(model.currentId, place)
+        XCTAssertNil(model.look)
+    }
+
     /// Back to where one reads, without a connection: still only looking, with the way back.
     /// Where that is comes from the app: other tests read on in the same sample.
     func testALookLastsUntilThePlaceIsBack() async throws {

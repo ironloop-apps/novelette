@@ -7,6 +7,8 @@ struct DownloadsView: View {
     @State private var deleting: NovelGroup?
     /// Size on disk, measured off the main thread whenever downloads change.
     @State private var diskSize: Int64 = 0
+    /// Keep Next, chosen higher: asked for first where that comes to many chapters.
+    @State private var raising: Int?
 
     private struct NovelGroup: Identifiable {
         let id: String
@@ -40,10 +42,29 @@ struct DownloadsView: View {
         return whose + " The next unread chapters are downloaded on Wi-Fi. Choosing fewer deletes nothing."
     }
 
+    private func more(_ count: Int) -> Int {
+        app.keptChapters(count, before: app.keptCount, for: Array(app.keptNovels))
+    }
+
+    private func choose(_ count: Int) {
+        if more(count) > DownloadRules.askAbove { raising = count } else { app.keptCount = count }
+    }
+
+    private var keptPicker: some View {
+        Picker("Keep Next", selection: Binding<Int>(get: { app.keptCount }, set: { choose($0) })) {
+            ForEach(DownloadRules.keptChoices, id: \.self) { Text("\($0) Chapters").tag($0) }
+        }
+        .accessibilityIdentifier("downloads.keptCount")
+        .alert("Download up to \(more(raising ?? 0)) chapters?", isPresented: Binding<Bool>(get: { raising != nil }, set: { if !$0 { raising = nil } }),
+               presenting: raising) { count in
+            Button("Download") { app.keptCount = count }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text(DownloadRules.takesTime) }
+    }
+
     var body: some View {
         // Worked out once per redraw, not once for every place it is read.
         let groups = self.groups
-        @Bindable var app = app
         return List {
             if app.downloads.pendingCount > 0 || !app.downloads.failed.isEmpty {
                 Section {
@@ -121,10 +142,7 @@ struct DownloadsView: View {
                 Text(ByteCountFormatter.string(fromByteCount: diskSize, countStyle: .file) + " on this device")
             }
             Section {
-                Picker("Keep Next", selection: $app.keptCount) {
-                    ForEach(DownloadRules.keptChoices, id: \.self) { Text("\($0) Chapters").tag($0) }
-                }
-                .accessibilityIdentifier("downloads.keptCount")
+                keptPicker
             } header: {
                 Text("Kept by Themselves")
             } footer: {

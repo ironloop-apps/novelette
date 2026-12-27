@@ -963,6 +963,13 @@ final class AppModel {
 
     func isKept(_ id: String) -> Bool { keptNovels.contains(id) }
 
+    /// How many chapters keeping the next `count` of these comes to at most (see DownloadRules.askAbove).
+    func keptChapters(_ count: Int, before: Int = 0, for ids: [String]) -> Int {
+        let wanted = Set(ids)
+        let unread: [Int?] = library.filter { wanted.contains($0.id) }.map { $0.unreadCount }
+        return DownloadRules.kept(next: count, before: before, unread: unread)
+    }
+
     func setKept(_ ids: [String], _ on: Bool, quietly: Bool = false) {
         if on { keptNovels.formUnion(ids) } else { keptNovels.subtract(ids) }
         store.write(keptNovels.sorted(), key: "kept-novels")

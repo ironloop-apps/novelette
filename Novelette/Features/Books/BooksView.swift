@@ -15,9 +15,9 @@ struct BookRequest: Identifiable, Equatable {
 }
 
 extension View {
-    func bookConfirmations(reset: Binding<Publication?>, undo: Binding<Publication?>, failure: Binding<String?>,
+    func bookConfirmations(reset: Binding<Publication?>, undo: Binding<Publication?>,
                            changed: @escaping () -> Void) -> some View {
-        modifier(BookConfirmations(reset: reset, undo: undo, changed: changed, failure: failure))
+        modifier(BookConfirmations(reset: reset, undo: undo, changed: changed))
     }
 }
 
@@ -26,13 +26,9 @@ private struct BookConfirmations: ViewModifier {
     @Binding var reset: Publication?
     @Binding var undo: Publication?
     let changed: () -> Void
-    @Binding var failure: String?
 
     func body(content: Content) -> some View {
         content
-            .alert("Couldn't Change the Book", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: { Text(failure ?? "") }
             // From a long-press menu: centred, as there is no button left to point at.
             .alert("Start from the beginning?", isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } })) {
                 Button("Cancel", role: .cancel) {}
@@ -51,7 +47,7 @@ private struct BookConfirmations: ViewModifier {
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         Task { @MainActor in
-            do { try await work() } catch { failure = error.localizedDescription }
+            do { try await work() } catch { app.say("The book couldn't be changed. \(error.localizedDescription)") }
             changed()
         }
     }
@@ -110,7 +106,6 @@ struct BookDetailView: View {
     @Namespace private var coverZoom
     @State private var confirmReset: Publication?
     @State private var confirmUndo: Publication?
-    @State private var failure: String?
     /// What the page of an unopened book came up with; nil until its first answers are in.
     @State private var opened: BeforeLogic.Opened?
     @State private var seriesTried = false
@@ -152,7 +147,7 @@ struct BookDetailView: View {
             }
         }
         .coverPreview(isPresented: $showCover, url: book.cover, title: book.title, zoom: coverZoom)
-        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo, failure: $failure) { Task { await placeReset() } }
+        .bookConfirmations(reset: $confirmReset, undo: $confirmUndo) { Task { await placeReset() } }
         .task { await loadNavigation() }
         // The detail carries what the shelf's list leaves out (the AI tags).
         .task {
@@ -508,7 +503,7 @@ struct BookDetailView: View {
         case .explanation: break
         case .finish:
             Task {
-                do { try await app.setFinished(book.id, true) } catch { failure = error.localizedDescription }
+                do { try await app.setFinished(book.id, true) } catch { app.say("The book couldn't be changed. \(error.localizedDescription)") }
                 await placeReset()
             }
         case .unfinish: confirmUndo = book

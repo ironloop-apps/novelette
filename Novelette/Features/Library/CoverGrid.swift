@@ -68,14 +68,16 @@ enum CoverLayout {
 
     static func list(_ environment: NSCollectionLayoutEnvironment, header: Bool) -> NSCollectionLayoutSection {
         // The same for every row, and known ahead: rows that found their height only as they appeared
-        // would move the grid under the finger.
+        // would move the grid under the finger. Not with the largest text, where a title takes one line or
+        // three: each is as high as its own, or there is an empty band under most.
         let traits = environment.traitCollection
-        let height = CoverRules.rowHeight(title: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight,
-                                          detail: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).lineHeight,
-                                          large: traits.preferredContentSizeCategory.isAccessibilityCategory)
-        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)))
-        let group = NSCollectionLayoutGroup.vertical(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)),
-                                                     subitems: [item])
+        let large = traits.preferredContentSizeCategory.isAccessibilityCategory
+        let most = CoverRules.rowHeight(title: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight,
+                                        detail: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).lineHeight,
+                                        large: large)
+        let height: NSCollectionLayoutDimension = large ? .estimated(most) : .absolute(most)
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
+        let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = 10
         section.contentInsets = .init(top: 6, leading: ShelfMetrics.margin, bottom: 18, trailing: ShelfMetrics.margin)
@@ -445,10 +447,12 @@ final class CoverListCell: UICollectionViewCell {
             check.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artLeading!,
             art.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            art.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor),
             art.heightAnchor.constraint(equalToConstant: CoverRules.coverHeight),
             art.widthAnchor.constraint(equalTo: art.heightAnchor, multiplier: 2.0 / 3.0),
             text.leadingAnchor.constraint(equalTo: art.trailingAnchor, constant: 12),
             text.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            text.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: CoverRules.rowInset),
             text.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -10),
             trailing.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -466,6 +470,7 @@ final class CoverListCell: UICollectionViewCell {
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         titleLabel.numberOfLines = CoverRules.titleLines(large: large)
         detailLabel.numberOfLines = CoverRules.detailLines(large: large)
+        detailLabel.text = CoverRules.detail(item?.detail, large: large)
         finishedMark.preferredSymbolConfiguration = .init(pointSize: CountBadge.scaled(18, in: traitCollection), weight: .semibold)
     }
 
@@ -478,7 +483,7 @@ final class CoverListCell: UICollectionViewCell {
         self.item = item
         titleLabel.text = item.title
         titleLabel.textColor = titleColor ?? .label
-        detailLabel.text = item.detail
+        detailLabel.text = CoverRules.detail(item.detail, large: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
         offlineMark.isHidden = !item.offline
         detailLabel.isHidden = (item.detail ?? "").isEmpty
         detailRow.isHidden = detailLabel.isHidden && !item.offline
@@ -514,6 +519,8 @@ final class CoverListCell: UICollectionViewCell {
             self.contentView.layoutIfNeeded()
         }
         if animated {
+            // Beside the check a title may need another line.
+            invalidateIntrinsicContentSize()
             UIView.animate(withDuration: 0.25, animations: changes) { _ in self.check.isHidden = !self.editing }
         } else {
             changes()

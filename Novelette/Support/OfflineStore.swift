@@ -49,6 +49,12 @@ final class OfflineStore: @unchecked Sendable {
         }
     }
 
+    /// Copies one that is there but can't be read, before it is written over. An earlier copy stays.
+    func setAside(key: String) {
+        let from = url("cache", key), to = url("cache", key + "-unread")
+        queue.sync { try? FileManager.default.copyItem(at: from, to: to) }
+    }
+
     func remove(folder: String, key: String) {
         let target = url(folder, key)
         queue.async { try? FileManager.default.removeItem(at: target) }
@@ -271,9 +277,9 @@ final class OfflineStore: @unchecked Sendable {
         indexLock.lock(); indexCache = [:]; indexChanged = false; indexLock.unlock()
         queue.sync {
             // The wordbank is local-only (words and highlights), so it outlives a server change.
-            let keep = url("cache", "wordbank").lastPathComponent
+            let keep = [url("cache", "wordbank").lastPathComponent, url("cache", "wordbank-unread").lastPathComponent]
             let cache = root.appendingPathComponent("cache")
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where name != keep {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where !keep.contains(name) {
                 try? FileManager.default.removeItem(at: cache.appendingPathComponent(name))
             }
             for dir in ["chapters", "positions", "books", "recent", "pictures"] {

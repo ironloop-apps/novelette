@@ -63,10 +63,16 @@ final class ReaderModel {
     private var lookedAt: OfflineStore.Position?
 
     private func beginLook(from home: String, to id: String, near: Bool = false) {
-        guard look == nil, let far = ReadMarks.distance(from: home, to: id, in: chapters), near || abs(far) > 1,
-              let place = chapters.first(where: { $0.id == home }) else { return }
+        guard look == nil, near || abs(ReadMarks.distance(from: home, to: id, in: chapters) ?? 0) > 1 else { return }
+        var number: Double? = chapters.first { $0.id == home }?.number
+        if number == nil { number = places.first { $0.resumeChapterId == home }?.resumeChapterNumber }
         lookMoved = false
-        withAnimation(.snappy) { look = ChapterLook(home: home, label: "Ch. \(place.number.chapterLabel)") }
+        withAnimation(.snappy) { look = ChapterLook(home: home, label: number.map { "Ch. \($0.chapterLabel)" } ?? "") }
+    }
+
+    /// Where the novel is being read, as its page and the Library have it.
+    private var places: [ReadingProgress] {
+        [app.novelPages[novelId]?.resume, app.progress[novelId]].compactMap { $0 }
     }
 
     /// A page of this chapter is gone to by Find: a look too.
@@ -295,9 +301,13 @@ final class ReaderModel {
         // offline after a relaunch).
         app.prepareNovel(novelId)
         // Picked in the list, far from where the novel is being read.
-        let places = [app.novelPages[novelId]?.resume, app.progress[novelId]].compactMap { $0?.resumeChapterId }
+        let places: [String] = self.places.compactMap { $0.resumeChapterId }
         let passage = movedOn ? nil : self.passage
-        if passage != nil, let home = ReadMarks.left(of: places, for: currentId, in: chapters) {
+        if passage != nil {
+            // Opened from the Wordbank there is often no list here yet to find the place in: it is only
+            // looked at all the same, with the way back.
+            var home = ReadMarks.left(of: places, for: currentId, in: chapters) ?? currentId
+            if chapters.isEmpty, let place = places.first { home = place }
             if home == currentId { lookHere() } else { beginLook(from: home, to: currentId, near: true) }
         } else if !movedOn, let home = ReadMarks.home(of: places, opening: currentId, in: chapters) { beginLook(from: home, to: currentId) }
         let found = await watched { await load(currentId, record: look == nil) }
