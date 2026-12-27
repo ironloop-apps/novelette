@@ -899,7 +899,7 @@ enum SampleExtras {
     /// The whole pool: the picks plus books found by author, series and genre.
     static func catalog() -> [J] {
         guard enabled, SampleAI.state == "full" else { return [] }
-        return firstPicks.map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + otherBooks
+        return firstPicks.map { b in b.filter { !["rank", "reason", "model"].contains($0.key) } } + otherBooks + seriesPool
     }
 
     private static var otherBooks: [J] {
@@ -920,6 +920,13 @@ enum SampleExtras {
         ["bookId": 302, "title": "A Lamp for the Drowned Boats", "authors": ["Ada Fenwick"], "year": 2022, "coverUrl": "sample://d-302"],
         ["bookId": 303, "title": "Lighthouse Years", "authors": ["Per Holm"], "year": 1998],
     ]
+
+    /// `-seriesPool`: the server knows which one is the missing volume.
+    static var seriesPool: [J] {
+        guard ProcessInfo.processInfo.arguments.contains("-seriesPool") else { return [] }
+        return [["hardcoverId": 301, "title": "What the Fog Kept", "author": "Ada Fenwick", "year": 2018, "cover": "sample://d-301", "source": "series",
+                 "description": "The second winter at the light, told in the letters that did arrive.", "seriesTitle": "Lighthouse Years", "seriesPosition": 2]]
+    }
 
     // MARK: Get it
 

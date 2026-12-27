@@ -758,6 +758,8 @@ struct DiscoverBookSheet: View {
     let book: DiscoverBook
     /// Reads one that has arrived; without it the app opens it.
     var open: ((Publication) -> Void)? = nil
+    /// For a volume opened without asking: to the other books it could be.
+    var others: (() -> Void)? = nil
     @State private var searching = false
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
@@ -817,6 +819,11 @@ struct DiscoverBookSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("getsheet.done") }
                 // A volume was asked for, not suggested.
+                if let others {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Other Books", action: others).accessibilityIdentifier("getsheet.others")
+                    }
+                }
                 if suggested {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu {

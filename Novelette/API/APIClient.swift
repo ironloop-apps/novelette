@@ -546,8 +546,8 @@ final class APIClient: @unchecked Sendable {
         try await get("/api/v1/recommendations/discover", as: RecommendationList<DiscoverBook>.self).items ?? []
     }
     /// The whole You Might Like pool (not only the AI's picks), for its See All page.
-    func catalogBooks(limit: Int = 200) async throws -> [DiscoverBook] {
-        try await get("/api/v1/catalog/books", query: ["limit": String(limit)], as: RecommendationList<DiscoverBook>.self).items ?? []
+    func catalogBooks(limit: Int = 200, offset: Int = 0) async throws -> [DiscoverBook] {
+        try await get("/api/v1/catalog/books", query: ["limit": String(limit), "offset": offset > 0 ? String(offset) : nil], as: RecommendationList<DiscoverBook>.self).items ?? []
     }
     /// Hardcover's books by words: a title, or a series and its author.
     func hardcoverBooks(_ words: String) async throws -> [HardcoverHit] {

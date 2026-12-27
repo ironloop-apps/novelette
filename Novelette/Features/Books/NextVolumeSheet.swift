@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Which book is the next volume: the books by its author that aren't here, to choose from. Hardcover
-/// doesn't say which volume each is. A tap opens the book, where a copy is chosen before anything is
-/// downloaded.
+/// Which book is the next volume. Where the server is sure, that book; else the books by its author that
+/// aren't here, to choose from, as a search doesn't say which volume each is. A tap opens the book, where
+/// a copy is chosen before anything is downloaded.
 struct NextVolumeSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -12,8 +12,18 @@ struct NextVolumeSheet: View {
     @State private var hits: [HardcoverHit]?
     @State private var offline = false
     @State private var shown: DiscoverBook?
+    @State private var sure: DiscoverBook?
+    @State private var asksPool = true
 
     var body: some View {
+        if let sure {
+            DiscoverBookSheet(book: sure, open: open, others: { self.sure = nil })
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         NavigationStack {
             List {
                 Group {
@@ -101,6 +111,12 @@ struct NextVolumeSheet: View {
     }
 
     private func look() async {
+        if asksPool, let book = SeriesLogic.certain(await pool(), for: wanted, owned: app.publications) {
+            // Back to the list from there, it is the others that are asked for.
+            (asksPool, sure) = (false, book)
+            return
+        }
+        guard !Task.isCancelled else { return }
         var found: [HardcoverHit] = []
         do {
             for question in wanted.questions { found += try await app.api.hardcoverBooks(question) }
@@ -110,6 +126,18 @@ struct NextVolumeSheet: View {
             // A server without Hardcover still finds copies by name.
             if (error as? APIError)?.isOffline ?? true { offline = true } else { hits = found }
         }
+    }
+}
+
+extension NextVolumeSheet {
+    /// Everything the server has in mind, as far as it gives it.
+    private func pool() async -> [DiscoverBook] {
+        var all: [DiscoverBook] = []
+        while all.count < 1000, let more = try? await app.api.catalogBooks(offset: all.count) {
+            all += more
+            if more.count < 200 { break }
+        }
+        return all
     }
 }
 

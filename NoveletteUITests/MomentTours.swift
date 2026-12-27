@@ -310,6 +310,22 @@ final class MomentTours: ScreenshotTests {
         snap("volume-03-copies")
     }
 
+    /// A server that knows which book the volume is: straight to it, and the others a tap away.
+    func testTheNextVolumeDirectly() {
+        launch(["-aiBooks", "-seriesGap", "-seriesPool", "-readerTheme", "sepia"])
+        openBookPage()
+        readToTheEnd()
+        wait("end.finish").tap()
+        wait("brief.part.0", 25)
+        scrollTo("end.next.get").tap()
+        wait("getsheet.get", 20)
+        XCTAssertTrue(app.navigationBars["What the Fog Kept"].exists)
+        sleep(1)
+        snap("volume-04-directly")
+        wait("getsheet.others").tap()
+        XCTAssertTrue(wait("volume.book.302", 20).exists, "if it isn't that one")
+    }
+
     /// From a finished book's page, in the dark; theories turned out, and a book without clues says nothing of them.
     func testTheEndFromTheBooksPage() {
         launch(["-readerTheme", "dark"])

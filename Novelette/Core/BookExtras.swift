@@ -249,6 +249,9 @@ struct DiscoverBook: Codable, Hashable {
     /// the named idea it shares there with a few others. Absent from an older server.
     var lane: String?
     var idea: String?
+    /// In the whole pool: which volume of which series it is, where the server knows. Absent from an older one.
+    var seriesTitle: String?
+    var seriesPosition: Double?
 }
 
 /// You Might Like by idea: what is close to books they loved, then each idea a step to the side

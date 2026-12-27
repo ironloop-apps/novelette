@@ -57,6 +57,22 @@ extension SeriesLogic {
         return WantedVolume(series: series, number: Int(floor(index)) + 1, author: book.author, known: false)
     }
 
+    /// The volume itself, where the server's pool names exactly one book as that number of that series, by
+    /// that author, and it isn't in the library. Anything less certain is for the reader to choose.
+    static func certain(_ pool: [DiscoverBook], for wanted: WantedVolume, owned: [Publication]) -> DiscoverBook? {
+        func series(_ text: String?) -> String {
+            let words = plain(text ?? "").split { !$0.isLetter && !$0.isNumber }
+            return (words.first == "the" ? words.dropFirst() : words[...]).joined(separator: " ")
+        }
+        let name = series(wanted.series)
+        let hits = pool.filter { $0.seriesPosition == Double(wanted.number) && !name.isEmpty && series($0.seriesTitle) == name }
+        let fitting = choices(hits.map { HardcoverHit(bookId: $0.hardcoverId, title: $0.title, authors: $0.author.map { [$0] }) }, for: wanted, owned: owned)
+        guard fitting.count == 1, var book = hits.first(where: { $0.hardcoverId == fitting[0].hardcoverId }) else { return nil }
+        // It was asked for, not picked for the reader.
+        (book.source, book.reason) = (WantedVolume.source, nil)
+        return book
+    }
+
     /// The books that may be the volume: by its author, and not in the library. The server doesn't say
     /// which volume each is, so the reader picks; one with the number in its title comes first.
     static func choices(_ found: [HardcoverHit], for wanted: WantedVolume, owned: [Publication]) -> [DiscoverBook] {
