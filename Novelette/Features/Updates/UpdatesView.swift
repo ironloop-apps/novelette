@@ -63,7 +63,7 @@ struct UpdatesView: View {
     private func row(_ novel: NovelSummary) -> some View {
         // Nothing left to read there: it stays in its place, out of the way of what is new.
         let caughtUp = novel.unreadCount == 0
-        return HStack(spacing: 12) {
+        return HStack(spacing: 8) {
             RowLink(route: .novel(id: novel.id, title: novel.title)) { label(novel).opacity(caughtUp ? 0.5 : 1) }
                 .accessibilityIdentifier("updates.\(novel.id)")
             // Straight into the next chapter, as in History.
@@ -71,7 +71,7 @@ struct UpdatesView: View {
                 Button {
                     app.read(novel: novel.id, title: novel.title, chapter: chapter, from: zoomSource(novel))
                 } label: {
-                    Image(systemName: "play.circle.fill").font(.title2)
+                    Image(systemName: "play.circle.fill").font(.title2).rowButton()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Continue \(novel.title)")

@@ -29,7 +29,7 @@ final class LibraryTours: ScreenshotTests {
 
     /// The covers or rows on the screen, whole ones only.
     private func frames(_ prefix: String) -> [CGRect] {
-        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex.map(\.frame)
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex.map(\.frame)
             .filter { $0.minY > 0 && $0.maxY < app.frame.height }
     }
 
@@ -39,6 +39,36 @@ final class LibraryTours: ScreenshotTests {
             for other in frames[(i + 1)...] {
                 XCTAssertFalse(one.insetBy(dx: 1, dy: 1).intersects(other), "\(named): \(one) and \(other) lie over each other", file: file, line: line)
             }
+        }
+    }
+
+    private func assertRoom(_ ids: [String], _ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        let frames = ids.map { wait($0, file: file, line: line).frame }
+        for (id, frame) in zip(ids, frames) {
+            XCTAssertGreaterThanOrEqual(frame.width.rounded(), 44, "\(named): \(id) is \(frame)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.height.rounded(), 44, "\(named): \(id) is \(frame)", file: file, line: line)
+        }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 7, "\(named): space between \(ids)", file: file, line: line)
+        }
+    }
+
+    // MARK: Room for a finger
+
+    func testRoomForAFinger() {
+        launch()
+        tab("Updates").tap()
+        wait("updates.n-ember", 10)
+        eachWay("updates") { named in assertRoom(["updates.read.n-ember"], named) }
+        tab("History").tap()
+        wait("history.resume.n-tide", 10)
+        eachWay("history") { named in assertRoom(["history.expand.n-tide", "history.resume.n-tide"], named) }
+        tab("Library").tap()
+        openFirstNovel()
+        wait("novel.library")
+        eachWay("novel-buttons") { named in
+            assertRoom(["novel.read", "novel.library"], named)
+            XCTAssertEqual(element("novel.read").frame.height, element("novel.library").frame.height, accuracy: 3, "\(named): both as high")
         }
     }
 

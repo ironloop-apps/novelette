@@ -154,6 +154,13 @@ struct RowLink<Label: View>: View {
     }
 }
 
+extension View {
+    /// The symbol of a button at the end of a row, with room for a finger around it.
+    func rowButton() -> some View {
+        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+}
+
 /// A link to a route: a NavigationLink in a SwiftUI stack, a button that asks the router in the UIKit one.
 struct RouteLink<Label: View>: View {
     @Environment(\.router) private var router

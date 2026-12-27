@@ -121,7 +121,8 @@ struct HistoryView: View {
     }
 
     private func row(_ g: HistoryGroup) -> some View {
-        HStack(spacing: 12) {
+        // Between two buttons there is room for a finger that is a little off.
+        HStack(spacing: 8) {
             RowLink(route: .novel(id: g.novelId, title: g.novelTitle)) {
                 HStack(spacing: 12) {
                     Color.clear.frame(width: app.roomy ? 48 : 40, height: app.roomy ? 72 : 60)
@@ -145,6 +146,7 @@ struct HistoryView: View {
                     }
                 } label: {
                     Image(systemName: expanded.contains(g.id) ? "chevron.up.circle" : "chevron.down.circle").font(.title3)
+                        .rowButton()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(expanded.contains(g.id) ? "Hide chapters" : "Show chapters")
@@ -154,7 +156,7 @@ struct HistoryView: View {
                 Button {
                     app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
                 } label: {
-                    Image(systemName: "play.circle.fill").font(.title2)
+                    Image(systemName: "play.circle.fill").font(.title2).rowButton()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Resume \(g.novelTitle)")

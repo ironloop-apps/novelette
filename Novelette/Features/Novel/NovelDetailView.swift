@@ -283,7 +283,7 @@ struct NovelDetailPage: View {
     @ViewBuilder private var libraryButton: some View {
         let label = Image(systemName: libraryEntry != nil ? "bookmark.fill" : "bookmark")
             .padding(.vertical, 4)
-            .frame(width: 32)
+            .frame(minWidth: 32, minHeight: Self.buttonHeight)
         Group {
             if libraryEntry != nil {
                 Menu {
@@ -508,12 +508,15 @@ struct NovelDetailPage: View {
         }
     }
 
+    /// What is in them: with the button's own edge that makes 44 points, for both the same.
+    private static let buttonHeight: CGFloat = 32
+
     private var actions: some View {
         HStack(spacing: 10) {
             Button {
                 if let target = continueTarget { app.read(novel: novelId, title: title, chapter: target.id, from: zoomSource) }
             } label: {
-                ReadButtonLabel(title: readLabel, wide: wide)
+                ReadButtonLabel(title: readLabel, wide: wide).frame(minHeight: Self.buttonHeight)
             }
             .glassProminentButton()
             .disabled(continueTarget == nil)
