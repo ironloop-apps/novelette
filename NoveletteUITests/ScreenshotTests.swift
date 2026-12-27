@@ -388,6 +388,20 @@ class ScreenshotTests: XCTestCase {
     // MARK: Tours
 }
 
+extension ScreenshotTests {
+    /// ⌘F as the first key after a launch can get lost before the app hears of it (its key log stays empty,
+    /// with the page holding the keys): pressed once more, as a person would. Said in the log when it was.
+    func pressFind(until shown: () -> Bool) {
+        for press in 1...2 {
+            app.typeKey("f", modifierFlags: .command)
+            let deadline = Date().addingTimeInterval(4)
+            while !shown(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            if shown() { return }
+            print("FIND-KEY press \(press) came to nothing | \(perf)")
+        }
+    }
+}
+
 final class LibraryTours: ScreenshotTests {
     private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     /// The Library's way to search: a field under the title on iPhone, on iPad a magnifying glass at
@@ -1849,6 +1863,7 @@ final class ReaderTours: ScreenshotTests {
 }
 
 final class AppTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     func testHistoryAndDiscover() {
         launch()
         tab("History").tap()
@@ -1988,9 +2003,16 @@ final class AppTours: ScreenshotTests {
         snap("33c-recent-searches")
         element("browse.recent.tide").tap()
         XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "a past search runs again")
-        // iPad keeps the field in the bar, with no close button once a search is submitted: clear it.
-        if let close = [app.buttons["Close"], app.buttons["Cancel"]].first(where: { $0.exists && $0.isHittable }) { close.tap() }
-        else { search.buttons.firstMatch.tap() }
+        // An iPad has folded the field away by then: the page says what was searched for, and clears it.
+        if pad {
+            XCTAssertTrue(wait("browse.results.term").label.contains("tide"), "what was searched for")
+            sleep(1)
+            snap("33d-past-search")
+            wait("browse.results.clear").tap()
+        } else {
+            let close = [app.buttons["Close"], app.buttons["Cancel"]].first { $0.exists && $0.isHittable }
+            (close ?? search.buttons.firstMatch).tap()
+        }
 
         wait("browse.source.lanternhall").tap()
         XCTAssertTrue(app.navigationBars["Lantern Hall"].waitForExistence(timeout: 5))

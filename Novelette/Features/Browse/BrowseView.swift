@@ -75,21 +75,10 @@ struct BrowseView: View {
             Section {
                 ForEach(recents, id: \.self) { term in
                     Button {
-                        // Typed into the field and sent off as from the keyboard. With the keyboard only put away,
-                        // an iPad folded the field shut: nothing said what had been searched for.
-                        let field = app.isPad ? UIResponder.first as? UITextField : nil
-                        if let field {
-                            field.selectAll(nil)
-                            field.insertText(term)
-                        }
                         if query != term { query = term }
-                        let before = searchToken
                         Task {
+                            // As submitting from the keyboard does: the results get the whole screen.
                             try? await Task.sleep(for: .milliseconds(50))
-                            if let field, field.isFirstResponder { _ = field.delegate?.textFieldShouldReturn?(field) }
-                            try? await Task.sleep(for: .milliseconds(50))
-                            // Not taken up as a submit (always so on iPhone): search from here.
-                            guard searchToken == before else { return }
                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             await search()
                         }
@@ -183,8 +172,25 @@ struct BrowseView: View {
         }
     }
 
+    /// An iPad folds the search field into its button at a tap beside it, a past search too: the page says what
+    /// was searched for, and is the way back from it.
+    private var searchedFor: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Results for “\(submittedTerm)”").font(.headline).lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("browse.results.term")
+            Spacer(minLength: 16)
+            Button("Clear") { query = "" }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("browse.results.clear")
+        }
+        .padding(.horizontal, ShelfMetrics.margin)
+    }
+
     private var resultsView: some View {
         ScrollView {
+            if app.isPad { searchedFor }
             if !failedSources.isEmpty {
                 Label("Some sources didn't answer: \(failedSources.joined(separator: ", "))", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal)

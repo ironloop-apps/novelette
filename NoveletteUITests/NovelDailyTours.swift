@@ -449,8 +449,8 @@ final class NovelDailyTours: ScreenshotTests {
             sleep(2)
             if element("reader.close").exists { tapAt(0.5, 0.3); sleep(1) }
             let place = element("reader.anchor").label
-            app.typeKey("f", modifierFlags: .command)
-            sleep(2)
+            pressFind { app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists }
+            sleep(1)
             app.typeText("burn only what")
             sleep(2)
             snap("day-20-find-\(mode)")
@@ -465,8 +465,8 @@ final class NovelDailyTours: ScreenshotTests {
             sleep(2)
             XCTAssertEqual(element("reader.anchor").label, place, "\(mode): back to the reader's page")
             // Left while looking: it opens where one reads.
-            app.typeKey("f", modifierFlags: .command)
-            sleep(2)
+            pressFind { app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists }
+            sleep(1)
             app.typeText("burn only what")
             sleep(2)
             tapAt(0.9, 0.4)
@@ -486,9 +486,11 @@ final class NovelDailyTours: ScreenshotTests {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "keyboards are for the iPad")
         launch()
         openFirstNovel()
-        app.typeKey("f", modifierFlags: .command)
+        pressFind { element("novel.search").exists }
         XCTAssertTrue(wait("novel.search", 5).exists, "the novel's page looks for a chapter | \(perf)")
         wait("novel.search.cancel").tap()
+        // The search brought the chapters to the top, and leaving it stays there.
+        for _ in 0..<3 where !element("novel.read").exists { app.swipeDown(); sleep(1) }
         wait("novel.read").tap()
         wait("reader.state", 10)
         sleep(1)
