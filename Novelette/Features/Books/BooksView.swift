@@ -4560,7 +4560,7 @@ private struct ToolSheets: ViewModifier {
                 }
             case .world:
                 if let notebook = model.notebook {
-                    BookWorldView(session: notebook, label: { model.sectionLabel(position: $0) }, reload: { await model.loadNotebook() }, jump: { tool = nil; jump($0, $1) })
+                    BookWorldView(session: notebook, label: { model.sectionLabel(position: $0) }, reload: { await model.loadNotebook() }, jump: { self.tool = nil; jump($0, $1) })
                 }
             }
         }
@@ -4597,7 +4597,7 @@ private struct DetailTools: ViewModifier {
                         }, who: who, upto: upto)
                     }
                 case .world:
-                    if let notebook { BookWorldView(session: notebook, label: label, reload: loadNotebook, jump: { tool = nil; look($0, $1) }) }
+                    if let notebook { BookWorldView(session: notebook, label: label, reload: loadNotebook, jump: { self.tool = nil; look($0, $1) }) }
                 }
             }
             .task(id: "\(place) \(notebook != nil) \(app.ai.on(.world)) \(app.ai.on(.openQuestions))") { await loadNotebook() }
