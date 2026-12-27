@@ -44,6 +44,9 @@ struct SampleTransport: Transport {
         if method != "GET" {
             let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J) ?? [:]
             switch true {
+            // `-marksRefused`: read marks the server will never take.
+            case path.hasPrefix("/api/v1/admin/mark-read/") && ProcessInfo.processInfo.arguments.contains("-marksRefused"):
+                return json(422, ["error": "not a chapter of this novel"])
             case path.hasPrefix("/api/v1/admin/mark-read/"):
                 SampleReads.mark(path: path, through: q["chapter"], read: method == "POST")
                 return empty

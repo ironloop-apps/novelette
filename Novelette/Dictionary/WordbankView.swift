@@ -8,8 +8,6 @@ struct WordbankView: View {
     @State private var kind = WordbankEntry.Kind.word
     @State private var query = ""
     @State private var searchOpen = false
-    @State private var copied = false
-    @State private var cannotOpen = false
     @State private var confirmClear = false
     @State private var practising = false
     @State private var noting: WordbankEntry?
@@ -68,12 +66,6 @@ struct WordbankView: View {
         // On an iPad as every other page: a small title would lie under the tabs on its side.
         .navigationBarTitleDisplayMode(app.isPad ? .large : .inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
-        .alert("Can't open the book", isPresented: $cannotOpen) { Button("OK") {} } message: {
-            Text("The book could not be reached. Try again when you are online.")
-        }
-        .alert("Copied", isPresented: $copied) { Button("OK") {} } message: {
-            Text(kind == .word ? "Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
-        }
     }
 
     /// Everything of the kind on show, whatever is searched for.
@@ -81,7 +73,7 @@ struct WordbankView: View {
         Menu {
             Button {
                 UIPasteboard.general.string = kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)
-                copied = true
+                app.say(kind == .word ? "Copied. Paste into a text file and import it in Anki as two fields." : "Highlights copied as plain text.")
             } label: { Label(kind == .word ? "Copy for Anki (TSV)" : "Copy Quotes", systemImage: "doc.on.doc") }
             ShareLink(item: kind == .word ? Wordbank.tsv(list) : Wordbank.quotes(list)) { Label("Share", systemImage: "square.and.arrow.up") }
             Button(role: .destructive) { confirmClear = true } label: { Label("Clear", systemImage: "trash") }
@@ -141,7 +133,9 @@ struct WordbankView: View {
     }
 
     private func open(_ entry: WordbankEntry) {
-        Task { cannotOpen = await !app.open(saved: entry) }
+        Task {
+            if await !app.open(saved: entry) { app.say("The book could not be reached. Try again when you are online.") }
+        }
     }
 }
 

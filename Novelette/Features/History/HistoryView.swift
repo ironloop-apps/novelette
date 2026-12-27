@@ -10,9 +10,6 @@ struct HistoryView: View {
     @State private var expanded: Set<String> = []
     @State private var entries: [String: [HistoryEntry]] = [:]
     @State private var confirmClear: String?
-    /// A delete or clear the server refused.
-    @State private var actionError: String?
-
     @State private var query = ""
     @State private var searchOpen = false
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -81,7 +78,7 @@ struct HistoryView: View {
                             let keep = confirmClear ?? "library"
                             Task {
                                 do { try await app.api.clearHistory(keep: keep); await load(page: 1) }
-                                catch { actionError = error.localizedDescription }
+                                catch { refused(error) }
                             }
                         }
                     } message: { Text("Read marks are not affected; only the history list is cleared.") }
@@ -115,9 +112,6 @@ struct HistoryView: View {
                 groups = []; entries = [:]; expanded = []; hasMore = false; page = 1; loaded = false
                 Task { await load(page: 1) }
             }
-            .alert("Couldn't Change History", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: { Text(actionError ?? "") }
         }
     }
 
@@ -200,6 +194,9 @@ struct HistoryView: View {
         }
     }
 
+    /// A delete or clear the server didn't take.
+    private func refused(_ error: Error) { app.say("History couldn't be changed. \(error.localizedDescription)") }
+
     private func read(_ g: HistoryGroup, _ chapter: String) {
         app.read(novel: g.novelId, title: g.novelTitle, chapter: chapter, from: zoomSource(g))
     }
@@ -218,7 +215,7 @@ struct HistoryView: View {
             catch {
                 // Still on the server: put it back rather than let it return later.
                 if !groups.contains(where: { $0.id == g.id }) { groups.insert(g, at: min(index, groups.count)) }
-                actionError = error.localizedDescription
+                refused(error)
             }
         }
     }
@@ -253,7 +250,7 @@ struct HistoryView: View {
                 // The day's count and latest chapter come from the server.
                 await load(page: 1, merge: true)
             } catch {
-                actionError = error.localizedDescription
+                refused(error)
                 await loadDay(group)
             }
         }

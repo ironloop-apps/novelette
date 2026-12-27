@@ -163,6 +163,7 @@ struct LockState: Equatable {
 final class LockCover {
     static let shared = LockCover()
     private var window: UIWindow?
+    var isShown: Bool { window?.isHidden == false }
     /// The locked screen is up, and the window that was key before it.
     private var locking = false
     private var previousKey: UIWindow?

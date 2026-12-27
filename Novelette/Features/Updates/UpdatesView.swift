@@ -6,7 +6,6 @@ struct UpdatesView: View {
     @State private var saved: [NovelSummary] = []
     @State private var error: String?
     @State private var loaded = false
-    @State private var notice: ShownNotice?
 
     private var items: [NovelSummary] { app.updatesFeed ?? saved }
 
@@ -56,7 +55,6 @@ struct UpdatesView: View {
             .onChange(of: app.readerClosed) { _, _ in Task { await load() } }
             .onChange(of: app.credentials.baseURL) { _, _ in saved = []; loaded = false; Task { await load() } }
             .refreshable { await load() }
-            .noticeBar($notice)
         }
     }
 
@@ -111,14 +109,14 @@ struct UpdatesView: View {
             let list = app.novelEntry(novel.id).chapters
             guard !list.isEmpty else { app.markNovels([novel.id], read: true); return }
             let undo = app.markWithUndo(list, novel: novel.id, read: true)
-            notice = ShownNotice(text: "\(novel.title) marked read", undo: undo.map { mark in { app.undo(mark) } })
+            app.say("\(novel.title) marked read", undo: undo.map { mark in { app.undo(mark) } })
         }
     }
 
     private func download(_ novel: NovelSummary) {
         Task {
             let plan = await app.planDownload([novel.id], ahead: Self.ahead)
-            notice = ShownNotice(text: plan.without > 0 ? plan.error ?? "No chapters yet" : DownloadQueue.said(app.start(plan)))
+            app.say(plan.without > 0 ? plan.error ?? "No chapters yet" : DownloadQueue.said(app.start(plan)))
         }
     }
 

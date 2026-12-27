@@ -589,14 +589,14 @@ final class AppModel {
         self.shelves = BookShelves(api: api, store: store)
         push.app = self
         outbox.onRefused = { [weak self] count in
-            self?.notice = (count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
-                + " The server didn't take \(count == 1 ? "it" : "them")."
+            self?.say((count == 1 ? "A read mark wasn't saved." : "\(count) read marks weren't saved.")
+                + " The server didn't take \(count == 1 ? "it" : "them").")
         }
         outbox.onUnplaced = { [weak self] novels in
             guard let self else { return }
             let count = novels.count
-            self.notice = (count == 1 ? "A read mark couldn't be placed." : "Read marks on \(count) novels couldn't be placed.")
-                + " The chapter list changed on the server."
+            self.say((count == 1 ? "A read mark couldn't be placed." : "Read marks on \(count) novels couldn't be placed.")
+                + " The chapter list changed on the server.")
             Task {
                 for id in novels { await self.loadNovel(id, force: true) }
                 await self.loadLibrary()
@@ -954,7 +954,7 @@ final class AppModel {
         store.write(keptNovels.sorted(), key: "kept-novels")
         for id in ids { keptSeen[id] = nil }
         if on {
-            if !quietly { notice = "The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi." }
+            if !quietly { say("The next \(Self.keptCount) unread chapters are downloaded here by themselves, on Wi-Fi.") }
             keepAhead()
         }
     }
@@ -988,15 +988,16 @@ final class AppModel {
 
     // MARK: Library switches
 
-    /// Something to say from a place with no screen of its own to say it on (a menu, a sheet that
-    /// has closed): the shell shows it over whatever is open.
-    var notice: String?
+    /// What was done, or why it couldn't be, for a bar at the foot of the screen (see NoticePresenter).
+    /// From wherever it is said, also a menu or a sheet that has closed. Questions are alerts.
+    var toSay: [ShownNotice] = []
+    func say(_ text: String, undo: (() -> Void)? = nil) { toSay.append(ShownNotice(text: text, undo: undo)) }
 
     /// Runs a change made in such a place, and says why if the server didn't take it.
     func attempt(_ work: @escaping @MainActor () async throws -> Void) {
         Task {
             do { try await work() } catch is CancellationError {
-            } catch { notice = "That couldn't be changed. \(error.localizedDescription)" }
+            } catch { say("That couldn't be changed. \(error.localizedDescription)") }
         }
     }
 

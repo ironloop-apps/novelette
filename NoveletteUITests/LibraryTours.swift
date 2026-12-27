@@ -72,6 +72,51 @@ final class LibraryTours: ScreenshotTests {
         }
     }
 
+    // MARK: What the app says
+
+    /// In a bar over the tabs or the page's foot, not in an alert; every way the iPad is held.
+    func testWhatIsSaidIsNoAlert() {
+        launch()
+        eachWay("library") { named in
+            wait("library.novel.n-tide", 10).press(forDuration: 1.2)
+            let check = menuItem(nil, "Check for New Chapters")
+            XCTAssertTrue(check.waitForExistence(timeout: 4), named)
+            check.tap()
+            let said = wait("notice.text", 8)
+            XCTAssertTrue(said.label.contains("Tidewright"), "\(named): \(said.label)")
+            XCTAssertFalse(app.alerts.firstMatch.exists, named)
+            usleep(500_000)
+            let bar = said.frame
+            snap("library-notice-\(Int(app.frame.width))")
+            XCTAssertGreaterThan(bar.minY, app.frame.height / 2, "\(named): at the foot")
+            XCTAssertLessThan(bar.maxY, app.frame.height - 8, named)
+            XCTAssertEqual(bar.midX, app.frame.midX, accuracy: 30, "\(named): in the middle")
+            if !pad { XCTAssertLessThan(bar.maxY, app.tabBars.firstMatch.frame.minY + 4, "over the tabs, not on them") }
+            // Beside it everything can still be tapped.
+            XCTAssertTrue(element("library.more").isHittable, named)
+            XCTAssertTrue(said.waitForNonExistence(timeout: 10), "\(named): and it goes by itself")
+        }
+    }
+
+    /// A read mark the server refuses while a chapter is open: said once it is closed.
+    func testNothingIsSaidOverAReader() {
+        launch(["-marksRefused"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3", timeout: 10)
+        showControls()
+        wait("reader.next").tap()
+        waitForState(containing: "n-ember-c4", timeout: 10)
+        sleep(4)
+        XCTAssertFalse(element("notice.text").exists, "not over the page")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        snap("library-reader-undisturbed")
+        showControls()
+        wait("reader.close").tap()
+        XCTAssertTrue(wait("notice.text", 10).label.contains("wasn't saved"), "but afterwards")
+        snap("library-notice-after-reading")
+    }
+
     // MARK: Menus and search
 
     private func offers(_ titles: [String], _ named: String, file: StaticString = #filePath, line: UInt = #line) {

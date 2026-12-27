@@ -132,7 +132,7 @@ final class NovelEveningTours: ScreenshotTests {
             choice.tap()
         }
         choose("Next 10 Chapters")
-        XCTAssertTrue(app.staticTexts["10 chapters queued"].waitForExistence(timeout: 3), "the bar says how many")
+        XCTAssertTrue(wait("notice.text", 5).label.contains("10 chapters"), "it says how many")
         snap("87-queued")
         choose("All Chapters")
         XCTAssertTrue(app.alerts.buttons["Download"].waitForExistence(timeout: 4), "a large download asks first")

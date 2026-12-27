@@ -39,6 +39,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     let app: AppModel
     let library: LibraryNavigationController
     private var readers: ReaderPresenter?
+    private var notices: NoticePresenter?
 
     init(app: AppModel) {
         self.app = app
@@ -75,7 +76,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         }
         PerfProbeView.install(in: view)
         watchDownloads()
-        watchNotices()
+        notices = NoticePresenter(app: app, root: self)
     }
 
     // MARK: The screens
@@ -172,29 +173,6 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         set {
             if newValue === library, #available(iOS 18.0, *), let pad { pad.openLibrary() } else { super.selectedViewController = newValue }
         }
-    }
-
-    private func watchNotices() {
-        let notice = withObservationTracking { app.notice } onChange: { [weak self] in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.watchNotices() } }
-        }
-        if let notice { say(notice) }
-    }
-
-    /// Over whatever is on top; a sheet on its way out goes first.
-    private func say(_ notice: String) {
-        var top: UIViewController = self
-        while let next = top.presentedViewController {
-            guard !next.isBeingDismissed else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.say(notice) }
-                return
-            }
-            top = next
-        }
-        app.notice = nil
-        let alert = UIAlertController(title: notice, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        top.present(alert, animated: true)
     }
 
     /// Downloads that failed show as a badge on Settings, where they are, as the system's own

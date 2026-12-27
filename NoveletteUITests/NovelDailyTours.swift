@@ -135,7 +135,8 @@ final class NovelDailyTours: ScreenshotTests {
         XCTAssertTrue(app.buttons["Server Auto-Download"].firstMatch.exists, "the server's own is another switch")
         snap("day-08-keep-menu")
         keep.tap()
-        app.alerts.buttons.firstMatch.tap() // it says what will happen
+        XCTAssertTrue(wait("notice.text", 5).label.contains("next 5 unread"), "it says what will happen")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "without asking for a tap")
         let row = scrollTo("chapter.n-ember-c4")
         let here = expectation(for: NSPredicate(format: "label CONTAINS[c] 'downloaded'"), evaluatedWith: row)
         XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: 10), .completed, row.label)

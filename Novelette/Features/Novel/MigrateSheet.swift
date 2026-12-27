@@ -19,7 +19,6 @@ struct MigrateSheet: View {
     @State private var moving = false
     /// Moved: what is left to say or to ask before the sheet goes.
     @State private var moved: Moved?
-    @State private var failure: String?
 
     private struct Moved: Identifiable {
         var target: String
@@ -96,9 +95,6 @@ struct MigrateSheet: View {
             } message: {
                 Text("Read history, categories and Library membership move to the new copy, and this one is disabled. Migrating back later is a fresh migration.")
             }
-            .alert("Couldn't Move It", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("OK") {}
-            } message: { Text(failure ?? "") }
             .alert("Moved", isPresented: Binding(get: { moved != nil }, set: { if !$0 { moved = nil } }), presenting: moved) { done in
                 if done.downloads > 0 {
                     Button("Download Them Again") { Task { await downloadAgain(from: done.target) } }
@@ -132,9 +128,7 @@ struct MigrateSheet: View {
         onDone(new)
         guard !found else { return }
         let why = app.novelEntry(new).chapters.isEmpty ? "The new source's chapter list couldn't be loaded" : "The downloaded chapters weren't found on the new source"
-        // Once the sheet has gone: shown over it, it would go with it.
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        app.notice = why + ", so nothing is downloaded again. The old copies stay readable."
+        app.say(why + ", so nothing is downloaded again. The old copies stay readable.")
     }
 
     private func migrate(to candidate: MigrateCandidate) async {
@@ -158,7 +152,7 @@ struct MigrateSheet: View {
             if done.text.isEmpty { onDone(done.target) } else { moved = done }
         } catch {
             // The results stay, to try again or pick another.
-            failure = ChapterTrouble.move(error)
+            app.say("It couldn't be moved. " + ChapterTrouble.move(error))
         }
     }
 }

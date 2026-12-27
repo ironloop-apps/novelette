@@ -66,7 +66,6 @@ struct NovelDetailPage: View {
     @State private var shelved = NovelShelves()
     /// Where their row goes. Until that is known, for a moment, the chapters wait.
     @State private var shelfPlace: NovelShelves.Place?
-    @State private var notice: String?
     @AppStorage("novel.sort") private var sortMode = SortMode.number
     @AppStorage("novel.titles") private var titleMode = TitleMode.source
 
@@ -156,9 +155,9 @@ struct NovelDetailPage: View {
     var body: some View {
         // What passes of this page cost and why, for MenuStallTours.
         let _ = PerfProbe.shared.pass("page") {
-            ["selecting": selecting, "said": said as Any, "check": checkShown as Any, "current": currentShown as Any,
+            ["selecting": selecting, "check": checkShown as Any, "current": currentShown as Any,
              "entry": libraryEntry as Any, "list": listKey, "downloads": app.downloads.revision, "busy": busy,
-             "loading": loading, "notice": notice as Any, "wide": wide, "categories": app.categories.count]
+             "loading": loading, "wide": wide, "categories": app.categories.count]
         }
         ChapterListView(
             chapters: shownChapters,
@@ -236,7 +235,6 @@ struct NovelDetailPage: View {
             // Ends once the main thread is free again: the cost of SwiftUI applying the change.
             DispatchQueue.main.async { PerfProbe.shared.end("chapters.update") }
         }
-        .noticeBar($marked)
         .searchedByKey("Find Chapter", open: Binding(get: { searching }, set: { if $0 { searching = true } else { endSearch() } }),
                        on: chapters.count > 20 && !selecting)
         // Selecting swaps the tab bar for a toolbar of actions, as in Photos and Files.
@@ -258,7 +256,6 @@ struct NovelDetailPage: View {
             Button("Download") { [asking] in queue(asking) }
             Button("Cancel", role: .cancel) {}
         } message: { Text(DownloadQueue.takesTime) }
-        .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("OK") {} }
         .navigationTitle(title)
         .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -646,8 +643,8 @@ struct NovelDetailPage: View {
                 do {
                     try await app.api.refreshChapter(chapter.id)
                     if app.downloads.isDownloaded(chapter.id) { app.downloads.delete([chapter]); app.downloads.enqueue([chapter], novelTitle: title) }
-                    notice = "The chapter will be fetched again from the source."
-                } catch { notice = error.localizedDescription }
+                    app.say("The chapter will be fetched again from the source.")
+                } catch { app.say(error.localizedDescription) }
             }
         })
         if chapter.cached == true {
@@ -701,8 +698,8 @@ struct NovelDetailPage: View {
         Task {
             do {
                 try await app.api.cacheChaptersOnServer(novel: novelId, chapters: list.map(\.id))
-                notice = "Caching \(list.count) \(list.count == 1 ? "chapter" : "chapters") on the server."
-            } catch { notice = error.localizedDescription }
+                app.say("Caching \(list.count) \(list.count == 1 ? "chapter" : "chapters") on the server.")
+            } catch { app.say(error.localizedDescription) }
         }
     }
 
@@ -713,7 +710,7 @@ struct NovelDetailPage: View {
                 try await app.api.deleteServerCache(chapters: list.map(\.id))
                 let ids = Set(list.map(\.id))
                 app.updateChapters(novelId) { list in for i in list.indices where ids.contains(list[i].id) { list[i].cached = false } }
-            } catch { notice = error.localizedDescription }
+            } catch { app.say(error.localizedDescription) }
         }
     }
 
@@ -728,10 +725,7 @@ struct NovelDetailPage: View {
         ToolbarItem(placement: .principal) {
             // Asking the source for new chapters says so there, as Mail does checking for messages:
             // it shows however far down the list is scrolled.
-            if let said {
-                Text(said).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    .accessibilityIdentifier("novel.said")
-            } else if let check = checkShown {
+            if let check = checkShown {
                 HStack(spacing: 6) {
                     if check == .checking { ProgressView().controlSize(.small) }
                     Text(check.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
@@ -819,7 +813,7 @@ struct NovelDetailPage: View {
                         app.attempt {
                             try await app.api.scanLinked(novelId)
                             try await app.api.scanYouMayLike(novelId)
-                            notice = "Looking for this novel on other sources. Check back in a minute."
+                            app.say("Looking for this novel on other sources. Check back in a minute.")
                         }
                     } label: { Label("Find on Other Sources", systemImage: "magnifyingglass") }
                     if let url = novel?.url, let link = URL(string: url) {
@@ -889,7 +883,7 @@ struct NovelDetailPage: View {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 checkEnded = true
             } catch is CancellationError {
-            } catch { notice = error.localizedDescription }
+            } catch { app.say(error.localizedDescription) }
         }
     }
 
@@ -897,8 +891,6 @@ struct NovelDetailPage: View {
 
     /// A large download waiting for a yes.
     @State private var asking: [ChapterSummary] = []
-    /// What a download did, in the bar for a moment.
-    @State private var said: String?
 
     private func downloadAhead(_ count: Int) {
         download(ReadMarks.wanted(ahead: count, in: chapters) { app.downloads.isDownloaded($0) || app.downloads.isQueued($0) })
@@ -910,12 +902,7 @@ struct NovelDetailPage: View {
     }
 
     private func queue(_ list: [ChapterSummary]) {
-        let text = DownloadQueue.said(app.downloads.enqueue(list, novelTitle: title))
-        said = text
-        Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if said == text { said = nil }
-        }
+        app.say(DownloadQueue.said(app.downloads.enqueue(list, novelTitle: title)))
     }
 
     private func loadShelves() async {
@@ -936,10 +923,9 @@ struct NovelDetailPage: View {
         let undo = app.markWithUndo(list, novel: novelId, read: read)
         // One is seen in its row.
         guard list.count > 1, changed > 0 else { return }
-        marked = ShownNotice(text: "\(changed) \(changed == 1 ? "chapter" : "chapters") marked \(read ? "read" : "unread")",
-                             undo: undo.map { mark in { app.undo(mark) } })
+        app.say("\(changed) \(changed == 1 ? "chapter" : "chapters") marked \(read ? "read" : "unread")",
+                undo: undo.map { mark in { app.undo(mark) } })
     }
-    @State private var marked: ShownNotice?
 
     private var hasDownloads: Bool { chapters.contains { app.downloads.isDownloaded($0.id) } }
 
@@ -954,8 +940,8 @@ struct NovelDetailPage: View {
                 await app.loadLibrary()
             }
         } catch {
-            // The page is already showing, so the error goes in an alert, not the empty-page message.
-            notice = error.localizedDescription
+            // The page is already showing, so the error goes in the bar, not the empty-page message.
+            app.say(error.localizedDescription)
         }
     }
 }

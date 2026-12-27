@@ -1352,7 +1352,7 @@ final class LibraryViewController: UIViewController {
                     if isEditing { setEditing(false, animated: true) }
                     if request.action == "download" || request.action == "refresh" {
                         let count = result.applied ?? request.novelIds.count
-                        showNotice("Queued on the server for \(count) \(request.novelIds.count == 1 ? "novel" : "novels").")
+                        app.say("Queued on the server for \(count) \(request.novelIds.count == 1 ? "novel" : "novels").")
                     }
                 } else {
                     // What failed stays selected, to try again (only in Select mode: outside it a
@@ -1364,10 +1364,10 @@ final class LibraryViewController: UIViewController {
                         }
                         updateSelectionUI()
                     }
-                    showNotice("\(failed.count) could not be updated: \(failed.first?.error ?? "")")
+                    app.say("\(failed.count) could not be updated: \(failed.first?.error ?? "")")
                 }
             } catch {
-                showNotice(error.localizedDescription)
+                app.say(error.localizedDescription)
             }
         }
     }
@@ -1462,8 +1462,8 @@ final class LibraryViewController: UIViewController {
                 Task {
                     do {
                         let new = try await self.app.checkSource(novel.id, asked: true)
-                        self.showNotice(SourceCheck.done(new: new, at: Date()).text + " in \(novel.title)")
-                    } catch { self.showNotice(error.localizedDescription) }
+                        self.app.say(SourceCheck.done(new: new, at: Date()).text + " in \(novel.title)")
+                    } catch { self.app.say(error.localizedDescription) }
                 }
             },
             UIAction(title: "Migrate Source", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in self?.migrate(novel) },
@@ -1540,10 +1540,10 @@ final class LibraryViewController: UIViewController {
         Task {
             // As the novel's own page has it: saved for offline, and with the marks still to be sent.
             let plan = await app.planDownload([novel.id], ahead: ahead)
-            guard plan.without == 0 else { return showNotice(plan.error ?? "No chapters yet.") }
+            guard plan.without == 0 else { return app.say(plan.error ?? "No chapters yet.") }
             let queue: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
-                self.showNotice(DownloadQueue.said(self.app.start(plan)))
+                self.app.say(DownloadQueue.said(self.app.start(plan)))
             }
             guard plan.count > DownloadQueue.askAbove else { return queue() }
             let alert = UIAlertController(title: "Download \(plan.count) chapters?", message: DownloadQueue.takesTime,
@@ -1573,7 +1573,7 @@ final class LibraryViewController: UIViewController {
         var lines: [String] = []
         if plan.without > 0 { lines.append("\(plan.without) \(plan.without == 1 ? "novel has" : "novels have") no chapter list here yet and \(plan.without == 1 ? "is" : "are") left out.") }
         guard plan.count > 0 else {
-            return showNotice((["Nothing new to download."] + lines).joined(separator: " "))
+            return app.say((["Nothing new to download."] + lines).joined(separator: " "))
         }
         lines.append(DownloadQueue.takesTime)
         let alert = UIAlertController(title: "Download \(plan.count) \(plan.count == 1 ? "chapter" : "chapters") of \(some) \(some == 1 ? "novel" : "novels")?",
@@ -1632,7 +1632,7 @@ final class LibraryViewController: UIViewController {
         return UIMenu(children: [read, UIMenu(options: .displayInline, children: state), UIMenu(options: .displayInline, children: offline)])
     }
 
-    // MARK: Alerts
+    // MARK: Questions
 
     /// Where alerts go: above whatever is showing (the search, a sheet).
     private var presenter: UIViewController {
@@ -1647,14 +1647,8 @@ final class LibraryViewController: UIViewController {
             do {
                 try await work()
                 await app.loadPublications(force: true)
-            } catch { showNotice(error.localizedDescription) }
+            } catch { app.say(error.localizedDescription) }
         }
-    }
-
-    private func showNotice(_ text: String) {
-        let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        presenter.present(alert, animated: true)
     }
 
     private func confirm(title: String, message: String, action: String, perform: @escaping () -> Void) {
@@ -1690,7 +1684,7 @@ extension LibraryViewController: UICollectionViewDelegate, UICollectionViewDataS
         if (collectionView.indexPathsForSelectedItems?.count ?? 0) >= 500 {
             // Once, not for every cover a drag passes over.
             let root: UIViewController = navigationController ?? self
-            if presenter === root { showNotice("The server accepts up to 500 novels in one bulk action.") }
+            if presenter === root { app.say("The server accepts up to 500 novels in one bulk action.") }
             return false
         }
         return true
