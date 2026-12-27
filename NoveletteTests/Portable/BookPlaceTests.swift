@@ -259,6 +259,52 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertFalse(visit.readOn, "another jump starts over")
     }
 
+    /// Find in the section of the place, read to its end and on into the next one, turned or scrolled.
+    func testReadingOnIntoTheNextSectionIsReading() {
+        for screen in [0, 0.01] {
+            var visit = PlaceVisit(home: place())
+            visit.jumped()
+            func at(_ section: Int, _ total: Double) -> Bool {
+                let into = visit.crossed(into: section, total: total)
+                _ = visit.reached(total, screen: screen)
+                return into
+            }
+            XCTAssertFalse(at(1, 0.42), "late, from the page being left")
+            XCTAssertFalse(at(1, 0.47), "found")
+            visit.turned()
+            XCTAssertFalse(at(1, 0.48))
+            XCTAssertTrue(at(2, 0.5))
+            XCTAssertFalse(at(1, 0.49), "back over the edge")
+            visit.jumped()
+            XCTAssertFalse(at(2, 0.5), "found there, not read on into")
+            visit.turned()
+            XCTAssertFalse(at(4, 0.8), "not the next one")
+        }
+    }
+
+    func testSectionsBeforeHomeOrOfNotesAreNotReadOnInto() {
+        var early = PlaceVisit(home: place()), notes = PlaceVisit(home: place()), unknown = PlaceVisit(home: nil)
+        early.jumped(); notes.jumped(); notes.followedLink(); unknown.jumped()
+        early.turned(); unknown.turned()
+        for section in 1...3 {
+            XCTAssertFalse(early.crossed(into: section, total: Double(section) / 10), "a title page is a section too")
+            XCTAssertFalse(notes.crossed(into: section, total: 0.9), "from note to note")
+            XCTAssertFalse(unknown.crossed(into: section, total: 0.9), "the place isn't known")
+        }
+    }
+
+    /// Another device read on meanwhile: its place is home then, and what lies before it isn't read on into.
+    func testReadingOnIsMeasuredAgainstAnotherDevicesPlace() {
+        var visit = PlaceVisit(home: place())
+        visit.jumped()
+        _ = visit.crossed(into: 1, total: 0.47)
+        visit.home = place("res-9", 0.5, total: 0.9)
+        visit.jumped()
+        _ = visit.crossed(into: 1, total: 0.48)
+        visit.turned()
+        XCTAssertFalse(visit.crossed(into: 2, total: 0.5))
+    }
+
     func testPagesBeforeHomeOrInTheNotesAreNotReadingOn() {
         var early = PlaceVisit(home: place()), notes = PlaceVisit(home: place())
         early.jumped(); notes.followedLink()
@@ -315,6 +361,9 @@ final class BookPlaceTests: XCTestCase {
         XCTAssertEqual(answer(page, theirs, local: known), .adopt, "away and back once more")
         page.touched(at(1200))
         XCTAssertEqual(answer(page, theirs, local: known), .offer, "in the very same moment: asked")
+        page.cameBack(at(1800))
+        page.checked()
+        XCTAssertEqual(answer(page, theirs, local: known), .offer, "asked once more, minutes into the page")
     }
 
     func testAPlaceFurtherBackIsAskedAbout() {

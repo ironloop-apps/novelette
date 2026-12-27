@@ -10,6 +10,14 @@ final class ReaderBarTests: XCTestCase {
         for width in [834.0, 744, 640] { XCTAssertFalse(ReaderBar.fit(width: width, tools: 5).words, "\(width)") }
     }
 
+    /// The words are as wide as the reader's text is large.
+    func testLargeTextHasTheArrows() {
+        XCTAssertFalse(ReaderBar.fit(width: 1032, tools: 5, text: 1.6).words)
+        XCTAssertTrue(ReaderBar.fit(width: 1376, tools: 5, text: 1.6).words)
+        XCTAssertFalse(ReaderBar.fit(width: 1376, tools: 5, text: 3).words)
+        XCTAssertEqual(ReaderBar.fit(width: 1032, tools: 5, text: 0.8), ReaderBar.fit(width: 1032, tools: 5))
+    }
+
     func testEverythingFits() {
         for width in stride(from: 600.0, through: 1400, by: 20) {
             for tools in 2...5 {

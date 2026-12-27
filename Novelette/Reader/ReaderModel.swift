@@ -70,7 +70,11 @@ final class ReaderModel {
         (lookMoved, lookOffset) = (false, nil)
         guard look == nil else { return }
         lookedAt = nil
-        withAnimation(.snappy) { look = ChapterLook(home: currentId, label: "Your Page", inside: true, ended: pendingEnd == currentId) }
+        keepWayBack(nil)
+        let number = chapters.first { $0.id == currentId }?.number ?? details[currentId]?.number
+        withAnimation(.snappy) {
+            look = ChapterLook(home: currentId, label: number.map { "Ch. \($0.chapterLabel)" } ?? "", inside: true, ended: pendingEnd == currentId)
+        }
     }
 
     private func endLook() {
@@ -78,8 +82,38 @@ final class ReaderModel {
         withAnimation(.snappy) { look = nil }
     }
 
+    /// The page left for a look that was read on from: gone back to if asked for, and never the place by itself.
+    struct WayBack: Equatable {
+        var chapter: String
+        var label: String
+        /// Its page. Turned back to by hand, that chapter's own place is another by now.
+        var position: OfflineStore.Position
+        /// Reading on marked it: taken back with it.
+        var marked: Bool
+    }
+    private(set) var wayBack: WayBack?
+    @ObservationIgnored private var wayBackTimer: Task<Void, Never>?
+
+    private func keepWayBack(_ way: WayBack?) {
+        guard way != nil || wayBack != nil else { return }
+        wayBackTimer?.cancel()
+        withAnimation(.snappy) { wayBack = way }
+        guard way != nil else { return }
+        wayBackTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(ReadingOn.wayBack * 1_000_000_000))
+            if !Task.isCancelled { self?.keepWayBack(nil) }
+        }
+    }
+
+    /// What the way back is called; nil while there is none.
+    var backTitle: String? {
+        if let look { return ReadingOn.backTitle(chapter: look.label, onShow: look.home == currentId) }
+        return wayBack.map { ReadingOn.backTitle(chapter: $0.label, onShow: $0.chapter == currentId) }
+    }
+
     /// Read On From Here.
     func stayHere() {
+        keepWayBack(nil)
         guard let look else { return }
         endLook()
         if !look.keeps(currentId), let lookedAt { keep(lookedAt, in: currentId) }
@@ -88,6 +122,18 @@ final class ReaderModel {
     }
 
     func backToPlace() async {
+        if look == nil, let wayBack {
+            keepWayBack(nil)
+            let id = wayBack.chapter
+            if wayBack.marked {
+                markedRead.remove(id)
+                app.markChapter(id, novel: novelId, read: false, title: details[id]?.title)
+            }
+            keep(wayBack.position, in: id)
+            // The server is told where one reads once more, also of a chapter it had heard of.
+            recorded.subtract([id, currentId])
+            return await open(id, reading: true, back: true)
+        }
         guard let home = look?.home else { return }
         // The look ends once the place is there: without a connection this one would count as read.
         await open(home, reading: true, back: true)
@@ -153,6 +199,7 @@ final class ReaderModel {
     private func couldNot(_ id: String, forward: Bool) {
         let title = chapters.first { $0.id == id }?.title ?? (forward ? "The next chapter" : "The previous chapter")
         withAnimation(.snappy) { trouble = Trouble(chapter: id, title: title, reason: failures[id] ?? "It couldn't be loaded.", forward: forward) }
+        if failures[id] == ChapterTrouble.offline { findHeld(past: id, forward: forward) }
     }
 
     /// The scrubber is held: the controls stay until it is let go.
@@ -252,6 +299,7 @@ final class ReaderModel {
             if loadError == nil { loadError = "This chapter could not be loaded." }
             // The way past it goes by the list.
             await loadChapters()
+            if loadError == ChapterTrouble.offline { findHeld(past: currentId, forward: true) }
             return
         }
         if movedOn { arrived() }
@@ -383,15 +431,29 @@ final class ReaderModel {
     }
     func canSkip(_ id: String, forward: Bool = true) -> Bool { ReadMarks.neighbour(of: id, forward: forward, in: chapters) != nil }
 
-    /// Without a connection: the next chapter that way which is on this device.
-    func held(past id: String, forward: Bool = true) -> ChapterSummary? {
-        ReadMarks.nearest(to: id, forward: forward, in: chapters) { details[$0] != nil || app.store.hasChapter($0) || app.store.hasRecent($0) }
+    /// Without a connection: the nearest chapter past one that is missing which opens from this device.
+    struct Held: Equatable { var past: String; var chapter: ChapterSummary }
+    private(set) var held: Held?
+
+    /// Looked for once, as the trouble is said: it looks into files, for as many chapters as are missing.
+    private func findHeld(past id: String, forward: Bool) {
+        held = nil
+        let store = app.store, list = chapters, here = Set(details.keys)
+        Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                let titles = Dictionary(list.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+                return ReadMarks.nearest(to: id, forward: forward, in: list) { here.contains($0) || store.opensOffline($0, listed: titles[$0]) }
+            }.value
+            guard !closed, let found, trouble?.chapter == id || (current == nil && currentId == id) else { return }
+            withAnimation(.snappy) { held = Held(past: id, chapter: found) }
+        }
     }
 
     /// Goes there. Past chapters that weren't read it is a look: they would count as read, or it would
     /// be the place to go on from.
     func goToHeld(past id: String, forward: Bool = true) async {
-        guard let other = held(past: id, forward: forward) else { return }
+        guard let held, held.past == id else { return }
+        let other = held.chapter
         trouble = nil
         let near = ReadMarks.neighbour(of: id, forward: forward, in: chapters)?.id == other.id
         if !near, current == nil { beginLook(from: look?.home ?? id, to: other.id) }
@@ -557,15 +619,20 @@ final class ReaderModel {
     private func left(_ id: String, for other: String, back: Bool = false) {
         // One that never came hasn't been read, whatever is gone on to.
         guard details[id] != nil else { return }
+        let marks = pendingEnd == id || (settings.markReadOnNext && next(after: id) == other)
         if let look {
             // Read to its end before something was looked for in it.
             if !back, look.ended, id == look.home { markRead(id) }
-            // Read to its end and on into the next one: this is where the novel is being read now.
-            // Gone back to the place isn't that, even where the place is the next one.
-            guard look.ends(leaving: id, readToEnd: endSeen == id, forNext: next(after: id) == other, back: back) else { pendingEnd = nil; return }
+            // Gone back to the place isn't reading on, even where the place is the next one.
+            guard look.ends(readToEnd: endSeen == id, forNext: next(after: id) == other, back: back) else { pendingEnd = nil; return }
             endLook()
+            if look.home != other {
+                let place = position(of: look.home) ?? .init(offset: 0, fraction: 0, title: details[look.home]?.title, etag: details[look.home]?.etag)
+                let unread = !markedRead.contains(id) && chapters.first { $0.id == id }?.isRead != true
+                keepWayBack(WayBack(chapter: look.home, label: look.label, position: place, marked: marks && unread && id == look.home))
+            }
         }
-        if pendingEnd == id || (settings.markReadOnNext && next(after: id) == other) { markRead(id) }
+        if marks { markRead(id) }
         if pendingEnd == id { pendingEnd = nil }
     }
 
@@ -617,10 +684,14 @@ final class ReaderModel {
         guard let detail = loaded else {
             isLoading = false
             // With nothing on show the page itself says it; the arrows go on from there.
-            if current == nil { currentId = id; movedOn = true; loadError = failures[id] ?? "It couldn't be loaded." }
+            if current == nil {
+                currentId = id; movedOn = true; loadError = failures[id] ?? "It couldn't be loaded."
+                if loadError == ChapterTrouble.offline { findHeld(past: id, forward: true) }
+            }
             else { couldNot(id, forward: ReadMarks.neighbour(of: id, forward: true, in: chapters)?.id != currentId) }
             return
         }
+        keepWayBack(nil)
         if id != currentId { left(currentId, for: id, back: back) }
         if look?.home == id { endLook() } else if far { beginLook(from: currentId, to: id) }
         lookOffset = nil

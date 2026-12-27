@@ -13,6 +13,9 @@ final class HeldSample: Transport, @unchecked Sendable {
     func allow(_ id: String) { lock.withLock { _ = refused.remove(id) } }
     func release(_ id: String) { lock.withLock { _ = held.remove(id) } }
     func wasAsked(for id: String) -> Bool { lock.withLock { asked.contains(id) } }
+    /// Told that it was opened, not only asked for it.
+    func wasOpened(_ id: String) -> Bool { lock.withLock { opened.contains(id) } }
+    private var opened: Set<String> = []
     private func note(_ id: String) { lock.withLock { _ = asked.insert(id) } }
     private func holds(_ id: String) -> Bool { lock.withLock { held.contains(id) } }
     private func refuses(_ id: String) -> Bool { lock.withLock { refused.contains(id) } }
@@ -21,6 +24,7 @@ final class HeldSample: Transport, @unchecked Sendable {
         if let url = request.url, url.path.hasPrefix("/api/v1/chapters/") {
             let id = url.lastPathComponent
             note(id)
+            if url.query?.contains("record=0") != true { lock.withLock { _ = opened.insert(id) } }
             while holds(id) { try await Task.sleep(nanoseconds: 10_000_000) }
             if refuses(id) { throw URLError(.notConnectedToInternet) }
         }
@@ -161,5 +165,80 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(model.currentId, "n-moss-c12")
         XCTAssertNil(model.look)
         XCTAssertFalse(model.chapters.first { $0.id == "n-moss-c11" }?.isRead ?? true)
+    }
+
+    // MARK: Read on after Find
+
+    /// Something looked up further down, with the place at 40, then read to the chapter's end.
+    private func findAndReadToTheEnd(_ model: ReaderModel, _ id: String) {
+        model.reportPosition(chapter: id, offset: 40, fraction: 0.1)
+        model.lookHere()
+        model.reportPosition(chapter: id, offset: 900, fraction: 1)
+        model.reachedEnd(of: id)
+        XCTAssertEqual(model.position(of: id)?.offset, 40, "only looked at")
+    }
+
+    /// Closed in the middle of the next chapter it reopens there, here and on another device.
+    func testReadingOnAfterFindIsThePlace() async throws {
+        let server = HeldSample()
+        let model = await reader("n-lamp-c3", server, of: "n-lamp")
+        await model.start()
+        await model.load("n-lamp-c4", record: false)
+        findAndReadToTheEnd(model, "n-lamp-c3")
+        XCTAssertFalse(server.wasOpened("n-lamp-c4"))
+        model.crossed(into: "n-lamp-c4")
+        XCTAssertNil(model.look)
+        XCTAssertEqual(model.backTitle, "Back to Ch. 3")
+
+        model.reportPosition(chapter: "n-lamp-c4", offset: 300, fraction: 0.4)
+        model.close()
+        XCTAssertEqual(model.app.progress["n-lamp"]?.resumeChapterId, "n-lamp-c4", "the way back doesn't decide")
+        XCTAssertEqual(model.position(of: "n-lamp-c4")?.offset, 300)
+        XCTAssertEqual(model.position(of: "n-lamp-c3")?.offset, 40)
+
+        await settle { server.wasOpened("n-lamp-c4") && SampleReads.isRead("n-lamp", 3) }
+        XCTAssertTrue(server.wasOpened("n-lamp-c4"))
+        let other = await reader("n-lamp-c4", HeldSample(), of: "n-lamp")
+        XCTAssertEqual(other.app.progress["n-lamp"]?.resumeChapterId, "n-lamp-c4")
+        await other.start()
+        XCTAssertNil(other.look, "read there, not looked at")
+    }
+
+    /// Back to the page before the Find, in both modes: also once turned back by hand, onto another page.
+    func testBackAfterReadingOnFromFind() async throws {
+        let model = await reader("n-salt-c3", HeldSample(), of: "n-salt")
+        await model.start()
+        await model.load("n-salt-c4", record: false)
+        for mode in [ReaderSettings.Mode.paged, .scroll] {
+            model.app.reader.mode = mode
+            findAndReadToTheEnd(model, "n-salt-c3")
+            if mode == .scroll { await model.next() } else { model.crossed(into: "n-salt-c4") }
+            XCTAssertEqual(model.currentId, "n-salt-c4")
+            XCTAssertEqual(model.app.progress["n-salt"]?.resumeChapterId, "n-salt-c4", "\(mode)")
+            XCTAssertTrue(model.chapters.first { $0.id == "n-salt-c3" }?.isRead ?? false)
+            if mode == .paged {
+                model.crossed(into: "n-salt-c3")
+                model.reportPosition(chapter: "n-salt-c3", offset: 880, fraction: 1)
+                XCTAssertEqual(model.backTitle, "Back to Your Page")
+            }
+            await model.backToPlace()
+            XCTAssertEqual(model.currentId, "n-salt-c3")
+            XCTAssertEqual(model.jump?.offset, 40, "\(mode)")
+            XCTAssertNil(model.backTitle)
+            XCTAssertEqual(model.app.progress["n-salt"]?.resumeChapterId, "n-salt-c3")
+            XCTAssertFalse(model.chapters.first { $0.id == "n-salt-c3" }?.isRead ?? true, "it isn't read any more")
+        }
+    }
+
+    /// Offline, the way past a missing chapter is one that opens.
+    func testTheWayPastAMissingChapterOpens() async throws {
+        let server = HeldSample(refused: ["n-salt-c8", "n-salt-c9", "n-salt-c10"])
+        let model = await reader("n-salt-c7", server, of: "n-salt")
+        await model.start()
+        await model.load("n-salt-c11", record: false)
+        await model.open("n-salt-c8", reading: true)
+        await settle { model.held != nil }
+        XCTAssertEqual(model.held?.past, "n-salt-c8")
+        XCTAssertEqual(model.held?.chapter.id, "n-salt-c11")
     }
 }

@@ -1121,15 +1121,19 @@ final class BookReaderModel {
     /// The place left, for a moment after reading on elsewhere has made that the reader's place.
     private(set) var wayBack: PublicationLocator?
     @ObservationIgnored private var wayBackTimer: Task<Void, Never>?
+    @ObservationIgnored private var wayBackChapter: String?
     /// It was left for another device's place, not by reading on here.
     private(set) var wayBackIsDevices = false
     private func keepWayBack(_ home: PublicationLocator?, fromDevice: Bool = false) {
         wayBackTimer?.cancel()
-        if home != nil { wayBackIsDevices = fromDevice }
+        if let home {
+            wayBackIsDevices = fromDevice
+            wayBackChapter = items.first { $0.resource.id == home.resourceId }.flatMap { sectionLabel(position: $0.position) }
+        }
         withAnimation(.snappy) { wayBack = home }
         guard home != nil else { return }
         wayBackTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(ReadingOn.wayBack * 1_000_000_000))
             if !Task.isCancelled { self?.keepWayBack(nil) }
         }
     }
@@ -1219,7 +1223,10 @@ final class BookReaderModel {
     }
 
     var backTitle: String {
-        endingWaits ? "Back to the Ending" : !visiting && wayBackIsDevices ? PlaceLogic.backTitle(device: UIDevice.current.model) : "Back to Your Page"
+        if endingWaits { return "Back to the Ending" }
+        guard !visiting, let wayBack else { return ReadingOn.backTitle(chapter: nil, onShow: true) }
+        return wayBackIsDevices ? PlaceLogic.backTitle(device: UIDevice.current.model)
+            : ReadingOn.backTitle(chapter: wayBackChapter, onShow: wayBack.resourceId == currentResource)
     }
 
     /// Back to Your Page.
@@ -1723,11 +1730,17 @@ final class BookReaderModel {
     /// to go back to, unless its chapter was at its end anyway: then going on is reading on.
     func moveChapter(_ direction: Int) {
         guard let i = neighbour(direction) else { return }
-        let mark = chapters.marks[i]
-        if direction > 0, visit == nil, let currentIndex, chapters.ends(section: currentIndex, report: chapterReport) {
+        let mark = chapters.marks[i], home = visit?.home
+        // From the end of what was only looked at, as turning the page there (see PlaceVisit).
+        let on = visit.map { visit in
+            !(storyEnd.map { i > $0 } ?? false)
+                && textFraction(resource: mark.resource, progression: 0).map { visit.isPast($0, home: home.flatMap(total(of:))) } == true
+        } ?? true
+        if direction > 0, on, let currentIndex, chapters.ends(section: currentIndex, report: chapterReport) {
             movedOn = Date()
             pick(mark.resource, fragment: mark.fragment)
             readingOn = true
+            if let home { keepWayBack(home) }
         } else {
             look(at: mark.resource, fragment: mark.fragment)
         }
@@ -1898,6 +1911,7 @@ final class BookReaderModel {
         checking = true
         Task {
             await checkOtherDevice(opening: opening)
+            comingBack.checked()
             checking = false
         }
     }
@@ -1908,6 +1922,7 @@ final class BookReaderModel {
         checking = true
         Task {
             await checkOtherDevice(opening: false)
+            comingBack.checked()
             checking = false
         }
     }
@@ -2040,6 +2055,8 @@ final class BookReaderModel {
         let target = sectionIndex + direction
         guard items.indices.contains(target) else { return }
         switching = true
+        // Also by the button under a section too short to be scrolled.
+        visit?.turned()
         readingOn = true
         trailingSave?.cancel()
         save()
@@ -2135,6 +2152,11 @@ final class BookReaderModel {
     func bookFraction(resource: String, progression: Double, pageTotal: Double) -> Double {
         guard windowed else { return pageTotal }
         return textFraction(resource: resource, progression: progression) ?? pageTotal
+    }
+
+    /// How far through the book a place is, also one saved without that.
+    private func total(of place: PublicationLocator) -> Double? {
+        place.totalProgression ?? textFraction(resource: place.resourceId, progression: place.progression ?? 0)
     }
 
     /// The same from the lengths of the sections' text alone. Nil for a section the book doesn't have.
@@ -2298,10 +2320,11 @@ final class BookReaderModel {
             if windowed, let top = textFraction(resource: resource, progression: 0), let end = textFraction(resource: resource, progression: 1) {
                 height *= end - top
             }
+            let into = items.firstIndex { $0.resource.id == resource }.map { visit?.crossed(into: $0, total: here, home: home) ?? false } ?? false
             if visit?.reached(here, home: home, samePage: samePage, screen: height) != true {
                 // What the publisher put after the story isn't read on into.
                 let after = chapterIndex.flatMap { now in storyEnd.map { now > $0 } } ?? false
-                guard visit?.readOn == true, !after else { return }
+                guard visit?.readOn == true || into, !after else { return }
                 noteSkip(from: home, to: visit?.landed)
                 keepWayBack(visit?.home)
                 let skipped = PlaceLogic.skips(from: home ?? 0, to: visit?.landed ?? 0)
@@ -3602,6 +3625,7 @@ struct BookReaderView: View {
     @State private var mapInMenu = false
     @State private var pageSize = CGSize.zero
     @State private var barWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .footnote) private var hundred: CGFloat = 100
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// iPad full screen: the settings, a name's card and a margin note are popovers where they were asked for.
@@ -3910,7 +3934,7 @@ struct BookReaderView: View {
             }
             // The server's answer can come after the controls: the menu has it from its next opening on.
             .task(id: model?.ai?.mapped) {
-                while ReaderAutoHide.menuOpen { try? await Task.sleep(nanoseconds: 300_000_000) }
+                while ReaderAutoHide.menuOpen, !Task.isCancelled { try? await Task.sleep(nanoseconds: 300_000_000) }
                 if !Task.isCancelled { mapInMenu = model?.ai?.mapped ?? false }
             }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
@@ -4034,7 +4058,11 @@ struct BookReaderView: View {
                 }
             }
             .onChange(of: showFind) { _, open in if !open, wide { leftMap = nil } }
-            .sheet(isPresented: Binding(get: { showFind && !wide }, set: { showFind = $0 }), onDismiss: { leftMap = nil; model?.presentPending() }) { findPanel }
+            .sheet(isPresented: Binding(get: { showFind && !wide }, set: { showFind = $0 }), onDismiss: {
+                // Gone into the popover of a window made wider, it isn't closed.
+                if !showFind { leftMap = nil }
+                model?.presentPending()
+            }) { findPanel }
             .sheet(item: Binding(get: { model?.explainSelection }, set: { model?.explainSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let ask = model?.ask {
                     ExplainSheet(selection: selection, session: ask, who: model?.ai?.who, readerUpto: model?.placePosition, people: model?.people,
@@ -4061,7 +4089,7 @@ struct BookReaderView: View {
             .modifier(BookPictureCover(model: model, palette: palette))
             .environment(\.readerSurface, Color(palette.background))
             .environment(\.readerCard, Color(palette.element))
-            .onChange(of: model?.selection == nil) { _, gone in if gone, wide { model?.run("unmarkSelection()") } }
+            .onChange(of: model?.selection == nil) { _, gone in if gone { model?.run("unmarkSelection()") } }
             .sheet(item: Binding(get: { wide ? nil : model?.selection }, set: { model?.selection = $0 })) { selection in
                 WordLookupSheet(selection: selection, model: model).readerPanelScheme(palette).readerSheetSurface(palette)
             }
@@ -4146,7 +4174,7 @@ struct BookReaderView: View {
         let canNext: Bool = model?.canMoveChapter(1) ?? false
         let catchUp: Bool = model?.offerCatchUp == true
         let people: Bool = wide && model.map { BookActions.offers(.who, readerFacts($0)) } == true
-        let thumb: ReaderBar.Fit? = wide ? ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(catchUp: catchUp, people: people, more: model != nil)) : nil
+        let thumb: ReaderBar.Fit? = wide ? ReaderBar.fit(width: barWidth, tools: ReaderToolbar.toolCount(catchUp: catchUp, people: people, more: model != nil), text: hundred / 100) : nil
         return ReaderToolbar(
             palette: palette, ids: ids, contentsDisabled: noContents,
             readout: AnyView(BookReadout(model: model, palette: palette, readout: app.reader.readout, tap: cycleReadout)),

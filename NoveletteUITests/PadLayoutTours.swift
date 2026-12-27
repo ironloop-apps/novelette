@@ -517,6 +517,12 @@ final class PadLayoutTours: ScreenshotTests {
         scrollTo("settings.wordbank").tap()
         wait("wordbank.entry.burning", 10)
         bothSides("wordbank-words") { _, named in assertRow("wordbank.entry.", named) }
+        // A page opened from a page of Settings: the key goes back to that one.
+        wait("wordbank.entry.burning").tap()
+        wait("word.title", 5)
+        app.typeKey("[", modifierFlags: .command)
+        XCTAssertTrue(element("word.title").waitForNonExistence(timeout: 5), "Command-[ goes back in Settings")
+        XCTAssertTrue(wait("wordbank.entry.burning", 5).exists)
         wait("wordbank.kind").buttons["Highlights"].tap()
         wait("wordbank.entry.warm ink", 10)
         bothSides("wordbank-highlights") { _, named in assertRow("wordbank.entry.", named) }

@@ -153,6 +153,11 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         if #available(iOS 18.0, *) { pad?.windowTurns(to: size, with: coordinator) }
     }
 
+    /// In a narrow window: back from a page of Settings to its list.
+    func settingsListShows() {
+        if #available(iOS 18.0, *) { pad?.settingsListShows() }
+    }
+
     /// The screen on show, whatever holds it.
     var shown: UIViewController? {
         if #available(iOS 18.0, *), let pad { return pad.shown }
@@ -278,9 +283,10 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     private var selectedStack: UINavigationController? {
         guard let selected = shown else { return nil }
         if let stack = selected as? UINavigationController { return stack }
-        // Settings on an iPad has two, the list and its page: the one something was opened in.
+        // Settings on an iPad has two, the list and its page, which may hold one more: the innermost that
+        // something was opened in.
         let stacks = Self.navigationControllers(in: selected)
-        return stacks.first { $0.viewControllers.count > 1 } ?? stacks.first
+        return stacks.last { $0.viewControllers.count > 1 } ?? stacks.first
     }
 
     @objc private func goBack() { selectedStack?.popViewController(animated: true) }
@@ -343,7 +349,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     private static func navigationController(in controller: UIViewController) -> UINavigationController? { navigationControllers(in: controller).first }
 
     fileprivate static func navigationControllers(in controller: UIViewController) -> [UINavigationController] {
-        controller.children.flatMap { child in (child as? UINavigationController).map { [$0] } ?? navigationControllers(in: child) }
+        controller.children.flatMap { child in ((child as? UINavigationController).map { [$0] } ?? []) + navigationControllers(in: child) }
     }
 
     private static func firstScrollView(in view: UIView?) -> UIScrollView? {

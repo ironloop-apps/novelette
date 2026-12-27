@@ -129,6 +129,11 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         settle()
     }
 
+    /// Downloads or the words, shown there while the window has no sidebar, were left for the rest of Settings.
+    func settingsListShows() {
+        if place.settingsPage != nil, root?.selectedTab?.identifier == AppPlace.settings.rawValue { place = .settings }
+    }
+
     private func show(_ shelf: LibraryShelf) {
         guard shelf != Self.shelf else { return }
         // A page of the other shelf's would stand over this one.

@@ -60,7 +60,7 @@ enum ChapterFind {
 struct ChapterLook: Equatable {
     /// The chapter of the reader's place.
     var home: String
-    /// "Back to …"
+    /// That chapter, in the way back: "Ch. 3".
     var label: String
     /// Gone to from within that chapter (Find in Chapter): what is on show there isn't the place.
     var inside = false
@@ -70,11 +70,8 @@ struct ChapterLook: Equatable {
     /// Whether a page of `id` on show may be kept as the place in it.
     func keeps(_ id: String) -> Bool { !(inside && id == home) }
 
-    /// Read to its end and on into the next one: the novel is being read there now. Not out of the
-    /// chapter searched, whose pages between were skipped.
-    func ends(leaving id: String, readToEnd: Bool, forNext: Bool, back: Bool) -> Bool {
-        !back && readToEnd && forNext && keeps(id)
-    }
+    /// Read on out of it: the novel is being read there now.
+    func ends(readToEnd: Bool, forNext: Bool, back: Bool) -> Bool { ReadingOn.counts(atEnd: readToEnd, intoNext: forNext, back: back) }
 
     /// Turned back to the chapter of the place. Inside it the place is a page, which this need not be.
     func ends(arrivingAt id: String) -> Bool { id == home && !inside }

@@ -152,6 +152,9 @@ final class OfflineStore: @unchecked Sendable {
         return Set(list.filter { files.contains(url("recent", $0.id).lastPathComponent) && recent($0.id, listed: $0.title) != nil }.map(\.id))
     }
 
+    /// Whether it can be opened without a connection, and is the chapter the list means.
+    func opensOffline(_ id: String, listed: String?) -> Bool { hasChapter(id) || (hasRecent(id) && recent(id, listed: listed) != nil) }
+
     func hasRecent(_ id: String) -> Bool { FileManager.default.fileExists(atPath: url("recent", id).path) }
 
     /// Cached novel pages, chapter lists and chapters read lately (what the reader re-fetches anyway),

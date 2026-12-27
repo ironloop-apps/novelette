@@ -87,7 +87,9 @@ struct SettingsView: View {
             page = asked
             app.settingsPage = nil
         }
-        .onChange(of: page) { _, page in if let page { lastPage = page } }
+        .onChange(of: page) { _, page in
+            if let page { lastPage = page } else if app.isPad, !split { RootTabBarController.current?.settingsListShows() }
+        }
     }
 
     /// iPad: the list and its page side by side, as in the system's Settings.
