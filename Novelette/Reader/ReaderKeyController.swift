@@ -2,7 +2,7 @@ import UIKit
 
 /// The keyboard for a reader's pages: arrows and the space bar move through the chapter, ⌘ with an
 /// arrow changes chapter, ⌘F finds, ⌘T, ⌘, and ⌘+ reach the controls, ⌘[, ⌘W or Escape closes. iPadOS lists them when ⌘ is held.
-class ReaderKeyController: UIViewController {
+class ReaderKeyController: UIViewController, FindsWords {
     let model: ReaderModel
 
     init(model: ReaderModel) {
@@ -85,6 +85,8 @@ class ReaderKeyController: UIViewController {
 
     /// A panel, or a word's definition, has the keys while it is open.
     private var hasKeys: Bool { presentedViewController == nil && !model.showSettings && !model.showChapters }
+
+    var canFind: Bool { hasKeys }
 
     /// ⌘F as the system's own Find (see AppDelegate).
     override func find(_ sender: Any?) {

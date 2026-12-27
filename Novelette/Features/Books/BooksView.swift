@@ -4802,7 +4802,7 @@ private struct BookProgressLine: View {
 }
 
 /// A WKWebView whose text selection menu offers Define, Highlight, and Explain (when AI is offered).
-final class BookWKWebView: WKWebView {
+final class BookWKWebView: WKWebView, FindsWords {
     var onMenu: ((String) -> Void)?
     var offerExplain = false
     var offerWho = false
@@ -4890,6 +4890,7 @@ final class BookWKWebView: WKWebView {
     @objc private func keyNextSection() { onKey?(.chapter(1)) }
     @objc private func keyPreviousSection() { onKey?(.chapter(-1)) }
     @objc private func keyFind() { PerfProbe.shared.key("book find"); onKey?(.find) }
+    var canFind: Bool { !keysTaken() }
     /// ⌘F as the system's own Find (see AppDelegate).
     override func find(_ sender: Any?) { if !keysTaken() { keyFind() } }
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

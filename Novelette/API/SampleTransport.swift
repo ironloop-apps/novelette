@@ -308,14 +308,11 @@ struct SampleTransport: Transport {
                 return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0.4, "totalProgression": 0.8,
                                        "updatedAt": Sample.iso(hoursAgo: -1)] as J])
             }
-            // `-readElsewhere`: read on elsewhere once the book is open here.
-            if method == "GET", ProcessInfo.processInfo.arguments.contains("-readElsewhere") {
-                let first = Sample.firstPlace
-                Sample.firstPlace = false
-                if !first {
-                    return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0, "totalProgression": 0.8,
-                                           "updatedAt": Sample.iso(hoursAgo: -1)] as J])
-                }
+            // `-readElsewhere`: read on elsewhere while the app is out of sight. Not by how often it was asked:
+            // the book's page asks too, before the book is open.
+            if method == "GET", ProcessInfo.processInfo.arguments.contains("-readElsewhere"), Sample.wasAway {
+                return ok(["locator": ["revisionId": "r1", "resourceId": "res-2", "progression": 0, "totalProgression": 0.8,
+                                       "updatedAt": Sample.iso(hoursAgo: -1)] as J])
             }
             return ok(["locator": ["revisionId": "r1", "resourceId": "res-1", "progression": 0.3, "totalProgression": 0.42] as J])
         case path.hasPrefix("/api/v1/publications/") && path.contains("/assets/"):
@@ -557,6 +554,12 @@ enum Sample {
 
     /// `-otherDevice`: the place hasn't been asked for yet.
     nonisolated(unsafe) static var firstPlace = true
+
+    /// `-readElsewhere`: the app has been in the background. Listened for from the first time it is asked.
+    static var wasAway: Bool { _ = listening; return away }
+    nonisolated(unsafe) private static var away = false
+    nonisolated(unsafe) private static let listening: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in away = true }
 
     /// `-answersLater`: none is in before this.
     nonisolated(unsafe) static var answersFrom = Date.distantPast
