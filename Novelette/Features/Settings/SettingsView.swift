@@ -56,7 +56,7 @@ struct SettingsView: View {
     private static let words: [SettingsPage] = [
         SettingsPage("dictionaries", "Dictionaries", "character.book.closed.fill", .brown, ["Look up a word", "Define"]) { DictionariesSettingsView() },
         SettingsPage("pronunciation", "Pronunciation", "speaker.wave.2.fill", .pink, ["Speed", "Voice"]) { PronunciationSettingsView() },
-        SettingsPage("wordbank", "Wordbank", "bookmark.fill", .yellow, ["Saved words", "Highlights"]) { WordbankView() },
+        SettingsPage("wordbank", WordbankView.title, "bookmark.fill", .yellow, ["Saved words", "Highlights"]) { WordbankView() },
     ]
     private static let device: [SettingsPage] = [
         SettingsPage("notifications", "Notifications", "bell.badge.fill", .red, ["Push alerts"]) { NotificationSettingsView() },

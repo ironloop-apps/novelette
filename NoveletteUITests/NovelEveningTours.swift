@@ -87,9 +87,7 @@ final class NovelEveningTours: ScreenshotTests {
     func testFindChapterInLongList() {
         launch(["-largeLibrary"])
         tab("Browse").tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
         search.typeText("quill\n")
         wait("result.n-quill").tap()
         XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))
@@ -120,9 +118,7 @@ final class NovelEveningTours: ScreenshotTests {
     func testDownloadAheadAndAll() {
         launch(["-largeLibrary"])
         tab("Browse").tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
         search.typeText("quill\n")
         wait("result.n-quill").tap()
         XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20))

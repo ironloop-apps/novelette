@@ -3598,7 +3598,7 @@ struct BookReaderView: View {
     @State private var showCastMap = false
     /// The Cast Map as it was left for a page, until the look-up it led to takes it.
     @State private var leftMap: CastMapReturn?
-    /// Whether the menu has the Cast Map: as it was when the controls came up, so that an open menu never changes.
+    /// Whether the menu has the Cast Map: never changed while the menu is open.
     @State private var mapInMenu = false
     @State private var pageSize = CGSize.zero
     @State private var barWidth: CGFloat = 0
@@ -3907,6 +3907,11 @@ struct BookReaderView: View {
                 model.ai?.retryIfFailed()
                 // Who is on this page, so that People opens with them in place.
                 if model.offerWho { Task { await model.people?.look() } }
+            }
+            // The server's answer can come after the controls: the menu has it from its next opening on.
+            .task(id: model?.ai?.mapped) {
+                while ReaderAutoHide.menuOpen { try? await Task.sleep(nanoseconds: 300_000_000) }
+                if !Task.isCancelled { mapInMenu = model?.ai?.mapped ?? false }
             }
             .onChange(of: model?.placeKey) { _, place in if let place { model?.ai?.pageChanged(to: place) } }
             .onAppear {
@@ -4971,7 +4976,7 @@ struct BookWebView: UIViewRepresentable {
         func show(_ html: String, in web: WKWebView) {
             self.html = html
             queued = []
-            failedEdges = []
+            edgeFailures = [:]
             picturing = false
             // A finger still pulling the last section's end would pull the next one along too.
             if model.app.reader.mode != .paged {
@@ -5434,9 +5439,10 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private var picturing = false
-        /// Edges whose picture didn't come out. Not tried at every page after that: only once the
-        /// page has another shape, or another section is open.
-        private var failedEdges: Set<Int> = []
+        /// How often an edge's picture didn't come out. Tried once more, and then not at every page after
+        /// that: only once the page has another shape, or another section is open.
+        private var edgeFailures: [Int: Int] = [:]
+        private var failedEdges: Set<Int> { Set(edgeFailures.filter { $0.value > 1 }.keys) }
         private var failedStamp: EdgeStamp?
 
         /// Near a section's edge, and once the page has been still for a moment, the neighbouring
@@ -5445,20 +5451,20 @@ struct BookWebView: UIViewRepresentable {
             let settings = model.app.reader
             guard !picturing, placed, settings.mode == .paged, settings.turn == .slide, model.windowed, let web, web.window != nil else { return }
             let now = edgeStamp(web)
-            if failedStamp != now { failedEdges = [] }
+            if failedStamp != now { edgeFailures = [:] }
             guard model.edgeWork(stamp: now, not: failedEdges) != nil else { return }
             picturing = true
             let round = self.round
             Task { [weak self] in
                 defer { if let self, self.round == round { self.picturing = false } }
-                // One for each edge: a section can be a single page.
-                for _ in 0..<2 {
+                // Each edge, twice at most: a section can be a single page.
+                for _ in 0..<4 {
                     try? await Task.sleep(nanoseconds: 700_000_000)
                     // With the controls up the page has other insets than when it is turned.
                     guard let self, self.round == round, let web = self.web, web.window != nil, let host = web.superview, !self.model.chrome, !self.model.switching,
                           self.stack?.isBusy != true, UIApplication.shared.applicationState == .active else { return }
                     let stamp = self.edgeStamp(web)
-                    if self.failedStamp != stamp { self.failedEdges = [] }
+                    if self.failedStamp != stamp { self.edgeFailures = [:] }
                     guard let work = self.model.edgeWork(stamp: stamp, not: self.failedEdges) else { return }
                     let image = await self.picture(of: work, behind: web, in: host)
                     guard self.round == round else { return }
@@ -5466,7 +5472,7 @@ struct BookWebView: UIViewRepresentable {
                         // Given up because the reader moved on or the bars came up: that says nothing.
                         guard !self.model.switching, web.window != nil, self.edgeStamp(web) == stamp else { return }
                         self.failedStamp = stamp
-                        self.failedEdges.insert(work.direction)
+                        self.edgeFailures[work.direction, default: 0] += 1
                         continue
                     }
                     guard self.web === web, self.edgeStamp(web) == stamp else { return }

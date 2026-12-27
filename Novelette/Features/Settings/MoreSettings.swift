@@ -236,6 +236,8 @@ struct PronunciationSettingsView: View {
 // MARK: Wordbank
 
 struct WordbankView: View {
+    /// On an iPad as its sidebar has it, where it is a place of its own too.
+    @MainActor static let title = UIDevice.current.userInterfaceIdiom == .pad ? "Highlights & Words" : "Wordbank"
     @Environment(AppModel.self) private var app
     @State private var kind = WordbankEntry.Kind.word
     @State private var copied = false
@@ -255,7 +257,10 @@ struct WordbankView: View {
                 }
             }
             if list.isEmpty {
-                Text(kind == .word ? "Words you save from the dictionary appear here." : "Passages you highlight in books appear here.")
+                Text(kind == .passage ? "Passages you highlight in books appear here."
+                     // Practice has every word on the server, this list those saved here.
+                     : app.practice.state.total > 0 && app.ai.on(.wordPractice) ? "No words saved on this device yet. Practice has the ones you saved on others."
+                     : "Words you save from the dictionary appear here.")
                     .foregroundStyle(.secondary)
             }
             ForEach(list) { entry in
@@ -289,9 +294,10 @@ struct WordbankView: View {
             .accessibilityIdentifier("wordbank.kind")
         }
         .buttonStyle(.plain)
-        .navigationTitle("Wordbank")
+        .navigationTitle(Self.title)
         .themedBackground()
-        .navigationBarTitleDisplayMode(.inline)
+        // On an iPad as every other page: a small title would lie under the tabs on its side.
+        .navigationBarTitleDisplayMode(app.isPad ? .large : .inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

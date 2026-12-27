@@ -287,7 +287,8 @@ struct ReaderSettingsForm: View {
             sections(palette: palette)
         }
         .navigationTitle("Reading")
-        .navigationBarTitleDisplayMode(.inline)
+        // In Settings on an iPad as its other pages: a small title would lie under the tabs on its side.
+        .navigationBarTitleDisplayMode(page == nil && app.isPad ? .large : .inline)
         .onAppear { DispatchQueue.main.async { PerfProbe.shared.end("aa.open") } }
     }
 

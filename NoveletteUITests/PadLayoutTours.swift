@@ -254,7 +254,7 @@ final class PadLayoutTours: ScreenshotTests {
             assertListAndPage(named)
             XCTAssertTrue(element("settings.mode").exists, "\(named): a page is open beside the list from the start")
         }
-        for (id, title) in [("display", "Display & Theme"), ("storage", "Storage"), ("notifications", "Notifications")] {
+        for (id, title) in [("display", "Display & Theme"), ("wordbank", "Highlights & Words"), ("storage", "Storage"), ("notifications", "Notifications")] {
             scrollTo("settings.\(id)").tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), "\(title) opens")
             bothSides("settings-\(id)") { _, named in
@@ -264,17 +264,40 @@ final class PadLayoutTours: ScreenshotTests {
         }
     }
 
+    private let five = ["Library", "Updates", "History", "Browse", "Settings"]
+
+    /// The bar at the top is always the same: these five, whatever was chosen in the sidebar, `lit` the chosen one.
+    private func assertFive(lit: String, _ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        let bar = app.buttons.allElementsBoundByIndex.filter { $0.frame.midY < 80 && $0.frame.midY > 32 }
+        let names = bar.map(\.label)
+        for name in five { XCTAssertTrue(names.contains(name), "\(named): \(name) is in the bar, which has \(names)", file: file, line: line) }
+        for name in ["Books", "Downloads", "Highlights & Words"] {
+            XCTAssertFalse(names.contains(name), "\(named): \(name) stayed in the bar", file: file, line: line)
+        }
+        XCTAssertTrue(bar.contains { $0.label == lit && $0.isSelected }, "\(named): \(lit) is lit", file: file, line: line)
+    }
+
+    private func hideSidebar() {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch.tap()
+        XCTAssertTrue(entry("Highlights & Words").waitForNonExistence(timeout: 5))
+        sleep(1)
+    }
+
     /// Settings: the list on the left, its page in all the rest, neither's title under the bar of tabs.
     private func assertListAndPage(_ named: String, file: StaticString = #filePath, line: UInt = #line) {
         let list = wait("settings.list").frame
         XCTAssertEqual(list.width, 340, accuracy: 60, "\(named): the list is a column", file: file, line: line)
         XCTAssertTrue(app.navigationBars["Settings"].exists, "\(named): with its title", file: file, line: line)
-        let page = app.collectionViews.allElementsBoundByIndex.map(\.frame).filter { $0.minX > list.midX }.max { $0.width < $1.width }
-        guard let page else { return XCTFail("\(named): no page beside the list", file: file, line: line) }
-        XCTAssertGreaterThan(page.maxX, width - 30, "\(named): the page goes to the edge", file: file, line: line)
-        let bar = app.tabBars.firstMatch
-        guard bar.exists else { return }
-        let tabs = bar.buttons.allElementsBoundByIndex.map(\.frame)
+        // By its rows: the page itself goes on under the list, whose glass shows it.
+        let rows = app.cells.allElementsBoundByIndex.map(\.frame).filter { $0.minX > list.maxX - 2 && $0.width > 100 }
+        guard let row = rows.max(by: { $0.width < $1.width }) else { return XCTFail("\(named): no page beside the list", file: file, line: line) }
+        XCTAssertLessThan(row.minX, list.maxX + 40, "\(named): the page starts at the list", file: file, line: line)
+        XCTAssertGreaterThan(row.maxX, width - 40, "\(named): and goes to the edge", file: file, line: line)
+        // Under the tabs' row or in it, as every other tab; never a bar lower.
+        for title in app.navigationBars.allElementsBoundByIndex.map(\.frame) {
+            XCTAssertLessThan(title.minY, 104, "\(named): starts where the other tabs do | \(element("app.animations").label)", file: file, line: line)
+        }
+        let tabs = five.map { tab($0).frame }
         for title in app.navigationBars.staticTexts.allElementsBoundByIndex where title.frame.width > 0 {
             XCTAssertFalse(tabs.contains { $0.intersects(title.frame) }, "\(named): \(title.label) is under the tabs", file: file, line: line)
         }
@@ -284,7 +307,8 @@ final class PadLayoutTours: ScreenshotTests {
 
     /// A place in the sidebar, which is a list of cells or of buttons; not the Library's own switch.
     private func entry(_ name: String) -> XCUIElement {
-        let named = NSPredicate(format: "label == %@", name)
+        // Nor a row of Settings by the same name.
+        let named = NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH 'settings.'", name)
         let cell = app.cells.matching(named).firstMatch
         if cell.exists { return cell }
         let part = app.segmentedControls.buttons[name], own = part.exists ? part.frame : .null
@@ -323,8 +347,22 @@ final class PadLayoutTours: ScreenshotTests {
                 XCTAssertTrue(element(marker).waitForExistence(timeout: 10), "\(how): \(name) opens")
                 sleep(1)
                 snap("pad-sidebar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
+                // Upright it went with the choice, and the bar is there.
+                let tab = ["Books": "Library", "Downloads": "Settings", "Highlights & Words": "Settings"][name] ?? name
+                if flat { XCTAssertTrue(entry(name).isSelected, "\(how): \(name) is lit in the sidebar") }
+                else { assertFive(lit: tab, "\(how), \(name) chosen") }
             }
+            for (name, tab) in [("Highlights & Words", "Settings"), ("Books", "Library")] {
+                showSidebar(how)
+                entry(name).tap()
+                sleep(1)
+                if flat { hideSidebar() }
+                assertFive(lit: tab, "\(how), the sidebar put away on \(name)")
+                snap("pad-bar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
+            }
+            XCTAssertTrue(shows("shelf.continue"), "\(how): the books are still there")
             showSidebar(how)
+            XCTAssertTrue(entry("Books").isSelected, "\(how): Books is lit in the sidebar when it is back")
             let tops = places.map { entry($0.0).frame.minY }
             XCTAssertEqual(tops, tops.sorted(), "\(how): in their order, Settings last")
         }
@@ -480,7 +518,7 @@ final class PadLayoutTours: ScreenshotTests {
         let row = first(prefix).frame
         // In Settings a page is beside the list.
         let list = element("settings.list")
-        XCTAssertLessThan(row.minX, (list.exists && list.isHittable ? list.frame.maxX : 0) + 60, "\(named): its rows start at the left", file: file, line: line)
+        XCTAssertLessThan(row.minX, (list.exists ? list.frame.maxX : 0) + 60, "\(named): its rows start at the left", file: file, line: line)
         XCTAssertGreaterThan(row.maxX, width - 140, "\(named): and go to the right", file: file, line: line)
     }
 
@@ -544,10 +582,8 @@ final class PadLayoutTours: ScreenshotTests {
         let before = line()
         showControls()
         wait("reader.settings").tap()
-        let row = scrollTo("settings.lineLength").frame
-        let longer = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Increment' OR identifier CONTAINS 'Increment'")).allElementsBoundByIndex
-            .first { abs($0.frame.midY - row.midY) < 20 }
-        guard let longer else { return XCTFail("the control has no +") }
+        // Its +: the row as a whole never counts as one that can be tapped.
+        let longer = scrollTo("settings.lineLength-Increment")
         for _ in 0..<4 { longer.tap() }
         sleep(1)
         snap("pad-line-length-p")
@@ -634,9 +670,14 @@ final class PadLayoutTours: ScreenshotTests {
                     last = frame
                 }
                 XCTAssertGreaterThan(wait(tools[0]).frame.minX, width / 2, "\(named): the tools are at the right")
+                let button = wait("\(reader).settings").frame
                 wait("\(reader).settings").tap()
                 XCTAssertTrue(wait("settings.mode", 6).isHittable)
-                XCTAssertLessThan(app.popovers.firstMatch.frame.maxY, app.frame.height - 40, "\(named): the settings open over their button")
+                // It grows out of its button, over it, as the system's do now.
+                let card = app.popovers.firstMatch.frame
+                XCTAssertTrue(app.frame.contains(card), "\(named): the settings are on the screen whole, at \(card)")
+                XCTAssertTrue(card.insetBy(dx: -40, dy: -40).contains(CGPoint(x: button.midX, y: button.midY)), "\(named): at their button, \(button)")
+                XCTAssertGreaterThan(card.minX, width * 0.5, "\(named): and the page is seen beside them")
                 dismissPopover()
                 XCTAssertTrue(element("settings.mode").waitForNonExistence(timeout: 5))
             }

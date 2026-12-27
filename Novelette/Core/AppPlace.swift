@@ -9,7 +9,10 @@ enum AppPlace: String, CaseIterable {
     enum Form {
         /// All of them, down the side.
         case sidebar
-        /// Along the top; Books is a part of the Library, as its switch there says.
+        /// The same over the page, upright: gone as soon as one is chosen, and the bar is there again.
+        case over
+        /// Along the top, always the same five: Books is a part of the Library, as its switch there says,
+        /// and Downloads and the words are pages of Settings.
         case bar
         /// A window no wider than a phone: the phone's five tabs.
         case compact
@@ -22,8 +25,8 @@ enum AppPlace: String, CaseIterable {
     func tab(in form: Form) -> String {
         switch self {
         case .novels: return "library"
-        case .books: return form == .sidebar ? "books" : "library"
-        case .downloads, .words: return form == .compact ? "settings" : rawValue
+        case .books: return form == .sidebar || form == .over ? "books" : "library"
+        case .downloads, .words: return form == .sidebar ? rawValue : "settings"
         default: return rawValue
         }
     }
@@ -50,7 +53,7 @@ enum AppPlace: String, CaseIterable {
     /// The place a tab was tapped for. With the sidebar Library and Books are two; without it Library is
     /// whichever shelf was last open.
     static func chosen(tab: String, in form: Form, shelf: LibraryShelf) -> AppPlace? {
-        if tab == "library" { return form == .sidebar ? .novels : library(shelf) }
+        if tab == "library" { return form == .sidebar || form == .over ? .novels : library(shelf) }
         return AppPlace(rawValue: tab)
     }
 

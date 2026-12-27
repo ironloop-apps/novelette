@@ -152,6 +152,11 @@ class ScreenshotTests: XCTestCase {
         return field
     }
 
+    /// Back from a page of Settings; on a wide iPad the list is beside it all the time.
+    func backToSettings() {
+        if !element("settings.list").exists { app.navigationBars.buttons.firstMatch.tap() }
+    }
+
     /// Swipes until a lazily built row exists and can be tapped.
     @discardableResult
     /// `up`: the row is above what shows (back from a page lower down), so look upward first.
@@ -1026,9 +1031,7 @@ final class LibraryTours: ScreenshotTests {
         element("library.novel.n-ember").tap()
         element("library.novel.n-glass").tap()
         XCTAssertEqual(wait("library.bulk.count").label, "2 selected")
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 3))
-        search.tap()
+        let search = openSearch()
         search.typeText("Ember")
         sleep(1)
         XCTAssertEqual(wait("library.bulk.count").label, "1 selected", "a novel the search hides is no longer selected")
@@ -1198,9 +1201,7 @@ final class NovelTours: ScreenshotTests {
     func testLongChapterListFiltersQuickly() {
         launch(["-largeLibrary"])
         tab("Browse").tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
         search.typeText("quill\n")
         wait("result.n-quill").tap()
         XCTAssertTrue(app.staticTexts["3,000 chapters"].waitForExistence(timeout: 20), "the long novel should open | app: \(perf)")
@@ -1894,12 +1895,12 @@ final class AppTours: ScreenshotTests {
         snap("62-definition")
         wait("lookup.save").tap()
         app.navigationBars.buttons["Done"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
 
         scrollTo("settings.wordbank").tap()
         XCTAssertTrue(wait("wordbank.entry.burning").exists, "saved words appear in the wordbank")
         snap("63-wordbank")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
 
         scrollTo("settings.categories").tap()
         let name = wait("categories.new")
@@ -1907,34 +1908,35 @@ final class AppTours: ScreenshotTests {
         name.typeText("Rereads\n")
         XCTAssertTrue(wait("categories.row.Rereads").exists, "a new category is added")
         snap("64-categories")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
 
         scrollTo("settings.background").tap()
         wait("background.enabled")
         XCTAssertTrue(wait("background.systemStatus").exists, "background refresh shows the iOS status")
         snap("65-background")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
         scrollTo("settings.display").tap()
         wait("display.density").buttons["Custom"].tap()
         XCTAssertTrue(wait("display.columns").exists, "custom density offers a column count")
         snap("66-display")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
         scrollTo("settings.logs").tap()
         snap("67-logs")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
         scrollTo("settings.storage").tap()
         XCTAssertTrue(wait("storage.clearReadingCache").exists)
         snap("70-storage")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
         // Back to the top of Settings: scrolling up until the row counts as hittable could leave it
         // under the title bar, where the tap lands on the bar.
-        for _ in 0..<3 { app.swipeDown() }
+        let list = element("settings.list"), rows: XCUIElement = list.exists ? list : app
+        for _ in 0..<3 { rows.swipeDown() }
         wait("settings.connection").tap()
         wait("connection.showKey").tap()
         XCTAssertEqual(element("connection.key").value as? String, "sample", "showing the key reveals it")
         XCTAssertTrue(wait("connection.clear").exists)
         snap("71-connection-key-shown")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
 
         // A search finds an option by its own name and opens the page it is on.
         openSearch().typeText("justify")
@@ -1971,9 +1973,7 @@ final class AppTours: ScreenshotTests {
         tab("Browse").tap()
         wait("browse.source.lanternhall")
         snap("32-browse")
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 3))
-        search.tap()
+        let search = openSearch()
         search.typeText("tide\n")
         XCTAssertTrue(element("result.n-tide").waitForExistence(timeout: 5), "search should find the novel")
         XCTAssertFalse(element("result.n-ember").exists, "search should filter")
@@ -1982,7 +1982,7 @@ final class AppTours: ScreenshotTests {
         // Clearing the query offers the past searches; closing the search returns to the sources.
         search.buttons.firstMatch.tap()
         // On iPad clearing a submitted search also ends it: tapping the field opens it again.
-        if !element("browse.recent.tide").waitForExistence(timeout: 3) { search.tap() }
+        if !element("browse.recent.tide").waitForExistence(timeout: 3) { openSearch() }
         wait("browse.recent.tide")
         sleep(1)
         snap("33c-recent-searches")
@@ -2015,7 +2015,7 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3))
         sleep(1) // let the push finish so the back button is drawn
         snap("36-settings-reader")
-        app.navigationBars.buttons.firstMatch.tap()
+        backToSettings()
         wait("settings.connection").tap()
         wait("connection.url")
         // iOS leaves secure fields out of screenshots; the field itself must still hold the key.
@@ -2031,9 +2031,7 @@ final class AppTours: ScreenshotTests {
     func testSearchResultZooms() {
         launch()
         tab("Browse").tap()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
+        let search = openSearch()
         search.typeText("tide\n")
         wait("result.n-tide").tap()
         XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page opens")

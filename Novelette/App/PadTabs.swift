@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The iPad's places: a sidebar with all of them, a bar at the top with the main ones while it is put
-/// away, and in a narrow window the phone's tabs (see AppPlace). The iPhone has none of this.
+/// The iPad's places: a sidebar with all of them, a bar at the top with the same five always while it is
+/// put away, and in a narrow window the phone's tabs (see AppPlace). The iPhone has none of this.
 @available(iOS 18.0, *)
 @MainActor
 final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Sidebar.Delegate {
@@ -30,6 +30,9 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     private var settling = false
     /// The form a tab was tapped in: a sidebar over the page goes as one is chosen from it.
     private var formTapped: AppPlace.Form?
+    /// The entries only the sidebar has. The system keeps one that was chosen in its bar from then on, so
+    /// they are hidden while the bar is out.
+    private var extras: [UITab] = []
 
     init(root: RootTabBarController, library: LibraryNavigationController, screen: @escaping (AppPlace) -> UIViewController,
          title: (AppPlace) -> (String, UIImage?)) {
@@ -45,6 +48,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
             tab.preferredPlacement = AppPlace.tabs.contains(tab.identifier) ? .fixed : .sidebarOnly
             return tab
         }
+        extras = tabs.filter { $0.preferredPlacement == .sidebarOnly }
         root.mode = .tabSidebar
         root.compactTabIdentifiers = AppPlace.tabs
         root.tabs = tabs
@@ -52,13 +56,17 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         root.sidebar.delegate = self
         root.sidebar.isHidden = true
         settle()
+        tidyBar()
         // It opens what a tapped notification is about, wherever the app was left.
         if place.shelf == nil { library.library?.loadViewIfNeeded() }
-        root.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (_: RootTabBarController, _: UITraitCollection) in self?.settle() }
-        // The Library's own switch between its shelves is a choice of place too.
+        root.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (_: RootTabBarController, _: UITraitCollection) in
+            self?.settle()
+            self?.tidyBar()
+        }
+        // The Library's own switch between its shelves is a choice of place too, and so is a page of Settings.
         watch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             // Not in the middle of the switch.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.followShelf() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.follow() } }
         }
     }
 
@@ -68,7 +76,8 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     var form: AppPlace.Form {
         guard let root, root.traitCollection.horizontalSizeClass != .compact else { return .compact }
-        return root.sidebar.isHidden ? .bar : .sidebar
+        if root.sidebar.isHidden { return .bar }
+        return root.view.bounds.width > root.view.bounds.height ? .sidebar : .over
     }
 
     /// The screen on show; the Library's is in a holder.
@@ -80,23 +89,41 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     func open(_ place: AppPlace) {
         self.place = place
         if let shelf = place.shelf { show(shelf) }
-        settle()
+        settle(asked: true)
     }
 
     /// The Library, on the shelf it was left on.
     func openLibrary() { open(.library(Self.shelf)) }
 
-    /// The place under the tab it has in this form.
-    private func settle() {
-        guard let root, let tab = root.tab(forIdentifier: place.tab(in: form)), root.selectedTab !== tab else { return }
-        if form == .compact, let page = place.settingsPage { app.settingsPage = page }
+    /// The place under the tab it has in this form; `asked`: also its page, with that tab on show already.
+    private func settle(asked: Bool = false) {
+        guard let root, let tab = root.tabs.first(where: { $0.identifier == place.tab(in: form) }), asked || root.selectedTab !== tab else { return }
+        if tab.identifier == AppPlace.settings.rawValue, let page = place.settingsPage {
+            // Before Settings itself has it, so that `follow` doesn't take the page before for a choice.
+            UserDefaults.standard.set(page, forKey: Self.pageKey)
+            app.settingsPage = page
+        }
+        guard root.selectedTab !== tab else { return }
+        tab.isHidden = false
         settling = true
         defer { settling = false }
         // From Books to the Library is the same page in another tab: nothing should be seen of it.
         UIView.performWithoutAnimation { root.selectedTab = tab }
     }
 
-    private func followShelf() {
+    /// The bar has its five: nothing chosen in the sidebar stays behind in it.
+    private func tidyBar() {
+        guard let root, form == .bar || form == .compact else { return }
+        for tab in extras where !tab.isHidden && root.selectedTab !== tab { tab.isHidden = true }
+    }
+
+    /// The page open in Settings, as Settings keeps it.
+    private static let pageKey = "settings.page"
+
+    private func follow() {
+        // Another page was opened in Settings: that is where one is now, also with the sidebar out.
+        if let page = place.settingsPage, root?.selectedTab?.identifier == AppPlace.settings.rawValue,
+           let open = UserDefaults.standard.string(forKey: Self.pageKey), open != page { place = .settings }
         guard place.shelf != nil, place.shelf != Self.shelf else { return }
         place = .library(Self.shelf)
         settle()
@@ -139,11 +166,14 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     func tabBarController(_ tabBarController: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
                           animator: any UITabBarController.Sidebar.Animating) {
         let chosen = !turning
+        // In their places before it is seen; put away again once it is gone.
+        for tab in extras where tab.isHidden { tab.isHidden = false }
         animator.addCompletion { [weak self] in
             guard let self, let root = self.root else { return }
             let size = root.view.bounds.size
             if chosen, self.form != .compact, size.width > size.height { self.defaults.set(!root.sidebar.isHidden, forKey: Self.sidebarKey) }
             self.settle()
+            self.tidyBar()
             // The page has another width now.
             root.view.setNeedsLayout()
         }
@@ -155,6 +185,15 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
         formTapped = form
+        // Over the page the sidebar goes with the choice. What the bar has no tab for opens under the one it
+        // belongs to at once, rather than in a tab of its own for that moment.
+        if form == .over, let root, let chosen = AppPlace.chosen(tab: tab.identifier, in: .over, shelf: Self.shelf), chosen.tab(in: .bar) != tab.identifier {
+            formTapped = nil
+            if tab === root.selectedTab, let shown { root.reselected(shown, history: false) }
+            root.sidebar.isHidden = true
+            open(chosen)
+            return false
+        }
         if tab === tabBarController.selectedTab, let shown {
             root?.reselected(shown, history: tab.identifier == AppPlace.history.rawValue)
             // In a narrow window Downloads is shown in Settings; tapped, it is Settings.

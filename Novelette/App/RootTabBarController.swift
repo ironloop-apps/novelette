@@ -118,7 +118,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         case .browse: return hosted(BrowseView())
         case .downloads: return hosted(placed(DownloadsView()))
         case .words: return hosted(placed(WordbankView()))
-        case .settings: return hosted(SettingsView())
+        case .settings: return hosted(SettingsView(), columns: true)
         }
     }
 
@@ -133,7 +133,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         case .history: return named(Tab.history.title, Tab.history.symbol)
         case .browse: return named(Tab.browse.title, Tab.browse.symbol)
         case .downloads: return named("Downloads", "arrow.down.circle")
-        case .words: return named("Highlights & Words", "bookmark")
+        case .words: return named(WordbankView.title, "bookmark")
         case .settings: return named(Tab.settings.title, Tab.settings.symbol)
         }
     }
@@ -205,8 +205,10 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     /// A SwiftUI tab: its screen (which holds its own navigation stack) with the app model and colours.
-    private func hosted(_ screen: some View) -> UIViewController {
-        TabHostingController(rootView: AnyView(screen.modifier(HostedAppStyle(app: app))))
+    private func hosted(_ screen: some View, columns: Bool = false) -> UIViewController {
+        let controller = TabHostingController(rootView: AnyView(screen.modifier(HostedAppStyle(app: app))))
+        controller.columns = columns
+        return controller
     }
 
     /// Hides the tab bar while selecting, as Photos does, its place taken by a toolbar of actions.
@@ -333,7 +335,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     private static func navigationController(in controller: UIViewController) -> UINavigationController? { navigationControllers(in: controller).first }
 
-    private static func navigationControllers(in controller: UIViewController) -> [UINavigationController] {
+    fileprivate static func navigationControllers(in controller: UIViewController) -> [UINavigationController] {
         controller.children.flatMap { child in (child as? UINavigationController).map { [$0] } ?? navigationControllers(in: child) }
     }
 
@@ -356,6 +358,39 @@ final class TabHostingController: UIHostingController<AnyView> {
     override var tabBarItem: UITabBarItem! {
         get { storedTabBarItem ?? super.tabBarItem }
         set { storedTabBarItem = newValue }
+    }
+
+    /// Its screen is a list beside its page. Opened upright, the system keeps room for a title bar in the
+    /// tabs' row as well as under it, so that both begin a bar lower than every other tab's.
+    var columns = false
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard columns else { return }
+        view.layoutIfNeeded()
+        level()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Its columns are laid out after it.
+        if columns { DispatchQueue.main.async { [weak self] in self?.level() } }
+    }
+
+    /// Where the columns' title bars are, and where the tabs' row ends.
+    var edges: (bars: CGFloat, tabs: CGFloat)? {
+        guard #available(iOS 26.0, *), let tabs = tabBarController, view.window != nil,
+              let bar = RootTabBarController.navigationControllers(in: self).first(where: { $0.viewIfLoaded?.window != nil && !$0.isNavigationBarHidden })?.navigationBar
+        else { return nil }
+        return (bar.convert(bar.bounds, to: tabs.view).minY, tabs.contentLayoutGuide.layoutFrame.minY)
+    }
+
+    /// Takes the second bar's room away while there is any: turned once, the system has it right itself.
+    private func level() {
+        guard let edges else { return }
+        let gap = edges.bars - additionalSafeAreaInsets.top - edges.tabs
+        let top = gap > 20 ? -min(gap, 64) : 0
+        if abs(top - additionalSafeAreaInsets.top) > 1 { additionalSafeAreaInsets.top = top }
     }
 }
 
@@ -387,6 +422,9 @@ private final class AnimationProbe: UIView {
                 return nil
             }
             if let list = firstList(top.view) { parts.append("list \(f(list.convert(list.bounds, to: top.view)))") }
+        }
+        if let page = tabs.shown as? TabHostingController, page.columns, let edges = page.edges {
+            parts.append("title bars \(r(edges.bars)) under tabs \(r(edges.tabs)) moved \(r(page.additionalSafeAreaInsets.top))")
         }
         return parts.joined(separator: " | ")
     }
