@@ -139,7 +139,7 @@ struct BookDetailView: View {
         .sheet(isPresented: $showContents) {
             ContentsSheet(items: navigation, current: currentEntry, order: app.ai.on(.previously) ? readingOrder : [],
                           recapsBefore: started ? timelineUpto ?? 0 : 0,
-                          highlights: BookHighlights(book: book.id, sections: readingOrder.map(\.resource.id), open: { showContents = false; lookAt($0, nil) },
+                          highlights: BookHighlights(book: book.id, resources: readingOrder.map(\.resource), open: { showContents = false; lookAt($0, nil) },
                                                      remove: { app.wordbank.delete($0.id) })) { item in
                 showContents = false
                 guard let resource = item.resourceId else { return }
@@ -1365,6 +1365,7 @@ final class BookReaderModel {
     /// Back on screen after something covered the whole reader.
     func appeared() {
         closed = false
+        app.wordbank.page = self
         if remoteCheck == .failed { recheck() }
     }
 
@@ -1835,7 +1836,8 @@ final class BookReaderModel {
             guard let l else { return "none" }
             return "\(l.resourceId)@\(String(format: "%.3f", l.progression ?? -1))[\(l.revisionId)]\(l.updatedAt == nil ? "" : "+t")"
         }
-        if let jump {
+        if let asked = jump {
+            let jump = PlaceLogic.inCopy(asked, items.map(\.resource))
             trace = "from=jump \(describe(jump))"
             locator = PublicationLocator(revisionId: revision, resourceId: jump.resourceId, fragment: jump.fragment,
                                          progression: jump.progression, highlight: jump.highlight)
@@ -2117,7 +2119,7 @@ final class BookReaderModel {
 
     @ObservationIgnored private var edges = EdgePictures<UIImage>()
     @ObservationIgnored private var edgeRound = 0
-    private func dropEdges() { edges.clear(); edgeRound += 1 }
+    fileprivate func dropEdges() { edges.clear(); edgeRound += 1 }
     /// What the next page to load is covered with until it is ready; asked for once.
     @ObservationIgnored private var arriving: UIImage?
     func takeArriving() -> UIImage? {
@@ -2580,7 +2582,8 @@ final class BookReaderModel {
     }
 
     private var highlightList: String {
-        let list = app.wordbank.highlights(in: book.id).compactMap { e -> [String: String]? in
+        let here = SavedPassages.placed(app.wordbank.highlights(in: book.id), in: items.map(\.resource))
+        let list = here.compactMap { (e: WordbankEntry) -> [String: String]? in
             guard let resource = e.resourceId else { return nil }
             return ["id": e.id.uuidString, "resource": resource, "text": e.quoteHighlight ?? e.word, "before": e.quoteBefore ?? "",
                     "after": e.quoteAfter ?? "", "progression": e.progression.map { "\($0)" } ?? ""]
@@ -2672,7 +2675,8 @@ final class BookReaderModel {
     func saveHighlight(_ s: BookSelection) {
         app.wordbank.add(WordbankEntry(kind: .passage, word: s.text, sentence: s.sentence, publicationId: book.id,
                                        publicationTitle: book.title, resourceId: s.resource, progression: s.progression,
-                                       quoteBefore: s.before, quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
+                                       quoteBefore: s.before, quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date(),
+                                       href: href(of: s.resource)))
         // Pictures taken before don't have it.
         dropEdges()
         paintHighlights()
@@ -2682,13 +2686,24 @@ final class BookReaderModel {
         app.wordbank.add(WordbankEntry(kind: .word, word: s.text.trimmingCharacters(in: .whitespacesAndNewlines), lemma: result.matched,
                                        sentence: s.sentence, publicationId: book.id, publicationTitle: book.title,
                                        resourceId: s.resource, progression: s.progression, quoteBefore: s.before,
-                                       quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date()))
+                                       quoteHighlight: s.text, quoteAfter: s.after, createdAt: Date(),
+                                       href: href(of: s.resource)))
     }
+
+    private func href(of resource: String) -> String? { items.first { $0.resource.id == resource }?.resource.href }
 
     func removeHighlight(_ entry: WordbankEntry) {
         app.wordbank.delete(entry.id)
         dropEdges()
         run("unpaint(\(BookHTML.js(entry.id.uuidString)))")
+    }
+}
+
+extension BookReaderModel: ShowsHighlights {
+    func highlightsChanged(gone: [UUID]) {
+        dropEdges()
+        for id in gone { run("unpaint(\(BookHTML.js(id.uuidString)))") }
+        paintHighlights()
     }
 }
 
@@ -4442,8 +4457,8 @@ struct BookReaderView: View {
     }
 
     private var bookHighlights: BookHighlights {
-        let sections: [String] = model?.readingOrder.map(\.resource.id) ?? []
-        return BookHighlights(book: request.book.id, sections: sections, open: { showContents = false; jumpTo(locator: $0, position: nil) },
+        let resources: [PublicationResource] = model?.readingOrder.map(\.resource) ?? []
+        return BookHighlights(book: request.book.id, resources: resources, open: { showContents = false; jumpTo(locator: $0, position: nil) },
                               remove: { model?.removeHighlight($0) })
     }
 

@@ -236,17 +236,19 @@ enum PlaceLogic {
             let digits = text[text.index(after: dot)..<end]
             text = String(text[..<dot]) + "." + String((digits + "000").prefix(3)) + String(text[end...])
         }
-        let precise = ISO8601DateFormatter()
-        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return precise.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return precise.date(from: text) ?? seconds.date(from: text)
     }
 
+    /// Made once: a list of saved words and highlights has hundreds of times to read.
+    private static let precise: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    static let seconds = ISO8601DateFormatter()
+
     /// A moment for the server, to the millisecond, so two in one second keep their order.
-    static func stamp(_ date: Date) -> String {
-        let precise = ISO8601DateFormatter()
-        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return precise.string(from: date)
-    }
+    static func stamp(_ date: Date) -> String { precise.string(from: date) }
 
     /// At the foot of the page while the controls are away.
     static func pagesLeft(_ left: Int) -> String {

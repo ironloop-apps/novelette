@@ -4,7 +4,8 @@ import SwiftUI
 struct BookHighlights {
     let book: String
     /// The book's resources from the first page on.
-    let sections: [String]
+    let resources: [PublicationResource]
+    var sections: [String] { resources.map(\.id) }
     let open: (PublicationLocator) -> Void
     let remove: (WordbankEntry) -> Void
 }
@@ -30,7 +31,8 @@ struct HighlightsInBook: View {
     @State private var noting: WordbankEntry?
 
     var body: some View {
-        let list = SavedPassages.inOrder(app.wordbank.highlights(in: highlights.book), sections: highlights.sections)
+        let placed = SavedPassages.placed(app.wordbank.highlights(in: highlights.book), in: highlights.resources)
+        let list = SavedPassages.inOrder(placed, sections: highlights.sections)
         // Once for all of the rows.
         let names: [String: String] = SavedPassages.chapters(sections: highlights.sections, contents: contents)
         let sections = Set<String>(highlights.sections)
@@ -52,6 +54,7 @@ struct HighlightsInBook: View {
         .sheet(item: $noting) { entry in
             HighlightSheet(entry: entry, remove: { highlights.remove(entry) }, writes: true).environment(app)
         }
+        .task { await app.savedSync.sync() }
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView("No Highlights", systemImage: "highlighter", description: Text("Select words on a page and choose Highlight."))
@@ -123,6 +126,8 @@ struct HighlightSheet: View {
     /// Opened to write the note.
     var writes = false
     @State private var note = ""
+    /// As it was when the sheet opened: only a note written here is kept, not one another device has changed since.
+    @State private var before = ""
     @State private var shown = false
     @State private var copied = false
     @State private var author: String?
@@ -162,7 +167,9 @@ struct HighlightSheet: View {
         .smallSheet()
         .onAppear {
             guard !shown else { return }
-            (note, shown) = (entry.note ?? "", true)
+            before = entry.note ?? ""
+            note = before
+            shown = true
             author = app.author(of: entry)
             if writes { writing = true }
         }
@@ -171,7 +178,11 @@ struct HighlightSheet: View {
         .onChange(of: phase) { _, now in if now != .active { keep() } }
     }
 
-    private func keep() { if shown { app.wordbank.setNote(note, on: entry.id) } }
+    private func keep() {
+        guard shown, note != before else { return }
+        app.wordbank.setNote(note, on: entry.id, over: before)
+        before = note
+    }
 }
 
 extension AppModel {

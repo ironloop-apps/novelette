@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// An open book, whose page shows its highlights.
+@MainActor
+protocol ShowsHighlights: AnyObject {
+    /// Another device added some, or took these away.
+    func highlightsChanged(gone: [UUID])
+}
+
 @MainActor
 @Observable
 final class Wordbank {
@@ -10,6 +17,11 @@ final class Wordbank {
     @ObservationIgnored private var unread: [KeptJSON] = []
     /// Told after every change, with the ids removed, so the server's copy follows.
     @ObservationIgnored var onEdit: ((_ deleted: [UUID]) -> Void)?
+    /// Told of each one saved here, before `onEdit`.
+    @ObservationIgnored var onAdd: ((UUID) -> Void)?
+    @ObservationIgnored weak var page: ShowsHighlights?
+    /// Entries that turned out to be another device's: a sheet open on one still has its old id.
+    @ObservationIgnored private var joined: [UUID: UUID] = [:]
 
     init(store: OfflineStore) {
         self.store = store
@@ -41,21 +53,46 @@ final class Wordbank {
     func add(_ entry: WordbankEntry) {
         entries.insert(entry, at: 0)
         save()
+        onAdd?(entry.id)
         onEdit?([])
     }
 
-    func delete(_ id: UUID) {
+    func delete(_ old: UUID) {
+        let id = joined[old] ?? old
         entries.removeAll { $0.id == id }
         save()
         onEdit?([id])
     }
 
-    /// Notes stay on this device, as the highlights do: nothing to send.
-    func setNote(_ note: String, on id: UUID) {
-        let kept = SavedPassages.note(note)
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].note != kept else { return }
+    /// `before`: the note it was written over. If another device's came in meanwhile, both are kept.
+    func setNote(_ note: String, on old: UUID, over before: String) {
+        let id = joined[old] ?? old
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        let kept = SavedSyncLogic.written(note, over: before, on: entries[i])
+        guard entries[i].note != kept else { return }
+        let at = SavedSyncLogic.editTime(after: entries[i], now: Date())
         entries[i].note = kept
+        entries[i].noteAt = at
         save()
+        onEdit?([])
+    }
+
+    /// What the server has from other devices, worked into the list; true where that changed it. Not an
+    /// edit made here, so nobody is told to send it.
+    func take(_ change: (inout [WordbankEntry]) -> Bool) {
+        var list = entries
+        guard change(&list) else { return }
+        entries = list
+        save()
+    }
+
+    /// Two entries became one, or some went: the open page follows.
+    func heard(_ news: SavedNews) {
+        for pair in news.joined {
+            for (old, now) in joined where now == pair.from { joined[old] = pair.into }
+            joined[pair.from] = pair.into
+        }
+        page?.highlightsChanged(gone: news.removed + news.joined.map(\.from))
     }
 
     func clear(kind: WordbankEntry.Kind) {

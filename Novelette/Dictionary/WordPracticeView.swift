@@ -131,6 +131,13 @@ final class WordPractice {
         save()
     }
 
+    /// Another device deleted these words, or they are one with its own.
+    func heard(_ news: SavedNews) {
+        state.forget(news.removed.map(\.uuidString))
+        for pair in news.joined { state.join(pair.from.uuidString, into: pair.into.uuidString) }
+        save()
+    }
+
     func reset() {
         server += 1
         syncing = false

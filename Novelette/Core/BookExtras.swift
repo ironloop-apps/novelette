@@ -116,7 +116,7 @@ enum SeriesLogic {
 
 // MARK: Word bank
 
-/// One word sent to the server (POST /wordbank/words). Passages are never sent.
+/// One word sent to the server to be explained (POST /wordbank/words). Passages never are.
 struct SyncWord: Codable, Hashable {
     var id: String
     var kind: String = "word"

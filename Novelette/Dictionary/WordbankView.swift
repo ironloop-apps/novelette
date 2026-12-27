@@ -82,6 +82,8 @@ struct WordbankView: View {
         // Anchored to its button, so on iPad it points at it.
         .confirmationDialog("Clear all \(kind == .word ? "words" : "highlights")?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) { app.wordbank.clear(kind: kind) }
+        } message: {
+            if !app.savedSync.unavailable { Text("They go from your other devices too.") }
         }
     }
 
@@ -93,7 +95,7 @@ struct WordbankView: View {
             } else if entry.opens {
                 Button { open(entry) } label: { PassageRow(entry: entry, line: entry.chapter?.title) }
             } else {
-                PassageRow(entry: entry, line: SavedPassages.place(entry) == .lost ? SavedPassages.lostNotice : nil)
+                PassageRow(entry: entry, line: SavedPassages.lostNotice(entry))
                     .accessibilityElement(children: .combine)
             }
         }
@@ -151,7 +153,7 @@ extension AppModel {
             var book = try? await api.publication(id)
             if book == nil { book = publications.first { $0.id == id } }
             guard let book else { return false }
-            open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource,
+            open(book: book, at: PublicationLocator(revisionId: book.activeRevisionId, resourceId: resource, href: entry.href,
                                                     progression: entry.progression, highlight: entry.quoteHighlight), visit: true)
         case .lost, .nowhere: return false
         }

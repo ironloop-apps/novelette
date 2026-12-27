@@ -276,7 +276,7 @@ final class OfflineStore: @unchecked Sendable {
     func wipe() {
         indexLock.lock(); indexCache = [:]; indexChanged = false; indexLock.unlock()
         queue.sync {
-            // The wordbank is local-only (words and highlights), so it outlives a server change.
+            // Words and highlights are the reader's own: they outlive a server change and go up to the new one.
             let keep = [url("cache", "wordbank").lastPathComponent, url("cache", "wordbank-unread").lastPathComponent]
             let cache = root.appendingPathComponent("cache")
             for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where !keep.contains(name) {
