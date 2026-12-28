@@ -95,7 +95,8 @@ final class PeopleTours: ScreenshotTests {
         XCTAssertTrue(element("find.mentions").label.contains("the latest first"))
         XCTAssertTrue(wait("find.result.0").label.contains("Wren"))
         sleep(1)
-        assertToolSheet("Mentions from a card")
+        // Find is a panel of its own there, with the page beside it.
+        if pad { XCTAssertTrue(app.popovers.firstMatch.exists, "beside the page on iPad") }
         snap("people-05-mentions")
         element("find.result.0").tap()
         XCTAssertTrue(wait("ask.back", 20).exists, "a mention opens its page")
@@ -805,12 +806,13 @@ final class PeopleTours: ScreenshotTests {
             pull(element("castmap.tile.The Halloways").frame)
             assertClosed("the list, \(called(side)),")
 
-            // Short and quick, as a hand does it.
+            // Short and quick, as a hand does it. (`.fast` is only 750 points a second, and let go of that slowly
+            // so near the top a sheet goes back up.)
             openMapFromMenu()
             wait("castmap.list.open").tap()
             let quick = wait("castmap.tile.The Halloways").frame
             sleep(1)
-            at(CGPoint(x: quick.midX, y: quick.midY)).press(forDuration: 0.02, thenDragTo: at(CGPoint(x: quick.midX, y: quick.midY + 350)), withVelocity: .fast, thenHoldForDuration: 0)
+            at(CGPoint(x: quick.midX, y: quick.midY)).press(forDuration: 0.02, thenDragTo: at(CGPoint(x: quick.midX, y: quick.midY + 350)), withVelocity: XCUIGestureVelocity(rawValue: 3000), thenHoldForDuration: 0)
             assertClosed("the list, quickly, \(called(side)),")
 
             openMapFromMenu()
