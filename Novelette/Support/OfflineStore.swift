@@ -98,11 +98,14 @@ final class OfflineStore: @unchecked Sendable {
 
     /// Written before it returns, and whether it was: a download counts as downloaded only if it is
     /// on the disk (a full one refuses).
-    func trySaveChapter(_ chapter: ChapterDetail) -> Bool {
+    /// The caller isn't held up by what else is waiting to be written, or by the write itself.
+    func trySaveChapter(_ chapter: ChapterDetail) async -> Bool {
         let target = url("chapters", chapter.id)
-        return queue.sync { [encoder] in
-            guard let data = try? encoder.encode(chapter) else { return false }
-            do { try data.write(to: target, options: .atomic); return true } catch { return false }
+        return await withCheckedContinuation { continuation in
+            queue.async { [encoder] in
+                guard let data = try? encoder.encode(chapter) else { return continuation.resume(returning: false) }
+                do { try data.write(to: target, options: .atomic); continuation.resume(returning: true) } catch { continuation.resume(returning: false) }
+            }
         }
     }
 
@@ -123,14 +126,16 @@ final class OfflineStore: @unchecked Sendable {
     func downloadIndex() -> [String: DownloadEntry] {
         indexLock.lock(); defer { indexLock.unlock() }
         if let indexCache { return indexCache }
-        var loaded = read([String: DownloadEntry].self, key: "downloads-index") ?? [:]
+        let stored = load([String: DownloadEntry].self, key: "downloads-index")
+        var loaded = stored.value ?? [:]
         // Saved a moment after the chapters: one downloaded just before the app was stopped is
         // told by its own file.
         for id in downloadedChapterIDs() where loaded[id] == nil {
             guard let c = read(ChapterDetail.self, folder: "chapters", key: id) else { continue }
             loaded[id] = DownloadEntry(chapterId: id, novelId: c.novelId, novelTitle: "", chapterTitle: c.title, number: c.number)
         }
-        indexCache = loaded
+        // Not kept when the file can't be opened yet (before the first unlock): read again once it can.
+        if !stored.isLocked { indexCache = loaded }
         return loaded
     }
 
@@ -139,6 +144,8 @@ final class OfflineStore: @unchecked Sendable {
     private func editIndex(_ change: (inout [String: DownloadEntry]) -> Void) {
         _ = downloadIndex()
         indexLock.lock()
+        // The index can't be read yet: nothing is changed in what would be written over it.
+        guard indexCache != nil else { indexLock.unlock(); return }
         change(&indexCache!)
         let waiting = indexChanged
         indexChanged = true

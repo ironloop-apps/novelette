@@ -223,18 +223,16 @@ final class DownloadQueue {
     @ObservationIgnored private var draining = false
     @ObservationIgnored private var startAfterDraining = false
 
-    /// False when it couldn't be written: it is then not downloaded.
-    private func save(_ chapter: ChapterDetail, _ job: Job) -> Bool {
-        guard store.trySaveChapter(chapter) else { return false }
+    /// It is on the disk now: only then it counts as downloaded.
+    private func keep(_ chapter: ChapterDetail, _ job: Job) {
         downloaded.insert(chapter.id)
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
         revision += 1
-        guard !ChapterPictures.sources(of: chapter).isEmpty else { replaceOld(with: chapter.id); return true }
+        guard !ChapterPictures.sources(of: chapter).isEmpty else { return replaceOld(with: chapter.id) }
         pictureless.append(chapter.id)
         store.write(pictureless, key: "download-pictures")
         fetchPictures()
-        return true
     }
 
     // MARK: Their pictures
@@ -353,14 +351,22 @@ final class DownloadQueue {
             let chapter = try await api.chapter(job.id, prefetch: 0, record: false, patient: true)
             // Cancelled, or its novel's downloads deleted, while it was on its way.
             guard active?.id == job.id else { return .dropped }
+            // It stays the active one while it is written, so cancelling or removing it meanwhile counts.
+            let written = await store.trySaveChapter(chapter)
+            guard active?.id == job.id else {
+                // Cancelled or removed while it was being written: it stays removed.
+                if written { store.deleteChapter(chapter.id) }
+                return .dropped
+            }
             active = nil
-            guard save(chapter, job) else {
+            guard written else {
                 // The job stays first in line, and the queue stops until there is room.
                 queue.insert(job, at: 0)
                 storageFull = true
                 persist()
                 return .full
             }
+            keep(chapter, job)
             persistSoon()
             return .saved
         } catch {

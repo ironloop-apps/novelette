@@ -129,6 +129,8 @@ final class AppModel {
         return loaded
     }
     private func changeFinishQueue(_ change: (inout FinishQueue) -> Void) {
+        // Its file can't be opened yet (before the first unlock): nothing is built on an empty copy.
+        if finishKept == nil, store.load(FinishQueue.self, key: "finish-queue").isLocked { return }
         var queue = finishQueue
         let before = queue
         change(&queue)
