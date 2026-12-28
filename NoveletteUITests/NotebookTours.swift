@@ -312,23 +312,9 @@ final class NotebookTours: ScreenshotTests {
             wait("book.settings").tap()
             wait("settings.mode")
             let row = scrollTo("settings.stops")
-            // Half under the popover's lower edge it counts as in reach, but a tap there does nothing.
-            let panel = app.popovers.firstMatch
-            for _ in 0..<4 where panel.exists && row.frame.maxY > panel.frame.maxY - 60 {
-                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)))
-                sleep(1)
-            }
+            bringClear(row)
             snap("stop-05-switch\(named)")
-            // Held for a moment, as a finger is. The test's own tap is up again after 0.07 s, and with the simulator's
-            // keyboard the system looks through the page for what could have the focus just then (0.2 s of the main
-            // thread, in UIFocusSystem, seen in a recording): the switch loses that tap.
-            for _ in 0..<2 where (row.value as? String) != "0" {
-                let inner = row.switches.firstMatch
-                (inner.exists ? inner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) : row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)))
-                    .press(forDuration: 0.35)
-                sleep(2)
-            }
+            holdSwitchOff(row)
             XCTAssertEqual(row.value as? String, "0", "the switch itself is off\(named)")
             closeReaderSettings()
             hideBookControls()

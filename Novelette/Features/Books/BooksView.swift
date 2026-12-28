@@ -3490,7 +3490,7 @@ enum BookHTML {
           const src = e.tagName === 'IMG' ? e.currentSrc || e.src : e.getAttribute('href') || e.getAttribute('xlink:href');
           return src ? { e, src: new URL(src, document.baseURI).href, alt: e.getAttribute('alt') || e.getAttribute('aria-label') || '' } : null;
         };
-        let picture = null, pictureTimer = 0, pictureTap = null, pictureX = 0, pictureY = 0;
+        let picture = null, pictureTimer = 0, pictureTap = null, pictureTwice = false, pictureX = 0, pictureY = 0;
         // Held, a picture also has WebKit select the nearest words: not when it is the picture that was
         // meant, or they stay selected behind it and hold up every tap after.
         const selecting = () => { const s = window.getSelection(); return !!(s && !s.isCollapsed); };
@@ -3498,30 +3498,32 @@ enum BookHTML {
         document.addEventListener('selectstart', e => { if (onPicture) e.preventDefault(); });
         const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
         const openPicture = p => { letPictureGo(); pictureTap = null; window.getSelection().removeAllRanges(); post({ type: 'picture', src: p.src, alt: p.alt }); };
-        const pictureDown = (target, at) => {
+        const pictureDown = (target, at, now) => {
           letPictureGo(); onPicture = false;
           const p = openable(target); if (!p) { pictureTap = null; return; }
           // A hold while words are selected belongs to them.
           const held = selecting(); onPicture = !held;
           picture = p; pictureX = at.clientX; pictureY = at.clientY;
-          post({ type: 'pictureTouch' });
+          // The second of two by when it comes down: a mouse's button can stay down for longer than a tap.
+          // When that was, not when a busy page came to hear of it.
+          pictureTwice = !!pictureTap && pictureTap.e === p.e && now - pictureTap.at < 400;
+          post({ type: 'pictureTouch', twice: pictureTwice });
           if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         };
         const pictureMove = at => { if (picture && Math.hypot(at.clientX - pictureX, at.clientY - pictureY) > 10) letPictureGo(); };
-        // When the finger lifted, not when a busy page came to hear of it.
         const pictureUp = now => {
           const p = picture; letPictureGo(); if (!p) return;
-          if (pictureTap && pictureTap.e === p.e && now - pictureTap.at < 450) openPicture(p); else pictureTap = { e: p.e, at: now };
+          if (pictureTwice) openPicture(p); else pictureTap = { e: p.e, at: now };
         };
         document.addEventListener('touchstart', e => {
-          if (e.touches.length === 1) pictureDown(e.target, e.touches[0]); else { letPictureGo(); onPicture = false; }
+          if (e.touches.length === 1) pictureDown(e.target, e.touches[0], e.timeStamp); else { letPictureGo(); onPicture = false; }
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', e => pictureMove(e.touches[0]), { passive: true, capture: true });
         document.addEventListener('touchend', e => pictureUp(e.timeStamp), true);
         document.addEventListener('touchcancel', letPictureGo, true);
         // A mouse or a trackpad touches nothing: its clicks come as these.
         const mouse = work => e => { if (e.pointerType === 'mouse' && e.isPrimary) work(e); };
-        document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e); else letPictureGo(); }), true);
+        document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e, e.timeStamp); else letPictureGo(); }), true);
         document.addEventListener('pointermove', mouse(pictureMove), true);
         document.addEventListener('pointerup', mouse(e => pictureUp(e.timeStamp)), true);
         document.addEventListener('pointercancel', mouse(letPictureGo), true);
@@ -5208,6 +5210,8 @@ struct BookWebView: UIViewRepresentable {
             case "held": model.heldMoved(words: Self.rect(body["rect"]), mark: Self.rect(body["mark"]))
             case "pictureTouch":
                 pictureTouched = Date()
+                // The tap before it was the first of two, however long this one stays down.
+                if (body["twice"] as? Bool) == true { pictureTap?.cancel() }
             case "picture":
                 guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String,
                       Date().timeIntervalSince(turnedOnPicture) > 0.55 else { return }

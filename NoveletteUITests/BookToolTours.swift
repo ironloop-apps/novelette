@@ -100,7 +100,8 @@ final class BookToolTours: ScreenshotTests {
         openBookPage()
         openReader()
         pick("book.ask", "Ask")
-        wait("ask.answer.0", 10).press(forDuration: 1.2)
+        // The last answer: on iPhone the one before it is behind the sheet's bar. Its first words, no link among them.
+        wait("ask.answer.1", 10).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 20)).press(forDuration: 1.2)
         let item = app.buttons["Select Text"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
@@ -344,7 +345,7 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertTrue(wait("ask.back", 15).exists, "another chapter is a look, with a way back")
         waitForBookPage("Part 1")
         showBookControls()
-        XCTAssertTrue(app.staticTexts["The Mapmaker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Just looking · The Mapmaker"].waitForExistence(timeout: 5), "the chapter's name, and that the page isn't kept")
         snap("six-42-previous-chapter")
         wait("ask.back").tap()
         waitForBookPage("Part 2")
@@ -502,9 +503,18 @@ final class BookToolTours: ScreenshotTests {
         wait("book.contents").tap()
         wait("contents.nav-2").tap()
         waitForBookPage("Part 3")
-        // Read on until the look has become the place.
-        for _ in 0..<12 where element("ask.back").exists { pageForward() }
-        XCTAssertFalse(element("ask.back").exists, "reading on makes Part 3 the place")
+        let looking = app.buttons.matching(NSPredicate(format: "identifier == 'ask.back' AND label == 'Back to Your Page'")).firstMatch
+        if pad {
+            // The part is over before enough of it is read to count, so it is said outright.
+            wait("ask.stay").tap()
+            XCTAssertTrue(looking.waitForNonExistence(timeout: 5), "Part 3 is the place")
+            pageForward()
+        } else {
+            // Read on until the look has become the place, and no further: past the last page is the end's card.
+            // A notice says so for a moment, and then the way back is to the part left.
+            for _ in 0..<12 where looking.exists { pageForward() }
+            XCTAssertEqual(wait("ask.back").label, "Back to Part 2", "reading on makes Part 3 the place")
+        }
         showBookControls()
         wait("book.settings").tap()
         wait("settings.mode")
@@ -513,7 +523,9 @@ final class BookToolTours: ScreenshotTests {
         area.swipeUp()
         let whole = app.switches["Whole book at once"]
         XCTAssertTrue(whole.waitForExistence(timeout: 5))
-        whole.tap()
+        bringClear(whole)
+        holdSwitchOff(whole)
+        XCTAssertEqual(whole.value as? String, "0", "the switch itself is off")
         closeReaderSettings()
         waitForBookPage("Part 3")
         let others = app.webViews.descendants(matching: .any)["Part 2"]
