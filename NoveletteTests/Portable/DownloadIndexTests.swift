@@ -33,4 +33,15 @@ final class DownloadIndexTests: XCTestCase {
         store.flush()
         XCTAssertTrue(OfflineStore(root: root).downloadIndex().isEmpty)
     }
+
+    func testASaveThatCouldNotBeWrittenSaysSo() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = OfflineStore(root: root)
+        XCTAssertTrue(store.trySaveChapter(chapter(1)))
+        XCTAssertEqual(store.chapter("c1")?.title, "Chapter 1")
+        // Where the write has nowhere to go, as on a disk that refuses it.
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("chapters"))
+        XCTAssertFalse(store.trySaveChapter(chapter(2)))
+        XCTAssertFalse(store.hasChapter("c2"))
+    }
 }

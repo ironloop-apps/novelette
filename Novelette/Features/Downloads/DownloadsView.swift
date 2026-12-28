@@ -77,6 +77,11 @@ struct DownloadsView: View {
                             }
                         }
                     }
+                    if app.downloads.storageFull {
+                        Label("This device is full. Downloads go on when there is room.", systemImage: "externaldrive.badge.exclamationmark")
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("downloads.full")
+                    }
                     if app.downloads.waiting {
                         Label("Waiting for a connection", systemImage: "wifi.slash").foregroundStyle(.secondary)
                             .accessibilityIdentifier("downloads.waiting")

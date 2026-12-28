@@ -99,12 +99,23 @@ final class AppModel {
         }
     }
 
-    private var finishQueue: FinishQueue { store.read(FinishQueue.self, key: "finish-queue") ?? FinishQueue() }
+    /// Kept in memory, which is the truth: the file is only its copy, and a write that fails
+    /// (a full disk) must not bring back what was sent.
+    @ObservationIgnored private var finishKept: FinishQueue?
+    private var finishQueue: FinishQueue {
+        if let finishKept { return finishKept }
+        let loaded = store.read(FinishQueue.self, key: "finish-queue") ?? FinishQueue()
+        finishKept = loaded
+        return loaded
+    }
     private func changeFinishQueue(_ change: (inout FinishQueue) -> Void) {
         var queue = finishQueue
         let before = queue
         change(&queue)
-        if queue != before { store.write(queue, key: "finish-queue") }
+        if queue != before {
+            finishKept = queue
+            store.write(queue, key: "finish-queue")
+        }
     }
 
     // MARK: Places read while the server was out of reach
@@ -208,6 +219,8 @@ final class AppModel {
                 guard FinishQueue.isRefused(error) else { return }
             }
             changeFinishQueue { $0.sent(id, finished) }
+            // Still there as it was: asking again would be the same request, for ever.
+            if finishQueue.wanted[id] == finished { return }
         }
     }
 

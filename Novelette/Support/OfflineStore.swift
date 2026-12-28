@@ -67,6 +67,16 @@ final class OfflineStore: @unchecked Sendable {
 
     func saveChapter(_ chapter: ChapterDetail) { write(chapter, folder: "chapters", key: chapter.id) }
 
+    /// Written before it returns, and whether it was: a download counts as downloaded only if it is
+    /// on the disk (a full one refuses).
+    func trySaveChapter(_ chapter: ChapterDetail) -> Bool {
+        let target = url("chapters", chapter.id)
+        return queue.sync { [encoder] in
+            guard let data = try? encoder.encode(chapter) else { return false }
+            do { try data.write(to: target, options: .atomic); return true } catch { return false }
+        }
+    }
+
     /// What is downloaded, per novel, without decoding every chapter file.
     struct DownloadEntry: Codable, Hashable {
         var chapterId: String

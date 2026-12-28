@@ -28,6 +28,9 @@ final class DownloadQueue {
     private(set) var failedIDs = Set<String>()
     /// The server can't be reached: the rest go on when it can.
     private(set) var waiting = false
+    /// A chapter couldn't be written: nothing goes on until the device has room, tried again at the next
+    /// start of the app, return to it, or Retry.
+    private(set) var storageFull = false
     /// Bumped after every completed chapter so views showing download badges refresh.
     private(set) var revision = 0
     @ObservationIgnored private var worker: Task<Void, Never>?
@@ -164,6 +167,7 @@ final class DownloadQueue {
         restore()
         outOfTime = false
         waiting = false
+        storageFull = false
         start()
         if pictureless.isEmpty { pictureless = store.read([String].self, key: "download-pictures") ?? [] }
         fetchPictures()
@@ -219,16 +223,18 @@ final class DownloadQueue {
     @ObservationIgnored private var draining = false
     @ObservationIgnored private var startAfterDraining = false
 
-    private func save(_ chapter: ChapterDetail, _ job: Job) {
-        store.saveChapter(chapter)
+    /// False when it couldn't be written: it is then not downloaded.
+    private func save(_ chapter: ChapterDetail, _ job: Job) -> Bool {
+        guard store.trySaveChapter(chapter) else { return false }
         downloaded.insert(chapter.id)
         store.recordDownload(.init(chapterId: job.id, novelId: job.novelId, novelTitle: job.novelTitle,
                                    chapterTitle: chapter.title, number: chapter.number))
         revision += 1
-        guard !ChapterPictures.sources(of: chapter).isEmpty else { return replaceOld(with: chapter.id) }
+        guard !ChapterPictures.sources(of: chapter).isEmpty else { replaceOld(with: chapter.id); return true }
         pictureless.append(chapter.id)
         store.write(pictureless, key: "download-pictures")
         fetchPictures()
+        return true
     }
 
     // MARK: Their pictures
@@ -312,7 +318,7 @@ final class DownloadQueue {
 
     private func start() {
         if draining { startAfterDraining = true; return }
-        guard worker == nil, !queue.isEmpty, !outOfTime, !waiting else { return }
+        guard worker == nil, !queue.isEmpty, !outOfTime, !waiting, !storageFull else { return }
         keepTime()
         worker = Task { [weak self] in
             await self?.run()
@@ -332,11 +338,12 @@ final class DownloadQueue {
             case .failed, .dropped: break
             case .later: try? await Task.sleep(nanoseconds: 3_000_000_000)
             case .wait: return waitForServer()
+            case .full: return
             }
         }
     }
 
-    private enum Outcome { case saved, failed, dropped, later, wait }
+    private enum Outcome { case saved, failed, dropped, later, wait, full }
 
     private func fetchNext() async -> Outcome {
         guard let api, !queue.isEmpty else { return .wait }
@@ -347,7 +354,13 @@ final class DownloadQueue {
             // Cancelled, or its novel's downloads deleted, while it was on its way.
             guard active?.id == job.id else { return .dropped }
             active = nil
-            save(chapter, job)
+            guard save(chapter, job) else {
+                // The job stays first in line, and the queue stops until there is room.
+                queue.insert(job, at: 0)
+                storageFull = true
+                persist()
+                return .full
+            }
             persistSoon()
             return .saved
         } catch {
