@@ -151,7 +151,11 @@ final class PushManager {
         self.defaults = defaults
         projectId = defaults.string(forKey: "push.projectId") ?? ""
         registeredToken = defaults.string(forKey: "push.token")
+        removing = defaults.string(forKey: "push.removing")
     }
+
+    /// A token turned off here that the server may still have: asked to forget it again until it has.
+    private var removing: String? { didSet { defaults.set(removing, forKey: "push.removing") } }
 
     var isRegistered: Bool { registeredToken != nil }
 
@@ -199,10 +203,30 @@ final class PushManager {
     func disable() async {
         // Turned off on purpose: the old app's setting must not turn them on again at launch.
         defaults.removeObject(forKey: "push.carryOver")
-        guard let token = registeredToken, let app else { return }
-        try? await app.api.unregisterDevice(token: token)
+        guard let token = registeredToken else { return }
+        removing = token
         registeredToken = nil
         status = "Push notifications are off."
+        await finishRemoval()
+    }
+
+    /// Tells the server to forget a token turned off. Tried again each time the app can reach it, until
+    /// the server has answered (or says it never knew the token).
+    func finishRemoval() async {
+        guard let token = removing, let app, app.credentials.isComplete else { return }
+        do { try await app.api.unregisterDevice(token: token); removing = nil } catch {
+            if FinishQueue.isRefused(error) { removing = nil }
+        }
+    }
+
+    /// The sign-in is about to be replaced by another server's: this device is taken off the old one while
+    /// its sign-in still works, and registers anew with the next.
+    func leaveServer(_ old: Credentials, transport: Transport) {
+        guard let token = registeredToken, old.isComplete else { return }
+        registeredToken = nil
+        status = ""
+        let gone = APIClient(transport: transport, credentials: old)
+        Task { try? await gone.unregisterDevice(token: token) }
     }
 
     func didReceiveAPNs(token: String) async {
@@ -228,6 +252,7 @@ final class PushManager {
             let expo = try JSONDecoder().decode(Reply.self, from: data).data.expoPushToken
             try await app.api.registerDevice(token: expo)
             registeredToken = expo
+            if removing == expo { removing = nil }
             defaults.removeObject(forKey: "push.carryOver")
             status = "Registered for new-chapter alerts."
         } catch {

@@ -396,6 +396,7 @@ final class AppModel {
         await outbox.drain(using: api)
         await sendFinished()
         await sendPlaces()
+        await push.finishRemoval()
     }
 
     @ObservationIgnored private var connection: ConnectionWatch?
@@ -838,6 +839,7 @@ final class AppModel {
                 defaults.removeObject(forKey: "push.carryOver")
             }
         }
+        if changedServer, !isUITesting { push.leaveServer(credentials, transport: URLSessionTransport()) }
         credentials = normalised
         if changedServer {
             // Another server's library, positions and downloads must never leak into this one.
@@ -849,7 +851,8 @@ final class AppModel {
             library = []; categories = []; progress = [:]; libraryLoaded = false
             publications = []; publicationsLoaded = false; publicationsFetchedAt = nil; libraryFetchedAt = nil
             novelPages = [:]
-            keptNovels = []; keptSeen = [:]
+            keptNovels = []; keptSeen = [:]; keptUnread = false
+            finishKept = nil
             sourceChecks = [:]
             ai.reset()
             savedSync.reset()
