@@ -266,12 +266,16 @@ final class LibraryViewController: UIViewController {
         let search = DiscoverSearch()
         let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(search: search, open: { [weak navigation] book in
             navigation?.presentSheet(DiscoverBookSheet(book: book))
+        }, openAny: { [weak navigation] book in
+            guard let navigation else { return }
+            // One that is here opens as itself.
+            if let mine = navigation.app.owned(book) { navigation.push(.book(mine)) } else { navigation.presentSheet(PoolBookSheet(book: book, like: false)) }
         })))
         page.navigationItem.largeTitleDisplayMode = .never
         let field = UISearchController(searchResultsController: nil)
         field.searchResultsUpdater = search
         field.obscuresBackgroundDuringPresentation = false
-        field.searchBar.placeholder = "Title or Author"
+        field.searchBar.placeholder = "Title, Author, or What It's About"
         page.navigationItem.searchController = field
         // Shown from the start, as in Apple's list pages; hidden until pulled, it went unseen.
         page.navigationItem.hidesSearchBarWhenScrolling = false

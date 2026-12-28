@@ -515,6 +515,7 @@ struct BookDetailView: View {
         case .ask: showAsk = true
         case .afterword: showAfterword = true
         case .theories, .timeline, .world: tool = BookTool(action)
+        case .similar: router?.push(.similar(book))
         // The reader's (BookActions leaves it out here).
         case .explanation: break
         case .finish:
@@ -4488,7 +4489,7 @@ struct BookReaderView: View {
         case .cancelOffline: app.books.cancel(model.book.id)
         case .removeOffline: app.books.remove(model.book.id)
         // The book's page has these (BookActions leaves them out here).
-        case .read, .unfinish, .startOver: break
+        case .read, .unfinish, .startOver, .similar: break
         }
     }
 

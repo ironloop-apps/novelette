@@ -17,12 +17,18 @@ struct DiscoverAllView: View {
     @Environment(AppModel.self) private var app
     let search: DiscoverSearch
     let open: (DiscoverBook) -> Void
+    let openAny: (PoolBook) -> Void
+    @State private var everywhere = PoolSearchSession()
+    @State private var tries = 0
     @State private var pool: [DiscoverBook] = []
     @State private var loaded = false
     @State private var failed = false
     @State private var source: String?
     @State private var tag: String?
     private var query: String { search.text }
+
+    /// Words to search all books for; a filter alone is only for this list.
+    private var searchesAll: Bool { source == nil && tag == nil && PoolLogic.query(query) != nil }
 
     private var filtering: Bool { source != nil || tag != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -42,6 +48,8 @@ struct DiscoverAllView: View {
                 DiscoverIdeas(sections: sections, rest: rest, attribution: attribution(picks)) { book, note, whole in
                     row(book, note: note, whole: whole)
                 }
+            } else if searchesAll {
+                found(rest)
             } else if app.roomy {
                 // In columns too: one long row to a book left most of an iPad's width empty.
                 DiscoverIdeas(sections: filtering || picks.isEmpty ? [] : [DiscoverSection(id: "picks", title: "Top Picks", groups: [.init(idea: nil, books: picks)])],
@@ -55,7 +63,9 @@ struct DiscoverAllView: View {
         }
         .accessibilityIdentifier("discover.all")
         .overlay {
-            if !loaded && pool.isEmpty {
+            if searchesAll {
+                EmptyView()
+            } else if !loaded && pool.isEmpty {
                 ProgressView()
             } else if filtering && rest.isEmpty {
                 if query.isEmpty {
@@ -85,6 +95,28 @@ struct DiscoverAllView: View {
         // A new list came in while this page was open: the picks change by themselves, the rest here.
         .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
+        .task(id: "\(tries) \(query)") { await everywhere.search(query, api: app.api) }
+    }
+
+    /// While searching: what is among the suggestions first, then all books.
+    private func found(_ rest: [DiscoverBook]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                if !rest.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("You Might Like").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 28, alignment: .topLeading)], alignment: .leading, spacing: 20) {
+                            ForEach(rest, id: \.hardcoverId) { book in row(book, note: note(book), whole: book.reason != nil) }
+                        }
+                    }
+                }
+                PoolSearchResults(session: everywhere, open: openAny) { tries += 1 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ShelfMetrics.margin)
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.immediately)
     }
 
     /// Without named ideas, and for what a filter finds: one plain list.

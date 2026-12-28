@@ -175,6 +175,17 @@ struct SampleTransport: Transport {
             return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.nextBooks()])
         case path == "/api/v1/recommendations/discover":
             return ok(["generatedAt": Sample.iso(hoursAgo: 6), "items": SampleExtras.discover()])
+        case path == "/api/v1/books/search":
+            let words = (q["q"] ?? "").lowercased()
+            if words.contains("broken") { return json(500, J()) }
+            if words.contains("nowhere") { return ok(["meaning": true, "items": [J]()]) }
+            return ok(["meaning": true, "poolDate": "2026-12-27", "items": SamplePool.books])
+        case path.hasPrefix("/api/v1/books/pool/"):
+            let id = path.split(separator: "/").last.map(String.init) ?? ""
+            guard let page = SamplePool.page(id) else { return json(404, J()) }
+            return ok(page)
+        case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/similar"):
+            return ok(SamplePool.similar())
         case path == "/api/v1/catalog/books":
             let items = SampleExtras.catalog()
             return ok(["items": items, "total": items.count])

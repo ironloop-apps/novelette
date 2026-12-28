@@ -19,7 +19,8 @@ final class BookActionsTests: XCTestCase {
         facts.timelineReady = true
         facts.inSeries = true
         let sections = BookActions.sections(facts)
-        XCTAssertEqual(sections.map(\.group), [.reading, .understand, .book])
+        XCTAssertEqual(sections.map(\.group), [.reading, .understand, .more, .book])
+        XCTAssertEqual(actions(facts, .more), [.similar])
         XCTAssertEqual(actions(facts, .reading), [.read, .goTo, .find])
         XCTAssertEqual(actions(facts, .understand),
                        [.catchUp, .who, .timeline, .ask, .theories],
@@ -71,6 +72,14 @@ final class BookActionsTests: XCTestCase {
         XCTAssertFalse(actions(reader, .understand).contains(.afterword))
         reader.atEnd = true
         XCTAssertTrue(actions(reader, .understand).contains(.afterword), "turned past the last page")
+    }
+
+    func testMoreLikeThisIsOnThePageAndInItsStripAtTheEnd() {
+        XCTAssertEqual(actions(page(started: false), .more), [.similar], "of an unopened book too")
+        XCTAssertFalse(BookActions.strip(page()).contains(.similar), "not while it is being read")
+        XCTAssertEqual(BookActions.strip(page(finished: true)).last, .similar)
+        XCTAssertEqual(actions(page(ai: [.who]), .more), [], "it goes with Recommendations")
+        XCTAssertEqual(actions(BookActionFacts(context: .reader, ai: allAI), .more), [])
     }
 
     func testTheReaderHasTheSameMenuForItsOwnPlace() {

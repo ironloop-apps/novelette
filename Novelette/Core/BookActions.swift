@@ -13,6 +13,8 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
     case read, goTo, find
     // Understand (AI)
     case catchUp, who, castMap, timeline, world, ask, explanation, theories, afterword
+    // Other books (AI)
+    case similar
     // Book
     case finish, unfinish, startOver
     case download, updateOffline, retryOffline, cancelOffline, removeOffline
@@ -31,6 +33,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .explanation: return [.explain]
         case .theories: return [.theories]
         case .afterword: return [.afterword, .clues]
+        case .similar: return [.recommendations]
         default: return []
         }
     }
@@ -58,6 +61,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .explanation: return "Explanation"
         case .theories: return "My Theories"
         case .afterword: return "After the Last Page"
+        case .similar: return "More Like This"
         case .finish: return "Mark as Finished"
         case .unfinish: return "Undo Finished"
         case .startOver: return "Start From Beginning"
@@ -84,6 +88,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
         case .explanation: return "text.bubble"
         case .theories: return "lightbulb"
         case .afterword: return "text.book.closed"
+        case .similar: return "books.vertical"
         case .finish: return "checkmark.circle"
         case .unfinish: return "arrow.uturn.backward"
         case .startOver: return "arrow.counterclockwise"
@@ -100,7 +105,7 @@ enum BookAction: String, CaseIterable, Hashable, Identifiable {
 
 /// The menu's groups, in order.
 enum BookActionGroup: String, CaseIterable, Hashable {
-    case reading, understand, book
+    case reading, understand, more, book
 }
 
 struct BookActionSection: Equatable, Identifiable {
@@ -199,6 +204,7 @@ enum BookActions {
 
         return [BookActionSection(group: .reading, actions: reading),
                 BookActionSection(group: .understand, actions: understand),
+                BookActionSection(group: .more, actions: page && shows(.similar, facts) ? [.similar] : []),
                 BookActionSection(group: .book, actions: book)].filter { !$0.actions.isEmpty }
     }
 
@@ -211,7 +217,8 @@ enum BookActions {
         // What only an answer from the server says there is comes last, or it would push the others aside.
         let order: [BookAction] = facts.mapKnown ? [.catchUp, .who, .castMap, .ask, .theories, .timeline, .world] : [.catchUp, .who, .ask, .theories, .timeline, .castMap, .world]
         // The menu says that it is still being written; a button here would only promise.
-        return order.filter { shows($0, facts) && ($0 != .world || facts.world == .ready) }
+        // Read to its end, what to read after it is asked.
+        return (facts.finished ? order + [.similar] : order).filter { shows($0, facts) && ($0 != .world || facts.world == .ready) }
     }
 
     private static func isBegun(_ facts: BookActionFacts) -> Bool {

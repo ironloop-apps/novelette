@@ -567,6 +567,12 @@ final class APIClient: @unchecked Sendable {
     func catalogBooks(limit: Int = 200, offset: Int = 0) async throws -> [DiscoverBook] {
         try await get("/api/v1/catalog/books", query: ["limit": String(limit), "offset": offset > 0 ? String(offset) : nil], as: RecommendationList<DiscoverBook>.self).items ?? []
     }
+    /// Among all the novels the server knows of: a title, an author, or what it is about.
+    func searchBooks(_ words: String) async throws -> PoolSearch { try await get("/api/v1/books/search", query: ["q": words, "limit": "20"]) }
+    /// One of them, looked up on Hardcover.
+    func poolBook(_ id: String) async throws -> PoolBook { try await get("/api/v1/books/pool/\(esc(id))") }
+    /// The ones like a book of the library; the first time, why each fits is written after it is asked for.
+    func similarBooks(_ publication: String) async throws -> SimilarBooks { try await get("/api/v1/publications/\(esc(publication))/similar") }
     /// Hardcover's books by words: a title, or a series and its author.
     func hardcoverBooks(_ words: String) async throws -> [HardcoverHit] {
         struct Found: Codable { var results: [HardcoverHit]? }

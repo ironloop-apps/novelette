@@ -762,6 +762,10 @@ struct DiscoverBookSheet: View {
     var open: ((Publication) -> Void)? = nil
     /// For a volume opened without asking: to the other books it could be.
     var others: (() -> Void)? = nil
+    /// From all books: still being looked up; why it can't be fetched; what the reader has of it already.
+    var looking = false
+    var cannotGet: String? = nil
+    var standing: String? = nil
     @State private var searching = false
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
@@ -770,7 +774,9 @@ struct DiscoverBookSheet: View {
 
     /// The request for this book, once Get has been tapped.
     private var request: GetRequest? { app.shelves.request(for: book) }
-    private var suggested: Bool { book.source != WantedVolume.source }
+    private var suggested: Bool { book.source != WantedVolume.source && book.number != nil }
+    /// Found by the reader, not picked for them.
+    private var found: Bool { book.source == PoolLogic.searchSource || book.source == PoolLogic.likeSource }
 
     var body: some View {
         NavigationStack {
@@ -795,9 +801,9 @@ struct DiscoverBookSheet: View {
                     Section {
                         Text(reason.capitalizedFirst).font(.body).accessibilityIdentifier("getsheet.reason")
                     } header: {
-                        Text("Why You Might Like It")
+                        Text(book.source == PoolLogic.likeSource ? "Why It's Like This Book" : "Why You Might Like It")
                     } footer: {
-                        Text(RecapLogic.modelName(book.model).map { "Picked by AI · \($0) from your Hardcover reading" } ?? "Picked by AI")
+                        Text(found ? "Written by AI" : RecapLogic.modelName(book.model).map { "Picked by AI · \($0) from your Hardcover reading" } ?? "Picked by AI")
                     }
                 }
                 if let tags = book.tags, !tags.isEmpty {
@@ -843,7 +849,7 @@ struct DiscoverBookSheet: View {
         .toolSheet(half: false)
         .onAppear {
             app.shelves.watching = true
-            if suggested { app.shelves.opened(discover: book.hardcoverId) }
+            if suggested, !found { app.shelves.opened(discover: book.hardcoverId) }
         }
         .onDisappear { app.shelves.watching = false }
         .accessibilityIdentifier("getsheet")
@@ -858,7 +864,16 @@ struct DiscoverBookSheet: View {
             Text(book.title).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             if let author = book.author { Text(author).font(.headline).foregroundStyle(.secondary) }
             Text(meta).font(.subheadline).foregroundStyle(.secondary)
-            getButton.padding(.top, 4)
+            if let standing {
+                Label(standing, systemImage: "checkmark.circle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
+                    .accessibilityIdentifier("getsheet.standing")
+            }
+            if let cannotGet {
+                Text(cannotGet).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("getsheet.cannot")
+            } else if standing?.hasPrefix("In Your Library") != true {
+                getButton.padding(.top, 4)
+            }
             if let error {
                 Text(error.message).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
                     .accessibilityIdentifier("getsheet.error")
@@ -877,12 +892,12 @@ struct DiscoverBookSheet: View {
         if request == nil {
             Button { Task { await search() } } label: {
                 Group {
-                    if searching { ProgressView() } else { Text("Get") }
+                    if searching || looking { ProgressView() } else { Text("Get") }
                 }
                 .frame(minWidth: 140).padding(.vertical, 4)
             }
             .glassProminentButton()
-            .disabled(searching)
+            .disabled(searching || looking)
             .accessibilityIdentifier("getsheet.get")
         }
     }

@@ -8,6 +8,8 @@ enum Route: Hashable {
     case genre(String, source: String = "")
     case book(Publication)
     case bookTag(String)
+    /// Books like this one that aren't here yet.
+    case similar(Publication)
     case downloads
     case connection
     case related(RelatedNovels)
@@ -84,6 +86,7 @@ func routeDestination(_ route: Route) -> some View {
     case .genre(let genre, let source): GenreView(genre: genre, initialSource: source)
     case .book(let book): BookDetailView(book: book).closesUnderTheFinger()
     case .bookTag(let tag): TaggedBooksView(tag: tag)
+    case .similar(let book): SimilarBooksView(book: book)
     case .downloads: DownloadsView()
     case .connection: ConnectionSettingsView()
     case .related(let r): RelatedNovelsPage(title: r.title, linked: r.linked, related: r.related, similar: r.similar)
