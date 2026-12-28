@@ -32,6 +32,8 @@ final class FinishQueueTests: XCTestCase {
     func testOnlyAServerOutOfReachIsWaitedFor() {
         XCTAssertTrue(FinishQueue.shouldWait(URLError(.notConnectedToInternet)))
         XCTAssertTrue(FinishQueue.shouldWait(APIError.status(503)))
+        for code in [520, 522, 524, 530] { XCTAssertTrue(FinishQueue.shouldWait(APIError.status(code)), "Cloudflare \(code): the server is away") }
+        XCTAssertFalse(FinishQueue.shouldWait(APIError.status(531)))
         XCTAssertFalse(FinishQueue.shouldWait(URLError(.cancelled)))
         XCTAssertFalse(FinishQueue.shouldWait(APIError.status(404)))
     }

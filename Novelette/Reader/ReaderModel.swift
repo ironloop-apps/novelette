@@ -490,7 +490,7 @@ final class ReaderModel {
             let fresh: ChapterDetail?
             do { fresh = try await app.api.openedChapter(id, etag: held?.etag, title: title) } catch {
                 // Told once there is a connection again.
-                if (error as? APIError)?.isOffline == true { app.outbox.opened(id, novel: novel, etag: held?.etag, title: title) }
+                if FinishQueue.shouldWait(error) { app.outbox.opened(id, novel: novel, etag: held?.etag, title: title) }
                 return
             }
             guard let fresh else { return }

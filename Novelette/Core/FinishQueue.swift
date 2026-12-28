@@ -31,11 +31,12 @@ struct FinishQueue: Codable, Equatable {
         return (400..<500).contains(code) && ![401, 403, 408, 429].contains(code)
     }
 
-    /// Whether a failure means "later" rather than "no": out of reach, or the server restarting.
+    /// Whether a failure means "later" rather than "no": out of reach, or the server restarting or away.
     static func shouldWait(_ error: Error) -> Bool {
         if let error = error as? URLError { return error.code != .cancelled }
         switch error as? APIError {
-        case .status(let code): return code == 502 || code == 503 || code == 504
+        // 520 to 530: Cloudflare's own, for an origin that is away, slow or unreachable.
+        case .status(let code): return code == 502 || code == 503 || code == 504 || (520...530).contains(code)
         case .network: return true
         default: return false
         }
