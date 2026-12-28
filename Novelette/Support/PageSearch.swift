@@ -23,9 +23,16 @@ final class PageSearch {
 
     /// The page that came last: one pushed over another shows, and its own going brings that one back. A page
     /// of another tab isn't always told that it went, and ⌘F would open a search nobody sees.
-    var current: Entry? { pages.last { $0.mark.view?.window != nil }?.entry }
+    var current: Entry? { onShow?.entry }
+
+    /// Lies in that page.
+    var currentView: UIView? { onShow?.mark.view }
+
+    private var onShow: (id: UUID, entry: Entry, mark: Mark)? { pages.last { $0.mark.view?.window != nil } }
 
     func put(_ id: UUID, _ entry: Entry, at mark: Mark) {
+        // Pages that are gone and were never told so.
+        pages.removeAll { $0.id != id && $0.mark.view == nil }
         if let i = pages.firstIndex(where: { $0.id == id }) { pages[i].entry = entry } else { pages.append((id, entry, mark)) }
     }
 

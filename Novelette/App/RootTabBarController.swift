@@ -241,7 +241,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     @objc private func escape() {
         if let search = PageSearch.shared.current, search.isOpen {
             search.set(false)
-            if !search.ownField, let unfolded = pageSearch, unfolded.isActive { unfolded.isActive = false }
+            if !search.ownField, let unfolded = markedSearch, unfolded.isActive { unfolded.isActive = false }
             return
         }
         if let search = pageSearch, search.isActive { search.isActive = false; return }
@@ -273,13 +273,24 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         search.set(true)
         guard !search.ownField else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, self.presentedViewController == nil, PageSearch.shared.current?.title == search.title,
+            guard let self, !LockCover.shared.isShown, self.presentedViewController == nil, PageSearch.shared.current?.title == search.title,
                   !(UIResponder.first is UISearchTextField) else { return }
-            guard let folded = self.pageSearch else { return PerfProbe.shared.key("no search controller") }
+            guard let folded = self.markedSearch else { return PerfProbe.shared.key("no search controller") }
             PerfProbe.shared.key("unfolds, was active: \(folded.isActive)")
             folded.isActive = true
-            DispatchQueue.main.async { folded.searchBar.becomeFirstResponder() }
+            DispatchQueue.main.async { if !LockCover.shared.isShown { folded.searchBar.becomeFirstResponder() } }
         }
+    }
+
+    /// The search controller of the page that `PageSearch` has, and of no other: Settings on an iPad shows two.
+    private var markedSearch: UISearchController? {
+        guard let shown, let mark = PageSearch.shared.currentView else { return nil }
+        return Self.navigationControllers(in: shown).compactMap(\.topViewController)
+            .last { page in
+                guard page.navigationItem.searchController != nil, let view = page.viewIfLoaded else { return false }
+                return mark.isDescendant(of: view)
+            }?
+            .navigationItem.searchController
     }
 
     /// ⌘F as the system's own Find (see AppDelegate): the search of whatever is in front.

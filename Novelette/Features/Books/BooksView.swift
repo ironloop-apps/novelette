@@ -1173,7 +1173,7 @@ final class BookReaderModel {
     func stepFound(_ direction: Int) {
         guard let to = FindSteps(at: find?.at, count: find?.results.count ?? 0)?.result(direction) else { return }
         // The button took no keys, but the card the passage was picked in did: the next step may be a key's.
-        if !keysTaken { focusPage?() }
+        if !keysTaken, !(UIResponder.first is UITextField) { focusPage?() }
         openFound(to)
     }
 
