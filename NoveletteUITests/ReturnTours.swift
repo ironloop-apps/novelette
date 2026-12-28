@@ -120,14 +120,16 @@ final class ReturnTours: ScreenshotTests {
         openFirstNovel()
         sleep(2)
         stands(["novel.cover", "novel.title", "novel.read", "novel.description"], "novel-\(name)")
-        app.navigationBars.buttons.firstMatch.tap()
-        sleep(1)
+        // With the sidebar open the first button up there is the sidebar's own.
+        let back = app.navigationBars.buttons.matching(identifier: "BackButton").firstMatch
+        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(element("novel.title").waitForNonExistence(timeout: 5), "back in the Library")
         books()
         stands(["library.shelf", "shelf.continue"], "books-\(name)")
         scrollTo("book.b-1").tap()
         wait("bookdetail.title")
         sleep(2)
-        stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read", "bookdetail.description"], "book-\(name)")
+        stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read"] + (pad ? ["bookdetail.description"] : []), "book-\(name)")
         XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
     }
 
