@@ -207,7 +207,9 @@ final class MainStacks: @unchecked Sendable {
             for _ in 0..<75 {
                 usleep(4000)
                 var n = 0
+                defer { _ = n }
                 guard thread_suspend(main) == KERN_SUCCESS else { continue }
+#if arch(arm64)
                 var state = arm_thread_state64_t()
                 var size = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
                 let ok = withUnsafeMutablePointer(to: &state) { p in
@@ -224,6 +226,7 @@ final class MainStacks: @unchecked Sendable {
                         fp = up
                     }
                 }
+#endif
                 thread_resume(main)
                 let stack = (0..<n).map { buffer[$0] }
                 lock.lock(); stacks.append(stack); lock.unlock()
