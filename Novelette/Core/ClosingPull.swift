@@ -10,8 +10,11 @@ enum ClosingPull {
     /// Let go: far enough, or on its way fast. Pushed back up again, it stays.
     static func closes(moved: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {
         guard moved > 24, velocity > -100 else { return false }
-        return moved > max(height * 0.18, 100) || velocity > 700
+        return moved > max(height * 0.18, 100) || flicked(velocity)
     }
+
+    /// Fast enough to mean it, also where the page had been put back already.
+    static func flicked(_ velocity: CGFloat) -> Bool { velocity > 700 }
 
     /// Where a list stands at its top, a point of rounding aside.
     static func atTop(offset: CGFloat, inset: CGFloat) -> Bool { offset <= 1 - inset }
