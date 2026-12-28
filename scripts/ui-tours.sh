@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 BUILD_NUMBER=$1
-TOURS="${TOURS:-iphone:ReaderCloseTours ipad:ReaderCloseTours ipad:SheetTours ipad:PadLayoutTours iphone:ListTours ipad:ListTours iphone:PeopleTours ipad:PeopleTours iphone:MomentTours ipad:MomentTours iphone:BookAIFeatureTours ipad:BookAIFeatureTours iphone:BookToolTours ipad:BookToolTours iphone:NotebookTours ipad:NotebookTours iphone:NovelEveningTours ipad:NovelEveningTours iphone:NovelDailyTours ipad:NovelDailyTours iphone:BookAITours iphone:ReaderTours iphone:LibraryTours iphone:NovelTours iphone:AppTours}"
+TOURS="${TOURS:-iphone:ReaderCloseTours ipad:ReaderCloseTours ipad:SheetTours ipad:PadLayoutTours ipad11:PadLayoutTours ipad11:ReturnTours iphone:ReturnTours iphone:ListTours ipad:ListTours iphone:PeopleTours ipad:PeopleTours iphone:MomentTours ipad:MomentTours iphone:BookAIFeatureTours ipad:BookAIFeatureTours iphone:BookToolTours ipad:BookToolTours iphone:NotebookTours ipad:NotebookTours iphone:NovelEveningTours ipad:NovelEveningTours iphone:NovelDailyTours ipad:NovelDailyTours iphone:BookAITours iphone:ReaderTours iphone:LibraryTours iphone:NovelTours iphone:AppTours}"
 DD="$PWD/build/tours-dd"
 mkdir -p build/tours
 
@@ -23,7 +23,7 @@ echo "::endgroup::"
 failed=""
 for entry in $TOURS; do
   device=${entry%%:*}; tour=${entry#*:}
-  name=${tour//\//-}; [ "$device" = ipad ] && name="$tour-ipad"
+  name=${tour//\//-}; [ "$device" != iphone ] && name="$tour-$device"
   out="build/tours/$name"; mkdir -p "$out"
   echo "::group::$name"
   if ! udid=$(DEVICE=$device scripts/pick-sim.sh) || [ -z "$udid" ]; then
