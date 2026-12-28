@@ -81,11 +81,17 @@ final class TheorySession {
     }
 
     func edit(_ theory: BookTheory, to text: String) async {
-        guard let text = TheoryLogic.validate(text), text != theory.text, let i = items.firstIndex(where: { $0.id == theory.id }) else { return }
-        if theory.isLocal { items[i].text = text; return }
+        guard let text = TheoryLogic.validate(text), text != theory.text, let i = items.firstIndex(where: { $0.id == theory.id }) else {
+            edits[theory.id] = nil
+            return
+        }
+        if theory.isLocal { items[i].text = text; edits[theory.id] = nil; return }
+        // The new text is kept for the editor until the server has accepted it.
+        edits[theory.id] = text
         do {
             let changed = try await api.editTheory(id: theory.id, text: text)
             if let i = items.firstIndex(where: { $0.id == theory.id }) { items[i] = changed }
+            edits[theory.id] = nil
             error = nil
         } catch {
             self.error = TheoryLogic.message(for: (error as? APIError) ?? .status(500))
@@ -373,6 +379,8 @@ private struct TheoryEditor: View {
     /// Typed before and neither saved nor cancelled.
     @Binding var kept: String?
     @State private var decided = false
+    /// Saved: the session keeps the text until the server has it.
+    @State private var saved = false
     @State private var text = ""
     @FocusState private var typing: Bool
 
@@ -391,7 +399,7 @@ private struct TheoryEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { decided = true; dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { decided = true; save(text); dismiss() }
+                    Button("Save") { decided = true; saved = true; save(text); dismiss() }
                         .disabled(TheoryLogic.validate(text) == nil)
                         .accessibilityIdentifier("theory.edit.save")
                 }
@@ -400,7 +408,7 @@ private struct TheoryEditor: View {
         }
         .smallSheet()
         // Dragged away, or closed by a tap beside it: what was typed is there again the next time.
-        .onDisappear { kept = decided || text == theory.text ? nil : text }
+        .onDisappear { if !saved { kept = decided || text == theory.text ? nil : text } }
     }
 }
 
