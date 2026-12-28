@@ -195,6 +195,17 @@ enum WordbankSyncLogic {
         }
     }
 
+    /// How many ids one question about words by id carries.
+    static let askBatch = 100
+
+    /// Words sent to the server that have no answer here yet, in batches to ask for by id. The list comes
+    /// newest first and at most 500 at a time, and then goes on from the newest: the older words' answers
+    /// on a device with more of them than that never come that way.
+    static func unanswered(_ ids: [String], state: WordbankSyncState) -> [[String]] {
+        let due = ids.filter { state.sent[$0] != nil && state.remote[$0] == nil }
+        return stride(from: 0, to: due.count, by: askBatch).map { Array(due[$0..<min($0 + askBatch, due.count)]) }
+    }
+
     enum Display: Equatable { case ready(WordEnrichment), pending, failed, notSynced }
 
     static func display(_ id: String, state: WordbankSyncState) -> Display {

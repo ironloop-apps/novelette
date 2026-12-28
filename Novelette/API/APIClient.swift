@@ -548,6 +548,10 @@ final class APIClient: @unchecked Sendable {
     func syncedWords(since: String?, limit: Int = 500) async throws -> [RemoteWord] {
         try await get("/api/v1/wordbank/words", query: ["since": since, "limit": String(limit)], as: RecommendationList<RemoteWord>.self).items ?? []
     }
+    /// The answers for these words, whatever their age (the server takes the ids as a list).
+    func syncedWords(ids: [String]) async throws -> [RemoteWord] {
+        try await get("/api/v1/wordbank/words", query: ["ids": ids.joined(separator: ","), "limit": "500"], as: RecommendationList<RemoteWord>.self).items ?? []
+    }
     func deleteSyncedWord(_ id: String) async throws { try await raw("DELETE", "/api/v1/wordbank/words/\(esc(id))") }
 
     // Shelves

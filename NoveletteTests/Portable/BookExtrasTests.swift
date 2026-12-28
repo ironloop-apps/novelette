@@ -61,6 +61,25 @@ final class BookExtrasTests: XCTestCase {
         SyncWord(id: id, word: w, sentence: sentence)
     }
 
+    func testOlderWordsWithoutAnAnswerAreAskedForByIdInBatches() {
+        var state = WordbankSyncState()
+        let words = (1...250).map { word("w\($0)", "word\($0)") }
+        WordbankSyncLogic.markSent(Array(words.dropLast(10)), in: &state)
+        // The newest 500 came by date: these have their answers.
+        let answered = [RemoteWord(id: "w1", status: "ready", updatedAt: "2026-01-01T00:00:00Z"), RemoteWord(id: "w2", status: "pending", updatedAt: "2026-01-01T00:00:00Z")]
+        WordbankSyncLogic.merge(answered, into: &state, known: Set(words.map(\.id)))
+        let ids = words.map(\.id)
+        let asked = WordbankSyncLogic.unanswered(ids, state: state)
+        XCTAssertEqual(asked.map(\.count), [100, 100, 38], "240 sent, two answered; the ten never sent aren't asked for")
+        XCTAssertFalse(asked.joined().contains("w1"))
+        XCTAssertFalse(asked.joined().contains("w245"))
+        XCTAssertTrue(WordbankSyncLogic.unanswered(["w1", "w2"], state: state).isEmpty)
+        // Their answers fold in.
+        WordbankSyncLogic.merge([RemoteWord(id: "w3", status: "ready", updatedAt: "2025-01-01T00:00:00Z")], into: &state, known: Set(ids))
+        XCTAssertNotNil(state.remote["w3"])
+        XCTAssertEqual(state.since, "2026-01-01T00:00:00Z", "an older answer doesn't move the boundary back")
+    }
+
     func testOnlyNewAndEditedWordsGoUp() {
         var state = WordbankSyncState()
         let words = [word("1", "susurrus"), word("2", "petrichor")]

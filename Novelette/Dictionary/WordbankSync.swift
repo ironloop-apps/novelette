@@ -98,6 +98,11 @@ final class WordbankSync {
             // A full page means more may follow; stop if the boundary didn't move.
             if items.count < 500 || state.since == before { break }
         }
+        // The older words, whose answers the pages by date never reach.
+        for ids in WordbankSyncLogic.unanswered(wordbank.words.map(\.id.uuidString), state: state) {
+            guard let items = try? await api.syncedWords(ids: ids) else { break }
+            WordbankSyncLogic.merge(items, into: &state, known: known)
+        }
         save()
     }
 
