@@ -349,6 +349,10 @@ final class OfflineStore: @unchecked Sendable {
         }
     }
 
+    /// Every chapter with a saved position, from one directory listing.
+    /// After what is still being written, as a read would be.
+    func savedPositionIDs() -> Set<String> { queue.sync { Set(keys(in: "positions").map(\.key)) } }
+
     func position(chapter id: String) -> Position? { read(Position.self, folder: "positions", key: id) }
     func setPosition(_ position: Position, chapter id: String) { write(position, folder: "positions", key: id) }
 }

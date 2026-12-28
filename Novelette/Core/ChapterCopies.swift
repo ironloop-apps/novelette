@@ -48,7 +48,8 @@ extension OfflineStore {
 
         let candidatePosIds = Set(oldList.map(\.id)).union(novelEntries.map(\.chapterId)).union(list.map(\.id))
         var existingPos: [String: Position] = [:]
-        for id in candidatePosIds {
+        // The folder is listed once; only places that exist are read.
+        for id in candidatePosIds.intersection(savedPositionIDs()) {
             if let pos = position(chapter: id) { existingPos[id] = pos }
         }
 

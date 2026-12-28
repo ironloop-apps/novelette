@@ -160,4 +160,10 @@ final class ChapterCopiesTests: XCTestCase {
         XCTAssertEqual(store.position(chapter: "c2")?.title, "Chapter 1")
         XCTAssertNil(store.position(chapter: "c3"), "not kept for another chapter after shift")
     }
+
+    func testSavedPositionsAreListedOnce() {
+        let store = store()
+        store.setPosition(.init(offset: 1, fraction: 0.1), chapter: "c9")
+        XCTAssertEqual(store.savedPositionIDs(), ["c2", "c9"], "the ones just written too")
+    }
 }
