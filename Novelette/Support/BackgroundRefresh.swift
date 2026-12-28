@@ -72,8 +72,25 @@ enum BackgroundRefresh {
     private static func handle(_ task: BGAppRefreshTask) {
         schedule()
         let work = Task { @MainActor in await run() }
-        task.expirationHandler = { work.cancel() }
-        Task { @MainActor in task.setTaskCompleted(success: await work.value) }
+        let ending = Ending(task)
+        // Time is up: the work is stopped and the task completed here, not when the work gets round to it.
+        task.expirationHandler = {
+            work.cancel()
+            DispatchQueue.main.async { MainActor.assumeIsolated { ending.complete(success: false) } }
+        }
+        Task { @MainActor in ending.complete(success: await work.value) }
+    }
+
+    /// Completes a task once, whichever of the work and the system's expiry gets there first.
+    @MainActor private final class Ending {
+        private let task: BGAppRefreshTask
+        private var done = false
+        init(_ task: BGAppRefreshTask) { self.task = task }
+        func complete(success: Bool) {
+            guard !done else { return }
+            done = true
+            task.setTaskCompleted(success: success)
+        }
     }
 
     /// One pass. Only a fully successful library fetch stamps the last-run time.
@@ -88,8 +105,10 @@ enum BackgroundRefresh {
             async let lib = api.library()
             async let cats = api.categories()
             async let prog = api.readingProgress()
-            let snapshot = AppModel.LibrarySnapshot(library: try await lib, categories: (try? await cats) ?? [],
-                                                    progress: (try? await prog) ?? [])
+            // What couldn't be fetched this time stays as it was kept, not written as empty.
+            let kept = store.read(AppModel.LibrarySnapshot.self, key: "library")
+            let snapshot = AppModel.LibrarySnapshot(library: try await lib, categories: (try? await cats) ?? kept?.categories ?? [],
+                                                    progress: (try? await prog) ?? kept?.progress ?? [])
             guard !Task.isCancelled else { return false }
             store.write(snapshot, key: "library")
             if preferences.backgroundDownloads, onWiFi {
