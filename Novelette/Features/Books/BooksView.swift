@@ -3918,10 +3918,13 @@ struct BookReaderView: View {
         } else if let model, model.visiting || (model.wayBack != nil && model.notice == nil), model.ai?.endOffer != true {
             // Before the other cards: it is what says this page isn't being kept.
             AskReturnPill(back: model.canReturn || model.wayBack != nil ? { model.returnFromVisit() } : nil, stay: { model.stayHere() },
-                          compact: model.visitTurned || !model.visiting, backTitle: model.backTitle,
+                          compact: model.visitTurned || !model.visiting, backTitle: model.backTitle, inMargin: app.reader.mode == .paged,
                           found: wide ? model.found : nil, step: { model.stepFound($0) })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            if model.visiting, !model.visitTurned, model.canReturn || model.wayBack != nil, app.reader.mode == .paged, !controlsShown {
+                JustLooking(palette: palette)
+            }
         } else if let notice = model?.notice {
             PageNotice(text: notice).readerPanelScheme(palette).transition(.opacity)
         } else if model?.isShown == true, let ai = model?.ai, let card = ai.card {

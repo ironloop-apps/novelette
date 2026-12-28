@@ -682,6 +682,22 @@ struct AskAnswerBanner: View {
     }
 }
 
+/// Over the text of a page with margins, where only the controls' bar is otherwise.
+struct JustLooking: View {
+    static let words = "Just looking · your place is kept"
+    let palette: ReaderPalette
+
+    var body: some View {
+        Text(Self.words)
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(palette.secondary))
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("ask.looking")
+            .transition(.opacity)
+    }
+}
+
 /// Shown while the page is somewhere the reader only came to look (a citation, a search result,
 /// a saved word, a note): back to their own page, or read on from here.
 struct AskReturnPill: View {
@@ -694,6 +710,9 @@ struct AskReturnPill: View {
     /// Over a chapter's page, whose number stands in the middle of the margin under the text: the
     /// buttons stand on either side of it, no higher than that margin.
     var besideNumber = false
+    /// The page has margins: the buttons keep to the one under the text from the start, and what they are
+    /// about is said in the one over it (`JustLooking`), so that neither lies on what was looked up.
+    var inMargin = false
     /// The page is one of several found: the others are a tap away, on iPad.
     var found: FindSteps? = nil
     var step: (Int) -> Void = { _ in }
@@ -754,10 +773,11 @@ struct AskReturnPill: View {
     }
 
     private var over: some View {
-        VStack(spacing: 0) {
+        let low = compact || inMargin
+        return VStack(spacing: 0) {
             Spacer(minLength: 0)
-            if back != nil, !compact {
-                Text("Just looking · your place is kept")
+            if back != nil, !low {
+                Text(JustLooking.words)
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .glassSurface(in: Capsule())
@@ -767,7 +787,7 @@ struct AskReturnPill: View {
             Group {
                 if !size.isAccessibilitySize {
                     HStack(spacing: 8) { both }
-                } else if compact {
+                } else if low {
                     // In the page's margin, which is as high as it is at any text size.
                     HStack(spacing: 8) { both }.dynamicTypeSize(.xLarge)
                 } else {
@@ -779,7 +799,7 @@ struct AskReturnPill: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, compact ? 0 : 16)
+            .padding(.bottom, low ? 0 : 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

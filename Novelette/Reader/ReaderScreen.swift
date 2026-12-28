@@ -130,12 +130,7 @@ struct ReaderScreen: View {
             }
             // Over the chapter's name at the top, where a page has room; the bar takes it with the controls.
             if model.look != nil, !model.lookMoved, model.shownMode == .paged, !controlsShown {
-                Text("Just looking · your place is kept")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(palette.secondary))
-                    .padding(.top, 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .accessibilityIdentifier("ask.looking")
-                    .transition(.opacity)
+                JustLooking(palette: palette)
             }
             if let trouble = model.trouble { ReaderTrouble(model: model, trouble: trouble).readerPanelScheme(palette) }
             if let text = model.waitingText { ReaderWaiting(text: text).readerPanelScheme(palette) }
