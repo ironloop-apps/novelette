@@ -1,0 +1,138 @@
+import XCTest
+
+/// Away from the app and back: every page stands as it did, and a book's and a novel's page still close under
+/// the finger, dragged down or to the right, from wherever they were opened.
+final class ReturnTours: ScreenshotTests {
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        super.tearDown()
+    }
+
+    private func away() {
+        XCUIDevice.shared.press(.home)
+        // Long enough for the pictures of the app switcher, taken upright and on its side.
+        sleep(4)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        sleep(2)
+    }
+
+    private func say(_ what: String) { print("TOUR \(String(format: "%.2f", Date().timeIntervalSince1970)) \(what)") }
+
+    private func drag(_ from: CGVector, _ to: CGVector, slow: Bool, hold: TimeInterval = 0) {
+        app.coordinate(withNormalizedOffset: from)
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to),
+                   withVelocity: slow ? XCUIGestureVelocity(rawValue: 450) : .fast, thenHoldForDuration: hold)
+    }
+
+    private func closes(_ title: String, _ named: String, open: () -> Void) {
+        for (way, from, to, slow) in [("down slowly", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), true),
+                                      ("down", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), false),
+                                      ("right", CGVector(dx: 0.02, dy: 0.45), CGVector(dx: 0.8, dy: 0.47), true)] {
+            open()
+            wait(title, 10)
+            sleep(2)
+            say("\(named): \(way)")
+            drag(from, to, slow: slow)
+            let gone = element(title).waitForNonExistence(timeout: 4)
+            XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(element("app.animations").label.prefix(500))")
+            if !gone { snap("return-stuck-\(named)-\(way)".replacingOccurrences(of: " ", with: "-")); app.navigationBars.buttons.firstMatch.tap() }
+            sleep(1)
+        }
+    }
+
+    private func books() {
+        wait("library.shelf", 20)
+        app.segmentedControls.buttons["Books"].tap()
+        wait("shelf.continue", 15)
+        sleep(1)
+    }
+
+    func testABookFromTheGridCloses() {
+        launch(["-aiBooks", "-longText"])
+        books()
+        for named in ["grid", "grid after a return"] {
+            if named != "grid" { away() }
+            closes("bookdetail.title", named) { scrollTo("book.b-1").tap() }
+        }
+    }
+
+    func testABookFromAShelfCloses() {
+        launch(["-aiBooks", "-longText"])
+        books()
+        for named in ["shelf", "shelf after a return"] {
+            if named != "shelf" { away() }
+            closes("bookdetail.title", named) { scrollTo("shelf.next.b-4", up: true).tap() }
+        }
+    }
+
+    func testABookFromItsMenuCloses() {
+        launch(["-aiBooks", "-longText"])
+        books()
+        closes("bookdetail.title", "menu") {
+            first("shelf.continue.").press(forDuration: 1.2)
+            app.buttons["Book Details"].tap()
+        }
+    }
+
+    func testANovelCloses() {
+        launch()
+        for named in ["novel", "novel after a return"] {
+            if named != "novel" { away() }
+            closes("novel.title", named) { wait("library.novel.n-ember", 20).tap() }
+        }
+    }
+
+    func testANovelFromUpdatesCloses() {
+        launch()
+        wait("library.shelf", 20)
+        app.buttons["Updates"].firstMatch.tap()
+        closes("novel.title", "updates") { app.staticTexts["The Ember Cartographer"].firstMatch.tap() }
+    }
+
+    // MARK: The layout
+
+    private func stands(_ ids: [String], _ named: String) {
+        let before = ids.map { wait($0, 10).frame }
+        snap("return-\(named)-before")
+        for time in 1...2 {
+            away()
+            snap("return-\(named)-after\(time)")
+            for (id, frame) in zip(ids, before) {
+                let now = element(id).exists ? element(id).frame : .zero
+                XCTAssertEqual(now.minX, frame.minX, accuracy: 2, "\(named): \(id), \(time) | \(element("app.animations").label.prefix(400))")
+                XCTAssertEqual(now.minY, frame.minY, accuracy: 2, "\(named): \(id), \(time)")
+                XCTAssertEqual(now.width, frame.width, accuracy: 2, "\(named): \(id), \(time)")
+            }
+        }
+    }
+
+    private func layouts(_ side: UIDeviceOrientation, sidebar: Bool) {
+        executionTimeAllowance = 420
+        launch(["-aiBooks", "-longText", "-app.sidebar", sidebar ? "YES" : "NO"])
+        XCUIDevice.shared.orientation = side
+        sleep(2)
+        let name = "\(side == .portrait ? "p" : "l")\(sidebar ? "-side" : "")"
+        wait("library.novel.n-ember", 20)
+        stands(["library.shelf", "library.novel.n-ember"], "novels-\(name)")
+        openFirstNovel()
+        sleep(2)
+        stands(["novel.cover", "novel.title", "novel.read", "novel.description"], "novel-\(name)")
+        app.navigationBars.buttons.firstMatch.tap()
+        sleep(1)
+        books()
+        stands(["library.shelf", "shelf.continue"], "books-\(name)")
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.title")
+        sleep(2)
+        stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read", "bookdetail.description"], "book-\(name)")
+        XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
+    }
+
+    func testUprightStands() { layouts(.portrait, sidebar: false) }
+    func testUprightWithASidebarOnItsSideStands() throws { try XCTSkipUnless(pad); layouts(.portrait, sidebar: true) }
+    func testOnItsSideStands() throws { try XCTSkipUnless(pad); layouts(.landscapeLeft, sidebar: false) }
+    func testOnItsSideWithASidebarStands() throws { try XCTSkipUnless(pad); layouts(.landscapeLeft, sidebar: true) }
+}

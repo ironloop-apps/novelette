@@ -461,6 +461,7 @@ private final class AnimationProbe: UIView {
             if let list = firstList(top.view) { parts.append("list \(f(list.convert(list.bounds, to: top.view)))") }
         }
         if let page = tabs.shown as? TabHostingController, page.columns, let bars = page.bars { parts.append("title bars \(r(bars))") }
+        parts.append("animations \(UIView.areAnimationsEnabled ? "on" : "off")")
         return parts.joined(separator: " | ")
     }
 

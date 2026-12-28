@@ -33,11 +33,18 @@ for entry in $TOURS; do
   if [ "$udid" != "${last:-}" ]; then xcrun simctl shutdown all 2>/dev/null || true; last=$udid; fi
   xcrun simctl boot "$udid" 2>/dev/null || true
   xcrun simctl bootstatus "$udid" -b > /dev/null || true
+  # How a page moves under a finger is only seen in a film.
+  film=""
+  if [[ "$tour" == ReturnTours* ]]; then
+    echo "FILM $(date +%s)" > "$out/film.txt"
+    xcrun simctl io "$udid" recordVideo --codec=h264 --force "$out/film.mp4" 2>> "$out/film.txt" & film=$!
+  fi
   xcodebuild test-without-building "${common[@]}" -destination "id=$udid" \
     -only-testing:"NoveletteUITests/$tour" -retry-tests-on-failure -test-iterations 2 \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
     -resultBundlePath "build/$name.xcresult" > "$out/test.log" 2>&1
   status=$?
+  if [ -n "$film" ]; then kill -INT "$film"; wait "$film" || true; fi
   grep -E "error:|Test Case .*(passed|failed)|Executed [0-9]+ test|SLOW:" "$out/test.log" | sed 's#^/Users/runner/work/[^ ]*/##' | head -200 || true
   # A class that ran nothing is a failure too.
   grep -qE "Executed [1-9][0-9]* test" "$out/test.log" || { echo "$name ran no tests"; tail -15 "$out/test.log"; status=1; }
