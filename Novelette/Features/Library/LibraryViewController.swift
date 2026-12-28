@@ -269,7 +269,9 @@ final class LibraryViewController: UIViewController {
         }, openAny: { [weak navigation] book in
             guard let navigation else { return }
             // One that is here opens as itself.
-            if let mine = navigation.app.owned(book) { navigation.push(.book(mine)) } else { navigation.presentSheet(PoolBookSheet(book: book, like: false)) }
+            Task { @MainActor in
+                if let mine = await navigation.app.ownedCopy(book) { navigation.push(.book(mine)) } else { navigation.presentSheet(PoolBookSheet(book: book, like: false)) }
+            }
         })))
         page.navigationItem.largeTitleDisplayMode = .never
         let field = UISearchController(searchResultsController: nil)

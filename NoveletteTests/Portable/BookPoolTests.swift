@@ -20,8 +20,9 @@ final class BookPoolTests: XCTestCase {
         XCTAssertEqual(PoolLogic.meta(book { $0.author = ""; $0.year = 0; $0.pages = 0; $0.rating = 0 }), "")
         XCTAssertNil(PoolLogic.standing(book()))
         XCTAssertNil(PoolLogic.standing(book { $0.status = "unread" }))
-        XCTAssertEqual(PoolLogic.standing(book { $0.owned = true; $0.status = "unread" }), "In Your Library")
-        XCTAssertEqual(PoolLogic.standing(book { $0.owned = true; $0.status = "reading" }), "In Your Library · Reading")
+        XCTAssertEqual(PoolLogic.standing(book { $0.owned = true; $0.publicationId = "b"; $0.status = "unread" }), "In Your Library")
+        XCTAssertEqual(PoolLogic.standing(book { $0.owned = true; $0.publicationId = "b"; $0.status = "reading" }), "In Your Library · Reading")
+        XCTAssertEqual(PoolLogic.standing(book { $0.owned = true; $0.status = "read" }), "Read", "no copy to open")
         XCTAssertEqual(PoolLogic.standing(book { $0.status = "want-to-read" }), "Want to Read")
     }
 
@@ -40,7 +41,8 @@ final class BookPoolTests: XCTestCase {
 
     func testOnlyABookHardcoverHasCanBeFetched() {
         XCTAssertNil(PoolLogic.cannotGet(book { $0.matched = true; $0.hardcoverId = 5 }))
-        XCTAssertNil(PoolLogic.cannotGet(book { $0.owned = true }))
+        XCTAssertNil(PoolLogic.cannotGet(book { $0.owned = true; $0.publicationId = "b" }))
+        XCTAssertNotNil(PoolLogic.cannotGet(book { $0.owned = true }), "a way on is always said")
         XCTAssertEqual(PoolLogic.cannotGet(book { $0.matched = false })?.contains("doesn't have"), true)
         XCTAssertEqual(PoolLogic.cannotGet(book { $0.lookup = "unavailable" })?.contains("right now"), true)
     }

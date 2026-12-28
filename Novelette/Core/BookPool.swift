@@ -56,7 +56,7 @@ enum PoolLogic {
     /// The words as the server takes them; nil while there is too little (or too much) to search for.
     static func query(_ typed: String) -> String? {
         let words = typed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard words.filter(\.isLetter).count >= fewestLetters, words.count <= longest else { return nil }
+        guard words.filter(\.isLetter).count >= fewestLetters, words.unicodeScalars.count <= longest else { return nil }
         return words
     }
 
@@ -66,6 +66,9 @@ enum PoolLogic {
          ShelfLogic.rating(book.rating).map { "★ \($0)" }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
+
+    /// In the library with a copy that can be opened: the server also calls a book owned that has none yet.
+    static func isHere(_ book: PoolBook) -> Bool { book.owned == true && !(book.publicationId ?? "").isEmpty }
 
     /// What the reader has of it already; nil for a book that is new here.
     static func standing(_ book: PoolBook) -> String? {
@@ -77,7 +80,7 @@ enum PoolLogic {
         case "gave-up": state = "Not Finished"
         default: state = nil
         }
-        guard book.owned == true else { return state }
+        guard isHere(book) else { return state }
         return ["In Your Library", state].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -93,7 +96,7 @@ enum PoolLogic {
 
     /// Why this one can't be fetched, in the reader's words; nil when it can.
     static func cannotGet(_ page: PoolBook) -> String? {
-        if page.owned == true || (page.matched == true && (page.hardcoverId ?? 0) > 0) { return nil }
+        if isHere(page) || (page.matched == true && (page.hardcoverId ?? 0) > 0) { return nil }
         return page.lookup == "unavailable" ? "Hardcover can't be asked right now, so this can't be fetched. Try again in a moment."
             : "Hardcover doesn't have this book, so it can't be fetched."
     }

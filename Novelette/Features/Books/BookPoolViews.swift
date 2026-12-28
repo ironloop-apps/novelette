@@ -135,7 +135,7 @@ struct PoolBookSheet: View {
     var body: some View {
         DiscoverBookSheet(book: PoolLogic.suggestion(book, page: page, like: like), looking: page == nil && !failed,
                           cannotGet: failed ? "This book couldn't be looked up. Close it and try again." : page.flatMap(PoolLogic.cannotGet),
-                          standing: PoolLogic.standing(page ?? book))
+                          standing: PoolLogic.standing(page ?? book), isHere: PoolLogic.isHere(page ?? book), turnedDown: page?.dismissed == true)
             .task {
                 do { page = try await app.api.poolBook(book.id) } catch { failed = !Task.isCancelled }
             }
@@ -143,9 +143,12 @@ struct PoolBookSheet: View {
 }
 
 extension AppModel {
-    /// The library's own copy of one of them, to open its page instead.
-    func owned(_ book: PoolBook) -> Publication? {
-        book.publicationId.flatMap { id in publications.first { $0.id == id } }
+    /// The library's own copy of one of them, to open its page instead; asked for where the list here
+    /// hasn't got it yet.
+    func ownedCopy(_ book: PoolBook) async -> Publication? {
+        guard PoolLogic.isHere(book), let id = book.publicationId else { return nil }
+        if let mine = publications.first(where: { $0.id == id }) { return mine }
+        return try? await api.publication(id)
     }
 }
 
@@ -178,7 +181,7 @@ struct SimilarBooksView: View {
                     PoolTroubleLine(trouble: trouble) { tries += 1 }
                 }
                 PoolBookGrid(books: found?.items ?? []) { pick in
-                    if let mine = app.owned(pick) { router?.push(.book(mine)) } else { opened = pick }
+                    Task { if let mine = await app.ownedCopy(pick) { router?.push(.book(mine)) } else { opened = pick } }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

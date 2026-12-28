@@ -95,7 +95,8 @@ struct DiscoverAllView: View {
         // A new list came in while this page was open: the picks change by themselves, the rest here.
         .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
-        .task(id: "\(tries) \(query)") { await everywhere.search(query, api: app.api) }
+        // Not with a filter on: what it finds isn't shown then.
+        .task(id: "\(tries) \(searchesAll ? query : "")") { await everywhere.search(searchesAll ? query : "", api: app.api) }
     }
 
     /// While searching: what is among the suggestions first, then all books.

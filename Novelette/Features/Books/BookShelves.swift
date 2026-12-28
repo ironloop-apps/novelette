@@ -766,6 +766,8 @@ struct DiscoverBookSheet: View {
     var looking = false
     var cannotGet: String? = nil
     var standing: String? = nil
+    var isHere = false
+    var turnedDown = false
     @State private var searching = false
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
@@ -773,8 +775,9 @@ struct DiscoverBookSheet: View {
     @State private var synopsisOpen = false
 
     /// The request for this book, once Get has been tapped.
-    private var request: GetRequest? { app.shelves.request(for: book) }
-    private var suggested: Bool { book.source != WantedVolume.source && book.number != nil }
+    /// One from all books only by its number: by the title alone it could be another book's.
+    private var request: GetRequest? { found && book.number == nil ? nil : app.shelves.request(for: book) }
+    private var suggested: Bool { book.source != WantedVolume.source && book.number != nil && !isHere && !turnedDown }
     /// Found by the reader, not picked for them.
     private var found: Bool { book.source == PoolLogic.searchSource || book.source == PoolLogic.likeSource }
 
@@ -871,7 +874,7 @@ struct DiscoverBookSheet: View {
             if let cannotGet {
                 Text(cannotGet).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .accessibilityIdentifier("getsheet.cannot")
-            } else if standing?.hasPrefix("In Your Library") != true {
+            } else if !isHere {
                 getButton.padding(.top, 4)
             }
             if let error {
