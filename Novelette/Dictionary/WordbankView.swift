@@ -16,7 +16,8 @@ struct WordbankView: View {
 
     var body: some View {
         let found = SavedPassages.search(query, in: list)
-        List {
+        // A form, as the other pages of Settings: beside a sidebar a list's rows start left of the title.
+        Form {
             // Also with no words here: ones saved on another device can be practised on this one.
             if kind == .word, query.isEmpty, app.ai.on(.wordPractice), !list.isEmpty || app.practice.state.total > 0 {
                 Section {
@@ -55,7 +56,7 @@ struct WordbankView: View {
                 Text("Highlights").tag(WordbankEntry.Kind.passage)
             }
             .pickerStyle(.segmented)
-            .padding(.horizontal).padding(.vertical, 8)
+            .padding(.horizontal, app.isPad ? 20 : 16).padding(.vertical, 8)
             .accessibilityIdentifier("wordbank.kind")
         }
         .buttonStyle(.plain)
