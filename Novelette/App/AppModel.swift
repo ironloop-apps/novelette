@@ -170,6 +170,8 @@ final class AppModel {
         defer { sendingPlaces = false }
         for id in unsentPlaces.ids where bookRequest?.book.id != id {
             guard let ours = store.read(PublicationLocator.self, key: "book-position:\(id)") else { placeSettled(id); continue }
+            // Gone from the server: it can never be opened to settle, and nobody could read the place.
+            if publicationsFetchedAt != nil, publicationsError == nil, !publications.contains(where: { $0.id == id }) { placeSettled(id); continue }
             // A new version of the book: its place is moved onto it when the book opens.
             if let book = publications.first(where: { $0.id == id }), book.activeRevisionId != ours.revisionId { continue }
             let note = store.read(PlaceNote.self, key: "book-place-note:\(id)")
@@ -191,6 +193,8 @@ final class AppModel {
                 sent.totalProgression = sent.totalProgression.map(UnsentPlaces.sentTotal)
                 do {
                     let saved = try await api.savePublicationProgress(id, sent)
+                    // Opened, or read on, during the send: that place is the book's own to send and settle.
+                    guard bookRequest?.book.id != id, store.read(PublicationLocator.self, key: "book-position:\(id)") == ours else { continue }
                     var known = ours
                     known.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     store.write(PlaceNote(known: known, unsure: []), key: "book-place-note:\(id)")

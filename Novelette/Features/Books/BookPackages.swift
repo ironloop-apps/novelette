@@ -110,8 +110,12 @@ final class BookPackages {
         guard tasks[book.id] == nil, let api else { return }
         if !unasked { onAsked?(book) }
         jobs[book.id] = Job(done: 0, total: 1)
+        runs[book.id, default: 0] += 1
+        let number = runs[book.id] ?? 0
         tasks[book.id] = Task { [weak self] in
-            await self?.run(book, api: api)
+            await self?.run(book, api: api, number: number)
+            // A run that was stopped, and may have been overtaken by a new one, leaves that one's handle alone.
+            guard self?.runs[book.id] == number else { return }
             if unasked, self?.jobs[book.id]?.failed != nil { self?.jobs[book.id] = nil }
             self?.tasks[book.id] = nil
         }
@@ -122,7 +126,11 @@ final class BookPackages {
         stop(id)
     }
 
+    /// The number of the latest run of each book's download: only that run may write its state.
+    @ObservationIgnored private var runs: [String: Int] = [:]
+
     private func stop(_ id: String) {
+        runs[id, default: 0] += 1
         tasks[id]?.cancel()
         tasks[id] = nil
         jobs[id] = nil
@@ -145,7 +153,8 @@ final class BookPackages {
         for id in declined { decline(id, false) }
     }
 
-    private func run(_ book: Publication, api: APIClient) async {
+    private func run(_ book: Publication, api: APIClient, number: Int) async {
+        func current() -> Bool { runs[book.id] == number }
         let dir = folder(book.id)
         let assets = dir.appendingPathComponent("assets", isDirectory: true)
         do {
@@ -159,6 +168,7 @@ final class BookPackages {
             let paths = await Task.detached(priority: .utility) {
                 Self.assetPaths(in: (content.items ?? []).map { $0.resource.contentHtml ?? "" }.joined() + styles, publication: id)
             }.value
+            guard current() else { return }
             jobs[book.id] = Job(done: 0, total: paths.count + 1)
             var bytes: Int64 = 0
             for (i, path) in paths.enumerated() {
@@ -171,7 +181,7 @@ final class BookPackages {
                     try await Task.detached(priority: .utility) { try data.write(to: target, options: .atomic) }.value
                     bytes += Int64(data.count)
                 }
-                jobs[book.id]?.done = i + 1
+                if current() { jobs[book.id]?.done = i + 1 }
             }
             let package = BookPackage(publicationId: book.id, title: book.title, revisionId: content.revisionId, savedAt: Date(),
                                       bytes: 0, content: content, styles: styles, navigation: navigation)
@@ -188,12 +198,14 @@ final class BookPackages {
             if wants(.stops) { await StopsSession.keep(book.id, api: api, store: store) }
             // Cancelled or removed meanwhile: it isn't entered as installed.
             try Task.checkCancellation()
+            guard current() else { return }
             installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
             saveIndex()
             jobs[book.id] = nil
         } catch is CancellationError {
-            jobs[book.id] = nil
+            if current() { jobs[book.id] = nil }
         } catch {
+            guard current() else { return }
             // A write that failed because the book was removed under it is a cancellation, not a failure.
             if Task.isCancelled { jobs[book.id] = nil } else { jobs[book.id] = Job(done: 0, total: 1, failed: error.localizedDescription) }
         }

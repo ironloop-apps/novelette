@@ -213,15 +213,32 @@ final class PushManager {
     /// Tells the server to forget a token turned off. Tried again each time the app can reach it, until
     /// the server has answered (or says it never knew the token).
     func finishRemoval() async {
+        // One removal at a time: a second caller waits for the one on its way, then sees what is left.
+        while let removal { await removal.value }
+        guard removing != nil else { return }
+        // It clears itself, so whoever waited finds either nothing or the next one, never this one again.
+        let run = Task { await removeOnServer(); removal = nil }
+        removal = run
+        await run.value
+    }
+
+    @ObservationIgnored private var removal: Task<Void, Never>?
+    /// The token being registered again on purpose, which a removal on its way must not undo.
+    private var registering: String?
+
+    private func removeOnServer() async {
         guard let token = removing, let app, app.credentials.isComplete, registeredToken != token else { return }
+        let server = app.credentials.baseURL
         do {
             try await app.api.unregisterDevice(token: token)
-            if removing == token { removing = nil } else {
+            // Another server by now: this one's sign-in is gone, and nothing is registered there.
+            guard server == app.credentials.baseURL else { return }
+            if removing == token { removing = nil } else if registering == token || registeredToken == token {
                 // Registered again while it was on its way: the server may have taken it after that, so it is told again.
                 try? await app.api.registerDevice(token: token)
             }
         } catch {
-            if FinishQueue.isRefused(error), removing == token { removing = nil }
+            if FinishQueue.isRefused(error), removing == token, server == app.credentials.baseURL { removing = nil }
         }
     }
 
@@ -260,6 +277,8 @@ final class PushManager {
             let expo = try JSONDecoder().decode(Reply.self, from: data).data.expoPushToken
             // Before the request: a removal of this token on its way must not take the new registration.
             if removing == expo { removing = nil }
+            registering = expo
+            defer { registering = nil }
             try await app.api.registerDevice(token: expo)
             registeredToken = expo
             defaults.removeObject(forKey: "push.carryOver")

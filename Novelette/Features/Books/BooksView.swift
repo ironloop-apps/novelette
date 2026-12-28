@@ -2041,7 +2041,7 @@ final class BookReaderModel {
                 remoteCheck = .failed
                 if !closed, visit == nil, !untouched, let locator { keep(locator) }
                 // Closed while the check was on its way: what was read stays for the shelf to send.
-                if closed, app.store.read(PublicationLocator.self, key: "book-position:\(book.id)") != nil { app.placeWaits(book.id) }
+                if closed, !untouched, app.store.read(PublicationLocator.self, key: "book-position:\(book.id)") != nil { app.placeWaits(book.id) }
                 return
             }
         }
