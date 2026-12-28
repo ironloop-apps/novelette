@@ -751,7 +751,15 @@ final class PeopleTours: ScreenshotTests {
     /// The drawn map keeps every drag for itself, and a drag down on a card over it puts the card away. A list
     /// is like in any other sheet: at its top a drag down closes it, further down it scrolls. And the bar
     /// always does.
-    func testADragClosesTheMapFromAListNotFromTheMap() {
+    func testADragClosesTheMapFromAListNotFromTheMap() { dragsOnTheMap(.portrait) }
+
+    /// By itself: both ways one after the other take longer than a test may.
+    func testADragClosesTheMapFromAListOnItsSide() throws {
+        try XCTSkipUnless(pad)
+        dragsOnTheMap(.landscapeLeft)
+    }
+
+    private func dragsOnTheMap(_ side: UIDeviceOrientation) {
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
         func pull(_ frame: CGRect, by way: CGFloat? = nil) {
             let y = frame.minY + min(frame.height / 2, 60)
@@ -762,7 +770,7 @@ final class PeopleTours: ScreenshotTests {
             XCTAssertTrue(wait("book.web").exists, "to the page")
             sleep(1)
         }
-        for side in sides {
+        do {
             turn(side)
             openMapFromMenu()
             let picture = element("castmap.everyone").frame
