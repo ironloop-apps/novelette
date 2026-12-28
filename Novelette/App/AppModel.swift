@@ -541,6 +541,7 @@ final class AppModel {
             if let i = arguments.firstIndex(of: "-readerFontSize"), i + 1 < arguments.count, let size = Double(arguments[i + 1]) { settings.fontSize = size }
             if let i = arguments.firstIndex(of: "-readerAutoHide"), i + 1 < arguments.count, let wait = Double(arguments[i + 1]) { settings.autoHide = wait }
             if arguments.contains("-readerRTL") { settings.rightToLeft = true }
+            if arguments.contains("-readerWholeBook") { settings.wholeBook = true }
             if let i = arguments.firstIndex(of: "-readerTurn"), i + 1 < arguments.count,
                let turn = ReaderSettings.Turn(rawValue: arguments[i + 1]) { settings.turn = turn }
             if let i = arguments.firstIndex(of: "-readerTapZones"), i + 1 < arguments.count,

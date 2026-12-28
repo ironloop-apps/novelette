@@ -491,6 +491,40 @@ final class BookToolTours: ScreenshotTests {
         snap("six-47-back-across")
     }
 
+    /// With the whole book at once on, reading in a later part and switching it off stays in that part, and
+    /// the place kept is the one read, not the part the book opened in.
+    func testSwitchingOffWholeBookStaysInThePart() {
+        executionTimeAllowance = 280
+        launch(["-readerWholeBook"])
+        openBookPage()
+        openReader()
+        showBookControls()
+        wait("book.contents").tap()
+        wait("contents.nav-2").tap()
+        waitForBookPage("Part 3")
+        // Read on until the look has become the place.
+        for _ in 0..<12 where element("ask.back").exists { pageForward() }
+        XCTAssertFalse(element("ask.back").exists, "reading on makes Part 3 the place")
+        showBookControls()
+        wait("book.settings").tap()
+        wait("settings.mode")
+        let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
+        for _ in 0..<14 where !element("settings.resetReader").exists { area.swipeUp() }
+        area.swipeUp()
+        let whole = app.switches["Whole book at once"]
+        XCTAssertTrue(whole.waitForExistence(timeout: 5))
+        whole.tap()
+        closeReaderSettings()
+        waitForBookPage("Part 3")
+        let others = app.webViews.descendants(matching: .any)["Part 2"]
+        XCTAssertTrue(others.waitForNonExistence(timeout: 10), "one part at a time now, and it is the one being read")
+        snap("six-49-whole-book-off")
+        showBookControls()
+        wait("book.close").tap()
+        wait("bookdetail.goto").tap()
+        XCTAssertTrue(wait("contents.nav-2", 10).isSelected, "the place kept is in Part 3, not the opening part")
+    }
+
     /// The story is over before the file is: turning into the thanks brings up the end.
     func testTheEndComesWhereTheStoryEnds() {
         launch(["-splitBook", "-readerTheme", "sepia"])

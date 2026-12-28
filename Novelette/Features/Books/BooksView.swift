@@ -2375,6 +2375,9 @@ final class BookReaderModel {
         lastPalette = palette
         isShown = false
         documentToken += 1
+        // The section follows the place, not the other way round: with the whole book in one document
+        // nothing moves sectionIndex, and switching to one section at a time would open the old one.
+        if windowed, let resource = locator?.resourceId, let i = items.firstIndex(where: { $0.resource.id == resource }) { sectionIndex = i }
         let made = document(section: sectionIndex, palette: palette, token: documentToken)
         html = made
         // One web view shows section after section. How pages turn is built into it, so another way
