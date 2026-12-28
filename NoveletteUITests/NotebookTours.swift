@@ -267,6 +267,56 @@ final class NotebookTours: ScreenshotTests {
     }
 
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
+    func testDiagTall() { diag(false) }
+    func testDiagWide() { diag(true) }
+    private func diag(_ wide: Bool) {
+        var told: [String] = []
+        XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+        launch(["-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"])
+        XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+        openBookPage()
+        openReader()
+        func panelToStops() {
+            showBookControls()
+            wait("book.settings").tap()
+            wait("settings.mode")
+        }
+        func reach() -> XCUIElement {
+            let stops = scrollTo("settings.stops"), panel = app.popovers.firstMatch
+            for _ in 0..<4 where stops.frame.maxY > panel.frame.maxY - 60 {
+                panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                    .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)))
+                sleep(1)
+            }
+            return stops
+        }
+        func measure(_ round: String) {
+            _ = reach()
+            for name in ["settings.stops", "Keep screen awake"] {
+                let row = app.switches[name].firstMatch
+                for (way, length) in [("tap", 0.0), ("0.12", 0.12)] {
+                    var worked = 0
+                    for _ in 0..<4 {
+                        let before = row.value as? String, inner = row.switches.firstMatch
+                        let on: XCUIElement = inner.exists ? inner : row
+                        if length == 0 { on.tap() } else { on.press(forDuration: length) }
+                        usleep(800_000)
+                        if row.value as? String != before { worked += 1 }
+                    }
+                    told.append("\(round) \(name) \(way): \(worked)/4")
+                }
+            }
+        }
+        panelToStops()
+        for _ in 0..<3 { wait("settings.larger").tap() }
+        measure("same panel")
+        closeReaderSettings()
+        sleep(3)
+        panelToStops()
+        measure("opened again")
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
