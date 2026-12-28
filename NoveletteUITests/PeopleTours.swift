@@ -91,7 +91,8 @@ final class PeopleTours: ScreenshotTests {
     func testEveryMention() {
         openTheCard(of: "Wren")
         wait("person.mentions").tap()
-        XCTAssertTrue(wait("find.mentions", 15).label.contains("the latest first"))
+        XCTAssertTrue(element("find.mentions").waitForExistence(timeout: 15), "it opens | \(perf)")
+        XCTAssertTrue(element("find.mentions").label.contains("the latest first"))
         XCTAssertTrue(wait("find.result.0").label.contains("Wren"))
         sleep(1)
         assertToolSheet("Mentions from a card")
@@ -751,9 +752,9 @@ final class PeopleTours: ScreenshotTests {
     /// always does.
     func testADragClosesTheMapFromAListNotFromTheMap() {
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
-        func pull(_ frame: CGRect, by way: CGFloat = 400) {
+        func pull(_ frame: CGRect, by way: CGFloat? = nil) {
             let y = frame.minY + min(frame.height / 2, 60)
-            drag(from: CGPoint(x: frame.midX, y: y), to: CGPoint(x: frame.midX, y: min(y + way, app.frame.maxY - 20)))
+            drag(from: CGPoint(x: frame.midX, y: y), to: CGPoint(x: frame.midX, y: min(y + (way ?? (pad ? 900 : 400)), app.frame.maxY - 20)))
         }
         func assertClosed(_ what: String) {
             XCTAssertTrue(element("castmap.done").waitForNonExistence(timeout: 5), "a drag down on \(what) at its top closes the map")
@@ -803,6 +804,14 @@ final class PeopleTours: ScreenshotTests {
             sleep(1)
             pull(element("castmap.tile.The Halloways").frame)
             assertClosed("the list, \(called(side)),")
+
+            // Short and quick, as a hand does it.
+            openMapFromMenu()
+            wait("castmap.list.open").tap()
+            let quick = wait("castmap.tile.The Halloways").frame
+            sleep(1)
+            at(CGPoint(x: quick.midX, y: quick.midY)).press(forDuration: 0.02, thenDragTo: at(CGPoint(x: quick.midX, y: quick.midY + 350)), withVelocity: .fast, thenHoldForDuration: 0)
+            assertClosed("the list, quickly, \(called(side)),")
 
             openMapFromMenu()
             wait("castmap.list.open").tap()

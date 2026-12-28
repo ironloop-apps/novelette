@@ -23,7 +23,7 @@ echo "::endgroup::"
 failed=""
 for entry in $TOURS; do
   device=${entry%%:*}; tour=${entry#*:}
-  name=$tour; [ "$device" = ipad ] && name="$tour-ipad"
+  name=${tour//\//-}; [ "$device" = ipad ] && name="$tour-ipad"
   out="build/tours/$name"; mkdir -p "$out"
   echo "::group::$name"
   if ! udid=$(DEVICE=$device scripts/pick-sim.sh) || [ -z "$udid" ]; then

@@ -254,3 +254,28 @@ private final class PopoverFinger: UIGestureRecognizer {
         return true
     }
 }
+
+/// A popover doesn't say when it has gone, and another one shown while it is still going never comes: nothing
+/// is on the screen, and whoever asked for it believes it open.
+@MainActor
+enum PopoverGone {
+    static func wait() async {
+        // Until it has begun to go.
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let start = CACurrentMediaTime()
+        while isUp, CACurrentMediaTime() - start < 2 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        PerfProbe.shared.record("popover.gone", CACurrentMediaTime() - start)
+        // The controller it hung from hears of it a moment later.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+
+    /// A popover, or anything else on its way out.
+    private static var isUp: Bool {
+        var top = RootTabBarController.current?.presentedViewController
+        while let shown = top {
+            if shown.isBeingDismissed || shown.modalPresentationStyle == .popover { return true }
+            top = shown.presentedViewController
+        }
+        return false
+    }
+}

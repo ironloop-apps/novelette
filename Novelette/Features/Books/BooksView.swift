@@ -4107,7 +4107,7 @@ struct BookReaderView: View {
             .onChange(of: bookPanelOpen) { _, open in
                 model?.panelOpen = open
                 // The settings on iPad are a popover, which doesn't say when it has gone: a moment for that.
-                if !open && wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model?.presentPending() } }
+                if !open && wide { Task { await PopoverGone.wait(); model?.presentPending() } }
             }
             .onChange(of: model?.closePanels ?? 0) { _, _ in showSettings = false; showContents = false; showWho = false }
             // The AI tools follow the reader's section; reading on puts the Previously card away.
@@ -4541,7 +4541,7 @@ private struct HeldNameSheet<Card: View>: ViewModifier {
                 guard gone, let model else { return }
                 model.run("unmarkSelection()")
                 // A popover doesn't say when it has gone.
-                if wide { Task { try? await Task.sleep(nanoseconds: 400_000_000); model.presentPending() } }
+                if wide { Task { await PopoverGone.wait(); model.presentPending() } }
             }
             .sheet(item: Binding(get: { wide ? nil : model?.whoSelection }, set: { model?.whoSelection = $0 }), onDismiss: { model?.presentPending() }) { selection in
                 if let model {

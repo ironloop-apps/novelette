@@ -22,6 +22,8 @@ final class NotebookSession {
     private var worldOff = false
     /// The server couldn't be asked for the world just now, and nothing is kept.
     private(set) var failed = false
+    /// It answered, only not with the world: signed out there, or in trouble of its own.
+    private(set) var refused = false
     /// The newest request of each; an answer to an older one comes too late.
     @ObservationIgnored private var asked: [Part: Int] = [:]
 
@@ -94,6 +96,8 @@ final class NotebookSession {
         if part == .world {
             let now = answer == nil && world == nil && !worldGone
             if failed != now { failed = now }
+            let answered = now && trouble != nil && trouble?.isUnreachable == false && trouble != .timedOut
+            if refused != answered { refused = answered }
         }
         return trouble?.isUnreachable != true
     }
@@ -292,12 +296,16 @@ struct BookWorldView: View {
             ContentUnavailableView {
                 Label("Can't Show This Now", systemImage: "wifi.exclamationmark")
             } description: {
-                Text("The server can't be reached, and nothing for this page is saved here.").accessibilityIdentifier("world.error")
+                Text(session.refused ? "The server couldn't give an answer for this page, and nothing is saved here." : "The server can't be reached, and nothing for this page is saved here.")
+                    .accessibilityIdentifier("world.error")
             } actions: {
                 Button("Try Again") { Task { await reload() } }.glassButton().accessibilityIdentifier("world.retry")
             }
         } else {
-            ProgressView()
+            // Whoever was asking may have been overtaken: still here after a while, it asks itself.
+            ProgressView().task {
+                while (try? await Task.sleep(nanoseconds: 4_000_000_000)) != nil { await reload() }
+            }
         }
     }
 }

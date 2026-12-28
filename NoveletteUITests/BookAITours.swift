@@ -178,7 +178,9 @@ final class BookAITours: ScreenshotTests {
         for (i, sheet) in sheets.enumerated() {
             showBookControls()
             sheet.open()
-            let bar = app.navigationBars[sheet.title]
+            // Find stands beside the page on iPad, without a title.
+            let beside = sheet.title == "Find in Book" && UIDevice.current.userInterfaceIdiom == .pad
+            let bar = beside ? element("find.field") : app.navigationBars[sheet.title]
             XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(sheet.title) opens")
             sleep(1)
             snap("sepia-\(i)-half")
@@ -458,7 +460,9 @@ final class BookAITours: ScreenshotTests {
         field.typeText("burning\n")
         wait("lookup.save").tap()
         app.navigationBars.buttons["Done"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
+        // On iPad the list of Settings stays beside its page.
+        let back = app.navigationBars.buttons.firstMatch
+        if back.exists { back.tap() }
         scrollTo("settings.wordbank").tap()
     }
 
