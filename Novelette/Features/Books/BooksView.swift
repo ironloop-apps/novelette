@@ -779,7 +779,7 @@ struct BookDetailView: View {
 
     private func loadNavigation() async {
         defer { navigationTried = true }
-        if let package = app.books.package(book.id) {
+        if let package = await app.books.open(book.id) {
             if !package.navigation.isEmpty { navigation = package.navigation }
             // Offline, the downloaded book names its chapters itself. Its text isn't needed here.
             if readingOrder.isEmpty {

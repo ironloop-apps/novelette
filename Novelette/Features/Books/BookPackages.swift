@@ -153,27 +153,34 @@ final class BookPackages {
             let content = try await api.allPublicationContent(book.id)
             let styles = (try? await api.publicationStyles(book.id)) ?? ""
             let navigation = (try? await api.publicationManifest(book.id))?.navigation ?? []
-            let html = (content.items ?? []).map { $0.resource.contentHtml ?? "" }.joined() + styles
-            let paths = Self.assetPaths(in: html, publication: book.id)
+            // The text of a whole book is joined and searched, and its pictures and the package written,
+            // off the main actor: this runs while the book may be being read.
+            let id = book.id
+            let paths = await Task.detached(priority: .utility) {
+                Self.assetPaths(in: (content.items ?? []).map { $0.resource.contentHtml ?? "" }.joined() + styles, publication: id)
+            }.value
             jobs[book.id] = Job(done: 0, total: paths.count + 1)
             var bytes: Int64 = 0
             for (i, path) in paths.enumerated() {
                 try Task.checkCancellation()
                 let target = assets.appendingPathComponent(Self.assetKey(path))
-                if !FileManager.default.fileExists(atPath: target.path) {
-                    let data = try await api.imageData(api.authorizedRequest(try api.makeURL(path)))
-                    try data.write(to: target, options: .atomic)
-                    bytes += Int64(data.count)
+                if let have = await Task.detached(priority: .utility, operation: { Self.sizeOfFile(at: target) }).value {
+                    bytes += have
                 } else {
-                    bytes += Int64((try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int) ?? 0)
+                    let data = try await api.imageData(api.authorizedRequest(try api.makeURL(path)))
+                    try await Task.detached(priority: .utility) { try data.write(to: target, options: .atomic) }.value
+                    bytes += Int64(data.count)
                 }
                 jobs[book.id]?.done = i + 1
             }
             let package = BookPackage(publicationId: book.id, title: book.title, revisionId: content.revisionId, savedAt: Date(),
                                       bytes: 0, content: content, styles: styles, navigation: navigation)
-            let data = try JSONEncoder().encode(package)
-            try data.write(to: dir.appendingPathComponent("package.json"), options: .atomic)
-            bytes += Int64(data.count)
+            let file = dir.appendingPathComponent("package.json")
+            bytes += try await Task.detached(priority: .utility) {
+                let data = try JSONEncoder().encode(package)
+                try data.write(to: file, options: .atomic)
+                return Int64(data.count)
+            }.value
             // The notes in its margins, as far as they may be told.
             if wants(.marginNotes) { await MarginNotesSession.keep(book.id, api: api, store: store) }
             await NotebookSession.keep(NotebookSession.Part.allCases.filter { wants($0.feature) }, of: book.id, revision: content.revisionId, api: api, store: store)
@@ -188,16 +195,23 @@ final class BookPackages {
         }
     }
 
+    /// The size of a file that is there; nil when it isn't.
+    nonisolated static func sizeOfFile(at url: URL) -> Int64? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0)
+    }
+
     /// Every server asset path the content or stylesheet refers to.
     nonisolated static func assetPaths(in html: String, publication: String) -> [String] {
         let pattern = "/api/v1/publications/[^\"'()\\s<>?#]+"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let range = NSRange(html.startIndex..., in: html)
-        var seen: [String] = []
+        // In the order they come; a set tells which have been seen.
+        var seen: [String] = [], have = Set<String>()
         for match in regex.matches(in: html, range: range) {
             guard let r = Range(match.range, in: html) else { continue }
             let path = String(html[r]).replacingOccurrences(of: "&amp;", with: "&")
-            if !seen.contains(path) { seen.append(path) }
+            if have.insert(path).inserted { seen.append(path) }
         }
         return seen
     }
