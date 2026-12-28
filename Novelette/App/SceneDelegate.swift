@@ -150,7 +150,21 @@ enum SwitchProbe {
             let busy = (touch.gestureRecognizers ?? []).filter { $0.state != .possible && $0.state != .failed }
                 .map { "\(type(of: $0))@\($0.view.map { String(describing: type(of: $0)).prefix(28) } ?? "-"):\($0.state.rawValue)" }
             let on = (view as? UISwitch).map { "on=\($0.isOn) enabled=\($0.isEnabled)" } ?? "not a switch: \(touch.view.map { String(describing: type(of: $0)).prefix(40) } ?? "gone")"
-            PerfProbe.shared.key("\(name) \(on) [\(busy.joined(separator: ","))]")
+            var scroll = "", up = touch.view
+            while let v = up {
+                if let list = v as? UIScrollView { scroll += " \(String(describing: type(of: list)).prefix(18)) y\(Int(list.contentOffset.y)) t\(list.isTracking) d\(list.isDragging) c\(list.isDecelerating) p\(list.panGestureRecognizer.state.rawValue)" }
+                up = v.superview
+            }
+            guard view is UISwitch || touch.view == nil || touch.phase == .cancelled else { return }
+            PerfProbe.shared.key("\(name) \(on)\(scroll) at \(Int(touch.location(in: nil).x)),\(Int(touch.location(in: nil).y)) [\(busy.joined(separator: ","))]")
+            if let on = view as? UISwitch, touch.phase == .began {
+                let id = UIAction.Identifier("probe")
+                on.removeAction(identifiedBy: id, for: .valueChanged)
+                on.addAction(UIAction(identifier: id) { action in PerfProbe.shared.key("CHANGED to \((action.sender as? UISwitch)?.isOn == true)") }, for: .valueChanged)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak on] in
+                    PerfProbe.shared.key("later \(on.map { "\($0.isOn) window=\($0.window != nil)" } ?? "gone")")
+                }
+            }
         }
     }
 }

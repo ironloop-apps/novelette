@@ -72,7 +72,7 @@ final class PerfProbe {
     private var keys: [String] = []
     func key(_ what: String) {
         guard enabled else { return }
-        keys = Array((keys + [what]).suffix(26))
+        keys = Array((keys + [what]).suffix(60))
     }
 
     private var keyState: String {

@@ -314,6 +314,26 @@ final class NotebookTours: ScreenshotTests {
         XCTFail("DIAG " + told.joined(separator: " | "))
     }
 
+    private func deep(_ wide: Bool, larger: Bool) {
+        var told: [String] = []
+        turn(wide); launch(["-switchProbe", "-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"]); turn(wide)
+        openBookPage(); openReader(); showBookControls()
+        wait("book.settings").tap(); wait("settings.mode"); sleep(1)
+        if larger { for _ in 0..<3 { wait("settings.larger").tap() } }
+        told.append(tries(app.switches["Justify"].firstMatch, "justify"))
+        _ = scrollTo("settings.stops"); sleep(1)
+        told.append(tries(app.switches["Keep screen awake"].firstMatch, "awake"))
+        snap("deep")
+        for _ in 0..<4 where !app.switches["Justify"].firstMatch.isHittable { app.popovers.firstMatch.swipeDown() }
+        told.append(tries(app.switches["Justify"].firstMatch, "justify again"))
+        closeReaderSettings(); sleep(1)
+        told.append(perf.components(separatedBy: "keys: ").last ?? "")
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+    func testDeepWide() { deep(true, larger: false) }
+    func testDeepWideLarger() { deep(true, larger: true) }
+    func testDeepTall() { deep(false, larger: false) }
+
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
