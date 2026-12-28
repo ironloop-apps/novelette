@@ -77,6 +77,9 @@ final class ReaderPresenter {
             // Closed by the request (the close button, or a new request): the system animates it,
             // and its disappearance (see ReaderHostingController) opens any new one.
             if !current.isBeingDismissed, let presenter = current.presentingViewController {
+                // Something over it (a book over a chapter) goes with it, and the reader under it never
+                // disappears again: what closing it does is done now (once; see `gone`).
+                if current.presentedViewController != nil { ReaderHostingController.gone(current.requestId) }
                 presenter.dismiss(animated: true)
             }
             return
@@ -297,6 +300,13 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         CATransaction.commit()
     }
 
+    private static var goneWork: [String: () -> Void] = [:]
+    /// What a screen does when its reader is closed, registered by the screen.
+    static func whenGone(_ id: String, _ work: @escaping () -> Void) { goneWork[id] = work }
+    /// Runs it, once, whichever way the reader was closed: its button, a swipe down, the whole stack
+    /// dismissed from below, or a new request while it was covered.
+    static func gone(_ id: String) { goneWork.removeValue(forKey: id)?() }
+
     private struct Weak { weak var controller: ReaderHostingController? }
     private static var made: [Weak] = []
 
@@ -345,6 +355,7 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         // Gone for good (not just covered by something it presented): the close button's dismiss,
         // or the system's swipe down, which a cancelled swipe never reaches.
         guard isBeingDismissed || presentingViewController == nil else { return }
+        Self.gone(requestId)
         let closed = onClosed
         onClosed = nil
         closed?()

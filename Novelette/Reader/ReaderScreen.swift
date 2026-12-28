@@ -70,16 +70,22 @@ struct ReaderScreen: View {
             ScreenAwake.touched(on: app.reader.keepAwake)
             model.leave = leave
             model.reappeared()
+            // What closing does, for whoever closes it: this screen, or the presenter when it is dismissed from
+            // below with something over it (its view is off screen then and never disappears again).
+            let model = model, app = app
+            ReaderHostingController.whenGone(requestId) {
+                ScreenAwake.release()
+                model.close()
+                // It holds this screen, which holds the model.
+                model.leave = nil
+                app.novelReaderClosed()
+            }
         }
         // Closed by the button or by the system's swipe down: either way the reader goes here.
         .onDisappear {
             // Only covered (a book opened over it): the place is kept and the reader goes on when it is back.
             if ReaderHostingController.isOpen(requestId) { model.covered(); return }
-            ScreenAwake.release()
-            model.close()
-            // It holds this screen, which holds the model.
-            model.leave = nil
-            app.novelReaderClosed()
+            ReaderHostingController.gone(requestId)
         }
         .sheet(isPresented: Binding(get: { model.showSettings && !wide }, set: { model.showSettings = $0 })) {
             ReaderSettingsSheet(page: pageSize, copyText: { [model] in model.plainText() }, done: { model.showSettings = false })
