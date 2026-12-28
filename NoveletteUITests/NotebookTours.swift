@@ -267,6 +267,49 @@ final class NotebookTours: ScreenshotTests {
     }
 
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
+    func testDiagSwitches() {
+        var told: [String] = []
+        for wide in [false, true] {
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            launch(["-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"])
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            openBookPage()
+            openReader()
+            for round in ["fresh", "larger"] {
+                showBookControls()
+                wait("book.settings").tap()
+                wait("settings.mode")
+                if round == "larger" { for _ in 0..<3 { wait("settings.larger").tap() } }
+                let stops = scrollTo("settings.stops")
+                let panel = app.popovers.firstMatch
+                for _ in 0..<4 where stops.frame.maxY > panel.frame.maxY - 60 {
+                    panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                        .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)))
+                    sleep(1)
+                }
+                for name in ["settings.stops", "settings.marginNotes", "Keep screen awake"] {
+                    let row = app.switches[name].firstMatch
+                    guard row.exists else { told.append("\(name) missing"); continue }
+                    for (way, length) in [("tap", 0.0), ("0.05", 0.05), ("0.12", 0.12), ("0.25", 0.25)] {
+                        var worked = 0
+                        for _ in 0..<4 {
+                            let before = row.value as? String, inner = row.switches.firstMatch
+                            let on: XCUIElement = inner.exists ? inner : row
+                            if length == 0 { on.tap() } else { on.press(forDuration: length) }
+                            usleep(1_200_000)
+                            if row.value as? String != before { worked += 1 }
+                        }
+                        told.append("\(wide ? "wide" : "tall") \(round) \(name) \(way): \(worked)/4")
+                    }
+                }
+                closeReaderSettings()
+                sleep(1)
+            }
+            app.terminate()
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
