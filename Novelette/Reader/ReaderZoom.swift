@@ -32,6 +32,9 @@ final class ReaderZoomSources {
         finders[id] = find
     }
 
+    /// The marked view for an id, in a window or not: a page over it takes it out of there.
+    func marked(_ id: String?) -> UIView? { id.flatMap { views.object(forKey: $0 as NSString) } }
+
     /// The marked view for an id, if it is in a window now.
     func view(for id: String?) -> UIView? {
         guard let id else { return nil }

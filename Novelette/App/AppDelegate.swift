@@ -155,7 +155,9 @@ final class PushManager {
     }
 
     /// A token turned off here that the server may still have: asked to forget it again until it has.
-    private var removing: String? { didSet { defaults.set(removing, forKey: "push.removing") } }
+    private var removing: String? { didSet { defaults.set(removing, forKey: "push.removing"); removals += 1 } }
+    /// Each change of `removing`: the answer to an older removal doesn't settle a newer one.
+    @ObservationIgnored private var removals = 0
 
     var isRegistered: Bool { registeredToken != nil }
 
@@ -228,17 +230,19 @@ final class PushManager {
 
     private func removeOnServer() async {
         guard let token = removing, let app, app.credentials.isComplete, registeredToken != token else { return }
-        let server = app.credentials.baseURL
+        let server = app.credentials.baseURL, asked = removals
         do {
             try await app.api.unregisterDevice(token: token)
             // Another server by now: this one's sign-in is gone, and nothing is registered there.
             guard server == app.credentials.baseURL else { return }
-            if removing == token { removing = nil } else if registering == token || registeredToken == token {
+            if removing == token {
+                if removals == asked { removing = nil }
+            } else if registering == token || registeredToken == token {
                 // Registered again while it was on its way: the server may have taken it after that, so it is told again.
                 try? await app.api.registerDevice(token: token)
             }
         } catch {
-            if FinishQueue.isRefused(error), removing == token, server == app.credentials.baseURL { removing = nil }
+            if FinishQueue.isRefused(error), removing == token, removals == asked, server == app.credentials.baseURL { removing = nil }
         }
     }
 

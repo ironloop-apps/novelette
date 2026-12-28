@@ -232,6 +232,11 @@ struct BookDetailView: View {
             Task { try? await Task.sleep(nanoseconds: 700_000_000); openCastMap(restore: left.map) }
         }
         .onChange(of: app.readerClosed) { _, _ in Task { await reload(); await loadNavigation(); await loadTimeline() } }
+        // Back in the app: the book may have been read, finished or tagged elsewhere meanwhile.
+        .onChange(of: app.scenePhase) { old, new in
+            guard old == .background, new != .background else { return }
+            Task { await reload(); await loadTimeline() }
+        }
     }
 
     // MARK: The page's rows
@@ -3510,23 +3515,25 @@ enum BookHTML {
           post({ type: 'pictureTouch', twice: pictureTwice });
           if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         };
-        const pictureMove = at => { if (picture && Math.hypot(at.clientX - pictureX, at.clientY - pictureY) > 10) letPictureGo(); };
+        // The second of two that turns into something else: the first was a tap by itself after all.
+        const dropPicture = () => { if (picture && pictureTwice) post({ type: 'pictureNot' }); pictureTwice = false; pictureTap = null; letPictureGo(); };
+        const pictureMove = at => { if (picture && Math.hypot(at.clientX - pictureX, at.clientY - pictureY) > 10) dropPicture(); };
         const pictureUp = now => {
           const p = picture; letPictureGo(); if (!p) return;
           if (pictureTwice) openPicture(p); else pictureTap = { e: p.e, at: now };
         };
         document.addEventListener('touchstart', e => {
-          if (e.touches.length === 1) pictureDown(e.target, e.touches[0], e.timeStamp); else { letPictureGo(); onPicture = false; }
+          if (e.touches.length === 1) pictureDown(e.target, e.touches[0], e.timeStamp); else { dropPicture(); onPicture = false; }
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', e => pictureMove(e.touches[0]), { passive: true, capture: true });
         document.addEventListener('touchend', e => pictureUp(e.timeStamp), true);
-        document.addEventListener('touchcancel', letPictureGo, true);
+        document.addEventListener('touchcancel', dropPicture, true);
         // A mouse or a trackpad touches nothing: its clicks come as these.
         const mouse = work => e => { if (e.pointerType === 'mouse' && e.isPrimary) work(e); };
         document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e, e.timeStamp); else letPictureGo(); }), true);
         document.addEventListener('pointermove', mouse(pictureMove), true);
         document.addEventListener('pointerup', mouse(e => pictureUp(e.timeStamp)), true);
-        document.addEventListener('pointercancel', mouse(letPictureGo), true);
+        document.addEventListener('pointercancel', mouse(dropPicture), true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
         function keepPlace() { holdPlace(); placeNotes(); heldMoved(); }
@@ -5102,6 +5109,8 @@ struct BookWebView: UIViewRepresentable {
         /// A tap on a picture has turned the page: a second one right after it is another turn.
         private var turnedOnPicture = Date.distantPast
         private var pictureTap: Task<Void, Never>?
+        /// Where that tap was, until it has been acted on.
+        private var firstPictureTap: CGPoint?
         /// Kept from the page's selection reports so taps and drags can be decided without a JS round trip.
         private var hasSelection = false
         private var selectionClearedAt = Date.distantPast
@@ -5211,11 +5220,14 @@ struct BookWebView: UIViewRepresentable {
             case "pictureTouch":
                 pictureTouched = Date()
                 // The tap before it was the first of two, however long this one stays down.
-                if (body["twice"] as? Bool) == true { pictureTap?.cancel() }
+                if (body["twice"] as? Bool) == true { pictureTap?.cancel() } else { firstPictureTap = nil }
+            case "pictureNot":
+                if let point = firstPictureTap { firstPictureTap = nil; act(at: point) }
             case "picture":
                 guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String,
                       Date().timeIntervalSince(turnedOnPicture) > 0.55 else { return }
                 pictureTap?.cancel()
+                firstPictureTap = nil
                 pictureOpened = Date()
                 model.picture = BookPicture(src: src, alt: body["alt"] as? String ?? "")
             default: break
@@ -5932,9 +5944,10 @@ struct BookWebView: UIViewRepresentable {
                 return act(at: point)
             }
             pictureTap?.cancel()
+            firstPictureTap = point
             pictureTap = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 480_000_000)
-                if !Task.isCancelled { self?.act(at: point) }
+                if !Task.isCancelled { self?.firstPictureTap = nil; self?.act(at: point) }
             }
         }
 

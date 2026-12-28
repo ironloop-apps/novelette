@@ -155,6 +155,29 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     func cameBack() {
         view.setNeedsLayout()
         if #available(iOS 18.0, *) { pad?.cameBack() }
+        defer { keptOffsets.removeAllObjects() }
+        // Turned or resized for real meanwhile: the lists see to that themselves.
+        guard keptSize == view.bounds.size else { return }
+        view.layoutIfNeeded()
+        for case let list as UIScrollView in keptOffsets.keyEnumerator().allObjects where list.window != nil && !list.isDragging {
+            guard let offset = keptOffsets.object(forKey: list)?.cgPointValue, offset != list.contentOffset else { continue }
+            list.setContentOffset(offset, animated: false)
+        }
+    }
+
+    private let keptOffsets = NSMapTable<UIScrollView, NSValue>.weakToStrongObjects()
+    private var keptSize = CGSize.zero
+
+    /// Where everything on show is scrolled to, before the app switcher's pictures: turned, a list is shorter,
+    /// and one read far down is pulled up by that and stays there.
+    func wentAway() {
+        keptOffsets.removeAllObjects()
+        keptSize = view.bounds.size
+        func note(_ view: UIView) {
+            if let list = view as? UIScrollView { keptOffsets.setObject(NSValue(cgPoint: list.contentOffset), forKey: list) }
+            view.subviews.forEach(note)
+        }
+        if let shown, shown.isViewLoaded { note(shown.view) }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {

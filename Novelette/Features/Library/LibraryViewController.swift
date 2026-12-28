@@ -289,7 +289,7 @@ final class LibraryViewController: UIViewController {
     private func openBookPage(_ book: Publication, from source: String? = nil) {
         guard let navigation else { return }
         let page = navigation.page(for: .book(book)), id = book.id
-        navigation.zoom(page) { [weak self] in ReaderZoomSources.shared.view(for: source) ?? self?.visibleCover("book:" + id) }
+        navigation.zoom(page) { [weak self] in self?.shelfCover(source) ?? self?.coverInView("book:" + id) }
         navigation.pushViewController(page, animated: true)
     }
 
@@ -1459,7 +1459,7 @@ final class LibraryViewController: UIViewController {
         } else {
             return
         }
-        navigation.zoom(page) { [weak self] in self?.visibleCover(key) }
+        navigation.zoom(page) { [weak self] in self?.coverInView(key) }
         navigation.pushViewController(page, animated: true)
     }
 
@@ -1475,9 +1475,25 @@ final class LibraryViewController: UIViewController {
     func readerZoomSource(book id: String) -> UIView? { visibleCover("book:" + id) }
 
     private func visibleCover(_ key: String) -> UIView? {
-        guard isViewLoaded, view.window != nil, let source = zoomSource(for: key), source.window != nil else { return nil }
-        let frame = source.convert(source.bounds, to: collectionView)
-        return collectionView.bounds.intersects(frame) ? source : nil
+        guard isViewLoaded, view.window != nil, let source = coverInView(key), source.window != nil else { return nil }
+        return source
+    }
+
+    /// For a page of this stack: while it is open the grid itself is in no window, and it still knows what it shows.
+    private func coverInView(_ key: String) -> UIView? {
+        guard isViewLoaded, let source = zoomSource(for: key), isInView(source) else { return nil }
+        return source
+    }
+
+    /// A cover of the shelves over the grid, unless its shelf was scrolled on or the book has moved along it.
+    private func shelfCover(_ id: String?) -> UIView? {
+        guard isViewLoaded, let source = ReaderZoomSources.shared.marked(id), isInView(source) else { return nil }
+        return source
+    }
+
+    private func isInView(_ source: UIView) -> Bool {
+        guard source.isDescendant(of: collectionView) else { return false }
+        return collectionView.bounds.intersects(source.convert(source.bounds, to: collectionView))
     }
 
     @objc private func pulledToRefresh() {
