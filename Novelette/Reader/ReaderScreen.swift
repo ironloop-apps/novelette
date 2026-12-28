@@ -291,6 +291,7 @@ struct ReaderSettingsForm: View {
     @ViewBuilder
     private func sections(palette: ReaderPalette) -> some View {
         @Bindable var app = app
+        let _ = PerfProbe.shared.count("sections")
             // The page's colour is the row's own background, so the system cuts its corners.
             Section {
                 ReaderPreview(settings: app.reader, palette: palette)
@@ -392,7 +393,7 @@ struct ReaderSettingsForm: View {
                             Picker("Flip", selection: $app.reader.tapInversion) {
                                 ForEach(ReaderSettings.TapZoneInversion.allCases) { Text($0.label).tag($0) }
                             }
-                            TapZoneGuide(settings: app.reader).frame(height: 170).listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                            if !ProcessInfo.processInfo.arguments.contains("-noGuide") { TapZoneGuide(settings: app.reader).frame(height: 170).listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)) }
                         }
                     } header: { Text("Taps") } footer: {
                         Text(app.reader.tapZones == .disabled ? "Every tap shows the controls." : "Green turns forward, red goes back, the rest shows the controls.")
@@ -407,11 +408,11 @@ struct ReaderSettingsForm: View {
                     }
                 }
                 Section("Behaviour") {
-                    Picker("Hide controls", selection: $app.reader.autoHide) {
+                    if !ProcessInfo.processInfo.arguments.contains("-noMenus") { Picker("Hide controls", selection: $app.reader.autoHide) {
                         Text("Never").tag(0.0)
                         Text("After 3.5 s").tag(3.5)
                         Text("After 5 s").tag(5.0)
-                    }
+                    } }
                     if !forBook { Toggle("Mark read when going to the next chapter", isOn: $app.reader.markReadOnNext) }
                     Toggle("Keep screen awake", isOn: $app.reader.keepAwake)
                         .onChange(of: app.reader.keepAwake) { _, on in if books != nil { ScreenAwake.touched(on: on) } }

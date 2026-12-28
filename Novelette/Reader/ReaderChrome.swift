@@ -167,7 +167,7 @@ struct ReaderToolbar: ToolbarContent {
         .tint(tint)
         .accessibilityIdentifier(ids.settings)
         .popover(isPresented: popovers?.settingsShown ?? .constant(false), arrowEdge: thumb == nil ? .top : .bottom) {
-            popovers?.settings().closesByDrag(fromBar: true).frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).readerSheetSurface(palette)
+            popovers?.settings().closesByDrag(fromBar: true).frame(idealWidth: 400, idealHeight: 700).readerPanelScheme(palette).modifier(PlainOr(palette: palette))
         }
         if let catchUp {
             Button(action: catchUp) {
@@ -484,5 +484,12 @@ struct ReaderProgressLine: View {
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+private struct PlainOr: ViewModifier {
+    let palette: ReaderPalette
+    func body(content: Content) -> some View {
+        if ProcessInfo.processInfo.arguments.contains("-noSurface") { content } else { content.readerSheetSurface(palette) }
     }
 }

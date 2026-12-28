@@ -314,9 +314,9 @@ final class NotebookTours: ScreenshotTests {
         XCTFail("DIAG " + told.joined(separator: " | "))
     }
 
-    private func deep(_ wide: Bool, larger: Bool) {
+    private func deep(_ wide: Bool, larger: Bool, _ extra: [String] = []) {
         var told: [String] = []
-        turn(wide); launch(["-switchProbe", "-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"]); turn(wide)
+        turn(wide); launch(["-switchProbe", "-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"] + extra); turn(wide)
         openBookPage(); openReader(); showBookControls()
         wait("book.settings").tap(); wait("settings.mode"); sleep(1)
         if larger { for _ in 0..<3 { wait("settings.larger").tap() } }
@@ -333,6 +333,9 @@ final class NotebookTours: ScreenshotTests {
     func testDeepWide() { deep(true, larger: false) }
     func testDeepWideLarger() { deep(true, larger: true) }
     func testDeepTall() { deep(false, larger: false) }
+    func testDeepNoGuide() { deep(false, larger: false, ["-noGuide"]) }
+    func testDeepNoMenus() { deep(false, larger: false, ["-noMenus"]) }
+    func testDeepNoSurface() { deep(false, larger: false, ["-noSurface"]) }
 
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {

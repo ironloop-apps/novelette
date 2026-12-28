@@ -158,6 +158,13 @@ enum SwitchProbe {
             guard view is UISwitch || touch.view == nil || touch.phase == .cancelled else { return }
             PerfProbe.shared.key("\(name) \(on)\(scroll) at \(Int(touch.location(in: nil).x)),\(Int(touch.location(in: nil).y)) [\(busy.joined(separator: ","))]")
             if let on = view as? UISwitch, touch.phase == .began {
+                let list = sequence(first: on as UIView, next: { $0.superview }).first { $0 is UICollectionView } as? UICollectionView
+                for ms in [15, 40, 80, 130, 200] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(ms) / 1000) { [weak on, weak list] in
+                        guard let on else { return }
+                        PerfProbe.shared.key("+\(ms) tr\(on.isTracking) in\(on.isTouchInside) hl\(on.isHighlighted) sec\(PerfProbe.shared.counts["sections"] ?? 0) size\(Int(list?.contentSize.height ?? 0)) anim\(list?.layer.animationKeys()?.count ?? 0) id\(abs(ObjectIdentifier(on).hashValue) % 9999)")
+                    }
+                }
                 let id = UIAction.Identifier("probe")
                 on.removeAction(identifiedBy: id, for: .valueChanged)
                 on.addAction(UIAction(identifier: id) { action in PerfProbe.shared.key("CHANGED to \((action.sender as? UISwitch)?.isOn == true)") }, for: .valueChanged)
