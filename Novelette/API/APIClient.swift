@@ -47,6 +47,8 @@ struct URLSessionTransport: Transport {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = wait
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            // Nothing from the server is kept in the system's cache: the app keeps what it needs itself.
+            config.urlCache = nil
             return URLSession(configuration: config)
         }
         session = make(25)
