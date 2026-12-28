@@ -2496,7 +2496,8 @@ final class BookReaderModel {
     private func keepAndSend(_ place: PublicationLocator) {
         lastSaved = Date()
         keep(place)
-        if remoteCheck == .failed { recheck() }
+        // Opened with no connection, nothing is tried from here at all: it is sent from the shelf later.
+        if remoteCheck == .failed { app.placeWaits(book.id); recheck() }
         guard remoteCheck == .settled else { return }
         lastSent = place
         // Sent again, a place the server holds would count as read later than it was.
