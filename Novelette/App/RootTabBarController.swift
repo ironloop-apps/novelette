@@ -239,16 +239,27 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     /// One thing at a time: the search first, then the page.
     @objc private func escape() {
-        if let search = PageSearch.shared.current, search.isOpen { return search.set(false) }
+        if let search = PageSearch.shared.current, search.isOpen {
+            search.set(false)
+            if !search.ownField, let unfolded = markedSearch, unfolded.isActive { unfolded.isActive = false }
+            return
+        }
         if let search = pageSearch, search.isActive { search.isActive = false; return }
         goBack()
     }
 
     @objc private func findOnPage() {
-        PerfProbe.shared.key("tabs find")
+        PerfProbe.shared.key("tabs find: \(PageSearch.shared.current?.title ?? "no page")")
         if let search = PageSearch.shared.current {
             // Open already, as after scrolling through what it found: its field has the keys again.
-            if search.isOpen { PageSearch.focusField(in: selectedStack?.view) } else { search.set(true) }
+            guard search.isOpen else { return open(search) }
+            if search.ownField {
+                PageSearch.field(in: selectedStack?.view, where: { _ in true })?.becomeFirstResponder()
+            } else if !PageSearch.focusSearch(in: shown?.view) {
+                // An iPad folded its field away: open it anew.
+                search.set(false)
+                DispatchQueue.main.async { self.open(search) }
+            }
             return
         }
         guard let search = pageSearch else { return }
@@ -256,11 +267,37 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         DispatchQueue.main.async { search.searchBar.becomeFirstResponder() }
     }
 
+    /// An iPad folds a search to a button in the bar, which SwiftUI's own way in leaves folded: then the page's
+    /// search controller opens it, as the button does.
+    private func open(_ search: PageSearch.Entry) {
+        search.set(true)
+        guard !search.ownField else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, !LockCover.shared.isShown, self.presentedViewController == nil, PageSearch.shared.current?.title == search.title,
+                  !(UIResponder.first is UISearchTextField) else { return }
+            guard let folded = self.markedSearch else { return PerfProbe.shared.key("no search controller") }
+            PerfProbe.shared.key("unfolds, was active: \(folded.isActive)")
+            folded.isActive = true
+            DispatchQueue.main.async { if !LockCover.shared.isShown { folded.searchBar.becomeFirstResponder() } }
+        }
+    }
+
+    /// The search controller of the page that `PageSearch` has, and of no other: Settings on an iPad shows two.
+    private var markedSearch: UISearchController? {
+        guard let shown, let mark = PageSearch.shared.currentView else { return nil }
+        return Self.navigationControllers(in: shown).compactMap(\.topViewController)
+            .last { page in
+                guard page.navigationItem.searchController != nil, let view = page.viewIfLoaded else { return false }
+                return mark.isDescendant(of: view)
+            }?
+            .navigationItem.searchController
+    }
+
     /// ⌘F as the system's own Find (see AppDelegate): the search of whatever is in front.
     override func find(_ sender: Any?) {
         PerfProbe.shared.key("system find")
         if presentedViewController != nil {
-            PageSearch.focusFieldInFront()
+            PageSearch.findInFront()
         } else if shown === library, library.topViewController === library.library {
             findInLibrary()
         } else {

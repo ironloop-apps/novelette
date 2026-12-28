@@ -66,12 +66,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         }
     }
 
+    /// These are for the whole app, and nothing under the lock hears a key.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if [#selector(findFront(_:)), #selector(closeFront(_:)), #selector(find(_:))].contains(action) {
+            return !LockCover.shared.isShown
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     /// The system's own Find, should ⌘F still come as that, with nobody holding the keys.
     override func find(_ sender: Any?) { findFront(sender) }
 
     /// The page that has the keys, or else the search of whatever is in front.
     @objc private func findFront(_ sender: Any?) {
         PerfProbe.shared.key("menu Find")
+        guard !LockCover.shared.isShown else { return }
         var holder = UIResponder.first
         while let page = holder {
             if let page = page as? FindsWords, page.canFind { return page.find(sender) }
@@ -80,8 +89,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         RootTabBarController.current?.find(sender)
     }
 
+    /// The end of the way of a key nobody took: a ⌘F the menu let pass is still one.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard presses.contains(where: \.isFind) else { return super.pressesBegan(presses, with: event) }
+        PerfProbe.shared.key("passed on")
+        findFront(nil)
+    }
+
     /// An open reader, or else what the system closes.
     @objc private func closeFront(_ sender: Any?) {
+        guard !LockCover.shared.isShown else { return }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         let closed = windows.contains { ($0 as? AppWindow)?.closeReader() == true }
         PerfProbe.shared.key("menu Close: \(closed)")

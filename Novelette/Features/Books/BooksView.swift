@@ -1190,6 +1190,8 @@ final class BookReaderModel {
     /// The next passage found, or the one before; also after going back to the page being read.
     func stepFound(_ direction: Int) {
         guard let to = FindSteps(at: find?.at, count: find?.results.count ?? 0)?.result(direction) else { return }
+        // The button took no keys, but the card the passage was picked in did: the next step may be a key's.
+        if !keysTaken, !(UIResponder.first is UITextField) { focusPage?() }
         openFound(to)
     }
 
@@ -5456,7 +5458,9 @@ struct BookWebView: UIViewRepresentable {
                 case .close: model.close?()
                 }
             case .find: model.findRequests += 1
-            case .found(let dir): model.stepFound(dir)
+            case .found(let dir):
+                PerfProbe.shared.key("book found \(dir)")
+                model.stepFound(dir)
             case .contents: model.requestedPanel = .goTo
             case .people: model.requestedPanel = .who
             case .settings: model.settingsRequests += 1

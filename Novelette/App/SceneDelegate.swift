@@ -82,6 +82,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// The app's own window. From iOS 26 on something can ask it to close: with a reader open, also one that is
 /// still loading, that closes instead. ⌘W comes from the menu (see AppDelegate).
 final class AppWindow: UIWindow {
+    override func sendEvent(_ event: UIEvent) {
+        if let event = event as? UIPressesEvent, event.allPresses.contains(where: { $0.isFind && $0.phase == .began }) {
+            PerfProbe.shared.key("raw")
+        }
+        super.sendEvent(event)
+    }
+
     private var reader: ReaderHostingController? {
         var top = rootViewController
         while let next = top?.presentedViewController { top = next }
