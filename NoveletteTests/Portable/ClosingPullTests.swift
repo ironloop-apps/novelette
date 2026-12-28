@@ -19,6 +19,11 @@ final class ClosingPullTests: XCTestCase {
         XCTAssertFalse(ClosingPull.closes(moved: 90, velocity: 0, height: 390), "a phone on its side still wants 100 points")
     }
 
+    func testAFlickIsMeant() {
+        XCTAssertTrue(ClosingPull.flicked(1500))
+        XCTAssertFalse(ClosingPull.flicked(120), "partly taken back and let go")
+    }
+
     func testTheTopOfAList() {
         XCTAssertTrue(ClosingPull.atTop(offset: -74, inset: 74))
         XCTAssertTrue(ClosingPull.atTop(offset: -73.5, inset: 74))

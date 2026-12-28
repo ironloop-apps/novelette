@@ -392,8 +392,17 @@ struct NovelDetailPage: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("novel.awaitingList")
                 } else if !loading {
-                    Text(novel?.chaptersHydrated == false ? "The source hasn't given its chapter list yet. Pull down to ask again." : "No chapters.")
-                        .foregroundStyle(.secondary)
+                    if novel?.chaptersHydrated == false {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("The source hasn't given its chapter list yet.").foregroundStyle(.secondary)
+                            Button("Ask Again") { checkSource() }
+                                .glassButton()
+                                .disabled(app.sourceChecks[novelId] == .checking)
+                                .accessibilityIdentifier("novel.askagain")
+                        }
+                    } else {
+                        Text("No chapters.").foregroundStyle(.secondary)
+                    }
                 }
             }
         }

@@ -51,7 +51,8 @@ final class ClosingDrag: NSObject, UIGestureRecognizerDelegate {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(moved))
         pan.name = "closing"
         pan.maximumNumberOfTouches = 1
-        pan.cancelsTouchesInView = false
+        // Once it is a closing drag the touch is its own: the row under the finger isn't tapped.
+        pan.cancelsTouchesInView = true
         // A wheel or two fingers on a trackpad scroll.
         pan.allowedScrollTypesMask = []
         pan.delegate = self
@@ -117,13 +118,14 @@ final class ClosingDrag: NSObject, UIGestureRecognizerDelegate {
         // The system's own gesture ends with the same touch: only where it isn't closing the page already.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 50_000_000)
-            self?.close()
+            self?.close(flicked: ClosingPull.flicked(velocity))
         }
     }
 
-    private func close() {
-        // It began to close the page and then let it go back: the page closes once it is back.
+    private func close(flicked: Bool) {
+        // It followed the finger and let the page go back: only a flick closes it all the same, once it is back.
         if let turn = page?.navigationController?.transitionCoordinator, turn.isCancelled {
+            guard flicked else { return }
             turn.animate(alongsideTransition: nil) { [weak self] _ in
                 Task { @MainActor in self?.stands?.popViewController(animated: true) }
             }

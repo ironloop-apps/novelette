@@ -43,6 +43,7 @@ final class ReturnTours: ScreenshotTests {
             XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(element("app.animations").label.prefix(500))")
             if !gone { snap("return-stuck-\(named)-\(way)".replacingOccurrences(of: " ", with: "-")); app.navigationBars.buttons.firstMatch.tap() }
             sleep(1)
+            XCTAssertFalse(element("reader.state").exists, "\(named): \(way) opened nothing under the finger")
         }
     }
 
