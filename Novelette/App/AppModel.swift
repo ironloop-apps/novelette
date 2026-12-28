@@ -72,7 +72,7 @@ final class AppModel {
                 copy.tagsModel = old.tagsModel
                 return copy
             }
-            let fresh = finishQueue.applied(to: waiting.applied(to: carried))
+            let fresh = unsentPlaces.applied(to: finishQueue.applied(to: waiting.applied(to: carried)), places: placesWaiting())
             if fresh != publications { publications = fresh }
             store.write(fresh, key: "books")
             publicationsFetchedAt = Date()
@@ -105,6 +105,68 @@ final class AppModel {
         let before = queue
         change(&queue)
         if queue != before { store.write(queue, key: "finish-queue") }
+    }
+
+    // MARK: Places read while the server was out of reach
+
+    private var unsentPlaces: UnsentPlaces { store.read(UnsentPlaces.self, key: "unsent-places") ?? UnsentPlaces() }
+    private func changeUnsentPlaces(_ change: (inout UnsentPlaces) -> Void) {
+        var list = unsentPlaces
+        let before = list
+        change(&list)
+        if list != before { store.write(list, key: "unsent-places") }
+    }
+    /// A book's place was saved here and not sent.
+    func placeWaits(_ id: String) { changeUnsentPlaces { $0.add(id) } }
+    /// Sent, refused, or taken over by the open book, which asks the server itself.
+    func placeSettled(_ id: String) { changeUnsentPlaces { $0.drop(id) } }
+    private func placesWaiting() -> [String: PublicationLocator] {
+        let ids = unsentPlaces.ids
+        return Dictionary(uniqueKeysWithValues: ids.compactMap { id in
+            store.read(PublicationLocator.self, key: "book-position:\(id)").map { (id, $0) }
+        })
+    }
+
+    @ObservationIgnored private var sendingPlaces = false
+    /// The places kept here that the server hasn't got, sent when it can be reached, without the book
+    /// being opened. Only where the server still holds the place this device last knew; any other is
+    /// left for the offer when the book opens. Not for the book that is open: it asks for itself.
+    private func sendPlaces() async {
+        guard !sendingPlaces, !unsentPlaces.isEmpty else { return }
+        sendingPlaces = true
+        defer { sendingPlaces = false }
+        for id in unsentPlaces.ids where bookRequest?.book.id != id {
+            guard let ours = store.read(PublicationLocator.self, key: "book-position:\(id)") else { placeSettled(id); continue }
+            // A new version of the book: its place is moved onto it when the book opens.
+            if let book = publications.first(where: { $0.id == id }), book.activeRevisionId != ours.revisionId { continue }
+            let note = store.read(PlaceNote.self, key: "book-place-note:\(id)")
+            let remote: PublicationLocator?
+            do { remote = try await api.publicationProgress(id) } catch {
+                if PlaceLogic.meansNoPlace(error) { remote = nil } else {
+                    if FinishQueue.isRefused(error) { placeSettled(id) }
+                    continue
+                }
+            }
+            // Opened while the answer was on its way.
+            guard bookRequest?.book.id != id else { continue }
+            switch UnsentPlaces.replay(remote: remote, ours: ours, note: note) {
+            case .leave: continue
+            case .drop: placeSettled(id)
+            case .send:
+                var sent = ours
+                sent.updatedAt = nil
+                sent.totalProgression = sent.totalProgression.map(UnsentPlaces.sentTotal)
+                do {
+                    let saved = try await api.savePublicationProgress(id, sent)
+                    var known = ours
+                    known.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
+                    store.write(PlaceNote(known: known, unsure: []), key: "book-place-note:\(id)")
+                    placeSettled(id)
+                } catch {
+                    if FinishQueue.isRefused(error) { placeSettled(id) }
+                }
+            }
+        }
     }
 
     /// Whether the server still counts a book as finished that no longer is here: what it tells
@@ -317,6 +379,7 @@ final class AppModel {
     func sendWaiting() async {
         await outbox.drain(using: api)
         await sendFinished()
+        await sendPlaces()
     }
 
     @ObservationIgnored private var connection: ConnectionWatch?

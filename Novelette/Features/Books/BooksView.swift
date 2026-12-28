@@ -2037,6 +2037,8 @@ final class BookReaderModel {
             }
         }
         heardAt = asked
+        // The server has answered here: what was waiting to be sent is dealt with below.
+        app.placeSettled(book.id)
         if let place = fetched, place.revisionId != revision { fetched = rebase(place) }
         guard let remote = fetched else {
             held = nil
@@ -2529,12 +2531,15 @@ final class BookReaderModel {
                     known?.updatedAt = saved?.updatedAt ?? ISO8601DateFormatter().string(from: Date())
                     held = known
                     if !closed || isStored(now) { writeNote() }
+                    if isStored(now) { app.placeSettled(id) }
                     if !closed { askNotes(); askTold(saved: true); askOpening(now) }
                 } catch {
                     // Another device may have read on by the time it gets through, so the server is
                     // asked first.
                     lastSent = nil
                     held = nil
+                    // Sent from the shelf once the server can be reached, if it still holds what this device knew.
+                    if isStored(now) { app.placeWaits(id) }
                     if remoteCheck == .settled { remoteCheck = .failed }
                     if waiting != nil { recheck() }
                     waiting = nil
