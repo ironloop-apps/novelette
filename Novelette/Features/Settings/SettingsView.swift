@@ -403,6 +403,8 @@ struct StorageSettingsView: View {
     /// The previous version's downloads, which nothing opens any more.
     @State private var oldDownloads: Int64 = 0
     @State private var confirmOld = false
+    @State private var measuring = false
+    @State private var measureAgain = false
 
     var body: some View {
         Form {
@@ -466,11 +468,22 @@ struct StorageSettingsView: View {
 
     private static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
+    /// The sizes are worked out off the main actor (they walk folders), one run at a time: one asked for
+    /// while another is on its way is measured after it.
     private func measure() {
-        downloads = app.store.downloadsSize()
-        count = app.store.downloadedChapterCount()
-        covers = CoverCache.shared.diskSize()
-        readingCache = app.store.readingCacheSize()
+        guard !measuring else { measureAgain = true; return }
+        measuring = true
+        let store = app.store
+        Task {
+            repeat {
+                measureAgain = false
+                let sizes = await Task.detached(priority: .utility) {
+                    (store.downloadsSize(), store.downloadedChapterCount(), CoverCache.shared.diskSize(), store.readingCacheSize())
+                }.value
+                (downloads, count, covers, readingCache) = sizes
+            } while measureAgain
+            measuring = false
+        }
     }
 }
 
