@@ -61,8 +61,17 @@ final class AppModel {
         // What was waiting as it began counts still, as the list may be from just before.
         let waiting = finishQueue
         if !waiting.isEmpty { Task { await sendFinished() } }
+        // As the Library's: an answer for another server, or overtaken by a newer one, is dropped, and so
+        // is one from before a mark that was sent while it was on its way.
+        publicationRequests += 1
+        let request = publicationRequests
+        let server = credentials.baseURL
+        let marks = finishedMarks
         do {
             let fetched = try await api.publications()
+            guard server == credentials.baseURL, request > publicationsApplied else { return }
+            guard marks == finishedMarks else { publicationsLoaded = true; return }
+            publicationsApplied = request
             let existing = Dictionary(publications.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let carried = fetched.map { item -> Publication in
                 guard item.tags == nil, let old = existing[item.id], old.activeRevisionId == item.activeRevisionId else { return item }
@@ -79,13 +88,22 @@ final class AppModel {
             publicationsError = nil
         } catch is CancellationError {
         } catch {
+            guard server == credentials.baseURL else { return }
             publicationsError = error.localizedDescription
         }
         publicationsLoaded = true
     }
 
+    @ObservationIgnored private var publicationRequests = 0
+    @ObservationIgnored private var publicationsApplied = 0
+    /// Counts the finished marks made here, at their start and end: a list fetched across one may not know of it.
+    /// (Those waiting when a fetch began are laid over its answer, so sending them doesn't count.)
+    @ObservationIgnored private var finishedMarks = 0
+
     /// Marks a book finished, or not, on the server and then the shelf.
     func setFinished(_ id: String, _ finished: Bool) async throws {
+        finishedMarks += 1
+        defer { finishedMarks += 1 }
         do {
             try await api.setPublicationFinished(id, finished)
             changeFinishQueue { $0.drop(id) }
