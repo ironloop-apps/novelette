@@ -167,7 +167,9 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         private func extend() {
             guard let view = collectionView, let dragged, let now = row(at: drag.location(in: view)), now != dragged.last else { return }
             self.dragged?.last = now
-            let passed = Set(lastIds[min(dragged.first, now)...max(dragged.first, now)])
+            // The list may have changed under the finger: only the rows there are.
+            guard let range = SelectionRange.clamped(dragged.first, now, count: lastIds.count) else { return }
+            let passed = Set(lastIds[range])
             parent.onSelect(dragged.adding ? dragged.before.union(passed) : dragged.before.subtracting(passed))
             UISelectionFeedbackGenerator().selectionChanged()
         }
