@@ -38,6 +38,15 @@ enum PageShape {
         hasText && width >= half * 2 * max(1, scale) + gap
     }
 
+    /// Upright, under the cover: what the description gets of `width`, and what is said of the book beside it.
+    /// 0 for the second where they go one under the other.
+    static func columns(width: Double, scale: Double, both: Bool) -> (first: Double, second: Double) {
+        let gap = 32.0
+        guard both, width >= 700 * max(1, scale) else { return (width, 0) }
+        let first = ((width - gap) * 0.58).rounded()
+        return (first, width - gap - first)
+    }
+
     /// The least a map keeps beside the card of whoever is chosen on it.
     static let map: Double = 520
 

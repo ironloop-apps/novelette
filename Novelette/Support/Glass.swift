@@ -45,6 +45,20 @@ extension View {
     }
 }
 
+/// Icon and words side by side, the words of several under each other. A list sets them as far apart as
+/// its own rows' are, and the more so the smaller they are.
+struct CloseLabelStyle: LabelStyle {
+    /// Room for the icon.
+    var icon: CGFloat? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            configuration.icon.frame(minWidth: icon)
+            configuration.title
+        }
+    }
+}
+
 /// Icon and title in the button's own colour. In a list the system tints a label's icon with the
 /// accent colour, which on a filled button is the colour behind it: the icon could not be seen.
 struct ButtonLabelStyle: LabelStyle {

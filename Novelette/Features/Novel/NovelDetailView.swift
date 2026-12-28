@@ -478,7 +478,7 @@ struct NovelDetailPage: View {
         if let description = novel?.description, !description.isEmpty {
             // More opens the text in place at once, as the App Store and Books do. Animated,
             // the header inside the list's cell and the cell itself moved out of step.
-            NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: wide, lines: room.besides(hasText: true) || !wide ? nil : 5) {
+            NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: wide, lines: nil) {
                 var instant = Transaction()
                 instant.disablesAnimations = true
                 withTransaction(instant) { expanded.toggle() }
@@ -493,7 +493,7 @@ struct NovelDetailPage: View {
                     ForEach(tags, id: \.self) { tag in
                         // A genre opens that genre in this novel's source, as the old app did.
                         Button { router?.push(.genre(tag, source: novel?.source ?? "")) } label: {
-                            Text(tag).font(.caption)
+                            Text(tag).font(wide ? .footnote.weight(.medium) : .caption)
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(Color(.secondarySystemFill), in: Capsule())
                         }

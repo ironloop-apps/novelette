@@ -120,9 +120,9 @@ struct BookDetailView: View {
             if wide { widePage } else { phonePage }
         }
         .listStyle(.plain)
-        // Before the sheets: added after them it reaches into each, and their lists would pull to
-        // refresh where a drag down should close them.
-        .refreshable { await reload(); await loadTimeline() }
+        // No pull to refresh: a drag down closes the page, and it asks for everything anew as it opens.
+        // What fits the screen stays where it is.
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(book.title)
         .themedBackground()
         .navigationBarTitleDisplayMode(.inline)
@@ -241,7 +241,7 @@ struct BookDetailView: View {
     private var wide: Bool { room.wide }
 
     /// iPhone: an unopened book's description comes with the lines over it, not to be pushed down by them.
-    private var described: Bool { started || opened != nil }
+    private var described: Bool { !BeforeLogic.offered(book) || opened != nil }
 
     @ViewBuilder private var phonePage: some View {
         Section {
@@ -292,15 +292,16 @@ struct BookDetailView: View {
             } text: {
                 // At once: what comes late is under it here, or in the other column.
                 if let description = book.description, !description.isEmpty {
+                    DetailHeading("Description")
                     NovelDescription(text: DescriptionText.attributed(description), expanded: expanded, wide: true,
-                                     lines: room.besides(hasText: true) ? nil : 5, id: "bookdetail.description") { expanded.toggle() }
+                                     lines: 12, id: "bookdetail.description") { expanded.toggle() }
                 }
             } lines: {
-                firstLines
+                kindOfRead
             } tools: {
                 if !strip.isEmpty { BookToolStrip(actions: strip, open: perform) }
                 Group {
-                    if opened?.series == true { earlierRow }
+                    if opened != nil { earlierRow }
                     if hasEnding { EndingRow { showAfterword = true } }
                 }
                 .padding(.horizontal, ShelfMetrics.margin)
@@ -312,7 +313,18 @@ struct BookDetailView: View {
             // Several buttons in one row, each for itself.
             .buttonStyle(.borderless)
         }
-        if described { late }
+    }
+
+    /// On a wide page all of it is in one place, which is kept for it from the start.
+    @ViewBuilder private var kindOfRead: some View {
+        if offersBefore, let before {
+            let now = before.before, written = now?.isReady == true, working = before.working && !written
+            let facts = now.map(BeforeLogic.facts) ?? opened?.facts ?? []
+            if opened == nil || working || written || !facts.isEmpty {
+                DetailHeading("What Kind of Read")
+                BookBeforeLines(before: now, facts: facts, written: written, working: working)
+            }
+        }
     }
 
     /// iPhone: the cover, the title and how far it is read.
@@ -354,7 +366,7 @@ struct BookDetailView: View {
                 ProgressView(value: p) { Text("\(Int(p * 100))% read").font(wide ? .subheadline : .caption) }
                     .frame(maxWidth: wide ? 420 : nil)
             }
-            offlineStatus
+            offlineStatus.labelStyle(CloseLabelStyle())
             if wide {
                 Spacer(minLength: 12)
                 buttons
@@ -373,6 +385,8 @@ struct BookDetailView: View {
                 Label("Go To", systemImage: "list.bullet").lineLimit(1).padding(.vertical, wide ? 6 : 4)
             }
             .glassButton()
+            // The list's own style left the words out here.
+            .labelStyle(ButtonLabelStyle())
             .fixedSize(horizontal: wide, vertical: false)
             .disabled(navigation.isEmpty)
             .accessibilityIdentifier("bookdetail.goto")
@@ -396,7 +410,7 @@ struct BookDetailView: View {
 
     private var tagsRow: some View {
         BookTagsRow(tags: tags, notes: contentNotes, model: app.ai.on(.tags) ? book.tagsModel : before?.before?.model,
-                    bookId: book.id, books: app.publications) { tag in
+                    bookId: book.id, books: app.publications, wraps: wide) { tag in
             router?.push(.bookTag(tag))
         }
     }
@@ -407,25 +421,18 @@ struct BookDetailView: View {
         if offersBefore, let opened, let before {
             let late = opened.late(before.before), working = before.working && before.before?.isReady != true
             if working || late.written || !late.facts.isEmpty {
-                let lines = BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working,
-                                            halves: room.besides(hasText: true))
-                if wide {
-                    Section { DetailColumnsRow(title: "What Kind of Read") { lines }.listRowInsets(rowInsets).listRowSeparator(.hidden) }
-                } else {
-                    Section("What Kind of Read") { lines.listRowSeparator(.hidden) }
+                Section("What Kind of Read") {
+                    BookBeforeLines(before: before.before, facts: late.facts, written: late.written, working: working).listRowSeparator(.hidden)
                 }
             }
         }
     }
 
-    /// A wide page's margins, for the rows under its top.
-    private var rowInsets: EdgeInsets { EdgeInsets(top: 12, leading: ShelfMetrics.margin, bottom: 12, trailing: ShelfMetrics.margin) }
-
     private var offersEarlier: Bool { !started && app.ai.on(.series) && SeriesLogic.state(earlierBooks) != .none }
 
     @ViewBuilder private var earlierSection: some View {
         if offersEarlier {
-            if wide { Section { earlierRow.listRowInsets(rowInsets) } } else { Section { earlierRow } }
+            Section { earlierRow }
         }
     }
 
@@ -439,7 +446,7 @@ struct BookDetailView: View {
     /// The first answers about an unopened book, or that they aren't coming: the page comes up with them
     /// at once. `waited`: long enough.
     private func comeUp(waited: Bool = false) {
-        guard opened == nil, !started else { return }
+        guard opened == nil, BeforeLogic.offered(book) else { return }
         let knowsSeries = series != nil || seriesTried || !app.ai.on(.series) || (book.seriesTitle == nil && book.seriesKey == nil)
         let knowsBefore = before?.before != nil || beforeTried || !offersBefore
         guard waited || (knowsSeries && knowsBefore && (reloaded || book.tags != nil)) else { return }
@@ -448,7 +455,7 @@ struct BookDetailView: View {
 
     // MARK: The book's tools
 
-    private var started: Bool { book.finished == true || (book.totalProgression ?? 0) > 0 }
+    private var started: Bool { ShelfLogic.isBegun(book) }
 
     private var readsAgain: Bool {
         !readingOrder.isEmpty && PlaceLogic.readsAgain(finished: book.finished == true, progress: book.totalProgression, again: again)

@@ -399,6 +399,12 @@ enum ShelfLogic {
 
     /// The reader's zoom source id for a Continue cover.
     static func continueZoomSource(_ id: String) -> String { "continue." + id }
+    /// And of one of the next books, which can be among the others too.
+    static func nextZoomSource(_ id: String) -> String { "next." + id }
+
+    /// Opened before, be it only at its cover: it has a place to continue from, so everything that goes by
+    /// that place is there.
+    static func isBegun(_ book: Publication) -> Bool { book.finished == true || book.totalProgression != nil }
 
     static func discover(_ items: [DiscoverBook], dismissed: Set<Int>) -> [DiscoverBook] {
         items.filter { !dismissed.contains($0.hardcoverId) }.sorted { ($0.rank ?? .max) < ($1.rank ?? .max) }

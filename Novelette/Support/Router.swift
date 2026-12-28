@@ -15,8 +15,10 @@ final class Router {
 
     var isUIKit: Bool { host != nil }
 
-    func push(_ route: Route) {
-        if let host { host.push(route) } else { path.append(route) }
+    /// `source`: the cover it comes from (`routeZoomSource`). A novel's and a book's page always grow out of
+    /// something, also without one: only so do they close under the finger, dragged down or to the right.
+    func push(_ route: Route, from source: String? = nil) {
+        if let host { host.push(route, from: source) } else if route.zooms { path.append(ZoomedRoute(route: route, source: source ?? "")) } else { path.append(route) }
     }
 
     /// The tab bar is UIKit's (see RootTabBarController), so pages in either kind of stack hide it
@@ -29,7 +31,7 @@ final class Router {
 /// A UIKit navigation controller that pushes routes as hosted SwiftUI pages.
 @MainActor
 protocol RouteHost: AnyObject {
-    func push(_ route: Route)
+    func push(_ route: Route, from source: String?)
     func setTabBarHidden(_ hidden: Bool)
 }
 
@@ -76,7 +78,8 @@ struct ZoomedRoute: Hashable {
 /// The cover a RouteLink with zoom marks as its page's zoom source (see `routeZoomSource()`).
 struct RouteZoomMark {
     let id: String
-    let namespace: Namespace.ID
+    /// Nil in the Library's UIKit stack, which finds its covers by their id.
+    let namespace: Namespace.ID?
 }
 
 private struct RouteZoomNamespaceKey: EnvironmentKey {
@@ -119,8 +122,10 @@ private struct RouteZoomSource: ViewModifier {
 
     func body(content: Content) -> some View {
         if let mark {
-            if #available(iOS 18.0, *) {
-                content.matchedTransitionSource(id: mark.id, in: mark.namespace) { source in
+            if mark.namespace == nil {
+                content.readerZoomSource(mark.id)
+            } else if #available(iOS 18.0, *), let namespace = mark.namespace {
+                content.matchedTransitionSource(id: mark.id, in: namespace) { source in
                     source.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 }
             } else {
@@ -141,12 +146,15 @@ extension View {
 /// with buttons of their own at the trailing edge, where the chevron would land in the middle.
 struct RowLink<Label: View>: View {
     @Environment(\.router) private var router
+    @Environment(\.routeZoomNamespace) private var zoomNamespace
     let route: Route
     @ViewBuilder let label: () -> Label
+    @State private var zoomID = UUID().uuidString
 
     var body: some View {
-        Button { router?.push(route) } label: {
+        Button { router?.push(route, from: zoomID) } label: {
             label()
+                .environment(\.routeZoomMark, RouteZoomMark(id: zoomID, namespace: zoomNamespace))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -193,7 +201,7 @@ struct RouteLink<Label: View>: View {
 
     var body: some View {
         if let router, router.isUIKit {
-            Button { router.push(route) } label: {
+            Button { router.push(route, from: zoomID) } label: {
                 if row {
                     HStack {
                         label()
@@ -206,7 +214,8 @@ struct RouteLink<Label: View>: View {
                     label()
                 }
             }
-        } else if zoom, let zoomNamespace {
+            .environment(\.routeZoomMark, RouteZoomMark(id: zoomID, namespace: nil))
+        } else if zoom || route.zooms, let zoomNamespace {
             NavigationLink(value: ZoomedRoute(route: route, source: zoomID)) {
                 label().environment(\.routeZoomMark, RouteZoomMark(id: zoomID, namespace: zoomNamespace))
             }

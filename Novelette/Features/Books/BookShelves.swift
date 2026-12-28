@@ -377,7 +377,8 @@ enum ShelfLayout {
 // MARK: Views
 
 struct BookShelvesView: View {
-    let openBook: (Publication) -> Void
+    /// With the zoom source of the cover it was opened from, where there is one.
+    let openBook: (Publication, String?) -> Void
     /// The book's sheet and the request's status are presented by the Library screen, not from
     /// these shelves: their hosting view moves between header rows whenever the header changes
     /// height, and a sheet presented from it went blank grey (Cancel on Choose a Copy did it).
@@ -427,7 +428,7 @@ private struct BookShelvesBody: View {
     @ScaledMetric(relativeTo: .caption2) private var textBlockHeight = ShelfLayout.textBlock
     @ScaledMetric(relativeTo: .subheadline) private var activeRowHeight = ShelfLayout.activeRow
     @ScaledMetric(relativeTo: .subheadline) private var toolsRowHeight = ShelfLayout.toolsRow
-    let openBook: (Publication) -> Void
+    let openBook: (Publication, String?) -> Void
     let openDiscover: (DiscoverBook) -> Void
     let openActive: () -> Void
     let openDiscoverAll: () -> Void
@@ -456,7 +457,7 @@ private struct BookShelvesBody: View {
                             .onTapGesture { app.open(book: book, from: ShelfLogic.continueZoomSource(book.id)) }
                             .contextMenu {
                                 Button { app.openToRead(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
-                                Button { openBook(book) } label: { Label("Book Details", systemImage: "info.circle") }
+                                Button { openBook(book, ShelfLogic.continueZoomSource(book.id)) } label: { Label("Book Details", systemImage: "info.circle") }
                             }
                             .accessibilityIdentifier("shelf.continue.\(book.id)")
                     }
@@ -477,7 +478,8 @@ private struct BookShelvesBody: View {
                         let book = shelves.book(rec.publicationId)
                         ShelfCover(title: book?.title ?? rec.title ?? "", author: book?.author ?? rec.author,
                                    cover: book?.cover ?? rec.cover, subtitle: rec.reason?.capitalizedFirst, pad: pad)
-                            .onTapGesture { if let book { openBook(book) } }
+                            .readerZoomSource(ShelfLogic.nextZoomSource(rec.publicationId))
+                            .onTapGesture { if let book { openBook(book, ShelfLogic.nextZoomSource(book.id)) } }
                             .contextMenu {
                                 if let book {
                                     Button { app.openToRead(book) } label: { Label(app.readTitle(for: book), systemImage: "book") }
@@ -513,13 +515,13 @@ private struct BookShelvesBody: View {
         .sheet(item: $fallbackTool) { tool in
             switch tool {
             case .next:
-                NextReadSheet(openBook: openBook)
+                NextReadSheet { openBook($0, nil) }
             case .search:
                 BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
                 }
             case .year:
-                YearInBooksSheet(openBook: openBook)
+                YearInBooksSheet { openBook($0, nil) }
             }
         }
     }
@@ -567,13 +569,13 @@ private struct BookShelvesBody: View {
         if let nav = RootTabBarController.current?.library {
             switch tool {
             case .next:
-                nav.presentSheet(NextReadSheet(openBook: openBook))
+                nav.presentSheet(NextReadSheet { openBook($0, nil) })
             case .search:
                 nav.presentSheet(BookFindView(session: app.shelves.find, openPassage: openPassage) { result in
                     openFindResult(result)
                 })
             case .year:
-                nav.presentSheet(YearInBooksSheet(openBook: openBook))
+                nav.presentSheet(YearInBooksSheet { openBook($0, nil) })
             }
         } else {
             fallbackTool = tool

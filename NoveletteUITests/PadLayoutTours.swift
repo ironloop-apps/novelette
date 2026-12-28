@@ -55,17 +55,17 @@ final class PadLayoutTours: ScreenshotTests {
         XCTAssertGreaterThan(art.width, 200, "\(named): a cover for an iPad", file: file, line: line)
         XCTAssertGreaterThan(name.minX, art.maxX, "\(named): the title is beside it", file: file, line: line)
         XCTAssertGreaterThan(button.minX, art.maxX - 4, "\(named): so is the button", file: file, line: line)
-        XCTAssertLessThan(button.maxY, art.maxY + 40, "\(named): not under it", file: file, line: line)
+        XCTAssertLessThan(button.maxY, art.maxY + 4, "\(named): not under it", file: file, line: line)
         if flat {
             XCTAssertGreaterThan(words.minX, width / 2, "\(named): the description has the other half", file: file, line: line)
             XCTAssertLessThan(words.minY, art.midY, "\(named): from the top", file: file, line: line)
         } else {
-            XCTAssertEqual(words.minX, name.minX, accuracy: 3, "\(named): the description goes on under the title, beside the cover", file: file, line: line)
-            XCTAssertGreaterThan(words.minY, button.maxY, "\(named): under the buttons", file: file, line: line)
-            // Lines end at a word, not at the edge itself.
-            XCTAssertGreaterThan(words.maxX, width - margin - 90, "\(named): and to the page's edge: no empty band beside it", file: file, line: line)
+            XCTAssertEqual(words.minX, margin, accuracy: 3, "\(named): the description starts at the page's edge", file: file, line: line)
+            XCTAssertGreaterThan(words.minY, art.maxY, "\(named): under the cover", file: file, line: line)
+            // Lines end at a word, not at the edge itself. What kind of read it is may stand beside it.
+            let beside = element("before.kind"), end = beside.exists && beside.frame.minX > words.minX + 50 ? beside.frame.maxX : words.maxX
+            XCTAssertGreaterThan(end, width - margin - 120, "\(named): and it goes to the page's edge: no empty band", file: file, line: line)
         }
-        XCTAssertLessThan(words.width, 760, "\(named): its lines can still be read", file: file, line: line)
     }
 
     func testShelves() throws {
@@ -117,6 +117,31 @@ final class PadLayoutTours: ScreenshotTests {
             wait("library.shelf", 5)
             sleep(1)
         }
+    }
+
+    /// Opened once and closed again at its cover: 0 % read, and still everything there is for a begun book, with
+    /// what kind of read it is. Nothing scrolls that fits.
+    func testABookOnlyOpened() throws {
+        try needsPad()
+        launch(["-aiBooks", "-longText", "-openedOnly"])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-3").tap()
+        wait("before.kind", 30)
+        sleep(1)
+        bothSides("book-only-opened") { flat, named in
+            for tool in ["catchUp", "who", "ask"] { XCTAssertTrue(element("bookdetail.\(tool)").exists, "\(named): \(tool)") }
+            assertPage(cover: "bookdetail.cover", title: "bookdetail.title", read: "bookdetail.read", text: "bookdetail.description", flat, named)
+            let title = wait("bookdetail.title").frame.minY
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+            XCTAssertEqual(element("bookdetail.title").frame.minY, title, accuracy: 2, "\(named): it fits, and stays")
+        }
+        wait("bookdetail.more").tap()
+        XCTAssertTrue(menuItem("book.ask", "Ask").waitForExistence(timeout: 5), "and in the menu")
+        sleep(1)
+        snap("pad-book-only-opened-menu")
     }
 
     func testNovelPage() throws {
@@ -231,7 +256,7 @@ final class PadLayoutTours: ScreenshotTests {
             XCTAssertLessThan(go.maxX, width, "\(named): both buttons are on the screen")
             XCTAssertFalse(read.intersects(go.insetBy(dx: 1, dy: 1)), named)
             let words = wait("bookdetail.description").frame
-            XCTAssertEqual(words.minX, wait("bookdetail.title").frame.minX, accuracy: 3, "\(named): one column under the other")
+            XCTAssertEqual(words.minX, margin, accuracy: 3, "\(named): under the cover, from the page's edge")
             XCTAssertGreaterThan(words.maxX, width - margin - 160, "\(named): no empty band")
         }
     }

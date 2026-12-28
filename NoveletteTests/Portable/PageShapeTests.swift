@@ -36,6 +36,20 @@ final class PageShapeTests: XCTestCase {
         XCTAssertTrue(PageRoom.roomy(678)); XCTAssertFalse(PageRoom.roomy(438))
     }
 
+    /// Upright the description has what kind of read it is beside it, on every iPad; a narrow window and large
+    /// text have them one under the other, and neither leaves a band empty.
+    func testTheTwoTextsUnderTheCover() {
+        for width in [992.0, 794, 780, 704] {
+            let (first, second) = PageShape.columns(width: width, scale: 1, both: true)
+            XCTAssertEqual(first + second + 32, width, accuracy: 0.01)
+            XCTAssertGreaterThan(second, 270); XCTAssertGreaterThan(first, second)
+        }
+        for (width, scale, both) in [(638.0, 1.0, true), (992, 1.5, true), (992, 1, false)] {
+            let shape = PageShape.columns(width: width, scale: scale, both: both)
+            XCTAssertEqual(shape.first, width); XCTAssertEqual(shape.second, 0)
+        }
+    }
+
     /// Nothing to read: no empty half.
     func testNoEmptyHalf() {
         XCTAssertFalse(PageShape.besides(width: 1336, scale: 1, hasText: false))

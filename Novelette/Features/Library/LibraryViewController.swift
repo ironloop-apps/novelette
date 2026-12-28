@@ -233,7 +233,7 @@ final class LibraryViewController: UIViewController {
     /// once and moved into whichever header row is on screen.
     private lazy var shelvesHost: UIHostingController<AnyView> = {
         let host = UIHostingController(rootView: AnyView(BookShelvesView(
-            openBook: { [weak self] book in self?.openBookPage(book) },
+            openBook: { [weak self] book, source in self?.openBookPage(book, from: source) },
             openDiscover: { [weak self] book in self?.navigation?.presentSheet(DiscoverBookSheet(book: book)) },
             openActive: { [weak self] in
                 guard let self else { return }
@@ -285,9 +285,12 @@ final class LibraryViewController: UIViewController {
         navigation?.push(.downloads)
     }
 
-    private func openBookPage(_ book: Publication) {
+    /// `source`: the shelf's cover, of the two that a book may have here.
+    private func openBookPage(_ book: Publication, from source: String? = nil) {
         guard let navigation else { return }
-        navigation.pushViewController(navigation.page(for: .book(book)), animated: true)
+        let page = navigation.page(for: .book(book)), id = book.id
+        navigation.zoom(page) { [weak self] in ReaderZoomSources.shared.view(for: source) ?? self?.visibleCover("book:" + id) }
+        navigation.pushViewController(page, animated: true)
     }
 
     private func configureCollectionView() {
@@ -1456,10 +1459,7 @@ final class LibraryViewController: UIViewController {
         } else {
             return
         }
-        // The page grows out of the cover that was tapped and shrinks back into it, as in Aidoku.
-        if #available(iOS 18.0, *) {
-            page.preferredTransition = .zoom { [weak self] _ in self?.zoomSource(for: key) }
-        }
+        navigation.zoom(page) { [weak self] in self?.visibleCover(key) }
         navigation.pushViewController(page, animated: true)
     }
 

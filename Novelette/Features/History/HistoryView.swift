@@ -148,7 +148,7 @@ struct HistoryView: View {
                         .overlay { CoverImage(url: g.novelCover, title: g.novelTitle, nsfw: g.nsfwCover ?? false, mode: g.nsfwCoverMode) }
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         // Resuming, or a chapter of this day, opens the reader out of this cover.
-                        .readerZoomSource(zoomSource(g))
+                        .readerZoomSource(zoomSource(g)).routeZoomSource(cornerRadius: 5)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(g.novelTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(summary(g)).font(.caption).foregroundStyle(.secondary).lineLimit(1)

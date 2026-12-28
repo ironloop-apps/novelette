@@ -320,4 +320,15 @@ final class BookExtrasTests: XCTestCase {
         // And what this version saves, an older copy of the shelf can read back.
         XCTAssertEqual(try JSONDecoder().decode([DiscoverBook].self, from: JSONEncoder().encode(list)), list)
     }
+
+    /// Closed again at its cover, a book is at 0 and still begun: its tools go by that place.
+    func testABookClosedAtItsCoverIsBegun() {
+        func book(_ progress: Double?, finished: Bool? = nil) -> Publication {
+            Publication(id: "b", title: "T", activeRevisionId: "r", totalProgression: progress, finished: finished)
+        }
+        XCTAssertFalse(ShelfLogic.isBegun(book(nil)))
+        XCTAssertTrue(ShelfLogic.isBegun(book(0)))
+        XCTAssertTrue(BeforeLogic.offered(book(0)), "and what kind of read it is stays")
+        XCTAssertTrue(ShelfLogic.isBegun(book(nil, finished: true)))
+    }
 }

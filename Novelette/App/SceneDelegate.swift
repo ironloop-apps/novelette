@@ -73,7 +73,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) { phase(.active) }
 
     private func phase(_ phase: ScenePhase) {
+        let wasAway = app?.scenePhase == .background
         app?.scenePhase = phase
+        if wasAway, phase != .background { (window?.rootViewController as? RootTabBarController)?.cameBack() }
         if phase == .background { app?.rememberOpenBook() }
         lock?.phaseChanged(to: phase)
     }

@@ -647,36 +647,43 @@ struct BookTagsRow: View {
     let model: String?
     var bookId: String = ""
     var books: [Publication] = []
+    /// In as many lines as they need; on iPhone in one that scrolls.
+    var wraps = false
     var openTag: ((String) -> Void)? = nil
     @State private var showNotes = false
+
+    /// All in the same shape; those that lead to other books in the text's own colour.
+    private var pills: some View {
+        ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+            if let openTag, BookTagLogic.hasOtherBooks(for: tag, excluding: bookId, in: books) {
+                Button { openTag(tag) } label: { pill(tag, opens: true) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("bookdetail.tag.\(tag)")
+            } else {
+                pill(tag, opens: false)
+            }
+        }
+    }
+
+    private func pill(_ tag: String, opens: Bool) -> some View {
+        Text(tag)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(opens ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.secondary.opacity(opens ? 0.2 : 0.1), in: Capsule())
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !tags.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
-                            if let openTag, BookTagLogic.hasOtherBooks(for: tag, excluding: bookId, in: books) {
-                                Button { openTag(tag) } label: {
-                                    Text(tag)
-                                        .font(.footnote.weight(.medium))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("bookdetail.tag.\(tag)")
-                            } else {
-                                Text(tag)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.vertical, 5)
-                                    .padding(.horizontal, 2)
-                            }
-                        }
+                Group {
+                    if wraps {
+                        WrapLayout { pills }.frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ScrollView(.horizontal) { HStack(spacing: 6) { pills } }.scrollIndicators(.hidden)
                     }
                 }
-                .scrollIndicators(.hidden)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("bookdetail.tags")
             }
@@ -684,6 +691,7 @@ struct BookTagsRow: View {
                 // Behind a tap: to some readers a content note is a spoiler.
                 if showNotes {
                     Label("Content notes: " + notes.joined(separator: ", "), systemImage: "exclamationmark.bubble")
+                        .labelStyle(CloseLabelStyle())
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         // One thing to VoiceOver, not a picture and then the words.
@@ -691,7 +699,7 @@ struct BookTagsRow: View {
                         .accessibilityIdentifier("bookdetail.notes")
                 } else {
                     Button { withAnimation(.snappy) { showNotes = true } } label: {
-                        Label("Show Content Notes", systemImage: "eye.slash").font(.footnote.weight(.medium))
+                        Label("Show Content Notes", systemImage: "eye.slash").labelStyle(CloseLabelStyle()).font(.footnote.weight(.medium))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }

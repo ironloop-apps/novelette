@@ -53,7 +53,9 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Before the pages in it are laid out, so that they turn and narrow together with the window.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        guard view.bounds.width > 0 else { return }
+        // For the app switcher the system lays the window out turned and narrow, while the app is away. Nobody
+        // turned it: a page laid out anew for those would be another one when the reader comes back.
+        guard view.bounds.width > 0, app.scenePhase != .background else { return }
         var size = view.bounds.size
         // Beside the sidebar there is that much less for a page.
         if #available(iOS 26.0, *), let pad, pad.form == .sidebar, size.width > size.height {
@@ -147,6 +149,12 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         if #available(iOS 18.0, *) { pad?.appears() }
+    }
+
+    /// Back in the app: whatever was let pass while it was away is looked at now.
+    func cameBack() {
+        view.setNeedsLayout()
+        if #available(iOS 18.0, *) { pad?.cameBack() }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {

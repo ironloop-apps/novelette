@@ -72,8 +72,17 @@ final class LibraryNavigationController: UINavigationController, RouteHost {
 
     // MARK: RouteHost
 
-    func push(_ route: Route) {
-        pushViewController(page(for: route), animated: true)
+    func push(_ route: Route, from source: String? = nil) {
+        let page = page(for: route)
+        if route.zooms { zoom(page) { ReaderZoomSources.shared.view(for: source) } }
+        pushViewController(page, animated: true)
+    }
+
+    /// The page grows out of the cover that was tapped and shrinks back into it, as in Aidoku; where that
+    /// isn't on the screen any more, or never was, out of the middle. It is this that lets a finger close it.
+    func zoom(_ page: UIViewController, outOf cover: @escaping () -> UIView?) {
+        guard #available(iOS 18.0, *) else { return }
+        page.preferredTransition = .zoom { _ in cover() }
     }
 
     func setTabBarHidden(_ hidden: Bool) {

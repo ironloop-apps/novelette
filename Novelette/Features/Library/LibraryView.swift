@@ -11,6 +11,14 @@ enum Route: Hashable {
     case downloads
     case connection
     case related(RelatedNovels)
+
+    /// A novel's and a book's own page grows out of its cover and closes under the finger.
+    var zooms: Bool {
+        switch self {
+        case .novel, .book: return true
+        default: return false
+        }
+    }
 }
 
 struct NovelCard: View {

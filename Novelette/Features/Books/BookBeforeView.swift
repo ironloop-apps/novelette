@@ -66,24 +66,13 @@ struct BookBeforeLines: View {
     /// With the written part.
     let written: Bool
     var working = false
-    /// In two columns, what it is at the left and the rest at the right.
-    var halves = false
 
     private var kind: String? { written ? before?.kind.flatMap { $0.isEmpty ? nil : $0 } : nil }
 
     var body: some View {
-        Group {
-            if halves, kind != nil || working {
-                HStack(alignment: .top, spacing: CGFloat(PageShape.gap)) {
-                    what.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 8) { more }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    what
-                    more
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            what
+            more
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -103,14 +92,19 @@ struct BookBeforeLines: View {
     }
 
     @ViewBuilder private var more: some View {
-        ForEach(facts, id: \.self) { fact in
-            Label(fact.text, systemImage: fact.icon)
-                .font(.footnote.weight(.medium))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("before.fact.\(fact.icon)")
+        if !facts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(facts, id: \.self) { fact in
+                    Label(fact.text, systemImage: fact.icon)
+                        .labelStyle(CloseLabelStyle(icon: 24))
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("before.fact.\(fact.icon)")
+                }
+            }
         }
         if written, let before {
-            if let why = before.why, !why.isEmpty { Text(why).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("before.why") }
+            if let why = before.why, !why.isEmpty { Text(why).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("before.why") }
             Text((RecapLogic.modelName(before.model).map { "Written by AI · \($0)" } ?? "Written by AI") + ", from the description and the opening pages.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)

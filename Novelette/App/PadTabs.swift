@@ -60,8 +60,9 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         // It opens what a tapped notification is about, wherever the app was left.
         if place.shelf == nil { library.library?.loadViewIfNeeded() }
         root.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (_: RootTabBarController, _: UITraitCollection) in
-            self?.settle()
-            self?.tidyBar()
+            guard let self, !self.away else { return }
+            self.settle()
+            self.tidyBar()
         }
         // The Library's own switch between its shelves is a choice of place too, and so is a page of Settings.
         watch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -71,6 +72,20 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     }
 
     deinit { if let watch { NotificationCenter.default.removeObserver(watch) } }
+
+    /// The app switcher takes its pictures with the window turned and narrow (see RootTabBarController). The
+    /// Library must not move to another tab for those: it came back in the wrong one, half laid out.
+    private var away: Bool { app.scenePhase == .background }
+    /// How the window stood when the sidebar was last set.
+    private var onItsSide: Bool?
+
+    func cameBack() {
+        guard appeared, let root else { return }
+        let size = root.view.bounds.size
+        // Turned while the app was away.
+        if onItsSide != (size.width > size.height) { turning = true; setSidebar(for: size) } else { settle() }
+        tidyBar()
+    }
 
     private static var shelf: LibraryShelf { LibraryShelf(rawValue: UserDefaults.standard.string(forKey: "library.shelf") ?? "") ?? .novels }
 
@@ -147,6 +162,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     private func setSidebar(for size: CGSize) {
         guard let root else { return }
+        onItsSide = size.width > size.height
         // On its side there is room for both; upright the system lays it over the page.
         root.sidebar.preferredLayout = size.width > size.height ? .tile : .automatic
         root.sidebar.isHidden = !wantsSidebar(size)
@@ -163,9 +179,12 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     }
 
     func windowTurns(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        guard appeared, let root, (size.width > size.height) != (root.view.bounds.width > root.view.bounds.height) else { return }
+        guard !away, appeared, let root, (size.width > size.height) != (root.view.bounds.width > root.view.bounds.height) else { return }
         turning = true
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.setSidebar(for: size) }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self, !self.away else { return }
+            self.setSidebar(for: size)
+        }
     }
 
     func tabBarController(_ tabBarController: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
@@ -174,7 +193,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         // In their places before it is seen; put away again once it is gone.
         for tab in extras where tab.isHidden { tab.isHidden = false }
         animator.addCompletion { [weak self] in
-            guard let self, let root = self.root else { return }
+            guard let self, !self.away, let root = self.root else { return }
             let size = root.view.bounds.size
             if chosen, self.form != .compact, size.width > size.height { self.defaults.set(!root.sidebar.isHidden, forKey: Self.sidebarKey) }
             self.settle()
@@ -185,7 +204,9 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         }
     }
 
-    func tabBarController(_ tabBarController: UITabBarController, sidebarAvailabilityDidChange sidebar: UITabBarController.Sidebar) { settle() }
+    func tabBarController(_ tabBarController: UITabBarController, sidebarAvailabilityDidChange sidebar: UITabBarController.Sidebar) {
+        if !away { settle() }
+    }
 
     // MARK: Choosing
 

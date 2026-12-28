@@ -749,9 +749,13 @@ enum SampleExtras {
     /// `-seriesGap`: the second volume of The Lighthouse Years isn't in the library.
     static let seriesGap = ProcessInfo.processInfo.arguments.contains("-seriesGap")
 
+    /// `-openedOnly`: that second volume was opened once, and closed again at its cover.
+    static let openedOnly = ProcessInfo.processInfo.arguments.contains("-openedOnly")
+
     static let extraBooks: [J] = [
         ["id": "b-3", "title": "Letters to the Keeper", "author": "Ada Fenwick", "format": "epub", "activeRevisionId": "r3", "source": "shelf",
          "seriesTitle": "The Lighthouse Years", "seriesIndex": seriesGap ? 3 : 2, "description": "The second winter at the light, and a reply at last.",
+         "totalProgression": openedOnly ? 0.0 as Any : NSNull(), "tags": openedOnly ? ["Epistolary", "Literary Fiction", "Maritime", "Slow Burn", "Quiet", "Winter", "Found Family", "Small Community", "Isolation"] as Any : NSNull(),
          "cover": "sample://b-3", "createdAt": Sample.iso(hoursAgo: 40), "updatedAt": Sample.iso(hoursAgo: 40)],
         ["id": "b-4", "title": "The Salt Archive", "author": "Mira Okafor", "format": "epub", "activeRevisionId": "r4", "source": "shelf",
          "description": "A records clerk finds a drowned town's ledgers in a tide cave.", "cover": "sample://b-4",
