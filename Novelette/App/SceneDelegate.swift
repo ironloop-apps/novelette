@@ -83,8 +83,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// still loading, that closes instead. ⌘W comes from the menu (see AppDelegate).
 final class AppWindow: UIWindow {
     override func sendEvent(_ event: UIEvent) {
-        if let event = event as? UIPressesEvent, event.allPresses.contains(where: { $0.isFind && $0.phase == .began }) {
-            PerfProbe.shared.key("raw")
+        // For the tours: every key that comes with Command, also one that nobody answers.
+        if let event = event as? UIPressesEvent {
+            for case let key? in event.allPresses.filter({ $0.phase == .began }).map(\.key) where key.modifierFlags.contains(.command) {
+                PerfProbe.shared.key("raw \(key.charactersIgnoringModifiers)")
+            }
         }
         super.sendEvent(event)
     }
