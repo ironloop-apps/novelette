@@ -290,6 +290,7 @@ final class PadLayoutTours: ScreenshotTests {
             bothSides("settings-\(id)") { _, named in
                 assertListAndPage(named)
                 XCTAssertTrue(app.navigationBars[title].exists, "\(named): and stays")
+                if id == "wordbank" { assertWordsLineUp(named) }
             }
         }
     }
@@ -305,6 +306,15 @@ final class PadLayoutTours: ScreenshotTests {
             XCTAssertFalse(names.contains(name), "\(named): \(name) stayed in the bar", file: file, line: line)
         }
         XCTAssertTrue(bar.contains { $0.label == lit && $0.isSelected }, "\(named): \(lit) is lit", file: file, line: line)
+    }
+
+    /// Highlights & Words: its rows are as wide as the switch above them, whatever stands beside the page.
+    private func assertWordsLineUp(_ named: String, file: StaticString = #filePath, line: UInt = #line) {
+        let kinds = wait("wordbank.kind").frame
+        let row = app.cells.containing(.any, identifier: "wordbank.practice").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "\(named): Practice", file: file, line: line)
+        XCTAssertEqual(row.frame.minX, kinds.minX, accuracy: 3, "\(named): the rows start with the switch", file: file, line: line)
+        XCTAssertEqual(row.frame.maxX, kinds.maxX, accuracy: 3, "\(named): and end with it", file: file, line: line)
     }
 
     private func hideSidebar() {
@@ -382,6 +392,7 @@ final class PadLayoutTours: ScreenshotTests {
                 sleep(1)
                 snap("pad-sidebar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
                 if name == "Library" { top = element("library.shelf").frame.minY }
+                if name == "Highlights & Words" { assertWordsLineUp("\(how), from the sidebar") }
                 if name == "Books" { XCTAssertEqual(element("library.shelf").frame.minY, top, accuracy: 3, "\(how): the books start at their top, under the large title") }
                 // Upright it went with the choice, and the bar is there.
                 let tab = ["Books": "Library", "Downloads": "Settings", "Highlights & Words": "Settings"][name] ?? name
@@ -395,6 +406,7 @@ final class PadLayoutTours: ScreenshotTests {
                 if flat { hideSidebar() }
                 assertFive(lit: tab, "\(how), the sidebar put away on \(name)")
                 snap("pad-bar-\(name.lowercased().filter(\.isLetter))-\(flat ? "l" : "p")")
+                if name == "Highlights & Words" { assertWordsLineUp("\(how), the sidebar put away") }
             }
             XCTAssertTrue(shows("shelf.continue"), "\(how): the books are still there")
             showSidebar(how)
@@ -676,8 +688,11 @@ final class PadLayoutTours: ScreenshotTests {
             wait("find.next").tap()
             sleep(2)
             XCTAssertTrue(wait("find.at").label.contains("2 of"), "\(named): the next one")
-            app.typeKey("g", modifierFlags: [.command, .shift])
-            sleep(2)
+            // Pressed again if it came to nothing, as Command-F: the simulator loses a key now and then.
+            for _ in 0..<2 where !element("find.at").label.contains("1 of") {
+                app.typeKey("g", modifierFlags: [.command, .shift])
+                sleep(2)
+            }
             XCTAssertTrue(wait("find.at").label.contains("1 of"), "\(named): and back with the keyboard | \(perf)")
             wait("ask.back").tap()
             XCTAssertTrue(element("find.at").waitForNonExistence(timeout: 5), "\(named): the page being read has no steps")
