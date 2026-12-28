@@ -88,7 +88,7 @@ final class AppModel {
             publicationsError = nil
         } catch is CancellationError {
         } catch {
-            guard server == credentials.baseURL else { return }
+            guard server == credentials.baseURL, request > publicationsApplied else { return }
             publicationsError = error.localizedDescription
         }
         publicationsLoaded = true

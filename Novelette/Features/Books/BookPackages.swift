@@ -181,17 +181,21 @@ final class BookPackages {
                 try data.write(to: file, options: .atomic)
                 return Int64(data.count)
             }.value
+            try Task.checkCancellation()
             // The notes in its margins, as far as they may be told.
             if wants(.marginNotes) { await MarginNotesSession.keep(book.id, api: api, store: store) }
             await NotebookSession.keep(NotebookSession.Part.allCases.filter { wants($0.feature) }, of: book.id, revision: content.revisionId, api: api, store: store)
             if wants(.stops) { await StopsSession.keep(book.id, api: api, store: store) }
+            // Cancelled or removed meanwhile: it isn't entered as installed.
+            try Task.checkCancellation()
             installed[book.id] = Summary(title: book.title, revisionId: content.revisionId, bytes: bytes)
             saveIndex()
             jobs[book.id] = nil
         } catch is CancellationError {
             jobs[book.id] = nil
         } catch {
-            jobs[book.id] = Job(done: 0, total: 1, failed: error.localizedDescription)
+            // A write that failed because the book was removed under it is a cancellation, not a failure.
+            if Task.isCancelled { jobs[book.id] = nil } else { jobs[book.id] = Job(done: 0, total: 1, failed: error.localizedDescription) }
         }
     }
 
