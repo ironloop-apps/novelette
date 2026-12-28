@@ -29,6 +29,9 @@ final class BookPoolTours: ScreenshotTests {
 
     private func type(_ words: String) {
         let field = app.searchFields.firstMatch
+        // On an iPad held upright it is a magnifying glass until it is tapped.
+        let glass = app.navigationBars.buttons["Search"].firstMatch
+        if !field.exists, glass.waitForExistence(timeout: 5) { glass.tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         if app.buttons["Clear text"].exists { app.buttons["Clear text"].tap() }
@@ -90,8 +93,9 @@ final class BookPoolTours: ScreenshotTests {
         books()
         scrollTo("book.b-1").tap()
         wait("bookdetail.more", 10).tap()
-        let entry = element("book.similar")
-        XCTAssertTrue(entry.waitForExistence(timeout: 4))
+        // A menu's rows go by their words.
+        XCTAssertTrue(menuItem("book.similar", "More Like This").waitForExistence(timeout: 4))
+        let entry = menuItem("book.similar", "More Like This")
         snap("pool-menu")
         entry.tap()
         XCTAssertTrue(wait("pool.row.pool-1", 10).exists, "the books at once")
