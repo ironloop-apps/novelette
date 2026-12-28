@@ -366,10 +366,12 @@ struct ReaderTitle: ViewModifier {
     let title: String
     let detail: String?
     var offline = false
+    /// The page isn't being kept: said here while the bar is over the margin that says it otherwise.
+    var looking = false
     let palette: ReaderPalette
 
     private var subtitle: String {
-        [detail, offline ? "Downloaded copy" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        [looking ? "Just looking" : nil, detail, offline ? "Downloaded copy" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     @ViewBuilder

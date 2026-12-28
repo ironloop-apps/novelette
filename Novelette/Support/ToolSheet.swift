@@ -260,22 +260,24 @@ private final class PopoverFinger: UIGestureRecognizer {
 @MainActor
 enum PopoverGone {
     static func wait() async {
+        // The one in front is the one that goes; another under it may stay.
+        weak var going = shown.last { $0.modalPresentationStyle == .popover }
         // Until it has begun to go.
         try? await Task.sleep(nanoseconds: 400_000_000)
         let start = CACurrentMediaTime()
-        while isUp, CACurrentMediaTime() - start < 2 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        while shown.contains(where: { $0.isBeingDismissed || $0 === going }), CACurrentMediaTime() - start < 2 { try? await Task.sleep(nanoseconds: 50_000_000) }
         PerfProbe.shared.record("popover.gone", CACurrentMediaTime() - start)
         // The controller it hung from hears of it a moment later.
         try? await Task.sleep(nanoseconds: 100_000_000)
     }
 
-    /// A popover, or anything else on its way out.
-    private static var isUp: Bool {
-        var top = RootTabBarController.current?.presentedViewController
-        while let shown = top {
-            if shown.isBeingDismissed || shown.modalPresentationStyle == .popover { return true }
-            top = shown.presentedViewController
+    /// Everything over the app's window, the one in front last.
+    private static var shown: [UIViewController] {
+        var all: [UIViewController] = [], next = RootTabBarController.current?.presentedViewController
+        while let one = next {
+            all.append(one)
+            next = one.presentedViewController
         }
-        return false
+        return all
     }
 }

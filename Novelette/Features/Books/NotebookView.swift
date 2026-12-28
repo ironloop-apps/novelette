@@ -26,6 +26,7 @@ final class NotebookSession {
     private(set) var refused = false
     /// The newest request of each; an answer to an older one comes too late.
     @ObservationIgnored private var asked: [Part: Int] = [:]
+    @ObservationIgnored private var worldOnItsWay = 0
 
     var world: BookWorld? { worldShelf.shown }
     var questions: BookQuestions? { questionShelf.shown }
@@ -81,6 +82,8 @@ final class NotebookSession {
                                                    revision: String, _ get: () async throws -> Value) async -> Bool {
         let request = (asked[part] ?? 0) + 1
         asked[part] = request
+        if part == .world { worldOnItsWay += 1 }
+        defer { if part == .world { worldOnItsWay -= 1 } }
         var answer: Value?, trouble: APIError?
         do { answer = try await get() } catch { trouble = error as? APIError }
         guard asked[part] == request else { return true }
@@ -100,6 +103,16 @@ final class NotebookSession {
             if refused != answered { refused = answered }
         }
         return trouble?.isUnreachable != true
+    }
+
+    /// The world has been asked for and hasn't been answered.
+    var asking: Bool { worldOnItsWay > 0 }
+
+    /// Said in place of a spinner that nobody will end.
+    func nothingCame() {
+        guard world == nil, !worldGone, !asking, !failed else { return }
+        refused = false
+        failed = true
     }
 
     /// Another start: what was here could be from further on.
@@ -302,9 +315,17 @@ struct BookWorldView: View {
                 Button("Try Again") { Task { await reload() } }.glassButton().accessibilityIdentifier("world.retry")
             }
         } else {
-            // Whoever was asking may have been overtaken: still here after a while, it asks itself.
+            // Whoever was asking may have been overtaken: still here after a while, it asks itself. Not while
+            // an answer is on its way, which a newer question would only throw away.
             ProgressView().task {
-                while (try? await Task.sleep(nanoseconds: 4_000_000_000)) != nil { await reload() }
+                var tries = 0
+                while (try? await Task.sleep(nanoseconds: 4_000_000_000)) != nil {
+                    guard !session.asking else { continue }
+                    await reload()
+                    tries += 1
+                    // Nothing could even be asked: the place is still waiting for a connection.
+                    if tries == 3 { session.nothingCame() }
+                }
             }
         }
     }

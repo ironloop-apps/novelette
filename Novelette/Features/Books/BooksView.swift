@@ -3841,6 +3841,12 @@ struct BookReaderView: View {
         (model?.chrome ?? true) || model?.html == nil || (wide && showSettings)
     }
 
+    /// At a page that isn't kept, with margins to say so in; scrolled text has it with the buttons.
+    private var justLooking: Bool {
+        guard let model, app.reader.mode == .paged else { return false }
+        return model.visiting && !model.visitTurned && (model.canReturn || model.wayBack != nil)
+    }
+
     private var showsProgressLine: Bool {
         app.reader.mode == .scroll ? app.reader.scrollProgress : app.reader.pagedProgressBar
     }
@@ -3886,7 +3892,7 @@ struct BookReaderView: View {
         NavigationStack {
             layers
                 .modifier(ReaderTitle(title: request.book.title, detail: model?.chapterTitle,
-                                      offline: model?.offline == true, palette: palette))
+                                      offline: model?.offline == true, looking: justLooking, palette: palette))
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
         }
@@ -3922,7 +3928,7 @@ struct BookReaderView: View {
                           found: wide ? model.found : nil, step: { model.stepFound($0) })
                 .readerPanelScheme(palette)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            if model.visiting, !model.visitTurned, model.canReturn || model.wayBack != nil, app.reader.mode == .paged, !controlsShown {
+            if justLooking, !controlsShown {
                 JustLooking(palette: palette)
             }
         } else if let notice = model?.notice {

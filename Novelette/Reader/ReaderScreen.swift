@@ -32,7 +32,7 @@ struct ReaderScreen: View {
         NavigationStack {
             page
                 .modifier(ReaderTitle(title: model.novelTitle, detail: model.current?.title ?? model.chapters.first { $0.id == model.currentId }?.title,
-                                      offline: model.offlineCopy, palette: palette))
+                                      offline: model.offlineCopy, looking: model.look != nil && !model.lookMoved && model.shownMode == .paged, palette: palette))
                 .toolbar { toolbar }
                 .readerBars(palette, visible: controlsShown)
         }
