@@ -267,6 +267,84 @@ final class NotebookTours: ScreenshotTests {
     }
 
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
+    /// Whose switches are deaf on the side: Apple's own Settings, this app's page, or only the popover.
+    func testDiagApple() {
+        var told: [String] = []
+        for wide in [false, true] {
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            let apple = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            apple.launch()
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            sleep(2)
+            for name in ["Accessibility", "Motion"] {
+                let row = apple.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == 9 OR elementType == 75 OR elementType == 48)", name)).firstMatch
+                if row.waitForExistence(timeout: 8) { row.tap() } else { told.append("no \(name)") }
+                sleep(2)
+            }
+            snap("diag-apple-\(wide)")
+            told.append(count(apple.switches.firstMatch, wide ? "apple wide" : "apple tall"))
+            apple.terminate()
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
+    func testDiagPage() {
+        var told: [String] = []
+        for wide in [false, true] {
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            launch(["-castDemo", "-notebook"])
+            XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+            tab("Settings").tap()
+            sleep(2)
+            for id in ["Reading", "Reader", "Notifications", "AI"] where !app.switches.firstMatch.exists {
+                let row = app.staticTexts[id].firstMatch
+                if row.exists, row.isHittable { row.tap(); sleep(2) }
+            }
+            snap("diag-page-\(wide)")
+            told.append(count(app.switches.firstMatch, wide ? "page wide" : "page tall"))
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
+    /// The popover again, on either side, and with a drag across the switch.
+    func testDiagSides() {
+        var told: [String] = []
+        for (name, way) in [("left", UIDeviceOrientation.landscapeLeft), ("right", .landscapeRight)] {
+            XCUIDevice.shared.orientation = way
+            launch(["-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"])
+            XCUIDevice.shared.orientation = way
+            openBookPage()
+            openReader()
+            showBookControls()
+            wait("book.settings").tap()
+            wait("settings.mode")
+            _ = scrollTo("settings.stops")
+            told.append(count(app.switches["Keep screen awake"].firstMatch, "popover \(name)"))
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
+    private func count(_ row: XCUIElement, _ named: String) -> String {
+        guard row.waitForExistence(timeout: 8) else { return "\(named): no switch" }
+        let inner = row.switches.firstMatch, on: XCUIElement = inner.exists ? inner : row
+        var worked = [0, 0, 0]
+        for way in 0..<3 {
+            for _ in 0..<4 {
+                let before = row.value as? String
+                switch way {
+                case 0: on.tap()
+                case 1: on.press(forDuration: 0.12)
+                default:
+                    let a = on.coordinate(withNormalizedOffset: CGVector(dx: before == "1" ? 0.75 : 0.25, dy: 0.5))
+                    a.press(forDuration: 0.1, thenDragTo: on.coordinate(withNormalizedOffset: CGVector(dx: before == "1" ? 0.1 : 0.9, dy: 0.5)))
+                }
+                usleep(800_000)
+                if row.value as? String != before { worked[way] += 1 }
+            }
+        }
+        return "\(named) \(row.label) \(on.frame): tap \(worked[0])/4, press \(worked[1])/4, drag \(worked[2])/4"
+    }
+
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
