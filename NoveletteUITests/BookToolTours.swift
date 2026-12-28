@@ -316,6 +316,8 @@ final class BookToolTours: ScreenshotTests {
         wait("library.ask.cite.1").tap()
         wait("book.page", 30)
         XCTAssertTrue(element("ask.stay").waitForExistence(timeout: 10), "a passage is a look-up")
+        XCTAssertTrue(app.webViews.staticTexts.firstMatch.waitForExistence(timeout: 20), "and its page is there")
+        sleep(1)
         snap("six-23-library-passage")
     }
 
