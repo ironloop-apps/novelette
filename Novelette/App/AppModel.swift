@@ -178,8 +178,8 @@ final class AppModel {
                     continue
                 }
             }
-            // Opened while the answer was on its way.
-            guard bookRequest?.book.id != id else { continue }
+            // Opened, or read on, while the answer was on its way: that place is the one to send, by itself.
+            guard bookRequest?.book.id != id, store.read(PublicationLocator.self, key: "book-position:\(id)") == ours else { continue }
             switch UnsentPlaces.replay(remote: remote, ours: ours, note: note) {
             case .leave: continue
             case .drop: placeSettled(id)

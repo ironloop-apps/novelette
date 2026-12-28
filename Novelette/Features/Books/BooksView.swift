@@ -2033,12 +2033,12 @@ final class BookReaderModel {
                 // only, and asked again at the next save.
                 remoteCheck = .failed
                 if !closed, visit == nil, !untouched, let locator { keep(locator) }
+                // Closed while the check was on its way: what was read stays for the shelf to send.
+                if closed, app.store.read(PublicationLocator.self, key: "book-position:\(book.id)") != nil { app.placeWaits(book.id) }
                 return
             }
         }
         heardAt = asked
-        // The server has answered here: what was waiting to be sent is dealt with below.
-        app.placeSettled(book.id)
         if let place = fetched, place.revisionId != revision { fetched = rebase(place) }
         guard let remote = fetched else {
             held = nil
