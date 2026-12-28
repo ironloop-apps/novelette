@@ -131,6 +131,24 @@ final class ReturnTours: ScreenshotTests {
         XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
     }
 
+    /// Turned for the app switcher's picture, a list is shorter: one read far down must not be pulled up by it.
+    func testAListScrolledFarDownStands() {
+        launch()
+        wait("library.novel.n-ember", 20)
+        openFirstNovel()
+        sleep(1)
+        for _ in 0..<4 { app.swipeUp() }
+        sleep(1)
+        let rows = (1...24).map { app.staticTexts["Chapter \($0)"].firstMatch }
+        guard let row = rows.first(where: { $0.exists && $0.isHittable }) else { return XCTFail("no chapter on the screen") }
+        let place = row.frame.minY
+        snap("return-scrolled-before")
+        away()
+        snap("return-scrolled-after")
+        XCTAssertTrue(row.exists)
+        XCTAssertEqual(row.frame.minY, place, accuracy: 2, "the list stands where it was left")
+    }
+
     func testUprightStands() { layouts(.portrait, sidebar: false) }
     func testUprightWithASidebarOnItsSideStands() throws { try XCTSkipUnless(pad); layouts(.portrait, sidebar: true) }
     func testOnItsSideStands() throws { try XCTSkipUnless(pad); layouts(.landscapeLeft, sidebar: false) }
