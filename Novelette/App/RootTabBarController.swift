@@ -160,8 +160,13 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         guard keptSize == view.bounds.size else { return }
         view.layoutIfNeeded()
         for case let list as UIScrollView in keptOffsets.keyEnumerator().allObjects where list.window != nil && !list.isDragging {
-            guard let offset = keptOffsets.object(forKey: list)?.cgPointValue, offset != list.contentOffset else { continue }
-            list.setContentOffset(offset, animated: false)
+            guard let kept = keptOffsets.object(forKey: list)?.cgPointValue else { continue }
+            // What it holds may have changed meanwhile: never past either end.
+            let inset = list.adjustedContentInset
+            let right = max(-inset.left, list.contentSize.width + inset.right - list.bounds.width)
+            let bottom = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
+            let offset = CGPoint(x: min(max(kept.x, -inset.left), right), y: min(max(kept.y, -inset.top), bottom))
+            if offset != list.contentOffset { list.setContentOffset(offset, animated: false) }
         }
     }
 

@@ -3516,7 +3516,10 @@ enum BookHTML {
           if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         };
         // The second of two that turns into something else: the first was a tap by itself after all.
-        const dropPicture = () => { if (picture && pictureTwice) post({ type: 'pictureNot' }); pictureTwice = false; pictureTap = null; letPictureGo(); };
+        // Told once the fingers are off, so that it never acts under a drag or a pinch still going on.
+        let pictureNotOwed = false;
+        const dropPicture = () => { if (picture && pictureTwice) pictureNotOwed = true; pictureTwice = false; pictureTap = null; letPictureGo(); };
+        const settleDropped = e => { if (pictureNotOwed && !(e.touches && e.touches.length)) { pictureNotOwed = false; post({ type: 'pictureNot' }); } };
         const pictureMove = at => { if (picture && Math.hypot(at.clientX - pictureX, at.clientY - pictureY) > 10) dropPicture(); };
         const pictureUp = now => {
           const p = picture; letPictureGo(); if (!p) return;
@@ -3526,14 +3529,14 @@ enum BookHTML {
           if (e.touches.length === 1) pictureDown(e.target, e.touches[0], e.timeStamp); else { dropPicture(); onPicture = false; }
         }, { passive: true, capture: true });
         document.addEventListener('touchmove', e => pictureMove(e.touches[0]), { passive: true, capture: true });
-        document.addEventListener('touchend', e => pictureUp(e.timeStamp), true);
-        document.addEventListener('touchcancel', dropPicture, true);
+        document.addEventListener('touchend', e => { pictureUp(e.timeStamp); settleDropped(e); }, true);
+        document.addEventListener('touchcancel', e => { dropPicture(); settleDropped(e); }, true);
         // A mouse or a trackpad touches nothing: its clicks come as these.
         const mouse = work => e => { if (e.pointerType === 'mouse' && e.isPrimary) work(e); };
         document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e, e.timeStamp); else letPictureGo(); }), true);
         document.addEventListener('pointermove', mouse(pictureMove), true);
-        document.addEventListener('pointerup', mouse(e => pictureUp(e.timeStamp)), true);
-        document.addEventListener('pointercancel', mouse(dropPicture), true);
+        document.addEventListener('pointerup', mouse(e => { pictureUp(e.timeStamp); settleDropped(e); }), true);
+        document.addEventListener('pointercancel', mouse(e => { dropPicture(); settleDropped(e); }), true);
         // Fonts and images arriving, or a rotation, reflow the text: the same page number
         // would then show different words, so the place is found again by its text.
         function keepPlace() { holdPlace(); placeNotes(); heldMoved(); }
@@ -5195,6 +5198,8 @@ struct BookWebView: UIViewRepresentable {
                 guard placed else { return }
                 model.boundary((body["dir"] as? NSNumber)?.intValue ?? 1)
             case "dragTurn":
+                // The drag turns the page itself: a picture's first tap isn't acted on after it.
+                firstPictureTap = nil
                 guard placed else { return }
                 // A finger drags the page; it may still let go of it.
                 model.userNavigated = true
@@ -5222,7 +5227,10 @@ struct BookWebView: UIViewRepresentable {
                 // The tap before it was the first of two, however long this one stays down.
                 if (body["twice"] as? Bool) == true { pictureTap?.cancel() } else { firstPictureTap = nil }
             case "pictureNot":
-                if let point = firstPictureTap { firstPictureTap = nil; act(at: point) }
+                pictureTap?.cancel()
+                guard placed, let point = firstPictureTap else { return }
+                firstPictureTap = nil
+                act(at: point)
             case "picture":
                 guard placed, !model.panelOpen, model.picture == nil, let src = body["src"] as? String,
                       Date().timeIntervalSince(turnedOnPicture) > 0.55 else { return }
