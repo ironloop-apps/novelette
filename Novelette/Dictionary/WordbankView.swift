@@ -11,6 +11,9 @@ struct WordbankView: View {
     @State private var confirmClear = false
     @State private var practising = false
     @State private var noting: WordbankEntry?
+    /// How far the list goes on under what stands at its left: Settings' own list lies over it. A margin that is
+    /// set counts from the list's edge, not from where it can be seen.
+    @State private var covered: CGFloat = 0
 
     private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
 
@@ -44,8 +47,9 @@ struct WordbankView: View {
                 }
             }
             }
-            .modifier(SectionEdges(margin: margin))
+            .modifier(SectionEdges(margin: margin, covered: covered))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { covered = $0 }
         .overlay { if found.isEmpty, !list.isEmpty { ContentUnavailableView.search(text: query) } }
         .task {
             // New words go up first, so they are among the ones to practise.
@@ -81,8 +85,9 @@ struct WordbankView: View {
 
     private struct SectionEdges: ViewModifier {
         let margin: CGFloat
+        let covered: CGFloat
         func body(content: Content) -> some View {
-            if #available(iOS 26, *) { content.listSectionMargins(.horizontal, margin) } else { content }
+            if #available(iOS 26, *) { content.listSectionMargins(.leading, covered + margin).listSectionMargins(.trailing, margin) } else { content }
         }
     }
 
