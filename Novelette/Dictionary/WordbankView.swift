@@ -14,10 +14,12 @@ struct WordbankView: View {
 
     private var list: [WordbankEntry] { kind == .word ? app.wordbank.words : app.wordbank.passages }
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     var body: some View {
         let found = SavedPassages.search(query, in: list)
-        // A form, as the other pages of Settings: beside a sidebar a list's rows start left of the title.
         Form {
+            Group {
             // Also with no words here: ones saved on another device can be practised on this one.
             if kind == .word, query.isEmpty, app.ai.on(.wordPractice), !list.isEmpty || app.practice.state.total > 0 {
                 Section {
@@ -26,11 +28,13 @@ struct WordbankView: View {
                 }
             }
             if list.isEmpty {
+                Section {
                 Text(kind == .passage ? "Passages you highlight in books appear here."
                      // Practice has every word on the server, this list those saved here.
                      : app.practice.state.total > 0 && app.ai.on(.wordPractice) ? "No words saved on this device yet. Practice has the ones you saved on others."
                      : "Words you save from the dictionary appear here.")
                     .foregroundStyle(.secondary)
+                }
             }
             ForEach(SavedPassages.groups(found)) { group in
                 Section {
@@ -39,6 +43,8 @@ struct WordbankView: View {
                     Text(group.title ?? "Looked Up").textCase(nil).accessibilityIdentifier("wordbank.group")
                 }
             }
+            }
+            .modifier(SectionEdges(margin: margin))
         }
         .overlay { if found.isEmpty, !list.isEmpty { ContentUnavailableView.search(text: query) } }
         .task {
@@ -56,7 +62,7 @@ struct WordbankView: View {
                 Text("Highlights").tag(WordbankEntry.Kind.passage)
             }
             .pickerStyle(.segmented)
-            .padding(.horizontal, app.isPad ? 20 : 16).padding(.vertical, 8)
+            .padding(.horizontal, margin).padding(.vertical, 8)
             .accessibilityIdentifier("wordbank.kind")
         }
         .buttonStyle(.plain)
@@ -67,6 +73,17 @@ struct WordbankView: View {
         // On an iPad as every other page: a small title would lie under the tabs on its side.
         .navigationBarTitleDisplayMode(app.isPad ? .large : .inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+    }
+
+    /// Where the title starts. The rows are told: under the bar with the two kinds they would start
+    /// left of it beside a sidebar, and right of the bar's on an iPhone.
+    private var margin: CGFloat { app.isPad && sizeClass == .compact ? 16 : 20 }
+
+    private struct SectionEdges: ViewModifier {
+        let margin: CGFloat
+        func body(content: Content) -> some View {
+            if #available(iOS 26, *) { content.listSectionMargins(.horizontal, margin) } else { content }
+        }
     }
 
     /// Everything of the kind on show, whatever is searched for.
