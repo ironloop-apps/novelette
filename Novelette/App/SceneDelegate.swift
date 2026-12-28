@@ -92,8 +92,15 @@ final class AppWindow: UIWindow {
                 PerfProbe.shared.key("raw \(key.charactersIgnoringModifiers)")
             }
         }
+        let came = CACurrentMediaTime()
         super.sendEvent(event)
-        if ProcessInfo.processInfo.arguments.contains("-switchProbe") { SwitchProbe.note(event) }
+        if ProcessInfo.processInfo.arguments.contains("-switchProbe") {
+            let done = CACurrentMediaTime()
+            for touch in event.type == .touches ? Array(event.allTouches ?? []) : [] where touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
+                PerfProbe.shared.key("T\(touch.phase.rawValue) y\(Int(touch.location(in: nil).y)) late\(Int((came - touch.timestamp) * 1000)) took\(Int((done - came) * 1000)) ts\(Int(touch.timestamp * 1000) % 100000)")
+            }
+            SwitchProbe.note(event)
+        }
     }
 
     private var reader: ReaderHostingController? {
@@ -141,6 +148,15 @@ enum SwitchProbe {
         window.addSubview(host.view)
         self.host = host
     }
+    /// Gaps of the main thread longer than 30 ms in the 600 ms after a finger came down.
+    static func beat(ms: Int, last: CFTimeInterval) {
+        guard ms < 600 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) {
+            let now = CACurrentMediaTime(), gap = Int((now - last) * 1000)
+            if gap > 30 { PerfProbe.shared.key("GAP \(gap) after \(ms)") }
+            beat(ms: ms + max(gap, 1), last: now)
+        }
+    }
     static func note(_ event: UIEvent) {
         guard event.type == .touches else { return }
         for touch in event.allTouches ?? [] where touch.phase != .moved && touch.phase != .stationary {
@@ -159,12 +175,8 @@ enum SwitchProbe {
             PerfProbe.shared.key("\(name) \(on)\(scroll) at \(Int(touch.location(in: nil).x)),\(Int(touch.location(in: nil).y)) [\(busy.joined(separator: ","))]")
             if let on = view as? UISwitch, touch.phase == .began {
                 let list = sequence(first: on as UIView, next: { $0.superview }).first { $0 is UICollectionView } as? UICollectionView
-                for ms in [15, 40, 80, 130, 200] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(ms) / 1000) { [weak on, weak list] in
-                        guard let on else { return }
-                        PerfProbe.shared.key("+\(ms) tr\(on.isTracking) in\(on.isTouchInside) hl\(on.isHighlighted) sec\(PerfProbe.shared.counts["sections"] ?? 0) size\(Int(list?.contentSize.height ?? 0)) anim\(list?.layer.animationKeys()?.count ?? 0) id\(abs(ObjectIdentifier(on).hashValue) % 9999)")
-                    }
-                }
+                _ = list
+                SwitchProbe.beat(ms: 0, last: CACurrentMediaTime())
                 let id = UIAction.Identifier("probe")
                 on.removeAction(identifiedBy: id, for: .valueChanged)
                 on.addAction(UIAction(identifier: id) { action in PerfProbe.shared.key("CHANGED to \((action.sender as? UISwitch)?.isOn == true)") }, for: .valueChanged)

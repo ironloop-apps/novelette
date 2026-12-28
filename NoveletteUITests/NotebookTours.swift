@@ -323,6 +323,13 @@ final class NotebookTours: ScreenshotTests {
         told.append(tries(app.switches["Justify"].firstMatch, "justify"))
         _ = scrollTo("settings.stops"); sleep(1)
         told.append(tries(app.switches["Keep screen awake"].firstMatch, "awake"))
+        let pop = app.popovers.firstMatch
+        func nudge(_ from: CGFloat, _ to: CGFloat) {
+            pop.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: from)).press(forDuration: 0.05, thenDragTo: pop.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+        }
+        nudge(0.6, 0.68); told.append(tries(app.switches["Keep screen awake"].firstMatch, "awake, a little down"))
+        sleep(6); told.append(tries(app.switches["Margin notes"].firstMatch, "margin after a rest"))
         snap("deep")
         for _ in 0..<4 where !app.switches["Justify"].firstMatch.isHittable { app.popovers.firstMatch.swipeDown() }
         told.append(tries(app.switches["Justify"].firstMatch, "justify again"))
