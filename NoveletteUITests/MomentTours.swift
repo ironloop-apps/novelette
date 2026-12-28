@@ -115,10 +115,10 @@ final class MomentTours: ScreenshotTests {
         let area: XCUIElement = app.popovers.firstMatch.exists ? app.popovers.firstMatch : app
         for _ in 0..<14 where !(element("settings.marginNotes").exists && element("settings.marginNotes").isHittable) { area.swipeUp() }
         let row = wait("settings.marginNotes")
-        let inner = row.switches.firstMatch
-        if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
-        sleep(1)
+        bringClear(row)
+        holdSwitchOff(row)
         snap("margin-06-switch")
+        XCTAssertEqual(row.value as? String, "0", "the switch itself is off")
         if app.popovers.firstMatch.exists { dismissPopover() } else { wait("settings.done").tap() }
         sleep(2)
         XCTAssertEqual(marks.count, 0, "switched off, there are none")

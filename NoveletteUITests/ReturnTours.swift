@@ -30,6 +30,9 @@ final class ReturnTours: ScreenshotTests {
     private func closes(_ title: String, _ named: String, open: () -> Void) {
         for (way, from, to, slow) in [("down slowly", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), true),
                                       ("down", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), false),
+                                      // Quick ones sometimes went to the page's scrolling: more than one, and shorter.
+                                      ("down again", CGVector(dx: 0.3, dy: 0.25), CGVector(dx: 0.3, dy: 0.6), false),
+                                      ("down from the words", CGVector(dx: 0.6, dy: 0.5), CGVector(dx: 0.6, dy: 0.85), false),
                                       ("right", CGVector(dx: 0.02, dy: 0.45), CGVector(dx: 0.8, dy: 0.47), true)] {
             open()
             wait(title, 10)
@@ -40,6 +43,7 @@ final class ReturnTours: ScreenshotTests {
             XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(element("app.animations").label.prefix(500))")
             if !gone { snap("return-stuck-\(named)-\(way)".replacingOccurrences(of: " ", with: "-")); app.navigationBars.buttons.firstMatch.tap() }
             sleep(1)
+            XCTAssertFalse(element("reader.state").exists, "\(named): \(way) opened nothing under the finger")
         }
     }
 
@@ -55,7 +59,10 @@ final class ReturnTours: ScreenshotTests {
         books()
         for named in ["grid", "grid after a return"] {
             if named != "grid" { away() }
-            closes("bookdetail.title", named) { scrollTo("book.b-1").tap() }
+            closes("bookdetail.title", named) {
+                let cover = element("book.b-1")
+                (cover.exists && cover.isHittable ? cover : scrollTo("book.b-1")).tap()
+            }
         }
     }
 
@@ -64,7 +71,11 @@ final class ReturnTours: ScreenshotTests {
         books()
         for named in ["shelf", "shelf after a return"] {
             if named != "shelf" { away() }
-            closes("bookdetail.title", named) { scrollTo("shelf.next.b-4", up: true).tap() }
+            closes("bookdetail.title", named) {
+                // It is where it was after the first time: no looking for it again.
+                let cover = element("shelf.next.b-4")
+                (cover.exists && cover.isHittable ? cover : scrollTo("shelf.next.b-4", up: true)).tap()
+            }
         }
     }
 
@@ -120,15 +131,35 @@ final class ReturnTours: ScreenshotTests {
         openFirstNovel()
         sleep(2)
         stands(["novel.cover", "novel.title", "novel.read", "novel.description"], "novel-\(name)")
-        app.navigationBars.buttons.firstMatch.tap()
-        sleep(1)
+        // With the sidebar open the first button up there is the sidebar's own.
+        let back = app.navigationBars.buttons.matching(identifier: "BackButton").firstMatch
+        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(element("novel.title").waitForNonExistence(timeout: 5), "back in the Library")
         books()
         stands(["library.shelf", "shelf.continue"], "books-\(name)")
         scrollTo("book.b-1").tap()
         wait("bookdetail.title")
         sleep(2)
-        stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read", "bookdetail.description"], "book-\(name)")
+        stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read"] + (pad ? ["bookdetail.description"] : []), "book-\(name)")
         XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
+    }
+
+    /// Turned for the app switcher's picture, a list is shorter: one read far down must not be pulled up by it.
+    func testAListScrolledFarDownStands() {
+        launch()
+        wait("library.novel.n-ember", 20)
+        openFirstNovel()
+        sleep(1)
+        for _ in 0..<4 { app.swipeUp() }
+        sleep(1)
+        let rows = (1...24).map { app.staticTexts["Chapter \($0)"].firstMatch }
+        guard let row = rows.first(where: { $0.exists && $0.isHittable }) else { return XCTFail("no chapter on the screen") }
+        let place = row.frame.minY
+        snap("return-scrolled-before")
+        away()
+        snap("return-scrolled-after")
+        XCTAssertTrue(row.exists)
+        XCTAssertEqual(row.frame.minY, place, accuracy: 2, "the list stands where it was left")
     }
 
     func testUprightStands() { layouts(.portrait, sidebar: false) }
