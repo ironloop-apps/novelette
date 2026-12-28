@@ -325,4 +325,17 @@ final class BookDiscoveryTests: XCTestCase {
         XCTAssertEqual(last?.result(-1), 1)
         XCTAssertNil(last?.result(1))
     }
+
+    func testTheStepperPassesOverYearsWithoutBooks() {
+        func year(_ books: Int) -> WrappedResponse {
+            var response = WrappedResponse()
+            response.booksFinished = (0..<books).map { WrappedBook(publicationId: "b\($0)", title: "T") }
+            return response
+        }
+        let cache = [2026: year(0), 2025: year(0), 2024: year(3), 2022: year(1)]
+        XCTAssertEqual(WrappedLogic.earlierYear(before: 2026, in: cache), 2024)
+        XCTAssertEqual(WrappedLogic.earlierYear(before: 2024, in: cache), 2022)
+        XCTAssertNil(WrappedLogic.earlierYear(before: 2022, in: cache))
+        XCTAssertNil(WrappedLogic.earlierYear(before: 2026, in: [2025: year(0)]))
+    }
 }

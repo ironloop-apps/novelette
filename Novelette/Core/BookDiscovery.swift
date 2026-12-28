@@ -913,6 +913,15 @@ enum WrappedLogic {
         !(wrapped?.booksFinished ?? []).isEmpty
     }
 
+    /// How many years back the stepper looks for one with finished books: the server lists no years,
+    /// so each is asked for.
+    static let yearsLookedBack = 8
+
+    /// The nearest year before `year` known to have finished books.
+    static func earlierYear(before year: Int, in cache: [Int: WrappedResponse]) -> Int? {
+        cache.filter { $0.key < year && hasFinishedBooks($0.value) }.keys.max()
+    }
+
     static func hoursText(_ hours: Double?) -> String? {
         guard let hours, hours.isFinite, hours > 0 else { return nil }
         if hours < 1 {

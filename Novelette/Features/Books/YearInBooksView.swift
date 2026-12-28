@@ -15,12 +15,9 @@ struct YearInBooksSheet: View {
     @State private var error: String? = nil
 
     private var current: WrappedResponse? { cache[year] }
-    private var canStepBack: Bool {
-        if let prev = cache[year - 1] {
-            return WrappedLogic.hasFinishedBooks(prev)
-        }
-        return false
-    }
+    /// The nearest earlier year with books, which can be some years back (a year without any is passed over).
+    private var earlierYear: Int? { WrappedLogic.earlierYear(before: year, in: cache) }
+    private var canStepBack: Bool { earlierYear != nil }
     private var canStepForward: Bool { year < currentYear }
 
     var body: some View {
@@ -54,7 +51,7 @@ struct YearInBooksSheet: View {
     private var yearStepper: some View {
         HStack(spacing: 20) {
             Button {
-                year -= 1
+                if let earlier = earlierYear { year = earlier }
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.subheadline.weight(.semibold))
@@ -422,7 +419,7 @@ struct YearInBooksSheet: View {
 
     private func load(year targetYear: Int, force: Bool = false) async {
         if !force, cache[targetYear] != nil {
-            await probePreviousYear(targetYear - 1)
+            await probeEarlierYears(before: targetYear)
             return
         }
         loading = true
@@ -432,7 +429,7 @@ struct YearInBooksSheet: View {
             guard !Task.isCancelled else { return }
             cache[targetYear] = response
             loading = false
-            await probePreviousYear(targetYear - 1)
+            await probeEarlierYears(before: targetYear)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
@@ -441,10 +438,15 @@ struct YearInBooksSheet: View {
         }
     }
 
-    private func probePreviousYear(_ prevYear: Int) async {
-        guard cache[prevYear] == nil else { return }
-        if let prev = try? await app.api.wrapped(year: prevYear) {
-            cache[prevYear] = prev
+    /// Looks back from `target` for a year with finished books, a few years at most: the server doesn't
+    /// say which years it has. It stops at the first, or at one that can't be asked for.
+    private func probeEarlierYears(before target: Int) async {
+        for earlier in stride(from: target - 1, through: target - WrappedLogic.yearsLookedBack, by: -1) {
+            if cache[earlier] == nil {
+                guard let found = try? await app.api.wrapped(year: earlier), !Task.isCancelled else { return }
+                cache[earlier] = found
+            }
+            if WrappedLogic.hasFinishedBooks(cache[earlier]) { return }
         }
     }
 
