@@ -337,6 +337,31 @@ final class NotebookTours: ScreenshotTests {
         told.append(perf.components(separatedBy: "keys: ").last ?? "")
         XCTFail("DIAG " + told.joined(separator: " | "))
     }
+    /// What the app's main thread does while a switch far down the panel is tapped, and whether longer presses work.
+    func testDeepSample() {
+        launch(["-switchProbe", "-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", "sepia"])
+        openBookPage(); openReader(); showBookControls()
+        wait("book.settings").tap(); wait("settings.mode"); sleep(1)
+        _ = scrollTo("settings.stops"); sleep(3)
+        let row = app.switches["Keep screen awake"].firstMatch
+        let inner = row.switches.firstMatch, on: XCUIElement = inner.exists ? inner : row
+        var told: [String] = []
+        func count(_ named: String, _ times: Int, _ hold: Double) {
+            var worked = 0
+            for _ in 0..<times {
+                let before = row.value as? String
+                on.press(forDuration: hold); usleep(800_000)
+                if row.value as? String != before { worked += 1 }
+            }
+            told.append("\(named): \(worked)/\(times)")
+        }
+        count("hold 0.25", 5, 0.25); count("hold 0.5", 5, 0.5); count("tap 0.07", 4, 0.07)
+        print("SAMPLE NOW"); sleep(1)
+        let at = on.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for _ in 0..<8 { at.tap() }
+        sleep(4)
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
     func testDeepWide() { deep(true, larger: false) }
     func testDeepWideLarger() { deep(true, larger: true) }
     func testDeepTall() { deep(false, larger: false) }
