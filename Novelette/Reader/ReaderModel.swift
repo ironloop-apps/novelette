@@ -665,6 +665,16 @@ final class ReaderModel {
 
     func close() { closed = true; turns.closed(); flushPending() }
 
+    /// Taken off the screen by something over it: the place is kept, nothing is closed.
+    func covered() { flushPending() }
+
+    /// On screen again. A reader that was closed by mistake (covered, not closed) takes up where it was.
+    func reappeared() {
+        guard closed else { return }
+        closed = false
+        turns = TurnReports()
+    }
+
     /// A page turn settled. One that was still under way as the reader closed is kept as well, with
     /// the mark of a chapter that it ended.
     func settled() {

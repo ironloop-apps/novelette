@@ -176,6 +176,26 @@ final class NovelEveningTours: ScreenshotTests {
         snap("91-notification-while-reading")
     }
 
+    /// A book opened over a chapter (a notification about it) leaves the chapter alive: when the book is
+    /// closed its arrows still go.
+    func testAChapterGoesOnAfterABookOpenedOverIt() {
+        executionTimeAllowance = 280
+        launch(["-answerTappedOverChapter", "ask"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        waitForState(containing: "n-ember-c3", timeout: 8)
+        XCTAssertTrue(wait("ask.item.0", 60).exists, "the book opens over the chapter with the answer")
+        wait("ask.done", 20).tap()
+        if !element("book.close").exists { tapAt(0.5, 0.3) }
+        wait("book.close").tap()
+        XCTAssertTrue(element("book.page").waitForNonExistence(timeout: 10), "the book is closed")
+        waitForState(containing: "n-ember-c3", timeout: 10)
+        showControls()
+        wait("reader.prev").tap()
+        waitForState(containing: "n-ember-c2", timeout: 10)
+        snap("92b-chapter-after-book")
+    }
+
     /// Deleting a novel's downloads asks, also from a swipe all the way across.
     func testDeletingDownloadsAsks() {
         launch()

@@ -15,7 +15,10 @@ struct ReaderScreen: View {
     /// open while it turned would have to become a popover mid-presentation.
     private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
+    private let requestId: String
+
     init(app: AppModel, request: ReaderRequest) {
+        requestId = request.id
         _model = State(initialValue: ReaderModel(app: app, request: request))
     }
 
@@ -42,7 +45,8 @@ struct ReaderScreen: View {
         .statusBarHidden(!controlsShown)
         .onChange(of: controlsShown, initial: true) { _, shown in ReaderSwipeClose.barsShown = shown }
         .preferredColorScheme(app.reader.theme == .system ? nil : (palette.isDark ? .dark : .light))
-        .task { await model.start() }
+        // Back after being covered (a book opened over it): what is loaded stays, the load isn't begun again.
+        .task { if model.current == nil { await model.start() } }
         .task(id: [model.chromeVisible, model.showSettings, model.showChapters, model.notice != nil, model.isScrubbing]) {
             // Controls hide themselves after a while unless a panel is open or a message is showing;
             // either ending starts the wait again.
@@ -65,9 +69,12 @@ struct ReaderScreen: View {
         .onAppear {
             ScreenAwake.touched(on: app.reader.keepAwake)
             model.leave = leave
+            model.reappeared()
         }
         // Closed by the button or by the system's swipe down: either way the reader goes here.
         .onDisappear {
+            // Only covered (a book opened over it): the place is kept and the reader goes on when it is back.
+            if ReaderHostingController.isOpen(requestId) { model.covered(); return }
             ScreenAwake.release()
             model.close()
             // It holds this screen, which holds the model.

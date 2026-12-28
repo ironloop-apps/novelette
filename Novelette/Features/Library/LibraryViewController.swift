@@ -208,6 +208,14 @@ final class LibraryViewController: UIViewController {
                 app?.openNovelFromPush = novel
             }
         }
+        // For the tours: a notification about a book is tapped a while after a chapter was opened.
+        if app.isUITesting, let kind = UserDefaults.standard.string(forKey: "answerTappedOverChapter") {
+            Task { [weak app = self.app] in
+                while app != nil, app?.readerRequest == nil { try? await Task.sleep(nanoseconds: 500_000_000) }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                app?.openAnswerFromPush = LiveEvent(type: kind, id: "tapped", publicationId: "b-1", status: "done")
+            }
+        }
         // The Books shelf shows its saved list at once and refreshes when stale.
         Task {
             await app.loadPublications()
