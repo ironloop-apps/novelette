@@ -8,6 +8,13 @@ enum HistoryLogic {
         return newest ? place ?? row.lastChapterId : row.lastChapterId
     }
 
+    /// Whether more pages follow, after the fresh first page was folded into the rows shown. Only the first
+    /// page has been loaded (or the copy kept), or a failed load stopped the others: the answer says. Otherwise
+    /// the pages loaded go on as they were.
+    static func hasMore(afterMerge response: Bool?, pagesLoaded: Int, stopped: Bool, was: Bool) -> Bool {
+        pagesLoaded <= 1 || stopped ? response ?? false : was
+    }
+
     /// The rows a search leaves: every word of it is in the novel's title or in the name of the chapter
     /// last read that day, whatever its case and accents. Nothing typed leaves them all.
     static func matching(_ rows: [HistoryGroup], _ query: String) -> [HistoryGroup] {

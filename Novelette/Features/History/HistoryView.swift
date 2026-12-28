@@ -5,6 +5,8 @@ struct HistoryView: View {
     @State private var groups: [HistoryGroup] = []
     @State private var page = 1
     @State private var hasMore = false
+    /// A load of the next page failed: the first page's word on more pages counts again.
+    @State private var stopped = false
     @State private var error: String?
     @State private var loaded = false
     @State private var expanded: Set<String> = []
@@ -286,6 +288,8 @@ struct HistoryView: View {
             // Expanded days are refreshed in place; their old rows stay until the new ones arrive.
             entries = entries.filter { id, _ in groups.contains { $0.id == id } }
             for id in expanded { if let g = groups.first(where: { $0.id == id }) { Task { await loadDay(g) } } }
+            hasMore = HistoryLogic.hasMore(afterMerge: r.hasMore, pagesLoaded: self.page, stopped: stopped, was: hasMore)
+            stopped = false
             return
         } else {
             groups = items
@@ -294,6 +298,7 @@ struct HistoryView: View {
         }
         self.page = page
         hasMore = r.hasMore ?? false
+        stopped = false
     }
 
     private func load(page: Int, merge: Bool = false) async {
@@ -308,6 +313,7 @@ struct HistoryView: View {
         } catch {
             self.error = error.localizedDescription
             hasMore = false
+            stopped = true
         }
         loaded = true
     }

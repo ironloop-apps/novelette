@@ -23,4 +23,12 @@ final class HistoryLogicTests: XCTestCase {
         XCTAssertEqual(HistoryLogic.resume(rows[2], in: rows, place: "a10"), "a4", "an earlier day is about that day")
         XCTAssertNil(HistoryLogic.resume(row("c", "2026-12-20", last: nil), in: [], place: nil))
     }
+
+    func testMorePagesAreTakenFromTheFirstWhenOnlyItIsLoadedOrALoadFailed() {
+        XCTAssertTrue(HistoryLogic.hasMore(afterMerge: true, pagesLoaded: 1, stopped: false, was: false), "the copy kept, or only the first page")
+        XCTAssertTrue(HistoryLogic.hasMore(afterMerge: true, pagesLoaded: 3, stopped: true, was: false), "a failed load stopped it")
+        XCTAssertFalse(HistoryLogic.hasMore(afterMerge: true, pagesLoaded: 3, stopped: false, was: false), "it ended on its own")
+        XCTAssertTrue(HistoryLogic.hasMore(afterMerge: false, pagesLoaded: 3, stopped: false, was: true), "more pages were loaded than the first knows")
+        XCTAssertFalse(HistoryLogic.hasMore(afterMerge: nil, pagesLoaded: 1, stopped: false, was: true))
+    }
 }
