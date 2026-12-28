@@ -320,10 +320,13 @@ final class NotebookTours: ScreenshotTests {
                 sleep(1)
             }
             snap("stop-05-switch\(named)")
-            // A tap can get lost, with nothing on the screen moving: once more, as a person would.
+            // Held for a moment, as a finger is. The test's own tap is up again after 0.07 s, and with the simulator's
+            // keyboard the system looks through the page for what could have the focus just then (0.2 s of the main
+            // thread, in UIFocusSystem, seen in a recording): the switch loses that tap.
             for _ in 0..<2 where (row.value as? String) != "0" {
                 let inner = row.switches.firstMatch
-                if inner.exists { inner.tap() } else { row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+                (inner.exists ? inner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) : row.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)))
+                    .press(forDuration: 0.35)
                 sleep(2)
             }
             XCTAssertEqual(row.value as? String, "0", "the switch itself is off\(named)")
