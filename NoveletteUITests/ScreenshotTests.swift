@@ -2082,7 +2082,7 @@ final class AppTours: ScreenshotTests {
         XCTAssertTrue(waitHittable(wait("novel.title")), "the novel's page opens")
         sleep(1)
         snap("33b-result-zoomed-in")
-        // Back, not a swipe down: pulling down asks the source for new chapters, as the page says.
+        // Back; the drag down has tours of its own (ReturnTours).
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(element("novel.title").waitForNonExistence(timeout: 5), "back zooms to the results")
         XCTAssertTrue(waitHittable(wait("result.n-tide")), "the results show again")

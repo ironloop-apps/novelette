@@ -79,10 +79,10 @@ struct RelatedNovels: Hashable {
 @ViewBuilder
 func routeDestination(_ route: Route) -> some View {
     switch route {
-    case .novel(let id, let title): NovelDetailView(novelId: id, initialTitle: title)
+    case .novel(let id, let title): NovelDetailView(novelId: id, initialTitle: title).closesUnderTheFinger()
     case .source(let source): SourceListingView(source: source)
     case .genre(let genre, let source): GenreView(genre: genre, initialSource: source)
-    case .book(let book): BookDetailView(book: book)
+    case .book(let book): BookDetailView(book: book).closesUnderTheFinger()
     case .bookTag(let tag): TaggedBooksView(tag: tag)
     case .downloads: DownloadsView()
     case .connection: ConnectionSettingsView()

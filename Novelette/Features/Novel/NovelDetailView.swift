@@ -198,11 +198,6 @@ struct NovelDetailPage: View {
             },
             onSelect: { selected = $0 },
             menu: { id in chapters.first { $0.id == id }.map(chapterMenu(for:)) },
-            onRefresh: {
-                // What the server has first, which ends the pull; then the source is asked behind it.
-                await load(force: true)
-                if error == nil { checkSource(asked: false) }
-            },
             leadingSwipe: { id in
                 guard let chapter = chapters.first(where: { $0.id == id }) else { return nil }
                 let action = UIContextualAction(style: .normal, title: chapter.isRead ? "Unread" : "Read") { _, _, done in
@@ -753,7 +748,7 @@ struct NovelDetailPage: View {
                         Button(action: goToCurrent) { Label("Go to Current Chapter", systemImage: "bookmark") }
                     }
                     Button { withAnimation { selecting = true } } label: { Label("Select Chapters", systemImage: "checklist") }
-                    Button { checkSource(asked: true) } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
+                    Button { checkSource() } label: { Label("Check for New Chapters", systemImage: "arrow.clockwise") }
                     if let url = novel?.url, let link = URL(string: url) {
                         ShareLink(item: link, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -872,12 +867,12 @@ struct NovelDetailPage: View {
         return check == .checking || !checkEnded ? check : nil
     }
 
-    private func checkSource(asked: Bool) {
+    private func checkSource() {
         guard app.sourceChecks[novelId] != .checking else { return }
         let before = app.sourceChecks[novelId]
         Task {
             do {
-                try await app.checkSource(novelId, asked: asked)
+                try await app.checkSource(novelId)
                 guard app.sourceChecks[novelId] != before else { return }
                 checkEnded = false
                 try? await Task.sleep(nanoseconds: 4_000_000_000)

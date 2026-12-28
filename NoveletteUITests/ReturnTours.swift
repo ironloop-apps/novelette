@@ -30,6 +30,9 @@ final class ReturnTours: ScreenshotTests {
     private func closes(_ title: String, _ named: String, open: () -> Void) {
         for (way, from, to, slow) in [("down slowly", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), true),
                                       ("down", CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.52, dy: 0.8), false),
+                                      // Quick ones sometimes went to the page's scrolling: more than one, and shorter.
+                                      ("down again", CGVector(dx: 0.3, dy: 0.25), CGVector(dx: 0.3, dy: 0.6), false),
+                                      ("down from the words", CGVector(dx: 0.6, dy: 0.5), CGVector(dx: 0.6, dy: 0.85), false),
                                       ("right", CGVector(dx: 0.02, dy: 0.45), CGVector(dx: 0.8, dy: 0.47), true)] {
             open()
             wait(title, 10)
@@ -55,7 +58,10 @@ final class ReturnTours: ScreenshotTests {
         books()
         for named in ["grid", "grid after a return"] {
             if named != "grid" { away() }
-            closes("bookdetail.title", named) { scrollTo("book.b-1").tap() }
+            closes("bookdetail.title", named) {
+                let cover = element("book.b-1")
+                (cover.exists && cover.isHittable ? cover : scrollTo("book.b-1")).tap()
+            }
         }
     }
 
@@ -64,7 +70,11 @@ final class ReturnTours: ScreenshotTests {
         books()
         for named in ["shelf", "shelf after a return"] {
             if named != "shelf" { away() }
-            closes("bookdetail.title", named) { scrollTo("shelf.next.b-4", up: true).tap() }
+            closes("bookdetail.title", named) {
+                // It is where it was after the first time: no looking for it again.
+                let cover = element("shelf.next.b-4")
+                (cover.exists && cover.isHittable ? cover : scrollTo("shelf.next.b-4", up: true)).tap()
+            }
         }
     }
 

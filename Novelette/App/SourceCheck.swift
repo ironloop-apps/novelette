@@ -15,18 +15,10 @@ enum SourceCheck: Equatable {
 }
 
 extension AppModel {
-    /// Pulling down again right after a check only fetches what the server has.
-    private static let checkAgainAfter: TimeInterval = 60
-
     /// Has the source read again and the list fetched after it; how many chapters are new.
-    /// `asked`: from the menu, so it is done however lately it was done before.
     @discardableResult
-    func checkSource(_ id: String, asked: Bool) async throws -> Int {
-        switch sourceChecks[id] {
-        case .checking: return 0
-        case .done(_, let at) where !asked && Date().timeIntervalSince(at) < Self.checkAgainAfter: return 0
-        default: break
-        }
+    func checkSource(_ id: String) async throws -> Int {
+        if sourceChecks[id] == .checking { return 0 }
         sourceChecks[id] = .checking
         do {
             if novelEntry(id).chapters.isEmpty { await loadNovel(id) }

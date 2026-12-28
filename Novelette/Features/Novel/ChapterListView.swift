@@ -35,7 +35,6 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
     /// What is selected after a finger was drawn down the checkmarks.
     var onSelect: (Set<String>) -> Void = { _ in }
     var menu: (String) -> UIMenu?
-    var onRefresh: () async -> Void
     /// Swipe actions for a chapter row, as Mail's: leading marks, trailing files away.
     var leadingSwipe: ((String) -> UISwipeActionsConfiguration?)? = nil
     var trailingSwipe: ((String) -> UISwipeActionsConfiguration?)? = nil
@@ -49,9 +48,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
         view.delegate = coordinator
-        let refresh = UIRefreshControl()
-        refresh.addTarget(coordinator, action: #selector(Coordinator.refresh(_:)), for: .valueChanged)
-        view.refreshControl = refresh
+        // No pull to refresh: a drag down from the top closes the page (`ClosingDrag`).
         coordinator.attach(view)
         coordinator.apply()
         return view
@@ -190,6 +187,7 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
             collectionView = view
             drag.addTarget(self, action: #selector(dragSelect(_:)))
             drag.delegate = self
+            drag.name = ClosingDrag.goesFirst
             view.addGestureRecognizer(drag)
             view.panGestureRecognizer.require(toFail: drag)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardShown), name: UIResponder.keyboardDidShowNotification, object: nil)
@@ -477,13 +475,6 @@ struct ChapterListView<Header: View, ChapterHeader: View, Footer: View>: UIViewR
                                        state.selecting ? (state.selected ? "selected" : "not selected") : nil]
                 .compactMap { $0 }.joined(separator: ", ")
             cell.accessibilityTraits = state.selected ? [.button, .selected] : .button
-        }
-
-        @objc func refresh(_ control: UIRefreshControl) {
-            Task {
-                await parent.onRefresh()
-                control.endRefreshing()
-            }
         }
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

@@ -1548,7 +1548,7 @@ final class LibraryViewController: UIViewController {
                 guard let self, self.app.sourceChecks[novel.id] != .checking else { return }
                 Task {
                     do {
-                        let new = try await self.app.checkSource(novel.id, asked: true)
+                        let new = try await self.app.checkSource(novel.id)
                         self.app.say(SourceCheck.done(new: new, at: Date()).text + " in \(novel.title)")
                     } catch { self.app.say(error.localizedDescription) }
                 }
