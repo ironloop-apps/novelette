@@ -70,7 +70,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillResignActive(_ scene: UIScene) { phase(.inactive) }
     func sceneDidEnterBackground(_ scene: UIScene) { phase(.background) }
     func sceneWillEnterForeground(_ scene: UIScene) { phase(.inactive) }
-    func sceneDidBecomeActive(_ scene: UIScene) { phase(.active) }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        phase(.active)
+        if ProcessInfo.processInfo.arguments.contains("-switchProbe"), let window { SwitchProbe.show(in: window) }
+    }
 
     private func phase(_ phase: ScenePhase) {
         app?.scenePhase = phase
@@ -90,6 +93,7 @@ final class AppWindow: UIWindow {
             }
         }
         super.sendEvent(event)
+        if ProcessInfo.processInfo.arguments.contains("-switchProbe") { SwitchProbe.note(event) }
     }
 
     private var reader: ReaderHostingController? {
@@ -115,5 +119,38 @@ final class AppWindow: UIWindow {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if #available(iOS 26.0, *), action == #selector(performClose(_:)) { return reader != nil }
         return super.canPerformAction(action, withSender: sender)
+    }
+}
+
+/// Throwaway: a switch with nothing of this app around it, and what becomes of every touch on any switch.
+@MainActor
+enum SwitchProbe {
+    private static var host: UIViewController?
+    private struct Bare: View {
+        @State private var on = false
+        var body: some View { Toggle("probe.swiftui", isOn: $on).labelsHidden().accessibilityIdentifier("probe.swiftui") }
+    }
+    static func show(in window: UIWindow) {
+        guard host == nil, ProcessInfo.processInfo.arguments.contains("-switchBare") else { return }
+        let bare = UISwitch(frame: CGRect(x: 60, y: 420, width: 63, height: 28))
+        bare.accessibilityIdentifier = "probe.bare"
+        window.addSubview(bare)
+        let host = UIHostingController(rootView: Bare())
+        host.view.frame = CGRect(x: 60, y: 500, width: 90, height: 44)
+        host.view.backgroundColor = .clear
+        window.addSubview(host.view)
+        self.host = host
+    }
+    static func note(_ event: UIEvent) {
+        guard event.type == .touches else { return }
+        for touch in event.allTouches ?? [] where touch.phase != .moved && touch.phase != .stationary {
+            var view = touch.view
+            while let v = view, !(v is UISwitch) { view = v.superview }
+            let name = touch.phase == .began ? "began" : touch.phase == .ended ? "ended" : touch.phase == .cancelled ? "CANCELLED" : "other"
+            let busy = (touch.gestureRecognizers ?? []).filter { $0.state != .possible && $0.state != .failed }
+                .map { "\(type(of: $0))@\($0.view.map { String(describing: type(of: $0)).prefix(28) } ?? "-"):\($0.state.rawValue)" }
+            let on = (view as? UISwitch).map { "on=\($0.isOn) enabled=\($0.isEnabled)" } ?? "not a switch: \(touch.view.map { String(describing: type(of: $0)).prefix(40) } ?? "gone")"
+            PerfProbe.shared.key("\(name) \(on) [\(busy.joined(separator: ","))]")
+        }
     }
 }

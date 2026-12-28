@@ -267,6 +267,53 @@ final class NotebookTours: ScreenshotTests {
     }
 
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
+    private func turn(_ wide: Bool) { XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait }
+    private func tries(_ row: XCUIElement, _ named: String) -> String {
+        guard row.waitForExistence(timeout: 8) else { return "\(named): none" }
+        let inner = row.switches.firstMatch, on: XCUIElement = inner.exists ? inner : row
+        var worked = 0
+        for i in 0..<6 {
+            let before = row.value as? String
+            if i < 3 { on.tap() } else { on.press(forDuration: 0.12) }
+            usleep(800_000)
+            if row.value as? String != before { worked += 1 }
+        }
+        return "\(named) \(on.frame): \(worked)/6"
+    }
+    func testDiagBare() {
+        var told: [String] = []
+        for wide in [false, true] {
+            turn(wide); launch(["-switchProbe", "-switchBare"]); turn(wide); sleep(3)
+            for id in ["probe.bare", "probe.swiftui"] { told.append(tries(app.switches[id].firstMatch, "\(id) \(wide ? "wide" : "tall")")) }
+            snap("bare-\(wide)")
+            told.append(perf.components(separatedBy: "keys: ").last ?? "")
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+    func testDiagDisplay() {
+        var told: [String] = []
+        for wide in [false, true] {
+            turn(wide); launch(["-switchProbe"]); turn(wide)
+            tab("Settings").tap(); sleep(2)
+            app.staticTexts["Display & Theme"].firstMatch.tap(); sleep(2)
+            told.append(tries(app.switches["Blur sensitive covers"].firstMatch, wide ? "display wide" : "display tall"))
+            told.append(perf.components(separatedBy: "keys: ").last ?? "")
+        }
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+    func testDiagPanel() {
+        var told: [String] = []
+        turn(true); launch(["-switchProbe", "-castDemo", "-notebook", "-aiOff", "timeline"]); turn(true)
+        openBookPage(); openReader(); showBookControls()
+        wait("book.settings").tap(); wait("settings.mode"); sleep(1)
+        let row = scrollTo("Justify")
+        told.append(tries(row.elementType == .switch ? row : app.switches["Justify"].firstMatch, "justify wide"))
+        told.append(tries(app.switches["Swipe to turn pages"].firstMatch, "swipe wide"))
+        closeReaderSettings(); sleep(1)
+        told.append(perf.components(separatedBy: "keys: ").last ?? "")
+        XCTFail("DIAG " + told.joined(separator: " | "))
+    }
+
     func testGoodPlacesToStop() {
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
