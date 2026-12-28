@@ -133,11 +133,13 @@ final class AppWindow: UIWindow {
 @MainActor
 enum SwitchProbe {
     private static var host: UIViewController?
+    private static var touches = 0
     private struct Bare: View {
         @State private var on = false
         var body: some View { Toggle("probe.swiftui", isOn: $on).labelsHidden().accessibilityIdentifier("probe.swiftui") }
     }
     static func show(in window: UIWindow) {
+        _ = MainStacks.shared
         guard host == nil, ProcessInfo.processInfo.arguments.contains("-switchBare") else { return }
         let bare = UISwitch(frame: CGRect(x: 60, y: 420, width: 63, height: 28))
         bare.accessibilityIdentifier = "probe.bare"
@@ -177,6 +179,9 @@ enum SwitchProbe {
                 let list = sequence(first: on as UIView, next: { $0.superview }).first { $0 is UICollectionView } as? UICollectionView
                 _ = list
                 SwitchProbe.beat(ms: 0, last: CACurrentMediaTime())
+                MainStacks.shared.record()
+                touches += 1
+                if touches % 6 == 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { PerfProbe.shared.key(MainStacks.shared.told()) } }
                 let id = UIAction.Identifier("probe")
                 on.removeAction(identifiedBy: id, for: .valueChanged)
                 on.addAction(UIAction(identifier: id) { action in PerfProbe.shared.key("CHANGED to \((action.sender as? UISwitch)?.isOn == true)") }, for: .valueChanged)
@@ -185,5 +190,66 @@ enum SwitchProbe {
                 }
             }
         }
+    }
+}
+
+/// Throwaway: where the main thread is, every 4 ms for the 300 ms after a finger came down.
+final class MainStacks: @unchecked Sendable {
+    static let shared = MainStacks()
+    private let main = mach_thread_self()
+    private let lock = NSLock()
+    private var stacks: [[UInt]] = []
+    func record() {
+        let main = main
+        Thread.detachNewThread { [self] in
+            let buffer = UnsafeMutablePointer<UInt>.allocate(capacity: 160)
+            defer { buffer.deallocate() }
+            for _ in 0..<75 {
+                usleep(4000)
+                var n = 0
+                guard thread_suspend(main) == KERN_SUCCESS else { continue }
+                var state = arm_thread_state64_t()
+                var size = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+                let ok = withUnsafeMutablePointer(to: &state) { p in
+                    p.withMemoryRebound(to: natural_t.self, capacity: Int(size)) { thread_get_state(main, ARM_THREAD_STATE64, $0, &size) }
+                }
+                if ok == KERN_SUCCESS {
+                    buffer[0] = UInt(state.__pc); n = 1
+                    var fp = UInt(state.__fp)
+                    while n < 160, fp > 0x1000, fp % 8 == 0, let frame = UnsafePointer<UInt>(bitPattern: fp) {
+                        let up = frame[0], back = frame[1]
+                        if back < 0x1000 { break }
+                        buffer[n] = back; n += 1
+                        if up <= fp { break }
+                        fp = up
+                    }
+                }
+                thread_resume(main)
+                let stack = (0..<n).map { buffer[$0] }
+                lock.lock(); stacks.append(stack); lock.unlock()
+            }
+        }
+    }
+    /// Every function that was on the stack in at least a tenth of the busy samples, outermost first.
+    func told() -> String {
+        lock.lock(); let all = stacks; stacks = []; lock.unlock()
+        func name(_ a: UInt) -> String {
+            var info = Dl_info()
+            guard dladdr(UnsafeRawPointer(bitPattern: a), &info) != 0 else { return "?" }
+            let file = info.dli_fname.map { (String(cString: $0) as NSString).lastPathComponent } ?? "?"
+            return "\(file)`\(info.dli_sname.map { String(String(cString: $0).prefix(110)) } ?? "?")"
+        }
+        var count: [String: Int] = [:], depth: [String: Int] = [:], leaf: [String: Int] = [:], idle = 0
+        for stack in all {
+            let names = stack.map(name)
+            if names.prefix(3).contains(where: { $0.contains("mach_msg") }) && names.prefix(8).contains(where: { $0.contains("CFRunLoopServiceMachPort") }) { idle += 1; continue }
+            leaf[names.first ?? "?", default: 0] += 1
+            for (i, n) in names.reversed().enumerated() where depth[n] == nil || i < depth[n]! { depth[n] = i }
+            for n in Set(names) { count[n, default: 0] += 1 }
+        }
+        let busy = all.count - idle
+        let rows = count.filter { $0.value * 12 >= max(busy, 1) }.sorted { (depth[$0.key]!, -$0.value) < (depth[$1.key]!, -$1.value) }.prefix(230)
+        return "STACKS all \(all.count) idle \(idle) ## " + rows.map { "\(depth[$0.key]!) \($0.value) \($0.key)" }.joined(separator: " ## ")
+            + " ## LEAVES " + leaf.sorted { $0.value > $1.value }.prefix(25).map { "\($0.value) \($0.key)" }.joined(separator: " ## ")
     }
 }

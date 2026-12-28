@@ -355,11 +355,12 @@ final class NotebookTours: ScreenshotTests {
             }
             told.append("\(named): \(worked)/\(times)")
         }
-        count("hold 0.25", 5, 0.25); count("hold 0.5", 5, 0.5); count("tap 0.07", 4, 0.07)
-        print("SAMPLE NOW"); sleep(1)
-        let at = on.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        for _ in 0..<8 { at.tap() }
-        sleep(4)
+        count("tap 0.07", 6, 0.07)
+        for _ in 0..<4 where !app.switches["Justify"].firstMatch.isHittable { app.popovers.firstMatch.swipeDown() }
+        sleep(1)
+        told.append(tries(app.switches["Justify"].firstMatch, "justify"))
+        closeReaderSettings(); sleep(1)
+        told.append(perf.components(separatedBy: "keys: ").last ?? "")
         XCTFail("DIAG " + told.joined(separator: " | "))
     }
     func testDeepWide() { deep(true, larger: false) }
