@@ -104,8 +104,10 @@ final class AppModel {
     @ObservationIgnored private var finishKept: FinishQueue?
     private var finishQueue: FinishQueue {
         if let finishKept { return finishKept }
-        let loaded = store.read(FinishQueue.self, key: "finish-queue") ?? FinishQueue()
-        finishKept = loaded
+        let stored = store.load(FinishQueue.self, key: "finish-queue")
+        let loaded = stored.value ?? FinishQueue()
+        // Not kept when the file couldn't be read: asked for again once it can be.
+        if !stored.isLocked { finishKept = loaded }
         return loaded
     }
     private func changeFinishQueue(_ change: (inout FinishQueue) -> Void) {
@@ -390,6 +392,7 @@ final class AppModel {
     /// What was marked while the server was out of reach, chapters read and books finished: sent at
     /// launch, on every return to the app and when the connection comes back.
     func sendWaiting() async {
+        reloadProtected()
         await outbox.drain(using: api)
         await sendFinished()
         await sendPlaces()
@@ -399,6 +402,7 @@ final class AppModel {
     /// The connection coming back while the app is open counts as a return to it. In the
     /// background nothing is asked for: the return itself will.
     func watchConnection() {
+        watchProtectedData()
         guard !isUITesting, connection == nil else { return }
         connection = ConnectionWatch { [weak self] in
             guard let self, self.scenePhase == .active else { return }
@@ -642,7 +646,9 @@ final class AppModel {
         self.isUITesting = testing
         self.defaults = defaults
         self.store = store
-        self.keptNovels = Set(store.read([String].self, key: "kept-novels") ?? [])
+        let keptFile = store.load([String].self, key: "kept-novels")
+        self.keptNovels = Set(keptFile.value ?? [])
+        self.keptUnread = keptFile.isLocked
         self.api = api
         self.credentials = creds
         self.reader = settings
@@ -776,9 +782,36 @@ final class AppModel {
         set { if !newValue { defaults.set(LegacySettings.Step.done.rawValue, forKey: LegacySettings.stepKey) } }
     }
 
+    /// Launched before the device was first unlocked, the files here gave nothing, and nothing was written
+    /// over them. Once they can be read what was kept comes in, before anything is sent or saved from
+    /// what was taken for empty. Called when the files become available, and as the app comes on screen.
+    func reloadProtected() {
+        guard !isUITesting else { return }
+        outbox.reload()
+        savedSync.reload()
+        wordbankSync.reload()
+        practice.reload()
+        wordbank.reload()
+        if keptUnread, let list = store.load([String].self, key: "kept-novels").value {
+            keptUnread = false
+            keptNovels.formUnion(list)
+        }
+    }
+
+    @ObservationIgnored private var unlockWatch: NSObjectProtocol?
+    /// The files that were protected at launch can be read from this moment on.
+    func watchProtectedData() {
+        guard !isUITesting, unlockWatch == nil else { return }
+        unlockWatch = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                                             object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadProtected() }
+        }
+    }
+
     /// Launched in the background with the device locked, the keychain gives nothing: asked again
     /// each time the app comes on screen, or it would say "Connect to your server" until killed.
     func retrySignIn() {
+        reloadProtected()
         guard !isUITesting, !credentials.isComplete else { return }
         let saved = Self.savedSignIn(defaults)
         guard saved.isComplete else { return }
@@ -1048,6 +1081,8 @@ final class AppModel {
     /// Novels whose next unread chapters are downloaded to this device by themselves. The server's
     /// own auto-download only fills the server's cache.
     private(set) var keptNovels: Set<String>
+    /// The list couldn't be read (the device wasn't unlocked yet); nothing is written over it until it can.
+    @ObservationIgnored private var keptUnread = false
     /// How each stood when last looked at: one that hasn't changed needs no second look.
     @ObservationIgnored private var keptSeen: [String: String] = [:]
     @ObservationIgnored private var keeping: Task<Void, Never>?

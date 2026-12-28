@@ -24,7 +24,18 @@ final class WordbankSync {
     init(api: APIClient, store: OfflineStore) {
         self.api = api
         self.store = store
-        self.state = store.read(WordbankSyncState.self, key: "wordbank-sync") ?? WordbankSyncState()
+        let loaded = store.load(WordbankSyncState.self, key: "wordbank-sync")
+        self.state = loaded.value ?? WordbankSyncState()
+        unread = loaded.isLocked
+    }
+
+    /// The file couldn't be read yet (the device wasn't unlocked): nothing is written over it until it is.
+    @ObservationIgnored private var unread = false
+    /// Protected files can be read now: what was kept is taken in.
+    func reload() {
+        guard unread, let loaded = store.load(WordbankSyncState.self, key: "wordbank-sync").value else { return }
+        unread = false
+        state = loaded
     }
 
     func display(_ id: UUID) -> WordbankSyncLogic.Display { WordbankSyncLogic.display(id.uuidString, state: state) }

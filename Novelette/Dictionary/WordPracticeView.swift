@@ -24,7 +24,18 @@ final class WordPractice {
     init(api: APIClient, store: OfflineStore) {
         self.api = api
         self.store = store
-        state = store.read(PracticeState.self, key: "word-practice") ?? PracticeState()
+        let loaded = store.load(PracticeState.self, key: "word-practice")
+        state = loaded.value ?? PracticeState()
+        unread = loaded.isLocked
+    }
+
+    /// The file couldn't be read yet (the device wasn't unlocked): nothing is written over it until it is.
+    @ObservationIgnored private var unread = false
+    /// Protected files can be read now: what was kept is taken in.
+    func reload() {
+        guard unread, let loaded = store.load(PracticeState.self, key: "word-practice").value else { return }
+        unread = false
+        state = loaded
     }
 
     /// Answers first, so the list that comes back counts them, then the words due.

@@ -37,8 +37,37 @@ final class OfflineStore: @unchecked Sendable {
         let target = url(folder, key)
         // Encoded there too: a long chapter list takes a while, and most writes come from the main thread.
         queue.async { [encoder] in
-            guard let data = try? encoder.encode(value) else { return }
+            // A file that is there and can't be opened (the device has not been unlocked since it started)
+            // holds what was read as nothing: writing over it would lose it.
+            guard !Self.isLocked(target), let data = try? encoder.encode(value) else { return }
             try? data.write(to: target, options: .atomic)
+        }
+    }
+
+    /// The file exists but can't be opened for reading: protected, as before the first unlock after a start.
+    private static func isLocked(_ file: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return true }
+        try? handle.close()
+        return false
+    }
+
+    /// What reading a file found: its value, nothing there, or a file that can't be opened yet.
+    enum Stored<T> {
+        case value(T), missing, locked
+        var value: T? { if case .value(let v) = self { return v } else { return nil } }
+        var isLocked: Bool { if case .locked = self { return true } else { return false } }
+    }
+
+    /// Like `read`, but a file that can't be opened is told apart from one that isn't there, so what is
+    /// kept in memory can be read again once it can.
+    func load<T: Decodable>(_ type: T.Type, folder: String = "cache", key: String) -> Stored<T> {
+        queue.sync {
+            let file = url(folder, key)
+            guard FileManager.default.fileExists(atPath: file.path) else { return .missing }
+            guard let data = try? Data(contentsOf: file) else { return .locked }
+            guard let value = try? decoder.decode(T.self, from: data) else { return .missing }
+            return .value(value)
         }
     }
 
@@ -125,8 +154,9 @@ final class OfflineStore: @unchecked Sendable {
         let index = indexChanged ? indexCache : nil
         indexChanged = false
         indexLock.unlock()
-        guard let index, let data = try? JSONEncoder().encode(index) else { return }
-        try? data.write(to: url("cache", "downloads-index"), options: .atomic)
+        let file = url("cache", "downloads-index")
+        guard let index, !Self.isLocked(file), let data = try? JSONEncoder().encode(index) else { return }
+        try? data.write(to: file, options: .atomic)
     }
 
     func recordDownload(_ entry: DownloadEntry) { editIndex { $0[entry.chapterId] = entry } }
@@ -333,9 +363,34 @@ final class ReadOutbox {
 
     init(store: OfflineStore) {
         self.store = store
-        pending = store.read([ReadMark].self, key: "outbox") ?? []
-        opened = store.read([Opened].self, key: "outbox-opened") ?? []
+        let marks = store.load([ReadMark].self, key: "outbox"), seen = store.load([Opened].self, key: "outbox-opened")
+        pending = marks.value ?? []
+        opened = seen.value ?? []
+        unread = marks.isLocked || seen.isLocked
         journal = pending
+    }
+
+    /// Started before the device was first unlocked: the files couldn't be read, and nothing is
+    /// written over them (see OfflineStore.write) until `reload` has them.
+    private var unread = false
+
+    /// Called when protected files can be read: what was waiting on the disk comes in, before what was
+    /// made meanwhile.
+    func reload() {
+        guard unread else { return }
+        let marks = store.load([ReadMark].self, key: "outbox"), seen = store.load([Opened].self, key: "outbox-opened")
+        guard !marks.isLocked, !seen.isLocked else { return }
+        unread = false
+        let madeSince = pending, openedSince = opened
+        pending = marks.value ?? []
+        opened = seen.value ?? []
+        journal += pending
+        if madeSince.isEmpty { save() } else { enqueue(madeSince) }
+        for chapter in openedSince {
+            opened.removeAll { $0.novelId == chapter.novelId }
+            opened.append(chapter)
+        }
+        saveOpened()
     }
 
     private static var shared: [String: ReadOutbox] = [:]

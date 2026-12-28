@@ -23,7 +23,18 @@ final class SavedSync {
     init(api: APIClient, store: OfflineStore) {
         self.api = api
         self.store = store
-        self.state = store.read(SavedSyncState.self, key: "saved-sync") ?? SavedSyncState()
+        let loaded = store.load(SavedSyncState.self, key: "saved-sync")
+        self.state = loaded.value ?? SavedSyncState()
+        unread = loaded.isLocked
+    }
+
+    /// The file couldn't be read yet (the device wasn't unlocked): nothing is written over it until it is.
+    @ObservationIgnored private var unread = false
+    /// Protected files can be read now: what was kept is taken in.
+    func reload() {
+        guard unread, let loaded = store.load(SavedSyncState.self, key: "saved-sync").value else { return }
+        unread = false
+        state = loaded
     }
 
     /// Saved here just now.

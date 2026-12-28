@@ -25,12 +25,29 @@ final class Wordbank {
 
     init(store: OfflineStore) {
         self.store = store
-        if let saved = store.read(SavedEntries.self, key: "wordbank") {
+        switch store.load(SavedEntries.self, key: "wordbank") {
+        case .value(let saved):
             entries = saved.entries
             unread = saved.unread
-        } else {
+        case .locked:
+            // Not unlocked yet: not set aside, and nothing is written over it (see `reload`).
+            lockedAtStart = true
+        case .missing:
             store.setAside(key: "wordbank")
         }
+    }
+
+    @ObservationIgnored private var lockedAtStart = false
+    /// Protected files can be read now: the words and highlights kept come in, with any saved meanwhile.
+    func reload() {
+        guard lockedAtStart, case .value(let saved) = store.load(SavedEntries.self, key: "wordbank") else { return }
+        lockedAtStart = false
+        let since = entries
+        entries = saved.entries
+        unread = saved.unread
+        let known = Set(entries.map(\.id))
+        entries.insert(contentsOf: since.filter { !known.contains($0.id) }, at: 0)
+        if !since.isEmpty { save() }
     }
 
     var words: [WordbankEntry] { entries.filter { $0.kind == .word } }
