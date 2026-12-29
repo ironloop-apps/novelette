@@ -17,7 +17,7 @@ final class ReturnTours: ScreenshotTests {
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         sleep(2)
-        say("back, laid out while away: " + element("app.animations").label.components(separatedBy: " ").reduce(into: (out: [String](), take: false)) { all, word in
+        say("back, laid out while away: " + animationsSaid.components(separatedBy: " ").reduce(into: (out: [String](), take: false)) { all, word in
             if all.take { all.out[all.out.count - 1] += "=" + word; all.take = false } else if word.hasPrefix("away.") { all.out.append(word); all.take = true }
         }.out.joined(separator: " "))
     }
@@ -46,7 +46,7 @@ final class ReturnTours: ScreenshotTests {
             say("\(named): \(way)")
             drag(from, to, slow: slow)
             let gone = element(title).waitForNonExistence(timeout: 4)
-            XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(element("app.animations").label.prefix(500))")
+            XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(animationsSaid.prefix(500))")
             if !gone { snap("return-stuck-\(named)-\(way)".replacingOccurrences(of: " ", with: "-")); app.navigationBars.buttons.firstMatch.tap() }
             sleep(1)
             XCTAssertFalse(element("reader.state").exists, "\(named): \(way) opened nothing under the finger")
@@ -119,7 +119,7 @@ final class ReturnTours: ScreenshotTests {
             snap("return-\(named)-after\(time)")
             for (id, frame) in zip(ids, before) {
                 let now = element(id).exists ? element(id).frame : .zero
-                XCTAssertEqual(now.minX, frame.minX, accuracy: 2, "\(named): \(id), \(time) | \(element("app.animations").label.prefix(400))")
+                XCTAssertEqual(now.minX, frame.minX, accuracy: 2, "\(named): \(id), \(time) | \(animationsSaid.prefix(400))")
                 XCTAssertEqual(now.minY, frame.minY, accuracy: 2, "\(named): \(id), \(time)")
                 XCTAssertEqual(now.width, frame.width, accuracy: 2, "\(named): \(id), \(time)")
             }
@@ -147,8 +147,58 @@ final class ReturnTours: ScreenshotTests {
         wait("bookdetail.title")
         sleep(2)
         stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read"] + (pad ? ["bookdetail.description"] : []), "book-\(name)")
-        XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
+        XCTAssertTrue(animationsSaid.contains("animations on"), String(animationsSaid.prefix(300)))
     }
+
+    /// The other tabs, and what lies over them.
+    private func others(_ side: UIDeviceOrientation) {
+        executionTimeAllowance = 420
+        start(["-aiBooks", "-castDemo", "-app.sidebar", "NO"])
+        let name = side == .portrait ? "p" : "l"
+        wait("library.shelf", 20)
+        XCUIDevice.shared.orientation = side
+        sleep(2)
+        tab("Updates").tap()
+        stands(["updates.n-ember"], "updates-\(name)")
+        tab("History").tap()
+        stands(["history.resume.n-ember"], "history-\(name)")
+        tab("Settings").tap()
+        stands([pad ? "settings.list" : "settings.connection"], "settings-\(name)")
+        tab("Library").tap()
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state", 20)
+        sleep(2)
+        tapAt(0.9, 0.5)
+        sleep(1)
+        let page = readerState
+        stands(["reader.state"], "reader-\(name)")
+        XCTAssertEqual(readerState, page, "\(name): the reader is on its page")
+        if !element("reader.close").exists { tapAt(0.5, 0.5) }
+        wait("reader.close").tap()
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5))
+        sleep(1)
+        stands(["novel.title", "novel.read"], "novel-read-\(name)")
+        app.terminate()
+
+        start(["-aiBooks", "-castDemo", "-app.sidebar", "NO"])
+        XCUIDevice.shared.orientation = side
+        books()
+        first("shelf.continue.").tap()
+        waitForBookPage(timeout: 60)
+        sleep(2)
+        let place = element("book.page").value as? String
+        stands(["book.page"], "bookreader-\(name)")
+        XCTAssertEqual(element("book.page").value as? String, place, "\(name): the book is on its page")
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.close").tap()
+        XCTAssertTrue(element("book.page").waitForNonExistence(timeout: 5))
+        sleep(1)
+        stands(["library.shelf", "shelf.continue"], "shelf-read-\(name)")
+    }
+
+    func testOtherPlacesStandUpright() { others(.portrait) }
+    func testOtherPlacesStandOnTheSide() throws { try XCTSkipUnless(pad); others(.landscapeLeft) }
 
     /// Turned for the app switcher's picture, a list is shorter: one read far down must not be pulled up by it.
     func testAListScrolledFarDownStands() {

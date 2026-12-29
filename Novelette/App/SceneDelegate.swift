@@ -12,6 +12,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var appliedAppearance: String?
     private var appliedAccent: String?
     private var seen = false
+    private var reopens = false
+    private var comingBack = false
+    /// Shown since it was last left. Passed by in the app switcher only, it stands as the system's pictures
+    /// need it, and what was noted before is still what it was left as.
+    private var shownSince = true
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -38,11 +43,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // After the window, so the lock covers it from the first frame when it is on.
         lock = AppLock(app: app, scene: scene)
-        app.scenePhase = .inactive
+        // Started where nobody sees it, to refresh or by a push, it is away until it is shown.
+        app.scenePhase = UIApplication.shared.applicationState == .background ? .background : .inactive
         app.downloads.resume()
         app.watchConnection()
-        // A tap on a notification leads somewhere else.
-        if connectionOptions.notificationResponse == nil { app.reopenBook() }
+        // A tap on a notification leads somewhere else. Opened once the app is shown: unseen, the reader would
+        // grow out of a cover that was never laid out.
+        reopens = connectionOptions.notificationResponse == nil
         // Updates and History load alongside the library rather than when first opened.
         Task { await app.preloadFeeds() }
         Task { await app.loadLibrary() }
@@ -76,12 +83,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func phase(_ phase: ScenePhase) {
         // iOS also starts the app where nobody sees it, to refresh: the first time it is shown is a return too.
         let wasAway = app?.scenePhase == .background || !seen
-        if phase == .active { seen = true }
         app?.scenePhase = phase
-        if wasAway, phase != .background { (window?.rootViewController as? RootTabBarController)?.cameBack() }
+        let root = window?.rootViewController as? RootTabBarController
+        if phase == .background {
+            comingBack = false
+        } else {
+            seen = true
+            if wasAway { comingBack = true }
+            if comingBack {
+                (window as? AppWindow)?.touched = false
+                root?.cameBack()
+            }
+            if phase == .active { comingBack = false; shownSince = true }
+            // Once it is there, and a tapped notification has had its turn.
+            if reopens, phase == .active { reopens = false; DispatchQueue.main.async { [weak self] in self?.app?.reopenBook() } }
+        }
         if phase == .background {
             app?.rememberOpenBook()
-            (window?.rootViewController as? RootTabBarController)?.wentAway()
+            if shownSince { root?.wentAway() }
+            shownSince = false
         }
         if phase == .background { SwitcherPictures.take(window) }
         lock?.phaseChanged(to: phase)
@@ -91,7 +111,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// The app's own window. From iOS 26 on something can ask it to close: with a reader open, also one that is
 /// still loading, that closes instead. ⌘W comes from the menu (see AppDelegate).
 final class AppWindow: UIWindow {
+    /// Since the app came back: from then on the page is the reader's to move.
+    var touched = false
+
     override func sendEvent(_ event: UIEvent) {
+        if !touched {
+            switch event.type {
+            case .touches, .scroll, .transform: touched = true
+            // A key pressed, not one let go: the ⌘ of ⌘-Tab comes up after the return.
+            case .presses: touched = (event as? UIPressesEvent)?.allPresses.contains { $0.phase == .began } ?? false
+            default: break
+            }
+        }
         // For the tours: every key that comes with Command, also one that nobody answers.
         if let event = event as? UIPressesEvent {
             for case let key? in event.allPresses.filter({ $0.phase == .began }).map(\.key) where key.modifierFlags.contains(.command) {

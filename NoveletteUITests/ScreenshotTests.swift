@@ -92,6 +92,9 @@ class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// What the app says of its own animations. A reader covers the page that says it: nothing then, not a failed test.
+    var animationsSaid: String { let said = element("app.animations"); return said.exists ? said.label : "" }
+
     func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
@@ -227,6 +230,13 @@ class ScreenshotTests: XCTestCase {
     /// A tab: the bottom tab bar on iPhone, the tab bar at the top on iPad.
     func tab(_ name: String) -> XCUIElement {
         let bar = app.tabBars.buttons[name]
+        // Upright on an 11-inch iPad one end of the row is behind an arrow.
+        for arrow in ["Next Page", "Previous Page"] where app.buttons[arrow].exists {
+            let there = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+            guard !there.exists || !there.isHittable else { break }
+            app.buttons[arrow].tap()
+            sleep(1)
+        }
         return bar.exists ? bar : app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 

@@ -516,7 +516,8 @@ final class AppModel {
     /// Opens the book or chapter that was open when iOS closed the app, at its saved place. Once: were
     /// it to fail, the next launch starts in the Library.
     func reopenBook() {
-        guard bookRequest == nil, readerRequest == nil, credentials.isComplete else { return }
+        // Nor over what a tapped notification is about to show.
+        guard bookRequest == nil, readerRequest == nil, openNovelFromPush == nil, openAnswerFromPush == nil, credentials.isComplete else { return }
         if let open = store.read(OpenChapter.self, key: Self.openChapterKey) {
             store.remove(folder: "cache", key: Self.openChapterKey)
             read(novel: open.novelId, title: open.novelTitle, chapter: open.chapterId)

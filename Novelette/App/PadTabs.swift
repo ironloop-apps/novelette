@@ -79,11 +79,29 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     /// How the window stood when the sidebar was last set.
     private var onItsSide: Bool?
 
+    /// Whether the sidebar was away as the app was left: the system brings it out for its pictures and leaves it.
+    private var leftHidden: Bool?
+
+    func wentAway() { leftHidden = root?.sidebar.isHidden }
+
     func cameBack() {
         guard appeared, let root else { return }
         let size = root.view.bounds.size
-        // Turned while the app was away.
-        if onItsSide != (size.width > size.height) { turning = true; setSidebar(for: size) } else { settle() }
+        UIView.performWithoutAnimation {
+            if onItsSide != (size.width > size.height) {
+                // Turned while the app was away.
+                turning = true
+                setSidebar(for: size)
+            } else {
+                if let leftHidden, root.traitCollection.horizontalSizeClass != .compact, root.sidebar.isHidden != leftHidden {
+                    turning = true
+                    root.sidebar.isHidden = leftHidden
+                    DispatchQueue.main.async { [weak self] in self?.turning = false }
+                }
+                settle()
+            }
+        }
+        follow()
         tidyBar()
     }
 
@@ -136,6 +154,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     private static let pageKey = "settings.page"
 
     private func follow() {
+        guard !away else { return }
         // Another page was opened in Settings: that is where one is now, also with the sidebar out.
         if let page = place.settingsPage, root?.selectedTab?.identifier == AppPlace.settings.rawValue,
            let open = UserDefaults.standard.string(forKey: Self.pageKey), open != page { place = .settings }
@@ -146,6 +165,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     /// Downloads or the words, shown there while the window has no sidebar, were left for the rest of Settings.
     func settingsListShows() {
+        guard app.scenePhase == .active else { return }
         if place.settingsPage != nil, root?.selectedTab?.identifier == AppPlace.settings.rawValue { place = .settings }
     }
 
@@ -189,7 +209,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     func tabBarController(_ tabBarController: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
                           animator: any UITabBarController.Sidebar.Animating) {
-        let chosen = !turning
+        let chosen = !turning && app.scenePhase == .active
         // In their places before it is seen; put away again once it is gone.
         for tab in extras where tab.isHidden { tab.isHidden = false }
         animator.addCompletion { [weak self] in
@@ -200,6 +220,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
             self.tidyBar()
             // The page has another width now.
             root.view.setNeedsLayout()
+            root.columnsMoved()
             self.library.library?.sidebarMoved()
         }
     }
@@ -211,6 +232,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     // MARK: Choosing
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        guard app.scenePhase == .active else { return true }
         formTapped = form
         // Over the page the sidebar goes with the choice. What the bar has no tab for opens under the one it
         // belongs to at once, rather than in a tab of its own for that moment.
@@ -230,7 +252,9 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab tab: UITab, previousTab: UITab?) {
-        if !settling { choose(tab) }
+        // One the system chose for its pictures of the app, where a narrow window has no tab for Books, is put
+        // right on the way back. Nobody chooses before the app is there.
+        if !settling, app.scenePhase == .active { choose(tab) }
     }
 
     private func choose(_ tab: UITab) {

@@ -401,7 +401,8 @@ final class LibraryViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // A new width (rotation, iPad split view) can rewrap the header's note.
-        if collectionView.bounds.width != measuredWidth { updateHeaderHeight() }
+        // Not the app switcher's widths, though: there and back, the grid would come out a little off its place.
+        if collectionView.bounds.width != measuredWidth, measuredWidth == 0 || app.scenePhase != .background { updateHeaderHeight() }
         // Corrected in the layout pass itself, before the frame is drawn: settled a turn of the
         // run loop later, the first frames at launch showed the grid off its top (seen on a phone).
         if holding { settleNow(force: holdForced) }
