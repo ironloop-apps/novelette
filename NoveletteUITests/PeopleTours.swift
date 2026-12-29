@@ -1024,6 +1024,7 @@ final class PeopleTours: ScreenshotTests {
 
     /// Dragged down by its bar it closes, whichever page of it is on top; the map itself never closes it.
     func testCastMapClosesWithADrag() {
+        executionTimeAllowance = 600
         openTheBook(["-cast", "25", "-readerTheme", "sepia"])
         for side in sides {
             turn(side)

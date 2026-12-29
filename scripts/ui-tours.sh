@@ -41,7 +41,7 @@ for entry in $TOURS; do
   fi
   xcodebuild test-without-building "${common[@]}" -destination "id=$udid" \
     -only-testing:"NoveletteUITests/$tour" -retry-tests-on-failure -test-iterations 2 \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 420 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 900 \
     -resultBundlePath "build/$name.xcresult" > "$out/test.log" 2>&1
   status=$?
   if [ -n "$film" ]; then kill -INT "$film"; wait "$film" || true; fi

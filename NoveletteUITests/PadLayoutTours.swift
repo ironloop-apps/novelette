@@ -14,7 +14,7 @@ final class PadLayoutTours: ScreenshotTests {
 
     private func needsPad() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the iPad's layout")
-        executionTimeAllowance = 420
+        executionTimeAllowance = 600
     }
 
     private var width: CGFloat { app.frame.width }
@@ -464,6 +464,17 @@ final class PadLayoutTours: ScreenshotTests {
         sleep(2)
         XCTAssertTrue(shows("wordbank.kind"), "and back")
         XCTAssertTrue(entry("Highlights & Words").exists, "with the sidebar out, as it was left")
+        // The tabs come as it is turned upright: the titles make room for them every time, not only mostly.
+        for turn in 1...3 {
+            XCUIDevice.shared.orientation = .portrait
+            sleep(3)
+            let title = app.navigationBars.staticTexts["Settings"].firstMatch, tab = app.buttons.matching(NSPredicate(format: "label == 'Browse'")).firstMatch
+            XCTAssertTrue(title.exists && tab.exists, "turn \(turn): the title and the tabs are there")
+            if title.frame.midY <= tab.frame.maxY { snap("pad-place-under-\(turn)") }
+            XCTAssertGreaterThan(title.frame.midY, tab.frame.maxY, "turn \(turn): the title is under the tabs")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(3)
+        }
         app.terminate()
         launch(["-aiBooks", "-storeSuite", suite, "-keepShelf"])
         XCTAssertTrue(shows("wordbank.kind"), "and after a start")

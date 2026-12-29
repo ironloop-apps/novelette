@@ -511,29 +511,46 @@ final class TabHostingController: UIHostingController<AnyView> {
     private func layOutAgain() {
         guard columns, again > 0 else { return }
         again -= 1
+        nudge()
+    }
+
+    private func nudge() {
         for top: CGFloat in [1, 0] {
             additionalSafeAreaInsets.top = top
             view.layoutIfNeeded()
         }
     }
 
-    /// The row of tabs came or went, or the window had other sizes while the app was away. The columns keep
-    /// the places they got meanwhile: chosen in a sidebar over the page, Settings had its titles under the tabs.
-    func tabsMoved() {
-        guard columns else { return }
-        again = 2
-        guard viewIfLoaded?.window != nil else { return }
-        layOutAgain()
+    private func resize() {
         // As a turned window does it: with another size.
         let frame = view.frame
         view.frame.size.height -= 1
         view.layoutIfNeeded()
         view.frame = frame
         view.layoutIfNeeded()
-        // And when the tabs have come to rest.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, self.viewIfLoaded?.window != nil else { return }
-            self.layOutAgain()
+    }
+
+    private var moves = 0
+
+    /// The row of tabs came or went, or the window had other sizes while the app was away. The columns keep
+    /// the places they got meanwhile: chosen in a sidebar over the page, Settings had its titles under the tabs.
+    func tabsMoved() {
+        guard columns else { return }
+        again = 2
+        moves += 1
+        if viewIfLoaded?.window != nil {
+            layOutAgain()
+            resize()
+        }
+        // And when the tabs have come to rest, whatever was done until then: a page chosen with the turn appears
+        // meanwhile, and what it did as it came was measured by tabs still on their way.
+        let move = moves
+        for wait in [0.4, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, self.moves == move, self.viewIfLoaded?.window != nil else { return }
+                self.nudge()
+                self.resize()
+            }
         }
     }
 
