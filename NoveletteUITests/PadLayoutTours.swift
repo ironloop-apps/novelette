@@ -28,7 +28,7 @@ final class PadLayoutTours: ScreenshotTests {
             let before = Date()
             snap("pad-\(name)-\(flat ? "l" : "p")")
             // The test tool waits a minute for an animation that says nothing of its end: which one is it?
-            if Date().timeIntervalSince(before) > 20 { print("never still, \(name) \(flat ? "on its side" : "upright"): \(element("app.animations").label)") }
+            if Date().timeIntervalSince(before) > 20 { print("never still, \(name) \(flat ? "on its side" : "upright"): \(animationsSaid)") }
             look(flat, "\(name), \(flat ? "on its side" : "upright")")
         }
         XCUIDevice.shared.orientation = .portrait
@@ -348,7 +348,7 @@ final class PadLayoutTours: ScreenshotTests {
         // In the tabs' row or, upright, right under it, where the system has it; not a bar lower. And it stays.
         let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame)
         for title in bars {
-            XCTAssertLessThan(title.minY, 100, "\(named): no empty band over the titles | \(element("app.animations").label)", file: file, line: line)
+            XCTAssertLessThan(title.minY, 100, "\(named): no empty band over the titles | \(animationsSaid)", file: file, line: line)
         }
         sleep(1)
         XCTAssertEqual(app.navigationBars.allElementsBoundByIndex.map(\.frame.minY), bars.map(\.minY), "\(named): nothing moves", file: file, line: line)
@@ -360,7 +360,7 @@ final class PadLayoutTours: ScreenshotTests {
         let tabs = app.buttons.allElementsBoundByIndex.filter { (five + ["Previous Page", "Next Page"]).contains($0.label) && $0.frame.minY < 80 }.map(\.frame)
         for part in app.navigationBars.staticTexts.allElementsBoundByIndex + app.searchFields.allElementsBoundByIndex where part.frame.width > 0 {
             XCTAssertFalse(tabs.contains { $0.intersects(part.frame) },
-                           "\(named): \(part.label) is under the tabs | \(element("app.animations").label)", file: file, line: line)
+                           "\(named): \(part.label) is under the tabs | \(animationsSaid)", file: file, line: line)
         }
     }
 

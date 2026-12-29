@@ -92,6 +92,9 @@ class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// What the app says of its own animations. A reader covers the page that says it: nothing then, not a failed test.
+    var animationsSaid: String { let said = element("app.animations"); return said.exists ? said.label : "" }
+
     func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }

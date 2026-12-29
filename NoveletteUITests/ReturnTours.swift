@@ -17,7 +17,7 @@ final class ReturnTours: ScreenshotTests {
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         sleep(2)
-        say("back, laid out while away: " + element("app.animations").label.components(separatedBy: " ").reduce(into: (out: [String](), take: false)) { all, word in
+        say("back, laid out while away: " + animationsSaid.components(separatedBy: " ").reduce(into: (out: [String](), take: false)) { all, word in
             if all.take { all.out[all.out.count - 1] += "=" + word; all.take = false } else if word.hasPrefix("away.") { all.out.append(word); all.take = true }
         }.out.joined(separator: " "))
     }
@@ -46,7 +46,7 @@ final class ReturnTours: ScreenshotTests {
             say("\(named): \(way)")
             drag(from, to, slow: slow)
             let gone = element(title).waitForNonExistence(timeout: 4)
-            XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(element("app.animations").label.prefix(500))")
+            XCTAssertTrue(gone, "\(named): a drag \(way) closes the page | \(animationsSaid.prefix(500))")
             if !gone { snap("return-stuck-\(named)-\(way)".replacingOccurrences(of: " ", with: "-")); app.navigationBars.buttons.firstMatch.tap() }
             sleep(1)
             XCTAssertFalse(element("reader.state").exists, "\(named): \(way) opened nothing under the finger")
@@ -119,7 +119,7 @@ final class ReturnTours: ScreenshotTests {
             snap("return-\(named)-after\(time)")
             for (id, frame) in zip(ids, before) {
                 let now = element(id).exists ? element(id).frame : .zero
-                XCTAssertEqual(now.minX, frame.minX, accuracy: 2, "\(named): \(id), \(time) | \(element("app.animations").label.prefix(400))")
+                XCTAssertEqual(now.minX, frame.minX, accuracy: 2, "\(named): \(id), \(time) | \(animationsSaid.prefix(400))")
                 XCTAssertEqual(now.minY, frame.minY, accuracy: 2, "\(named): \(id), \(time)")
                 XCTAssertEqual(now.width, frame.width, accuracy: 2, "\(named): \(id), \(time)")
             }
@@ -147,7 +147,7 @@ final class ReturnTours: ScreenshotTests {
         wait("bookdetail.title")
         sleep(2)
         stands(["bookdetail.cover", "bookdetail.title", "bookdetail.read"] + (pad ? ["bookdetail.description"] : []), "book-\(name)")
-        XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
+        XCTAssertTrue(animationsSaid.contains("animations on"), String(animationsSaid.prefix(300)))
     }
 
     /// The other tabs, and what lies over them.
