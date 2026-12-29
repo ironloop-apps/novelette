@@ -77,6 +77,8 @@ final class BookPoolTours: ScreenshotTests {
     }
 
     func testNothingFoundAndTrouble() {
+        // Turned with its search open, the 13-inch iPad lets the test tool wait a minute a step for an animation's end.
+        executionTimeAllowance = 600
         launch(["-aiBooks"])
         books()
         scrollTo("shelf.discover.all").tap()
