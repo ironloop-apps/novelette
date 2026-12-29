@@ -84,6 +84,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
         let size = root.view.bounds.size
         // Turned while the app was away.
         if onItsSide != (size.width > size.height) { turning = true; setSidebar(for: size) } else { settle() }
+        follow()
         tidyBar()
     }
 
@@ -136,6 +137,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     private static let pageKey = "settings.page"
 
     private func follow() {
+        guard !away else { return }
         // Another page was opened in Settings: that is where one is now, also with the sidebar out.
         if let page = place.settingsPage, root?.selectedTab?.identifier == AppPlace.settings.rawValue,
            let open = UserDefaults.standard.string(forKey: Self.pageKey), open != page { place = .settings }
@@ -189,7 +191,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     func tabBarController(_ tabBarController: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
                           animator: any UITabBarController.Sidebar.Animating) {
-        let chosen = !turning
+        let chosen = !turning && !away
         // In their places before it is seen; put away again once it is gone.
         for tab in extras where tab.isHidden { tab.isHidden = false }
         animator.addCompletion { [weak self] in
@@ -231,7 +233,8 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab tab: UITab, previousTab: UITab?) {
-        if !settling { choose(tab) }
+        // One the system chose for its pictures of the app is put right on the way back.
+        if !settling, !away { choose(tab) }
     }
 
     private func choose(_ tab: UITab) {

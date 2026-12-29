@@ -122,7 +122,10 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         case .browse: return hosted(BrowseView())
         case .downloads: return hosted(placed(DownloadsView()))
         case .words: return hosted(placed(WordbankView()))
-        case .settings: return hosted(SettingsView(), columns: true)
+        case .settings:
+            let host = hosted(SettingsView(), columns: true)
+            settingsHost = host
+            return host
         }
     }
 
@@ -152,12 +155,14 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         if #available(iOS 18.0, *) { pad?.appears() }
     }
 
-    /// Back in the app: whatever was let pass while it was away is looked at now.
-    func cameBack() {
+    /// Back in the app: whatever was let pass while it was away is looked at now. `atLast`: the window will
+    /// have no other size any more.
+    func cameBack(atLast: Bool) {
         view.setNeedsLayout()
+        library.library?.viewIfLoaded?.setNeedsLayout()
         if #available(iOS 18.0, *) { pad?.cameBack() }
         columnsMoved()
-        defer { keptOffsets.removeAllObjects() }
+        defer { if atLast || keptSize == view.bounds.size { keptOffsets.removeAllObjects() } }
         // Turned or resized for real meanwhile: the lists see to that themselves.
         guard keptSize == view.bounds.size else { return }
         view.layoutIfNeeded()
@@ -175,8 +180,10 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Settings, whose list and page don't follow the tabs by themselves.
     func columnsMoved() {
         guard #available(iOS 18.0, *), pad != nil else { return }
-        for tab in tabs { (tab.viewController as? TabHostingController)?.tabsMoved() }
+        settingsHost?.tabsMoved()
     }
+
+    private weak var settingsHost: TabHostingController?
 
     private let keptOffsets = NSMapTable<UIScrollView, NSValue>.weakToStrongObjects()
     private var keptSize = CGSize.zero
@@ -232,7 +239,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     /// A SwiftUI tab: its screen (which holds its own navigation stack) with the app model and colours.
-    private func hosted(_ screen: some View, columns: Bool = false) -> UIViewController {
+    private func hosted(_ screen: some View, columns: Bool = false) -> TabHostingController {
         let controller = TabHostingController(rootView: AnyView(screen.modifier(HostedAppStyle(app: app))))
         controller.columns = columns
         return controller

@@ -12,6 +12,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var appliedAppearance: String?
     private var appliedAccent: String?
     private var seen = false
+    private var reopens = false
+    /// The window as it was when the app came back; nil once that is over.
+    private var cameBackAt: CGSize?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -38,11 +41,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // After the window, so the lock covers it from the first frame when it is on.
         lock = AppLock(app: app, scene: scene)
-        app.scenePhase = .inactive
+        // Started where nobody sees it, to refresh or by a push, it is away until it is shown.
+        app.scenePhase = UIApplication.shared.applicationState == .background ? .background : .inactive
         app.downloads.resume()
         app.watchConnection()
-        // A tap on a notification leads somewhere else.
-        if connectionOptions.notificationResponse == nil { app.reopenBook() }
+        // A tap on a notification leads somewhere else. Opened once the app is shown: unseen, the reader would
+        // grow out of a cover that was never laid out.
+        reopens = connectionOptions.notificationResponse == nil
         // Updates and History load alongside the library rather than when first opened.
         Task { await app.preloadFeeds() }
         Task { await app.loadLibrary() }
@@ -76,12 +81,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func phase(_ phase: ScenePhase) {
         // iOS also starts the app where nobody sees it, to refresh: the first time it is shown is a return too.
         let wasAway = app?.scenePhase == .background || !seen
-        if phase == .active { seen = true }
         app?.scenePhase = phase
-        if wasAway, phase != .background { (window?.rootViewController as? RootTabBarController)?.cameBack() }
+        let root = window?.rootViewController as? RootTabBarController
+        if phase == .background {
+            cameBackAt = nil
+        } else {
+            seen = true
+            if wasAway {
+                root?.cameBack(atLast: phase == .active)
+                cameBackAt = window?.bounds.size
+            }
+            // The window may have its own size back only by now.
+            if phase == .active, let size = cameBackAt {
+                if size != window?.bounds.size { PerfProbe.shared.count("back.resized"); root?.cameBack(atLast: true) }
+                cameBackAt = nil
+            }
+            if reopens { reopens = false; app?.reopenBook() }
+        }
         if phase == .background {
             app?.rememberOpenBook()
-            (window?.rootViewController as? RootTabBarController)?.wentAway()
+            root?.wentAway()
         }
         if phase == .background { SwitcherPictures.take(window) }
         lock?.phaseChanged(to: phase)
