@@ -34,8 +34,44 @@ final class PoolSearchSession {
     }
 }
 
+/// What was cut off by leaving the app is asked once more on the return. The system often reports it
+/// only after the app is active again, so a failure in the first seconds counts too.
+private struct AsksAgain: ViewModifier {
+    let trouble: PoolLogic.Trouble?
+    let phase: ScenePhase
+    let again: () -> Void
+    @State private var away = false
+    @State private var back: Date?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: phase) { _, phase in
+                if phase == .background { away = true }
+                guard phase == .active else { return }
+                if trouble?.cutOff == true {
+                    again()
+                } else if away {
+                    back = .now
+                }
+                away = false
+            }
+            .onChange(of: trouble) { _, trouble in
+                guard trouble?.cutOff == true, let since = back, Date.now.timeIntervalSince(since) < 5 else { return }
+                back = nil
+                again()
+            }
+    }
+}
+
+extension View {
+    func asksAgain(after trouble: PoolLogic.Trouble?, phase: ScenePhase, again: @escaping () -> Void) -> some View {
+        modifier(AsksAgain(trouble: trouble, phase: phase, again: again))
+    }
+}
+
 /// One of them, in a list: as the suggestions look, with where the reader already is with it.
 struct PoolBookRow: View {
+    @Environment(\.dynamicTypeSize) private var size
     let book: PoolBook
     let open: () -> Void
 
@@ -45,10 +81,11 @@ struct PoolBookRow: View {
                 Color.clear.frame(width: 56, height: 84)
                     .overlay { CoverImage(url: book.cover, title: book.title) }
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true) // the title is read anyway, a missing cover would read as letters
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                     let meta = PoolLogic.meta(book)
-                    if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 1) }
                     if let standing = PoolLogic.standing(book) {
                         Label(standing, systemImage: "checkmark.circle.fill").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                             .labelStyle(CloseLabelStyle())
@@ -214,7 +251,7 @@ struct SimilarBooksView: View {
         .themedBackground()
         .accessibilityIdentifier("similar.all")
         .task(id: tries) { await load() }
-        .onChange(of: app.scenePhase) { _, phase in if phase == .active, found == nil, trouble?.cutOff == true { tries += 1 } }
+        .asksAgain(after: found == nil ? trouble : nil, phase: app.scenePhase) { tries += 1 }
         .onDisappear { opening.cancel() }
         .sheet(item: $opened) { pick in PoolBookSheet(book: pick, like: true).environment(app) }
     }

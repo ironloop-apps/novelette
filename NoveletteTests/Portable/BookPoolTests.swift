@@ -58,6 +58,9 @@ final class BookPoolTests: XCTestCase {
         XCTAssertTrue(PoolLogic.trouble(APIError.status(404), in: .search).title.contains("Update"), "an older server")
         XCTAssertEqual(PoolLogic.trouble(APIError.status(404), in: .similar).title, "Not Found")
         XCTAssertTrue(PoolLogic.trouble(APIError.status(500), in: .search).retry)
+        XCTAssertEqual(PoolLogic.trouble(APIError.status(500), in: .similar).title, "Couldn't Load", "nothing was searched there")
+        XCTAssertFalse(PoolLogic.trouble(APIError.unauthorized, in: .search).retry, "the same key fails again")
+        XCTAssertFalse(PoolLogic.trouble(APIError.status(400), in: .search).retry)
         XCTAssertFalse(PoolLogic.trouble(APIError.status(500), in: .search).cutOff)
     }
 

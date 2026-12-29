@@ -15,6 +15,7 @@ final class DiscoverSearch: NSObject, UISearchResultsUpdating {
 
 struct DiscoverAllView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var size
     let search: DiscoverSearch
     let open: (DiscoverBook) -> Void
     let openAny: (PoolBook) -> Void
@@ -100,7 +101,7 @@ struct DiscoverAllView: View {
         // A new list came in while this page was open: the picks change by themselves, the rest here.
         .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
-        .onChange(of: app.scenePhase) { _, phase in if phase == .active, searchesAll, everywhere.trouble?.cutOff == true { tries += 1 } }
+        .asksAgain(after: searchesAll ? everywhere.trouble : nil, phase: app.scenePhase) { tries += 1 }
         .onDisappear(perform: left)
         // Not with a filter on: what it finds isn't shown then.
         .task(id: "\(tries) \(searchesAll ? query : "")") { await everywhere.search(searchesAll ? query : "", api: app.api) }
@@ -207,11 +208,12 @@ struct DiscoverAllView: View {
                 Color.clear.frame(width: 56, height: 84)
                     .overlay { CoverImage(url: book.cover, title: book.title) }
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true) // the title is read anyway, a missing cover would read as letters
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                     let meta = [book.author, book.year.map(String.init), ShelfLogic.rating(book.rating).map { "★ \($0)" }]
                         .compactMap { $0 }.joined(separator: " · ")
-                    if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if !meta.isEmpty { Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 1) }
                     if let note, !note.isEmpty {
                         Text(note.capitalizedFirst).font(whole ? .footnote : .caption).foregroundStyle(whole ? .primary : .secondary)
                             .lineLimit(whole ? nil : 3)

@@ -131,7 +131,10 @@ enum PoolLogic {
             return Trouble(title: "Not Found", line: "The server doesn't have this book any more, or needs a newer version for this.", retry: false)
         case APIError.status(429): return Trouble(title: "Too Many Searches", line: "Try again in a few minutes.")
         case APIError.network: return Trouble(title: "Can't Connect", line: "The server didn't answer. Check the connection.", cutOff: true)
-        default: return Trouble(title: "Couldn't Search", line: "The server had a problem. Try again in a moment.")
+        case APIError.unauthorized: return Trouble(title: "Check the API Key", line: "The server didn't accept the key in Settings.", retry: false)
+        case APIError.status(400) where request == .search:
+            return Trouble(title: "Can't Search for That", line: "Try different words.", retry: false)
+        default: return Trouble(title: request == .search ? "Couldn't Search" : "Couldn't Load", line: "The server had a problem. Try again in a moment.")
         }
     }
 
