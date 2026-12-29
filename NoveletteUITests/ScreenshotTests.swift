@@ -233,7 +233,8 @@ class ScreenshotTests: XCTestCase {
         // Upright on an 11-inch iPad one end of the row is behind an arrow.
         for arrow in ["Next Page", "Previous Page"] where app.buttons[arrow].exists {
             let there = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
-            guard !there.exists || !there.isHittable else { break }
+            // Behind the arrow a tab still says it can be tapped: its frame runs on under it.
+            guard !there.exists || !there.isHittable || there.frame.intersects(app.buttons[arrow].frame) else { break }
             app.buttons[arrow].tap()
             sleep(1)
         }

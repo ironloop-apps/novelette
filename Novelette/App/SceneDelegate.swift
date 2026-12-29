@@ -100,6 +100,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         if phase == .background {
             app?.rememberOpenBook()
+            app?.openedByNotification = false
             if shownSince { root?.wentAway() }
             shownSince = false
         }
