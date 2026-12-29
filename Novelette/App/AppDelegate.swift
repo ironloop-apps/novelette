@@ -126,15 +126,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         }
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// At once, not on a later turn: the last book must not open over what was tapped.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         // Expo nests custom data under "body"; accept it at the top level as well.
         let data = (info["body"] as? [String: Any]) ?? (info as? [String: Any]) ?? [:]
-        if let novel = data["novelId"] as? String {
-            await MainActor.run { app?.openNovelFromPush = novel }
-        } else if let event = LiveEvent.push(info) {
-            await MainActor.run { app?.openAnswerFromPush = event }
+        let novel = data["novelId"] as? String, event = novel == nil ? LiveEvent.push(info) : nil
+        let open = { @MainActor [weak self] in
+            if let novel { self?.app?.openNovelFromPush = novel } else if let event { self?.app?.openAnswerFromPush = event }
         }
+        if Thread.isMainThread { MainActor.assumeIsolated { open() } } else { DispatchQueue.main.async { open() } }
+        done()
     }
 }
 

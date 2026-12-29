@@ -165,6 +165,7 @@ final class PadTabs: NSObject, UITabBarControllerDelegate, UITabBarController.Si
 
     /// Downloads or the words, shown there while the window has no sidebar, were left for the rest of Settings.
     func settingsListShows() {
+        guard app.scenePhase == .active else { return }
         if place.settingsPage != nil, root?.selectedTab?.identifier == AppPlace.settings.rawValue { place = .settings }
     }
 

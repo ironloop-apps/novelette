@@ -188,7 +188,8 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Turned or resized for real meanwhile, the lists see to it themselves.
     private func restorePlaces() {
         guard keptSize == view.bounds.size else { return }
-        for case let list as UIScrollView in keptPlaces.keyEnumerator().allObjects where list.window != nil && !list.isTracking && !list.isDecelerating {
+        for case let list as UIScrollView in keptPlaces.keyEnumerator().allObjects
+            where list.window != nil && !list.isTracking && !list.isDragging && !list.isDecelerating {
             guard let kept = keptPlaces.object(forKey: list) else { continue }
             let inset = list.adjustedContentInset
             var offset = kept.offset

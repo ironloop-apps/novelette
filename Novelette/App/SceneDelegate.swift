@@ -14,6 +14,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var seen = false
     private var reopens = false
     private var comingBack = false
+    /// Shown since it was last left. Passed by in the app switcher only, it stands as the system's pictures
+    /// need it, and what was noted before is still what it was left as.
+    private var shownSince = true
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -91,12 +94,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 (window as? AppWindow)?.touched = false
                 root?.cameBack()
             }
-            if phase == .active { comingBack = false }
-            if reopens { reopens = false; app?.reopenBook() }
+            if phase == .active { comingBack = false; shownSince = true }
+            // Once it is there, and a tapped notification has had its turn.
+            if reopens, phase == .active { reopens = false; DispatchQueue.main.async { [weak self] in self?.app?.reopenBook() } }
         }
         if phase == .background {
             app?.rememberOpenBook()
-            root?.wentAway()
+            if shownSince { root?.wentAway() }
+            shownSince = false
         }
         if phase == .background { SwitcherPictures.take(window) }
         lock?.phaseChanged(to: phase)
@@ -110,7 +115,14 @@ final class AppWindow: UIWindow {
     var touched = false
 
     override func sendEvent(_ event: UIEvent) {
-        if !touched, event.type == .touches || event.type == .scroll || event.type == .presses { touched = true }
+        if !touched {
+            switch event.type {
+            case .touches, .scroll, .transform: touched = true
+            // A key pressed, not one let go: the ⌘ of ⌘-Tab comes up after the return.
+            case .presses: touched = (event as? UIPressesEvent)?.allPresses.contains { $0.phase == .began } ?? false
+            default: break
+            }
+        }
         // For the tours: every key that comes with Command, also one that nobody answers.
         if let event = event as? UIPressesEvent {
             for case let key? in event.allPresses.filter({ $0.phase == .began }).map(\.key) where key.modifierFlags.contains(.command) {
