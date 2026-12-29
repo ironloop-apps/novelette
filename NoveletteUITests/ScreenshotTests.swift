@@ -529,8 +529,10 @@ final class LibraryTours: ScreenshotTests {
         XCTAssertTrue(element("book.page").label.hasPrefix("Page 1 of"),
                       "contents should jump to the first part, got \(element("book.page").label) [\(element("book.page").value ?? "")]")
         snap("07-book-reader-contents-jump")
+        // The controls leave with the jump, and a tap brings them back and puts them away.
+        XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 5), "the controls go after a jump")
+        tapAt(0.5, 0.5)
         XCTAssertTrue(wait("book.close").exists, "the controls show a close button")
-        // Hide them (unless they already went by themselves): the swipe is on the page.
         if element("book.close").exists { tapAt(0.5, 0.5) }
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 3), "a tap on the page hides the bars")
         let web = wait("book.web")
