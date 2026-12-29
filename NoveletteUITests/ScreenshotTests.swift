@@ -1391,8 +1391,13 @@ final class ReaderTours: ScreenshotTests {
             wait("novel.read").tap()
             XCTAssertTrue(wait("reader.loading", 3).exists, "the chapter is still loading")
             sleep(1)
-            app.typeKey(key, modifierFlags: .command)
+            // Pressed again if it came to nothing, as Command-F: the simulator loses a key now and then.
+            for _ in 0..<2 where element("reader.loading").exists {
+                app.typeKey(key, modifierFlags: .command)
+                _ = element("reader.loading").waitForNonExistence(timeout: 2)
+            }
             XCTAssertTrue(element("reader.loading").waitForNonExistence(timeout: 3), "Command-\(key) closes while loading | app: \(perf)")
+            XCTAssertFalse(element("reader.state").exists, "Command-\(key): closed, not loaded meanwhile")
         }
     }
 

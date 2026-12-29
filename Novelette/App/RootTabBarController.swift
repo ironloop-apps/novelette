@@ -53,6 +53,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Before the pages in it are laid out, so that they turn and narrow together with the window.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if app.scenePhase == .background { SwitcherPictures.laidOut(view.bounds.size) }
         // For the app switcher the system lays the window out turned and narrow, while the app is away. Nobody
         // turned it: a page laid out anew for those would be another one when the reader comes back.
         guard view.bounds.width > 0, app.scenePhase != .background else { return }

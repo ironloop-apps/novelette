@@ -11,6 +11,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var defaultsWatch: NSObjectProtocol?
     private var appliedAppearance: String?
     private var appliedAccent: String?
+    private var seen = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -73,13 +74,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) { phase(.active) }
 
     private func phase(_ phase: ScenePhase) {
-        let wasAway = app?.scenePhase == .background
+        // iOS also starts the app where nobody sees it, to refresh: the first time it is shown is a return too.
+        let wasAway = app?.scenePhase == .background || !seen
+        if phase == .active { seen = true }
         app?.scenePhase = phase
         if wasAway, phase != .background { (window?.rootViewController as? RootTabBarController)?.cameBack() }
         if phase == .background {
             app?.rememberOpenBook()
             (window?.rootViewController as? RootTabBarController)?.wentAway()
         }
+        if phase == .background { SwitcherPictures.take(window) }
         lock?.phaseChanged(to: phase)
     }
 }
