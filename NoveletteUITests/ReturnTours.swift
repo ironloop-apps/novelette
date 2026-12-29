@@ -187,9 +187,14 @@ final class ReturnTours: ScreenshotTests {
         first("shelf.continue.").tap()
         waitForBookPage(timeout: 60)
         sleep(2)
-        let place = element("book.page").value as? String
+        // Every move it made is told there too, and it may put its page back as often as it likes.
+        func placeNow() -> String {
+            (element("book.page").value as? String ?? "").replacingOccurrences(of: "moves=\\S*", with: "", options: .regularExpression)
+        }
+        let place = placeNow()
+        XCTAssertFalse(place.isEmpty)
         stands(["book.page"], "bookreader-\(name)")
-        XCTAssertEqual(element("book.page").value as? String, place, "\(name): the book is on its page")
+        XCTAssertEqual(placeNow(), place, "\(name): the book is on its page")
         if !element("book.close").exists { tapAt(0.5, 0.4) }
         wait("book.close").tap()
         XCTAssertTrue(element("book.page").waitForNonExistence(timeout: 5))

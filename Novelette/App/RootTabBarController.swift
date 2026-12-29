@@ -194,7 +194,9 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
             let inset = list.adjustedContentInset
             var offset = kept.offset
             if kept.atTop {
-                offset.y = -inset.top
+                // On an iPhone a search field waits over the top and is no part of the inset until it shows. Held
+                // at the inset it would be pulled in and the rows pushed down: there it is the very place again.
+                if traitCollection.horizontalSizeClass != .compact { offset.y = -inset.top }
             } else {
                 // Something came or went in it since: then it keeps the place itself, once it was put right.
                 guard !kept.restored || abs(list.contentSize.height - kept.height) < 1 else { continue }

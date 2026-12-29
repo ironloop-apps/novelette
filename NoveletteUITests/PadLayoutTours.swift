@@ -273,6 +273,8 @@ final class PadLayoutTours: ScreenshotTests {
 
     func testOtherTabs() throws {
         try needsPad()
+        // The test tool may wait a minute a step for an animation's end.
+        executionTimeAllowance = 900
         launch()
         tab("Updates").tap()
         wait("updates.n-ember", 10)
