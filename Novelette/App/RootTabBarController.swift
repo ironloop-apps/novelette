@@ -156,6 +156,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     func cameBack() {
         view.setNeedsLayout()
         if #available(iOS 18.0, *) { pad?.cameBack() }
+        columnsMoved()
         defer { keptOffsets.removeAllObjects() }
         // Turned or resized for real meanwhile: the lists see to that themselves.
         guard keptSize == view.bounds.size else { return }
@@ -169,6 +170,12 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
             let offset = CGPoint(x: min(max(kept.x, -inset.left), right), y: min(max(kept.y, -inset.top), bottom))
             if offset != list.contentOffset { list.setContentOffset(offset, animated: false) }
         }
+    }
+
+    /// Settings, whose list and page don't follow the tabs by themselves.
+    func columnsMoved() {
+        guard #available(iOS 18.0, *), pad != nil else { return }
+        for tab in tabs { (tab.viewController as? TabHostingController)?.tabsMoved() }
     }
 
     private let keptOffsets = NSMapTable<UIScrollView, NSValue>.weakToStrongObjects()
@@ -458,6 +465,26 @@ final class TabHostingController: UIHostingController<AnyView> {
         for top: CGFloat in [1, 0] {
             additionalSafeAreaInsets.top = top
             view.layoutIfNeeded()
+        }
+    }
+
+    /// The row of tabs came or went, or the window had other sizes while the app was away. The columns keep
+    /// the places they got meanwhile: chosen in a sidebar over the page, Settings had its titles under the tabs.
+    func tabsMoved() {
+        guard columns else { return }
+        again = 2
+        guard viewIfLoaded?.window != nil else { return }
+        layOutAgain()
+        // As a turned window does it: with another size.
+        let frame = view.frame
+        view.frame.size.height -= 1
+        view.layoutIfNeeded()
+        view.frame = frame
+        view.layoutIfNeeded()
+        // And when the tabs have come to rest.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.viewIfLoaded?.window != nil else { return }
+            self.layOutAgain()
         }
     }
 
