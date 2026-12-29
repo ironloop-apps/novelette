@@ -2,12 +2,13 @@ import UIKit
 
 /// For the tours. An iPad lays an app that was left out turned, and narrow, for the app switcher's pictures; the
 /// simulator may not. With `-switcherPictures` the window goes through the same sizes while the app is away.
+/// Not on an iPhone: an app that stands only upright there is never turned for its picture.
 @MainActor
 enum SwitcherPictures {
     private static let on = ProcessInfo.processInfo.arguments.contains("-uiTesting") && ProcessInfo.processInfo.arguments.contains("-switcherPictures")
 
     static func take(_ window: UIWindow?) {
-        guard on, let window else { return }
+        guard on, let window, UIDevice.current.userInterfaceIdiom == .pad else { return }
         let own = window.frame.size
         let sizes: [(size: CGSize, narrow: Bool)] = [
             (CGSize(width: own.height, height: own.width), false),
