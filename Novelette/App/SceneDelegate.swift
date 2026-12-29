@@ -13,8 +13,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var appliedAccent: String?
     private var seen = false
     private var reopens = false
-    /// The window as it was when the app came back; nil once that is over.
-    private var cameBackAt: CGSize?
+    private var comingBack = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -84,18 +83,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         app?.scenePhase = phase
         let root = window?.rootViewController as? RootTabBarController
         if phase == .background {
-            cameBackAt = nil
+            comingBack = false
         } else {
             seen = true
-            if wasAway {
-                root?.cameBack(atLast: phase == .active)
-                cameBackAt = window?.bounds.size
+            if wasAway { comingBack = true }
+            if comingBack {
+                (window as? AppWindow)?.touched = false
+                root?.cameBack()
             }
-            // The window may have its own size back only by now.
-            if phase == .active, let size = cameBackAt {
-                if size != window?.bounds.size { PerfProbe.shared.count("back.resized"); root?.cameBack(atLast: true) }
-                cameBackAt = nil
-            }
+            if phase == .active { comingBack = false }
             if reopens { reopens = false; app?.reopenBook() }
         }
         if phase == .background {
@@ -110,7 +106,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// The app's own window. From iOS 26 on something can ask it to close: with a reader open, also one that is
 /// still loading, that closes instead. ⌘W comes from the menu (see AppDelegate).
 final class AppWindow: UIWindow {
+    /// Since the app came back: from then on the page is the reader's to move.
+    var touched = false
+
     override func sendEvent(_ event: UIEvent) {
+        if !touched, event.type == .touches || event.type == .scroll || event.type == .presses { touched = true }
         // For the tours: every key that comes with Command, also one that nobody answers.
         if let event = event as? UIPressesEvent {
             for case let key? in event.allPresses.filter({ $0.phase == .began }).map(\.key) where key.modifierFlags.contains(.command) {

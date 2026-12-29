@@ -155,25 +155,63 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         if #available(iOS 18.0, *) { pad?.appears() }
     }
 
-    /// Back in the app: whatever was let pass while it was away is looked at now. `atLast`: the window will
-    /// have no other size any more.
-    func cameBack(atLast: Bool) {
+    /// Back in the app: whatever was let pass while it was away is looked at now. Called as it comes and once
+    /// more when it is there, for the system may put the window and the tabs back in between.
+    func cameBack() {
         view.setNeedsLayout()
         library.library?.viewIfLoaded?.setNeedsLayout()
         if #available(iOS 18.0, *) { pad?.cameBack() }
         columnsMoved()
-        defer { if atLast || keptSize == view.bounds.size { keptOffsets.removeAllObjects() } }
-        // Turned or resized for real meanwhile: the lists see to that themselves.
-        guard keptSize == view.bounds.size else { return }
         view.layoutIfNeeded()
-        for case let list as UIScrollView in keptOffsets.keyEnumerator().allObjects where list.window != nil && !list.isDragging {
-            guard let kept = keptOffsets.object(forKey: list)?.cgPointValue else { continue }
-            // What it holds may have changed meanwhile: never past either end.
+        restorePlaces()
+        // The bars take their places over the next frames, and a page at its top is pushed up by theirs each time.
+        settling?.invalidate()
+        settlesUntil = CACurrentMediaTime() + 0.8
+        let link = CADisplayLink(target: self, selector: #selector(settle))
+        link.add(to: .main, forMode: .common)
+        settling = link
+    }
+
+    private var settling: CADisplayLink?
+    private var settlesUntil: CFTimeInterval = 0
+
+    @objc private func settle() {
+        let touched = (viewIfLoaded?.window as? AppWindow)?.touched ?? false
+        guard !touched, app.scenePhase != .background, CACurrentMediaTime() < settlesUntil else {
+            settling?.invalidate()
+            settling = nil
+            return
+        }
+        restorePlaces()
+    }
+
+    /// Turned or resized for real meanwhile, the lists see to it themselves.
+    private func restorePlaces() {
+        guard keptSize == view.bounds.size else { return }
+        for case let list as UIScrollView in keptPlaces.keyEnumerator().allObjects where list.window != nil && !list.isTracking && !list.isDecelerating {
+            guard let kept = keptPlaces.object(forKey: list) else { continue }
             let inset = list.adjustedContentInset
-            let right = max(-inset.left, list.contentSize.width + inset.right - list.bounds.width)
-            let bottom = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
-            let offset = CGPoint(x: min(max(kept.x, -inset.left), right), y: min(max(kept.y, -inset.top), bottom))
-            if offset != list.contentOffset { list.setContentOffset(offset, animated: false) }
+            var offset = kept.offset
+            if kept.atTop {
+                offset.y = -inset.top
+            } else {
+                // Something came or went in it since: then it keeps the place itself, once it was put right.
+                guard !kept.restored || abs(list.contentSize.height - kept.height) < 1 else { continue }
+                offset.y = min(max(offset.y, -inset.top), max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height))
+            }
+            offset.x = min(max(offset.x, -inset.left), max(-inset.left, list.contentSize.width + inset.right - list.bounds.width))
+            kept.restored = true
+            if abs(offset.x - list.contentOffset.x) > 0.5 || abs(offset.y - list.contentOffset.y) > 0.5 { list.setContentOffset(offset, animated: false) }
+        }
+    }
+
+    private final class Place {
+        let offset: CGPoint, height: CGFloat, atTop: Bool
+        var restored = false
+        init(_ list: UIScrollView) {
+            offset = list.contentOffset
+            height = list.contentSize.height
+            atTop = abs(list.contentOffset.y + list.adjustedContentInset.top) < 1
         }
     }
 
@@ -185,16 +223,19 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
 
     private weak var settingsHost: TabHostingController?
 
-    private let keptOffsets = NSMapTable<UIScrollView, NSValue>.weakToStrongObjects()
+    private let keptPlaces = NSMapTable<UIScrollView, Place>.weakToStrongObjects()
     private var keptSize = CGSize.zero
 
     /// Where everything on show is scrolled to, before the app switcher's pictures: turned, a list is shorter,
     /// and one read far down is pulled up by that and stays there.
     func wentAway() {
-        keptOffsets.removeAllObjects()
+        settling?.invalidate()
+        settling = nil
+        if #available(iOS 18.0, *) { pad?.wentAway() }
+        keptPlaces.removeAllObjects()
         keptSize = view.bounds.size
         func note(_ view: UIView) {
-            if let list = view as? UIScrollView { keptOffsets.setObject(NSValue(cgPoint: list.contentOffset), forKey: list) }
+            if let list = view as? UIScrollView { keptPlaces.setObject(Place(list), forKey: list) }
             view.subviews.forEach(note)
         }
         if let shown, shown.isViewLoaded { note(shown.view) }

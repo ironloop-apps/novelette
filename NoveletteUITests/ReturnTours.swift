@@ -150,6 +150,56 @@ final class ReturnTours: ScreenshotTests {
         XCTAssertTrue(element("app.animations").label.contains("animations on"), String(element("app.animations").label.prefix(300)))
     }
 
+    /// The other tabs, and what lies over them.
+    private func others(_ side: UIDeviceOrientation) {
+        executionTimeAllowance = 420
+        start(["-aiBooks", "-castDemo", "-app.sidebar", "NO"])
+        let name = side == .portrait ? "p" : "l"
+        wait("library.shelf", 20)
+        XCUIDevice.shared.orientation = side
+        sleep(2)
+        tab("Updates").tap()
+        stands(["updates.n-ember"], "updates-\(name)")
+        tab("History").tap()
+        stands(["history.resume.n-ember"], "history-\(name)")
+        tab("Settings").tap()
+        stands([pad ? "settings.list" : "settings.connection"], "settings-\(name)")
+        tab("Library").tap()
+        openFirstNovel()
+        wait("novel.read").tap()
+        wait("reader.state", 20)
+        sleep(2)
+        tapAt(0.9, 0.5)
+        sleep(1)
+        let page = readerState
+        stands(["reader.state"], "reader-\(name)")
+        XCTAssertEqual(readerState, page, "\(name): the reader is on its page")
+        if !element("reader.close").exists { tapAt(0.5, 0.5) }
+        wait("reader.close").tap()
+        XCTAssertTrue(element("reader.state").waitForNonExistence(timeout: 5))
+        sleep(1)
+        stands(["novel.title", "novel.read"], "novel-read-\(name)")
+        app.terminate()
+
+        start(["-aiBooks", "-castDemo", "-app.sidebar", "NO"])
+        XCUIDevice.shared.orientation = side
+        books()
+        first("shelf.continue.").tap()
+        waitForBookPage(timeout: 60)
+        sleep(2)
+        let place = element("book.page").value as? String
+        stands(["book.page"], "bookreader-\(name)")
+        XCTAssertEqual(element("book.page").value as? String, place, "\(name): the book is on its page")
+        if !element("book.close").exists { tapAt(0.5, 0.4) }
+        wait("book.close").tap()
+        XCTAssertTrue(element("book.page").waitForNonExistence(timeout: 5))
+        sleep(1)
+        stands(["library.shelf", "shelf.continue"], "shelf-read-\(name)")
+    }
+
+    func testOtherPlacesStandUpright() { others(.portrait) }
+    func testOtherPlacesStandOnTheSide() throws { try XCTSkipUnless(pad); others(.landscapeLeft) }
+
     /// Turned for the app switcher's picture, a list is shorter: one read far down must not be pulled up by it.
     func testAListScrolledFarDownStands() {
         start()
