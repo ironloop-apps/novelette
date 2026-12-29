@@ -34,7 +34,12 @@ final class BookPoolTours: ScreenshotTests {
         if !field.exists, glass.waitForExistence(timeout: 5) { glass.tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        if app.buttons["Clear text"].exists { app.buttons["Clear text"].tap() }
+        if app.buttons["Clear text"].exists {
+            app.buttons["Clear text"].tap()
+            sleep(1)
+            // Turned before, an iPad folds the emptied field back into its glass.
+            if !field.exists { glass.tap(); XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap() }
+        }
         field.typeText(words)
     }
 
