@@ -234,12 +234,13 @@ final class BookAITours: ScreenshotTests {
         sleep(5)
         if !element("book.more").exists { tapAt(0.5, 0.3) }
         wait("book.more").tap()
-        XCTAssertTrue(menuItem("People").waitForExistence(timeout: 3))
+        // One the bar itself has no button for: an iPad's has People.
+        XCTAssertTrue(menuItem("Timeline").waitForExistence(timeout: 3))
         sleep(6)
         snap("ai-16-menu-held-open")
-        XCTAssertTrue(menuItem("People").exists, "the menu is still open")
+        XCTAssertTrue(menuItem("Timeline").exists, "the menu is still open")
         tapAt(0.5, 0.75) // closes the menu
-        XCTAssertTrue(menuItem("People").waitForNonExistence(timeout: 3), "the menu closes")
+        XCTAssertTrue(menuItem("Timeline").waitForNonExistence(timeout: 3), "the menu closes")
         // An open menu hides everything else from the test, so this is seen once it has closed.
         XCTAssertTrue(element("book.more").waitForExistence(timeout: 1), "the controls it hung from are still there")
         XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 9), "the controls then hide by themselves")

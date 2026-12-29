@@ -453,6 +453,7 @@ private struct BookShelvesBody: View {
                         ShelfCover(title: book.title, author: book.author, cover: book.cover,
                                    subtitle: ShelfLogic.progressLabel(book), pad: pad)
                             .readerZoomSource(ShelfLogic.continueZoomSource(book.id))
+                            .accessibilityElement(children: .combine)
                             // Straight back into the book, as Books' Continue does; its page from the menu.
                             .onTapGesture { app.open(book: book, from: ShelfLogic.continueZoomSource(book.id)) }
                             .contextMenu {
@@ -479,6 +480,8 @@ private struct BookShelvesBody: View {
                         ShelfCover(title: book?.title ?? rec.title ?? "", author: book?.author ?? rec.author,
                                    cover: book?.cover ?? rec.cover, subtitle: rec.reason?.capitalizedFirst, pad: pad)
                             .readerZoomSource(ShelfLogic.nextZoomSource(rec.publicationId))
+                            // The marker behind it would make a box without a name of the cover for VoiceOver.
+                            .accessibilityElement(children: .combine)
                             .onTapGesture { if let book { openBook(book, ShelfLogic.nextZoomSource(book.id)) } }
                             .contextMenu {
                                 if let book {
