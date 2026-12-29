@@ -75,6 +75,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func phase(_ phase: ScenePhase) {
         app?.scenePhase = phase
         if phase == .background { app?.rememberOpenBook() }
+        if phase == .background { SwitcherPictures.take(window) }
         lock?.phaseChanged(to: phase)
     }
 }

@@ -53,6 +53,7 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     /// Before the pages in it are laid out, so that they turn and narrow together with the window.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if app.scenePhase == .background { SwitcherPictures.laidOut(view.bounds.size) }
         guard view.bounds.width > 0 else { return }
         var size = view.bounds.size
         // Beside the sidebar there is that much less for a page.
