@@ -17,7 +17,13 @@ final class ReturnTours: ScreenshotTests {
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         sleep(2)
+        say("back, laid out while away: " + element("app.animations").label.components(separatedBy: " ").reduce(into: (out: [String](), take: false)) { all, word in
+            if all.take { all.out[all.out.count - 1] += "=" + word; all.take = false } else if word.hasPrefix("away.") { all.out.append(word); all.take = true }
+        }.out.joined(separator: " "))
     }
+
+    /// As on a device, the window is turned and narrow for a moment while the app is away (see SwitcherPictures).
+    private func start(_ more: [String] = []) { launch(["-switcherPictures"] + more) }
 
     private func say(_ what: String) { print("TOUR \(String(format: "%.2f", Date().timeIntervalSince1970)) \(what)") }
 
@@ -55,7 +61,7 @@ final class ReturnTours: ScreenshotTests {
     }
 
     func testABookFromTheGridCloses() {
-        launch(["-aiBooks", "-longText"])
+        start(["-aiBooks", "-longText"])
         books()
         for named in ["grid", "grid after a return"] {
             if named != "grid" { away() }
@@ -67,7 +73,7 @@ final class ReturnTours: ScreenshotTests {
     }
 
     func testABookFromAShelfCloses() {
-        launch(["-aiBooks", "-longText"])
+        start(["-aiBooks", "-longText"])
         books()
         for named in ["shelf", "shelf after a return"] {
             if named != "shelf" { away() }
@@ -80,7 +86,7 @@ final class ReturnTours: ScreenshotTests {
     }
 
     func testABookFromItsMenuCloses() {
-        launch(["-aiBooks", "-longText"])
+        start(["-aiBooks", "-longText"])
         books()
         closes("bookdetail.title", "menu") {
             first("shelf.continue.").press(forDuration: 1.2)
@@ -89,7 +95,7 @@ final class ReturnTours: ScreenshotTests {
     }
 
     func testANovelCloses() {
-        launch()
+        start()
         for named in ["novel", "novel after a return"] {
             if named != "novel" { away() }
             closes("novel.title", named) { wait("library.novel.n-ember", 20).tap() }
@@ -97,7 +103,7 @@ final class ReturnTours: ScreenshotTests {
     }
 
     func testANovelFromUpdatesCloses() {
-        launch()
+        start()
         wait("library.shelf", 20)
         app.buttons["Updates"].firstMatch.tap()
         closes("novel.title", "updates") { app.staticTexts["The Ember Cartographer"].firstMatch.tap() }
@@ -122,7 +128,7 @@ final class ReturnTours: ScreenshotTests {
 
     private func layouts(_ side: UIDeviceOrientation, sidebar: Bool) {
         executionTimeAllowance = 420
-        launch(["-aiBooks", "-longText", "-app.sidebar", sidebar ? "YES" : "NO"])
+        start(["-aiBooks", "-longText", "-app.sidebar", sidebar ? "YES" : "NO"])
         XCUIDevice.shared.orientation = side
         sleep(2)
         let name = "\(side == .portrait ? "p" : "l")\(sidebar ? "-side" : "")"
@@ -146,7 +152,7 @@ final class ReturnTours: ScreenshotTests {
 
     /// Turned for the app switcher's picture, a list is shorter: one read far down must not be pulled up by it.
     func testAListScrolledFarDownStands() {
-        launch()
+        start()
         wait("library.novel.n-ember", 20)
         openFirstNovel()
         sleep(1)
