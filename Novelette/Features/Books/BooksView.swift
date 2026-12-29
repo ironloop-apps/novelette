@@ -1220,6 +1220,9 @@ final class BookReaderModel {
         }
         visitTurned = false
         userNavigated = true
+        // The page is what was asked for, and with the controls gone the way back has the foot of it
+        // to itself instead of lying over the last lines.
+        chrome = false
         // The passage gone to is marked for a moment: a page is a lot of text to find it in.
         flashNext = quote?.isEmpty == false
         go(to: resource, fragment: fragment, progression: progression, quote: quote)

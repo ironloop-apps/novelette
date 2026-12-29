@@ -726,7 +726,10 @@ final class PeopleTours: ScreenshotTests {
         sleep(2)
         let a = dot("Odalys Venn"), b = dot("Teodor Venn")
         // It bends a little to one side.
-        for bow in [0.12, -0.12, 0.18, -0.18, 0.08, -0.08] where !element("castmap.tie").exists {
+        // Another line may cross it there: that one is put away and the next spot tried.
+        let family = { self.element("castmap.tie").exists && self.element("castmap.tie").label.lowercased().contains("family") }
+        for bow in [0.12, -0.12, 0.18, -0.18, 0.08, -0.08] where !family() {
+            if element("castmap.tie").exists { wait("castmap.card.close").tap(); sleep(1) }
             at(CGPoint(x: (a.x + b.x) / 2 - (b.y - a.y) * bow, y: (a.y + b.y) / 2 + (b.x - a.x) * bow)).tap()
             sleep(1)
         }

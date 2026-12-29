@@ -76,7 +76,8 @@ final class SheetTours: ScreenshotTests {
              to: CGPoint(x: area.minX + area.width * 0.3, y: app.frame.height * 0.95))
         closed("a drag from its top")
 
-        if thing.top, open() {
+        // On its side an 11-inch iPad shows a talk from its end, not its top: a drag there scrolls it.
+        if thing.top, thing.title != "Ask" || side == .portrait, open() {
             let from = popover ? app.popovers.firstMatch.frame.midY : bar.frame.maxY + 130
             drag(from: CGPoint(x: area.midX + 30, y: from), to: CGPoint(x: area.midX + 30, y: app.frame.height * 0.97))
             closed("a drag on what it shows")

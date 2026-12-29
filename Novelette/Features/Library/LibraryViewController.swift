@@ -385,6 +385,11 @@ final class LibraryViewController: UIViewController {
         let grown = headerHeight > 0 ? height - headerHeight : 0
         // Scrolled past it: the covers being looked at stay where they are.
         let past = readerScrolled && collectionView.contentOffset.y + collectionView.adjustedContentInset.top > headerHeight
+        // At its top with the large title out: it stays out. As the shelves came in, an iPad folded the
+        // title away in the same frame, and the whole page jumped up by its height.
+        let titleOut = app.isPad && headerHeight > 0 && !collectionView.isTracking && !collectionView.isDecelerating
+            && openBarHeight - noteBar() <= 4
+            && collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 1
         headerHeight = height
         (collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout)?.configuration = makeConfiguration()
         // Not under a finger or in a fling, which would stop there.
@@ -394,7 +399,7 @@ final class LibraryViewController: UIViewController {
         }
         // A header that grows or shrinks under a grid at its top (the Books shelves arriving
         // after launch, 79 to 887 points) left the grid part way down or the search field folded.
-        holdAtTop()
+        holdAtTop(force: titleOut)
     }
 
     override func viewDidLayoutSubviews() {

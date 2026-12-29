@@ -848,7 +848,9 @@ final class LibraryTours: ScreenshotTests {
             let first = element("shelf.continue.b-1")
             XCTAssertTrue(first.exists, "Continue Reading stays on screen")
             guard first.exists else { break }
-            let gap = first.frame.minY - element("library.shelf").frame.maxY
+            // Where it stands on the screen: measured from the shelf picker, a title folded away
+            // above both of them went unseen.
+            let gap = first.frame.minY
             if arrived { after.append(gap) } else { before.append(gap) }
         }
         print("metrics: gap before \(before) after \(after)")
@@ -1107,6 +1109,7 @@ final class LibraryTours: ScreenshotTests {
             }
         }
         XCTAssertTrue(first("library.novel.").waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(element("library.category").frame.width, 60, "the category's whole name, not a slice of it")
         snap("68-large-library")
         // Sorting 600 novels by date.
         openLibraryMenu("library.sort", "Sort By")
@@ -1316,6 +1319,7 @@ final class NovelTours: ScreenshotTests {
         wait("reader.close", 3)
         snap("14-reader-chrome")
 
+        let settingsButton = wait("reader.settings").frame
         wait("reader.settings").tap()
         XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 3), "reader settings should open")
         snap("15-reader-settings")
@@ -1324,7 +1328,9 @@ final class NovelTours: ScreenshotTests {
         let sheetBar = app.navigationBars["Reading"]
         if app.popovers.firstMatch.exists {
             // iPad: a popover from the Aa button, closed by a tap outside it.
-            XCTAssertTrue(app.popovers.firstMatch.frame.minY < app.frame.height * 0.3, "the settings popover hangs from the top bar")
+            let popover = app.popovers.firstMatch.frame
+            XCTAssertTrue(popover.insetBy(dx: 0, dy: -40).contains(CGPoint(x: settingsButton.midX, y: settingsButton.midY)),
+                          "the settings popover stands at its button: \(popover), \(settingsButton)")
             dismissPopover()
         } else {
             // iPhone: it opens at half height and drags up to full height, as Apple's sheets do.

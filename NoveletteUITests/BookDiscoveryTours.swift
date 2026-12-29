@@ -60,13 +60,16 @@ final class BookDiscoveryTours: ScreenshotTests {
         firstResult.tap()
         XCTAssertTrue(wait("ask.back", 15).exists, "Back to Your Page appears after jumping from Find")
         XCTAssertTrue(app.webViews.descendants(matching: .any)["Part 1"].waitForExistence(timeout: 20))
+        XCTAssertTrue(element("book.close").waitForNonExistence(timeout: 5), "the controls make way for the passage")
         snap("find-03-jumped")
 
         // Reopening Find in Book keeps the last query and results while the book stays open.
         openAIMenuEntry("book.find", "Find in Book")
         XCTAssertTrue(wait("find.result.0", 5).exists, "previous results remain while the book is open")
         snap("find-04-kept-open")
-        wait("find.done").tap()
+        // Beside the page on iPad, where a tap next to it closes it.
+        if app.popovers.firstMatch.exists { dismissPopover() } else { wait("find.done").tap() }
+        XCTAssertTrue(element("find.field").waitForNonExistence(timeout: 5))
 
         // Looking something up never moves the saved place, however far the reader pages about.
         sleep(1)

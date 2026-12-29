@@ -20,7 +20,7 @@ final class LibraryHeaderView: UICollectionReusableView {
     }
 
     let shelfControl = UISegmentedControl(items: LibraryShelf.allCases.map(\.rawValue))
-    let categoryButton = UIButton(configuration: .plain())
+    let categoryButton: UIButton = CategoryButton(configuration: .plain())
     private let categoryRow = UIView()
     private let pill = PillButton(configuration: .tinted())
     private var besidePill: NSLayoutConstraint?
@@ -205,7 +205,10 @@ final class LibraryHeaderView: UICollectionReusableView {
             pill.configuration?.image = UIImage(systemName: shown.symbol)
             pill.accessibilityLabel = shown.spoken
         }
-        categoryButton.configuration?.title = content.category
+        if categoryButton.configuration?.title != content.category {
+            categoryButton.configuration?.title = content.category
+            categoryButton.invalidateIntrinsicContentSize()
+        }
         offlineLabel.isHidden = !content.offline
         noteLabel.text = content.note
         noteLabel.isHidden = content.note == nil
@@ -240,6 +243,21 @@ final class LibraryHeaderView: UICollectionReusableView {
             shelves.leadingAnchor.constraint(equalTo: shelvesSlot.leadingAnchor),
             shelves.trailingAnchor.constraint(equalTo: shelvesSlot.trailingAnchor),
         ])
+    }
+}
+
+/// As wide as its words. The row is there before the categories are, and a title that came later was
+/// now and then drawn in the width of the chevron alone ("ove" of "All Novels", seen on an iPad).
+private final class CategoryButton: UIButton {
+    private var asked: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let needed = intrinsicContentSize.width
+        // Asked once for each width: a title too long for the row stays cut short.
+        guard bounds.width + 0.5 < needed, needed != asked else { return }
+        asked = needed
+        invalidateIntrinsicContentSize()
     }
 }
 

@@ -11,8 +11,10 @@ import UIKit.UIGestureRecognizerSubclass
 // from their top closes them too (`closesByDrag`).
 
 /// The width and height of a tool's sheet on iPad; the system keeps it inside a smaller window.
+/// Upright, an 11-inch iPad is 820 points wide: 50 are left on either side, enough for a finger to
+/// tap beside the sheet (at 760 there were 30).
 enum ToolSheetSize {
-    static let width: CGFloat = 760
+    static let width: CGFloat = 720
     static let height: CGFloat = 1120
 }
 
