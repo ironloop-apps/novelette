@@ -25,6 +25,8 @@ final class AppModel {
     let push: PushManager
     /// Set by a notification tap; the root switches to Library and opens the novel.
     var openNovelFromPush: String?
+    /// Brought here by a tapped notification: what that opens may be under way already, so the last book stays shut.
+    @ObservationIgnored var openedByNotification = false
     /// The same for an answer that was written: its sheet, or its book, opens.
     var openAnswerFromPush: LiveEvent?
     /// Its book is opening, or open: the page or the reader shows the answer there.
@@ -517,7 +519,7 @@ final class AppModel {
     /// it to fail, the next launch starts in the Library.
     func reopenBook() {
         // Nor over what a tapped notification is about to show.
-        guard bookRequest == nil, readerRequest == nil, openNovelFromPush == nil, openAnswerFromPush == nil, credentials.isComplete else { return }
+        guard !openedByNotification, bookRequest == nil, readerRequest == nil, openNovelFromPush == nil, openAnswerFromPush == nil, credentials.isComplete else { return }
         if let open = store.read(OpenChapter.self, key: Self.openChapterKey) {
             store.remove(folder: "cache", key: Self.openChapterKey)
             read(novel: open.novelId, title: open.novelTitle, chapter: open.chapterId)

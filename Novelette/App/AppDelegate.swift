@@ -134,6 +134,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         let data = (info["body"] as? [String: Any]) ?? (info as? [String: Any]) ?? [:]
         let novel = data["novelId"] as? String, event = novel == nil ? LiveEvent.push(info) : nil
         let open = { @MainActor [weak self] in
+            self?.app?.openedByNotification = true
             if let novel { self?.app?.openNovelFromPush = novel } else if let event { self?.app?.openAnswerFromPush = event }
         }
         if Thread.isMainThread { MainActor.assumeIsolated { open() } } else { DispatchQueue.main.async { open() } }

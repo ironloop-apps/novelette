@@ -196,7 +196,8 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
             if kept.atTop {
                 // On an iPhone a search field waits over the top and is no part of the inset until it shows. Held
                 // at the inset it would be pulled in and the rows pushed down: there it is the very place again.
-                if traitCollection.horizontalSizeClass != .compact { offset.y = -inset.top }
+                // Left while it was refreshing, that place had room for the wheel.
+                if traitCollection.horizontalSizeClass != .compact || kept.refreshing { offset.y = -inset.top }
             } else {
                 // Something came or went in it since: then it keeps the place itself, once it was put right.
                 guard !kept.restored || abs(list.contentSize.height - kept.height) < 1 else { continue }
@@ -209,11 +210,12 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     private final class Place {
-        let offset: CGPoint, height: CGFloat, atTop: Bool
+        let offset: CGPoint, height: CGFloat, atTop: Bool, refreshing: Bool
         var restored = false
         init(_ list: UIScrollView) {
             offset = list.contentOffset
             height = list.contentSize.height
+            refreshing = list.refreshControl?.isRefreshing ?? false
             atTop = abs(list.contentOffset.y + list.adjustedContentInset.top) < 1
         }
     }
