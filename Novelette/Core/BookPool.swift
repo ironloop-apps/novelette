@@ -60,6 +60,13 @@ enum PoolLogic {
         return words
     }
 
+    /// Why what was typed isn't searched for in all books; nil when it is, or when nothing was typed.
+    static func whyNot(_ typed: String) -> String? {
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, query(typed) == nil else { return nil }
+        return typed.unicodeScalars.count > longest ? "That's too long to search for. A sentence or two is enough."
+            : "Searching all books takes at least \(fewestLetters) letters. Add the author, or what it's about."
+    }
+
     /// Year, pages and rating on one line.
     static func meta(_ book: PoolBook) -> String {
         [book.author, book.year.flatMap { $0 > 0 ? String($0) : nil }, book.pages.flatMap { $0 > 0 ? "\($0) pages" : nil },
@@ -107,15 +114,23 @@ enum PoolLogic {
         var line: String
         /// Trying again can help.
         var retry = true
+        /// No answer came, as when the app was left meanwhile: asked again by itself on the return.
+        var cutOff = false
     }
 
-    static func trouble(_ error: Error) -> Trouble {
+    enum Request { case search, similar }
+
+    static func trouble(_ error: Error, in request: Request) -> Trouble {
         switch error {
         case APIError.status(501): return Trouble(title: "Book Search Is Off", line: "The server's collection of books is turned off.", retry: false)
         case APIError.status(503): return Trouble(title: "Not Ready Yet", line: "The server is still collecting the books. Try again later.")
-        case APIError.status(404): return Trouble(title: "Not Found", line: "The server doesn't have this any more.", retry: false)
+        // A search always has an answer, be it an empty one: a server that says this doesn't know the question.
+        case APIError.status(404) where request == .search:
+            return Trouble(title: "Update the Server", line: "Searching all books needs a newer version of it.", retry: false)
+        case APIError.status(404):
+            return Trouble(title: "Not Found", line: "The server doesn't have this book any more, or needs a newer version for this.", retry: false)
         case APIError.status(429): return Trouble(title: "Too Many Searches", line: "Try again in a few minutes.")
-        case APIError.network: return Trouble(title: "Can't Connect", line: "The server didn't answer. Check the connection.")
+        case APIError.network: return Trouble(title: "Can't Connect", line: "The server didn't answer. Check the connection.", cutOff: true)
         default: return Trouble(title: "Couldn't Search", line: "The server had a problem. Try again in a moment.")
         }
     }

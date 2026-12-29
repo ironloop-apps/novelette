@@ -18,6 +18,8 @@ struct DiscoverAllView: View {
     let search: DiscoverSearch
     let open: (DiscoverBook) -> Void
     let openAny: (PoolBook) -> Void
+    /// The page was left: what a tap still had on the way isn't opened over the next one.
+    let left: () -> Void
     @State private var everywhere = PoolSearchSession()
     @State private var tries = 0
     @State private var pool: [DiscoverBook] = []
@@ -71,6 +73,9 @@ struct DiscoverAllView: View {
                 if query.isEmpty {
                     ContentUnavailableView("No Books", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("Nothing here matches these filters."))
+                } else if source == nil, tag == nil, let why = PoolLogic.whyNot(query) {
+                    ContentUnavailableView("Not in Your Suggestions", systemImage: "magnifyingglass", description: Text(why))
+                        .accessibilityIdentifier("pool.short")
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
@@ -95,6 +100,8 @@ struct DiscoverAllView: View {
         // A new list came in while this page was open: the picks change by themselves, the rest here.
         .onChange(of: app.shelves.refresher.working) { _, working in if !working { Task { await load() } } }
         .refreshable { await load() }
+        .onChange(of: app.scenePhase) { _, phase in if phase == .active, searchesAll, everywhere.trouble?.cutOff == true { tries += 1 } }
+        .onDisappear(perform: left)
         // Not with a filter on: what it finds isn't shown then.
         .task(id: "\(tries) \(searchesAll ? query : "")") { await everywhere.search(searchesAll ? query : "", api: app.api) }
     }

@@ -263,16 +263,15 @@ final class LibraryViewController: UIViewController {
 
     private func openDiscoverAll() {
         guard let navigation else { return }
-        let search = DiscoverSearch()
+        let search = DiscoverSearch(), opening = PoolOpening()
         let page = UIHostingController(rootView: navigation.hosted(DiscoverAllView(search: search, open: { [weak navigation] book in
             navigation?.presentSheet(DiscoverBookSheet(book: book))
         }, openAny: { [weak navigation] book in
             guard let navigation else { return }
             // One that is here opens as itself.
-            Task { @MainActor in
-                if let mine = await navigation.app.ownedCopy(book) { navigation.push(.book(mine)) } else { navigation.presentSheet(PoolBookSheet(book: book, like: false)) }
-            }
-        })))
+            opening.open(book, app: navigation.app, here: { [weak navigation] in navigation?.push(.book($0)) },
+                         new: { [weak navigation] in navigation?.presentSheet(PoolBookSheet(book: $0, like: false)) })
+        }, left: { opening.cancel() })))
         page.navigationItem.largeTitleDisplayMode = .never
         let field = UISearchController(searchResultsController: nil)
         field.searchResultsUpdater = search

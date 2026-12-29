@@ -13,6 +13,10 @@ final class BookPoolTests: XCTestCase {
         XCTAssertNil(PoolLogic.query("12 34 56"), "numbers alone say nothing")
         XCTAssertEqual(PoolLogic.query("  a  ship\nthat thinks "), "a ship that thinks")
         XCTAssertNil(PoolLogic.query(String(repeating: "a", count: 501)))
+        XCTAssertNil(PoolLogic.whyNot("  "))
+        XCTAssertNil(PoolLogic.whyNot("dune"))
+        XCTAssertEqual(PoolLogic.whyNot("1984")?.contains("3 letters"), true)
+        XCTAssertEqual(PoolLogic.whyNot(String(repeating: "a", count: 501))?.contains("too long"), true)
     }
 
     func testTheLineAndWhereTheReaderIs() {
@@ -48,9 +52,13 @@ final class BookPoolTests: XCTestCase {
     }
 
     func testTroubleIsSaidPlainly() {
-        XCTAssertFalse(PoolLogic.trouble(APIError.status(501)).retry)
-        XCTAssertEqual(PoolLogic.trouble(APIError.network("x")).title, "Can't Connect")
-        XCTAssertTrue(PoolLogic.trouble(APIError.status(500)).retry)
+        XCTAssertFalse(PoolLogic.trouble(APIError.status(501), in: .search).retry)
+        XCTAssertEqual(PoolLogic.trouble(APIError.network("x"), in: .search).title, "Can't Connect")
+        XCTAssertTrue(PoolLogic.trouble(APIError.network("x"), in: .similar).cutOff)
+        XCTAssertTrue(PoolLogic.trouble(APIError.status(404), in: .search).title.contains("Update"), "an older server")
+        XCTAssertEqual(PoolLogic.trouble(APIError.status(404), in: .similar).title, "Not Found")
+        XCTAssertTrue(PoolLogic.trouble(APIError.status(500), in: .search).retry)
+        XCTAssertFalse(PoolLogic.trouble(APIError.status(500), in: .search).cutOff)
     }
 
     func testTheNoteUnderAList() {

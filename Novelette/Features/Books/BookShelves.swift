@@ -771,6 +771,10 @@ struct DiscoverBookSheet: View {
     var standing: String? = nil
     var isHere = false
     var turnedDown = false
+    /// The library's own copy of one that is here.
+    var copy: (() async -> Publication?)? = nil
+    @State private var fetching = false
+    @State private var noCopy = false
     @State private var searching = false
     @State private var error: BookShelves.GetError?
     @State private var confirm: GetCandidate?
@@ -874,7 +878,19 @@ struct DiscoverBookSheet: View {
                 Label(standing, systemImage: "checkmark.circle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
                     .accessibilityIdentifier("getsheet.standing")
             }
-            if let cannotGet {
+            if isHere, copy != nil {
+                Button { Task { await read() } } label: {
+                    Group { if fetching { ProgressView() } else { Text("Read Now") } }.frame(minWidth: 140).padding(.vertical, 4)
+                }
+                .glassProminentButton()
+                .disabled(fetching)
+                .padding(.top, 4)
+                .accessibilityIdentifier("getsheet.read")
+                if noCopy {
+                    Text("Couldn't open it right now. Try again in a moment.").font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
+                        .accessibilityIdentifier("getsheet.nocopy")
+                }
+            } else if let cannotGet {
                 Text(cannotGet).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .accessibilityIdentifier("getsheet.cannot")
             } else if !isHere {
@@ -906,6 +922,16 @@ struct DiscoverBookSheet: View {
             .disabled(searching || looking)
             .accessibilityIdentifier("getsheet.get")
         }
+    }
+
+    private func read() async {
+        fetching = true
+        noCopy = false
+        let mine = await copy?()
+        fetching = false
+        guard let mine else { noCopy = true; return }
+        dismiss()
+        app.open(book: mine)
     }
 
     private func search() async {

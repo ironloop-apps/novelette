@@ -28,7 +28,7 @@ final class PoolSearchSession {
             (found, query, trouble) = (answer, words, nil)
         } catch {
             guard !Task.isCancelled else { return }
-            (found, query, trouble) = (nil, nil, PoolLogic.trouble(error))
+            (found, query, trouble) = (nil, nil, PoolLogic.trouble(error, in: .search))
         }
         searching = false
     }
@@ -135,7 +135,8 @@ struct PoolBookSheet: View {
     var body: some View {
         DiscoverBookSheet(book: PoolLogic.suggestion(book, page: page, like: like), looking: page == nil && !failed,
                           cannotGet: failed ? "This book couldn't be looked up. Close it and try again." : page.flatMap(PoolLogic.cannotGet),
-                          standing: PoolLogic.standing(page ?? book), isHere: PoolLogic.isHere(page ?? book), turnedDown: page?.dismissed == true)
+                          standing: PoolLogic.standing(page ?? book), isHere: PoolLogic.isHere(page ?? book), turnedDown: page?.dismissed == true,
+                          copy: { await app.ownedCopy(page ?? book) })
             .task {
                 do { page = try await app.api.poolBook(book.id) } catch { failed = !Task.isCancelled }
             }
@@ -152,6 +153,24 @@ extension AppModel {
     }
 }
 
+/// What a tap on one of them opens. Its copy may have to be asked for: one at a time, and nothing once the
+/// page was left or another was tapped.
+@MainActor
+final class PoolOpening {
+    private var task: Task<Void, Never>?
+
+    func open(_ book: PoolBook, app: AppModel, here: @escaping (Publication) -> Void, new: @escaping (PoolBook) -> Void) {
+        task?.cancel()
+        task = Task {
+            let mine = await app.ownedCopy(book)
+            guard !Task.isCancelled else { return }
+            if let mine { here(mine) } else { new(book) }
+        }
+    }
+
+    func cancel() { task?.cancel() }
+}
+
 /// Books like one of the library. Asked for only when it is opened, as the reasons are written by AI.
 struct SimilarBooksView: View {
     @Environment(AppModel.self) private var app
@@ -162,6 +181,7 @@ struct SimilarBooksView: View {
     @State private var waited: TimeInterval = 0
     @State private var tries = 0
     @State private var opened: PoolBook?
+    @State private var opening = PoolOpening()
 
     var body: some View {
         ScrollView {
@@ -181,7 +201,7 @@ struct SimilarBooksView: View {
                     PoolTroubleLine(trouble: trouble) { tries += 1 }
                 }
                 PoolBookGrid(books: found?.items ?? []) { pick in
-                    Task { if let mine = await app.ownedCopy(pick) { router?.push(.book(mine)) } else { opened = pick } }
+                    opening.open(pick, app: app, here: { router?.push(.book($0)) }, new: { opened = $0 })
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,6 +214,8 @@ struct SimilarBooksView: View {
         .themedBackground()
         .accessibilityIdentifier("similar.all")
         .task(id: tries) { await load() }
+        .onChange(of: app.scenePhase) { _, phase in if phase == .active, found == nil, trouble?.cutOff == true { tries += 1 } }
+        .onDisappear { opening.cancel() }
         .sheet(item: $opened) { pick in PoolBookSheet(book: pick, like: true).environment(app) }
     }
 
@@ -207,7 +229,7 @@ struct SimilarBooksView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 // One missed answer while waiting takes nothing away.
-                if found == nil { trouble = PoolLogic.trouble(error); return }
+                if found == nil { trouble = PoolLogic.trouble(error, in: .similar); return }
             }
             guard found?.writing == true, waited < PoolLogic.patience else { return }
             try? await Task.sleep(nanoseconds: UInt64(PoolLogic.again * 1_000_000_000))
