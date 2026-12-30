@@ -150,20 +150,30 @@ final class ReturnTours: ScreenshotTests {
         XCTAssertTrue(animationsSaid.contains("animations on"), String(animationsSaid.prefix(300)))
     }
 
+    /// What is still animating, for the taps that wait for it.
+    private func moving(_ place: String) {
+        say("moving, \(place): " + (animationsSaid.components(separatedBy: " || ").last ?? "").prefix(600))
+    }
+
     /// The other tabs, and what lies over them.
     private func others(_ side: UIDeviceOrientation) {
-        executionTimeAllowance = 420
+        // The simulator sometimes waits a minute per tap for an animation nobody sees.
+        executionTimeAllowance = 900
         start(["-aiBooks", "-castDemo", "-app.sidebar", "NO"])
         let name = side == .portrait ? "p" : "l"
         wait("library.shelf", 20)
         XCUIDevice.shared.orientation = side
         sleep(2)
+        moving("library-\(name)")
         tab("Updates").tap()
         stands(["updates.n-ember"], "updates-\(name)")
+        moving("updates-\(name)")
         tab("History").tap()
         stands(["history.resume.n-ember"], "history-\(name)")
+        moving("history-\(name)")
         tab("Settings").tap()
         stands([pad ? "settings.list" : "settings.connection"], "settings-\(name)")
+        moving("settings-\(name)")
         tab("Library").tap()
         openFirstNovel()
         wait("novel.read").tap()
