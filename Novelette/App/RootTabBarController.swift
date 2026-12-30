@@ -161,7 +161,8 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
         view.setNeedsLayout()
         library.library?.viewIfLoaded?.setNeedsLayout()
         if #available(iOS 18.0, *) { pad?.cameBack() }
-        columnsMoved()
+        // In the same window the tabs are where they were.
+        columnsMoved(settles: keptSize != view.bounds.size)
         view.layoutIfNeeded()
         restorePlaces()
         // The bars take their places over the next frames, and a page at its top is pushed up by theirs each time.
@@ -217,9 +218,9 @@ final class RootTabBarController: UITabBarController, UITabBarControllerDelegate
     }
 
     /// Settings, whose list and page don't follow the tabs by themselves.
-    func columnsMoved() {
+    func columnsMoved(settles: Bool = true) {
         guard #available(iOS 18.0, *), pad != nil else { return }
-        settingsHost?.tabsMoved()
+        settingsHost?.tabsMoved(settles: settles)
     }
 
     private weak var settingsHost: TabHostingController?
@@ -534,7 +535,8 @@ final class TabHostingController: UIHostingController<AnyView> {
 
     /// The row of tabs came or went, or the window had other sizes while the app was away. The columns keep
     /// the places they got meanwhile: chosen in a sidebar over the page, Settings had its titles under the tabs.
-    func tabsMoved() {
+    /// `settles`: the tabs are still on their way, so it is done again once they rest.
+    func tabsMoved(settles: Bool) {
         guard columns else { return }
         again = 2
         moves += 1
@@ -544,14 +546,32 @@ final class TabHostingController: UIHostingController<AnyView> {
         }
         // And when the tabs have come to rest, whatever was done until then: a page chosen with the turn appears
         // meanwhile, and what it did as it came was measured by tabs still on their way.
-        let move = moves
-        for wait in [0.4, 1.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                guard let self, self.moves == move, self.viewIfLoaded?.window != nil else { return }
-                self.nudge()
-                self.resize()
-            }
+        guard settles else { return }
+        for wait in [0.4, 1.0] { moveOver(after: wait, move: moves) }
+    }
+
+    private func moveOver(after wait: TimeInterval, move: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.moves == move, self.viewIfLoaded?.window != nil else { return }
+            // Not under a page still coming in, nor under a finger or a gliding list, which it would stop short.
+            if self.transitionCoordinator != nil || self.isBeingScrolled { return self.moveOver(after: 0.4, move: move) }
+            self.nudge()
+            self.resize()
         }
+    }
+
+    private var isBeingScrolled: Bool {
+        func scrolled(_ view: UIView) -> Bool {
+            if let list = view as? UIScrollView, list.isTracking || list.isDragging || list.isDecelerating { return true }
+            return view.subviews.contains(where: scrolled)
+        }
+        return viewIfLoaded.map(scrolled) ?? false
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // What the last move still had to do would run in the middle of this one, which asks again when it is done.
+        moves += 1
     }
 
     /// Where the columns' title bars are.
