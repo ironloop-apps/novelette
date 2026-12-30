@@ -559,6 +559,8 @@ final class WordPracticeArea: Area {
         guard a != b, server.words[a]?.joinedInto == nil, server.words[b]?.joinedInto == nil else { return }
         guard let wa = server.words[a], !wa.deleted, let wb = server.words[b], !wb.deleted else { return }
         server.words[a]?.joinedInto = b
+        // What was joined into a before is b now too.
+        for id in server.words.keys.sorted() where server.words[id]?.joinedInto == a { server.words[id]?.joinedInto = b }
         server.words[a]?.deleted = true
         server.joinedPairs.append((a, b))
         truth.wordTouchedBy[b, default: []].formUnion(truth.wordTouchedBy[a] ?? [])
