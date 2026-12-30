@@ -22,3 +22,9 @@ let package = Package(
         .testTarget(name: "NoveletteTests", dependencies: ["Novelette"], path: "NoveletteTests/Portable"),
     ]
 )
+
+#if os(Linux)
+package.products.append(.executable(name: "NoveletteSoak", targets: ["NoveletteSoak"]))
+package.targets[0].swiftSettings = [.unsafeFlags(["-enable-testing", "-Onone"], .when(configuration: .release))]
+package.targets.append(.executableTarget( name: "NoveletteSoak", dependencies: ["Novelette"], path: "Soak/Run"))
+#endif
