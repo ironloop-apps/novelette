@@ -38,6 +38,7 @@ final class WordPracticeArea: Area {
 
     static let waits: [(TimeInterval, String)] = [
         (300, "5 minutes pass"),
+        (540, "9 minutes pass"),
         (600, "10 minutes pass"),
         (3600, "An hour passes"),
         (6 * 3600, "6 hours pass"),
@@ -136,11 +137,13 @@ final class WordPracticeArea: Area {
         var deletedHere: Set<String> = []
         var appliedJoined = 0
         var appliedDeleted = 0
+        var pendingDeck: PracticeDeck? = nil
     }
 
     private struct Truth {
         var wordTouchedBy: [String: Set<Int>] = [:]
         var clockChanged = false
+        var localReview: [[String: PracticeReview]] = [[:], [:]]
     }
 
     private static let sampleWords = ["susurrus", "petrichor", "vellichor", "halcyon", "umbrage"]
@@ -207,6 +210,7 @@ final class WordPracticeArea: Area {
         for d in 0..<2 {
             let deck = server.deck(serverNow: stage.serverNow)
             devs[d].state.merge(deck, now: devNow(d))
+            for (id, word) in devs[d].state.words { truth.localReview[d][id] = word.review }
         }
         stage.say(nil, "\(count) words, starting \(Stage.clock(stage.serverNow, calendar: stage.calendar)) in \(Stage.zoneNames[stage.zone])")
         for (i, step) in s.steps.enumerated() {
@@ -226,11 +230,11 @@ final class WordPracticeArea: Area {
         }
         // Many answers go in parts, so as often as it takes, and once more for the other device to hear.
         for _ in 0..<20 {
-            for d in order { syncDevice(d, loseReply: false) }
+            for d in order { syncDevice(d, mode: 0) }
             stage.pass(200)
-            if devs.allSatisfy({ $0.state.unsent.isEmpty }) { break }
+            if devs.allSatisfy({ $0.state.unsent.isEmpty && $0.pendingDeck == nil }) { break }
         }
-        for d in order { syncDevice(d, loseReply: false) }
+        for d in order { syncDevice(d, mode: 0) }
     }
 
     func checkEnd() -> [String: String] {
@@ -271,7 +275,7 @@ final class WordPracticeArea: Area {
         case .undo:
             undoAnswer(dev: d)
         case .sync:
-            syncDevice(d, loseReply: s.a == 3)
+            syncDevice(d, mode: s.a)
         case .wait:
             let w = Self.waits[s.a % Self.waits.count]
             stage.say(nil, w.1)
@@ -324,32 +328,52 @@ final class WordPracticeArea: Area {
         let answerId = stage.nextUUID().uuidString
 
         devs[d].state.answer(word.card.id, answer, answerId: answerId, now: now)
+        stage.check("practice.answerQueued",
+                    devs[d].state.unsent.contains(where: { $0.id == answerId && $0.wordId == word.card.id && $0.answer == answer }),
+                    "Answering a word queues the answer to be sent to the server",
+                    expected: "answer \(answerId) in unsent", got: "missing from unsent")
         let resolved = server.words[word.card.id]?.joinedInto ?? word.card.id
         truth.wordTouchedBy[resolved, default: []].insert(d)
         stage.say(d, "answers \(answer.rawValue) on \(word.card.word)")
 
         if let after = devs[d].state.words[word.card.id]?.review {
+            truth.localReview[d][word.card.id] = after
             stage.check("practice.reviewsInc", after.reviews == before.reviews + 1,
                         "Answering a word increments its review count by 1",
                         expected: "\(before.reviews + 1)", got: "\(after.reviews)")
+            let restSeconds = after.due.timeIntervalSince(now)
             if early && answer != .again {
                 stage.check("practice.earlyKeepsDue", after.due == before.due,
                             "Remembering an early word keeps its due date unchanged",
                             expected: "\(before.due)", got: "\(after.due)")
             } else if answer == .again {
-                stage.check("practice.againTenMin", abs(after.due.timeIntervalSince(now) - PracticeSchedule.again) < 0.01 && after.stage == 0,
+                stage.check("practice.againTenMin", abs(restSeconds - 600) < 0.01 && after.stage == 0,
                             "Answering Again resets stage to 0 and schedules 10 minutes later",
-                            expected: "stage 0, +600s", got: "stage \(after.stage), +\(after.due.timeIntervalSince(now))s")
+                            expected: "stage 0, +600s", got: "stage \(after.stage), +\(restSeconds)s")
                 if !early && before.stage > 0 {
                     stage.check("practice.lapsesInc", after.lapses == before.lapses + 1,
                                 "Answering Again on a word past stage 0 counts a lapse",
                                 expected: "\(before.lapses + 1)", got: "\(after.lapses)")
                 }
+            } else if answer == .hard {
+                stage.check("practice.hardRest", after.stage >= max(before.stage, 1) && restSeconds >= 86_400 - 0.01,
+                            "Answering Hard schedules at least 1 day later",
+                            expected: "stage >= 1, >= 1d", got: "stage \(after.stage), \(restSeconds / 86_400)d")
+            } else if answer == .good {
+                let minStage = min(before.stage + 1, 8)
+                let minDays: Double = before.stage == 0 ? 1 : 3
+                stage.check("practice.goodRest", after.stage >= minStage && restSeconds >= minDays * 86_400 - 0.01,
+                            "Answering Good advances the stage and schedules a longer rest than Again",
+                            expected: "stage >= \(minStage), >= \(minDays)d", got: "stage \(after.stage), \(restSeconds / 86_400)d")
+                stage.check("practice.goodNotAgainInterval", PracticeSchedule.interval(restSeconds) != "10 min",
+                            "Answering Good never shows the 10-minute Again rest",
+                            expected: "longer than 10 min", got: PracticeSchedule.interval(restSeconds))
             } else {
-                let expectedDays = PracticeSchedule.days[after.stage]
-                stage.check("practice.intervalDays", abs(after.due.timeIntervalSince(now) - Double(expectedDays) * 86_400) < 0.01,
-                            "Answering Hard, Good or Easy schedules by the stage's days",
-                            expected: "\(expectedDays)d", got: "\(after.due.timeIntervalSince(now) / 86_400)d")
+                let minStage = min(before.stage + 2, 8)
+                let minDays: Double = before.stage == 0 ? 3 : 7
+                stage.check("practice.easyRest", after.stage >= minStage && restSeconds >= minDays * 86_400 - 0.01,
+                            "Answering Easy advances two stages and schedules at least 3 days later",
+                            expected: "stage >= \(minStage), >= \(minDays)d", got: "stage \(after.stage), \(restSeconds / 86_400)d")
             }
         }
         stage.check("practice.notDueNow", !devs[d].state.due(now).contains(where: { $0.card.id == word.card.id }),
@@ -367,6 +391,10 @@ final class WordPracticeArea: Area {
             stage.check("practice.undoRestores", devs[d].state.words[last.wordId]?.review == last.before,
                         "Undoing restores the word's previous review state",
                         expected: "\(last.before)", got: "\(String(describing: devs[d].state.words[last.wordId]?.review))")
+            stage.check("practice.undoRemovesUnsent", !devs[d].state.unsent.contains(where: { $0.id == last.id }),
+                        "Undoing an unsent answer removes it from the unsent queue",
+                        expected: "removed from unsent", got: "still in unsent")
+            truth.localReview[d][last.wordId] = last.before
             stage.say(d, "undoes unsent answer on \(last.wordId)")
             return
         }
@@ -377,25 +405,82 @@ final class WordPracticeArea: Area {
         case .card(let card):
             _ = devs[d].state.undo()
             devs[d].state.take(card)
+            if !devs[d].state.unsent.contains(where: { $0.wordId == card.id }), let r = devs[d].state.words[card.id]?.review {
+                truth.localReview[d][card.id] = r
+            }
             stage.say(d, "undoes answer on \(card.word) with server")
         case .status:
             break
         }
     }
 
-    private func syncDevice(_ d: Int, loseReply: Bool) {
+    private func mergeAndCheck(dev d: Int, deck: PracticeDeck, now: Date) {
+        let beforeWords = devs[d].state.words
+        devs[d].state.merge(deck, now: now, deleted: devs[d].deletedHere)
+        for (id, prevWord) in beforeWords where prevWord.review.due > now.addingTimeInterval(-60) {
+            stage.check("practice.graceKept", devs[d].state.words[id] != nil,
+                        "A word due within the 60-second clock grace window stays even if the server omits it",
+                        expected: "\(id) kept", got: "dropped")
+        }
+        checkUnsentPreserved(dev: d, now: now)
+        let waitingIds = Set(devs[d].state.unsent.map(\.wordId))
+        for (id, word) in devs[d].state.words where !waitingIds.contains(id) {
+            truth.localReview[d][id] = word.review
+        }
+    }
+
+    private func checkUnsentPreserved(dev d: Int, now: Date) {
+        let dueIds = Set(devs[d].state.due(now).map(\.card.id))
+        for u in devs[d].state.unsent {
+            if let expected = truth.localReview[d][u.wordId], let actual = devs[d].state.words[u.wordId]?.review {
+                stage.check("practice.unsentNotOverwritten", actual == expected,
+                            "A word answered here and not yet sent keeps its local state when a server card arrives",
+                            expected: "\(expected)", got: "\(actual)")
+                if expected.due > now {
+                    stage.check("practice.unsentNotDue", !dueIds.contains(u.wordId),
+                                "A word answered here and not yet sent does not come back as due from the server's card",
+                                expected: "\(u.wordId) not due", got: "due")
+                }
+            }
+        }
+    }
+
+    private func syncDevice(_ d: Int, mode: Int) {
         guard devs[d].online, !server.down else { return }
         while devs[d].appliedJoined < server.joinedPairs.count {
             let pair = server.joinedPairs[devs[d].appliedJoined]
             devs[d].state.join(pair.from, into: pair.into)
+            if devs[d].state.words[pair.into] != nil {
+                truth.localReview[d][pair.into] = devs[d].state.words[pair.into]?.review
+            }
+            truth.localReview[d][pair.from] = nil
             devs[d].appliedJoined += 1
         }
         while devs[d].appliedDeleted < server.deletedIds.count {
             let id = server.deletedIds[devs[d].appliedDeleted]
             devs[d].state.forget([id])
+            truth.localReview[d][id] = nil
             devs[d].deletedHere.insert(id)
             devs[d].appliedDeleted += 1
         }
+        if let staleDeck = devs[d].pendingDeck {
+            devs[d].pendingDeck = nil
+            mergeAndCheck(dev: d, deck: staleDeck, now: devNow(d))
+        }
+        // Mode 1: start fetching the deck before an answer arrives (stale deck delivered on a later sync).
+        if mode == 1 {
+            devs[d].pendingDeck = server.deck(serverNow: stage.serverNow)
+            stage.say(d, "starts fetching practice deck")
+            return
+        }
+        // Mode 2: deck response arrives while unsent answers are still waiting (e.g. answered while fetching).
+        if mode == 2, !devs[d].state.unsent.isEmpty {
+            let deck = server.deck(serverNow: stage.serverNow)
+            mergeAndCheck(dev: d, deck: deck, now: devNow(d))
+            stage.say(d, "receives practice deck while answers wait")
+            return
+        }
+        let loseReply = mode == 3
         var steps = 0
         while steps < 30, let next = devs[d].state.unsent.first {
             steps += 1
@@ -409,6 +494,10 @@ final class WordPracticeArea: Area {
                 }
                 devs[d].state.unsent.removeAll { $0.id == next.id }
                 devs[d].state.take(card)
+                checkUnsentPreserved(dev: d, now: devNow(d))
+                if !devs[d].state.unsent.contains(where: { $0.wordId == card.id }), let r = devs[d].state.words[card.id]?.review {
+                    truth.localReview[d][card.id] = r
+                }
             case .status(400) where next.at != nil:
                 devs[d].state.sendUndated(next.id)
                 stage.check("practice.undatedFallback", devs[d].state.unsent.first(where: { $0.id == next.id })?.at == nil,
@@ -417,19 +506,14 @@ final class WordPracticeArea: Area {
             case .status(404):
                 devs[d].state.unsent.removeAll { $0.id == next.id }
                 devs[d].state.forget([next.wordId])
+                truth.localReview[d][next.wordId] = nil
             case .status:
                 return
             }
         }
         let now = devNow(d)
-        let snapshotDueBefore = devs[d].state.due(now)
         let deck = server.deck(serverNow: stage.serverNow)
-        devs[d].state.merge(deck, now: now, deleted: devs[d].deletedHere)
-        for u in devs[d].state.unsent {
-            if let kept = snapshotDueBefore.first(where: { $0.card.id == u.wordId }) {
-                _ = kept
-            }
-        }
+        mergeAndCheck(dev: d, deck: deck, now: now)
         stage.say(d, "syncs word practice")
     }
 
@@ -459,6 +543,7 @@ final class WordPracticeArea: Area {
             // In the app, deleting a word also queues deletion through SavedSync so other devices hear of it.
             devs[d].deletedHere.insert(id)
             devs[d].state.forget([id])
+            truth.localReview[d][id] = nil
             server.words[id]?.deleted = true
             if !server.deletedIds.contains(id) { server.deletedIds.append(id) }
             stage.check("practice.forgetClears", devs[d].state.words[id] == nil && !devs[d].state.unsent.contains { $0.wordId == id },
@@ -479,6 +564,10 @@ final class WordPracticeArea: Area {
         truth.wordTouchedBy[b, default: []].formUnion(truth.wordTouchedBy[a] ?? [])
         _ = wb
         devs[d].state.join(a, into: b)
+        if devs[d].state.words[b] != nil {
+            truth.localReview[d][b] = devs[d].state.words[b]?.review
+        }
+        truth.localReview[d][a] = nil
         stage.check("practice.joinUnsent", !devs[d].state.unsent.contains { $0.wordId == a },
                     "Joining two words moves unsent answers onto the surviving word",
                     expected: "no unsent for \(a)", got: "still present")

@@ -102,6 +102,8 @@ final class PlacesArea: Area {
         var bookId: String
         var response: PublicationLocator?
         var readyAt: Date
+        var serverVersion: Int
+        var serverOwner: Int?
     }
 
     private struct PendingBookSave {
@@ -110,6 +112,7 @@ final class PlacesArea: Area {
         var sent: PublicationLocator
         var serverSaved: PublicationLocator?
         var deliverTwice: Bool
+        var serverVersion: Int
     }
 
     private struct PendingNovelFetch {
@@ -129,6 +132,7 @@ final class PlacesArea: Area {
         var comingBack = ComingBack()
         var visit: PlaceVisit?
         var offer: PublicationLocator?
+        var offerVersion: Int?
     }
 
     private struct DeviceState {
@@ -171,8 +175,13 @@ final class PlacesArea: Area {
     private struct Truth {
         var bookTouchedBy: [String: Set<Int>] = [:]
         var bookLastReadBy: [String: PublicationLocator] = [:]
+        var serverPlaceVersion: [String: Int] = [:]
+        var serverPlaceOwner: [String: Int?] = [:]
+        var deviceHeardVersion: [[String: Int]] = [[:], [:]]
+        var unsureSpots: [[String: [(resourceId: String, progression: Double)]]] = [[:], [:]]
         var finishTouchedBy: [String: Set<Int>] = [:]
         var expectedFinished: [String: Bool] = [:]
+        var deviceFinishedWanted: [[String: Bool]] = [[:], [:]]
         var chapterTouchedBy: [String: [String: Set<Int>]] = [:]
         var novelTouchedBy: [String: Set<Int>] = [:]
         var novelWholeTouchedBy: [String: Set<Int>] = [:]
@@ -226,6 +235,8 @@ final class PlacesArea: Area {
             let startLoc = PublicationLocator(revisionId: "rev-1", resourceId: "r0", progression: 0.0, totalProgression: 0.0, updatedAt: PlaceLogic.stamp(stage.serverNow))
             server.locators[id] = startLoc
             truth.bookTouchedBy[id] = []
+            truth.serverPlaceVersion[id] = 0
+            truth.serverPlaceOwner[id] = nil
             truth.finishTouchedBy[id] = []
             truth.expectedFinished[id] = false
         }
@@ -240,7 +251,10 @@ final class PlacesArea: Area {
         for i in 0..<2 {
             devs[i].shelf = server.books
             devs[i].localPlaces = server.locators
-            for (id, loc) in server.locators { devs[i].placeNotes[id] = PlaceNote(known: loc, unsure: []) }
+            for (id, loc) in server.locators {
+                devs[i].placeNotes[id] = PlaceNote(known: loc, unsure: [])
+                truth.deviceHeardVersion[i][id] = 0
+            }
             devs[i].chapters = server.novels
         }
         stage.say(nil, "\(bookCount) book\(bookCount == 1 ? "" : "s")\(inSeries ? " in a series" : ""), 2 novels, iPad clock skew \(Int(stage.skews[1]))s")
@@ -285,7 +299,12 @@ final class PlacesArea: Area {
                 }
                 if devs[d].unsentPlaces.ids.contains(bookId), let loc = devs[d].localPlaces[bookId] {
                     if (loc.totalProgression ?? 0) >= bestProg - 0.0005 {
+                        let newVer = (truth.serverPlaceVersion[bookId] ?? 0) + 1
                         let saved = server.setLocator(loc, for: bookId, at: stage.serverNow)
+                        truth.serverPlaceVersion[bookId] = newVer
+                        truth.serverPlaceOwner[bookId] = d
+                        truth.deviceHeardVersion[d][bookId] = newVer
+                        truth.unsureSpots[d][bookId] = []
                         devs[d].localPlaces[bookId] = saved
                         devs[d].placeNotes[bookId] = PlaceNote(known: saved, unsure: [])
                         devs[d].unsentPlaces.drop(bookId)
@@ -510,6 +529,9 @@ final class PlacesArea: Area {
         let loc = makeLocator(total: total, at: stage.now(for: d), atEnd: atEnd)
         devs[d].localPlaces[bookId] = loc
         devs[d].unsentPlaces.add(bookId)
+        stage.check("place.unsentAdded", devs[d].unsentPlaces.ids.contains(bookId),
+                    "Saving a reading place keeps it in unsent places until sent",
+                    expected: "\(bookId) in unsentPlaces", got: "missing")
         truth.bookTouchedBy[bookId, default: []].insert(d)
         truth.bookLastReadBy[bookId] = loc
 
@@ -524,31 +546,44 @@ final class PlacesArea: Area {
                         expected: "\(loc.totalProgression ?? 0)", got: "\(onShelf.totalProgression ?? -1)")
         }
 
-        // Try sending immediately if online.
-        guard devs[d].online, !server.down else { return }
+        // Try sending immediately if online and no pending offer is awaiting the reader's answer.
+        guard devs[d].online, !server.down, devs[d].openBooks[bookId]?.offer == nil else { return }
         server.reqCounter += 1
         let reqId = server.reqCounter
+        let newVersion = (truth.serverPlaceVersion[bookId] ?? 0) + 1
         // Outcomes: 0/1 normal reply, 2 lost reply (server gets it, client keeps unsure), 3 late reply, 4 duplicate reply
         let outcome = stage.ids.roll(5)
         if outcome == 2 {
             // Answer lost: server received it, client didn't.
             _ = server.setLocator(loc, for: bookId, at: stage.serverNow)
+            truth.serverPlaceVersion[bookId] = newVersion
+            truth.serverPlaceOwner[bookId] = d
+            truth.unsureSpots[d][bookId, default: []].append((loc.resourceId, loc.progression ?? 0))
             var note = devs[d].placeNotes[bookId] ?? PlaceNote()
             note.unsure.append(loc)
             devs[d].placeNotes[bookId] = note
             stage.say(d, "saves \(bookId), answer lost")
         } else if outcome == 3 || outcome == 4 {
             let saved = server.setLocator(loc, for: bookId, at: stage.serverNow)
+            truth.serverPlaceVersion[bookId] = newVersion
+            truth.serverPlaceOwner[bookId] = d
+            truth.unsureSpots[d][bookId, default: []].append((loc.resourceId, loc.progression ?? 0))
             var note = devs[d].placeNotes[bookId] ?? PlaceNote()
             note.unsure.append(loc)
             devs[d].placeNotes[bookId] = note
-            devs[d].pendingSaves.append(PendingBookSave(reqId: reqId, bookId: bookId, sent: loc, serverSaved: saved, deliverTwice: outcome == 4))
+            devs[d].pendingSaves.append(PendingBookSave(reqId: reqId, bookId: bookId, sent: loc, serverSaved: saved, deliverTwice: outcome == 4, serverVersion: newVersion))
             stage.say(d, "saves \(bookId), answer delayed")
         } else {
             let saved = server.setLocator(loc, for: bookId, at: stage.serverNow)
+            truth.serverPlaceVersion[bookId] = newVersion
+            truth.serverPlaceOwner[bookId] = d
+            truth.deviceHeardVersion[d][bookId] = newVersion
+            truth.unsureSpots[d][bookId] = []
             devs[d].localPlaces[bookId] = saved
             devs[d].placeNotes[bookId] = PlaceNote(known: saved, unsure: [])
             devs[d].unsentPlaces.drop(bookId)
+            devs[d].openBooks[bookId]?.offer = nil
+            devs[d].openBooks[bookId]?.offerVersion = nil
         }
     }
 
@@ -586,18 +621,27 @@ final class PlacesArea: Area {
         devs[d].openBooks[bookId] = BookOpen(openedAt: now, moved: false)
         stage.say(d, "opens \(bookId)")
         guard devs[d].online, !server.down, let remote = server.locators[bookId] else { return }
+        let ver = truth.serverPlaceVersion[bookId] ?? 0
+        let owner = truth.serverPlaceOwner[bookId] ?? nil
         if delayReply {
             server.reqCounter += 1
-            devs[d].pendingGets.append(PendingBookGet(reqId: server.reqCounter, bookId: bookId, response: remote, readyAt: now.addingTimeInterval(2)))
+            devs[d].pendingGets.append(PendingBookGet(reqId: server.reqCounter, bookId: bookId, response: remote, readyAt: now.addingTimeInterval(2), serverVersion: ver, serverOwner: owner))
             return
         }
-        applyRemoteOnOpen(remote, bookId: bookId, dev: d, shownFor: 0)
+        applyRemoteOnOpen(remote, bookId: bookId, dev: d, shownFor: 0, remoteVersion: ver, remoteOwner: owner)
     }
 
-    private func applyRemoteOnOpen(_ remote: PublicationLocator, bookId: String, dev d: Int, shownFor: TimeInterval?) {
+    private func spotsDiffer(_ a: PublicationLocator, _ b: PublicationLocator) -> Bool {
+        a.resourceId != b.resourceId || abs((a.progression ?? 0) - (b.progression ?? 0)) >= 0.02
+    }
+
+    private func applyRemoteOnOpen(_ remote: PublicationLocator, bookId: String, dev d: Int, shownFor: TimeInterval?, remoteVersion: Int? = nil, remoteOwner: Int? = nil) {
+        let ver = remoteVersion ?? (truth.serverPlaceVersion[bookId] ?? 0)
+        let owner = remoteOwner ?? (truth.serverPlaceOwner[bookId] ?? nil)
         guard let local = devs[d].localPlaces[bookId] else {
             devs[d].localPlaces[bookId] = remote
             devs[d].placeNotes[bookId] = PlaceNote(known: remote, unsure: [])
+            truth.deviceHeardVersion[d][bookId] = ver
             return
         }
         let open = devs[d].openBooks[bookId]
@@ -613,6 +657,16 @@ final class PlacesArea: Area {
             shownFor: shownFor,
             near: near
         )
+        let unheardOther = (owner == 1 - d) && ((truth.deviceHeardVersion[d][bookId] ?? 0) < ver)
+        let matchesUnsure = (truth.unsureSpots[d][bookId] ?? []).contains {
+            $0.resourceId == remote.resourceId && abs($0.progression - (remote.progression ?? 0)) < 0.0005
+        }
+        let diffFromKnown = note?.known.map { spotsDiffer(remote, $0) } ?? true
+        if unheardOther && !matchesUnsure && spotsDiffer(remote, local) && diffFromKnown {
+            stage.check("place.remoteOffered", decision != .ignore,
+                        "A newer place from another device is offered or adopted, never ignored",
+                        expected: "offer or adopt", got: "ignore")
+        }
         // Rule: if user moved or has unsent local read, never adopt unasked.
         if devs[d].unsentPlaces.ids.contains(bookId), !PlaceLogic.same(local, note?.known ?? local, near: near) {
             stage.check("place.unsentProtected", decision != .adopt,
@@ -629,21 +683,26 @@ final class PlacesArea: Area {
             break
         case .adopt:
             if PlaceLogic.mayAdopt(remote: remote.totalProgression, local: local.totalProgression) {
-                adopt(remote, bookId: bookId, dev: d)
+                adopt(remote, bookId: bookId, dev: d, version: ver)
             } else {
                 // Earlier place is asked about, never jumped back to unasked.
                 devs[d].openBooks[bookId]?.offer = remote
+                devs[d].openBooks[bookId]?.offerVersion = ver
             }
         case .offer:
             devs[d].openBooks[bookId]?.offer = remote
+            devs[d].openBooks[bookId]?.offerVersion = ver
         }
     }
 
-    private func adopt(_ remote: PublicationLocator, bookId: String, dev d: Int) {
+    private func adopt(_ remote: PublicationLocator, bookId: String, dev d: Int, version: Int? = nil) {
         devs[d].localPlaces[bookId] = remote
         devs[d].placeNotes[bookId] = PlaceNote(known: remote, unsure: [])
         devs[d].unsentPlaces.drop(bookId)
         devs[d].openBooks[bookId]?.visit?.home = remote
+        let ver = version ?? (truth.serverPlaceVersion[bookId] ?? 0)
+        truth.deviceHeardVersion[d][bookId] = ver
+        truth.unsureSpots[d][bookId] = []
     }
 
     private func comeBack(dev d: Int, bookId: String, choice: Int) {
@@ -670,43 +729,69 @@ final class PlacesArea: Area {
 
     private func resolveOffer(dev d: Int, bookId: String, adoptRemote: Bool) {
         guard let offer = devs[d].openBooks[bookId]?.offer else { return }
+        let ver = devs[d].openBooks[bookId]?.offerVersion ?? (truth.serverPlaceVersion[bookId] ?? 0)
         devs[d].openBooks[bookId]?.offer = nil
+        devs[d].openBooks[bookId]?.offerVersion = nil
         if adoptRemote {
             stage.say(d, "accepts other device's place in \(bookId)")
-            adopt(offer, bookId: bookId, dev: d)
+            adopt(offer, bookId: bookId, dev: d, version: ver)
         } else {
             stage.say(d, "stays on this device's place in \(bookId)")
             devs[d].placeNotes[bookId]?.known = offer
+            truth.deviceHeardVersion[d][bookId] = ver
             if let cur = devs[d].localPlaces[bookId] {
                 saveBookPlace(dev: d, bookId: bookId, total: cur.totalProgression ?? 0, atEnd: (cur.totalProgression ?? 0) >= 0.999)
             }
         }
     }
 
+    private func transientError(choice: Int) -> Error {
+        let errs: [Error] = [
+            APIError.status(503),
+            APIError.status(502),
+            APIError.status(504),
+            APIError.status(522),
+            APIError.status(429),
+            APIError.status(408),
+            APIError.status(401),
+            APIError.status(403),
+            APIError.network("offline"),
+            URLError(.timedOut),
+        ]
+        return errs[choice % errs.count]
+    }
+
     private func finishBook(dev d: Int, bookId: String, choice: Int) {
         let want = choice != 1
         stage.say(d, "marks \(bookId) \(want ? "finished" : "unfinished")")
-        devs[d].finishQueue.want(bookId, want)
         truth.finishTouchedBy[bookId, default: []].insert(d)
         truth.expectedFinished[bookId] = want
+        truth.deviceFinishedWanted[d][bookId] = want
+
+        if !devs[d].online || server.down {
+            let err: Error = devs[d].online ? APIError.status(503) : APIError.network("offline")
+            if FinishQueue.shouldWait(err) { devs[d].finishQueue.want(bookId, want) }
+            stage.check("finish.queuedOffline", devs[d].finishQueue.wanted[bookId] == want,
+                        "Marking a book finished or unfinished while offline queues it to be sent later",
+                        expected: "\(want)", got: "\(devs[d].finishQueue.wanted[bookId].map(String.init) ?? "nil")")
+        } else if choice == 2 {
+            // Simulate transient failure on initial send: must wait and remain queued.
+            let waitErrs: [Error] = [APIError.status(503), APIError.status(502), APIError.status(504), APIError.status(522), APIError.network("lost"), URLError(.timedOut)]
+            let err = waitErrs[stage.ids.roll(waitErrs.count)]
+            if FinishQueue.shouldWait(err) { devs[d].finishQueue.want(bookId, want) }
+            stage.check("finish.waitsOnError", devs[d].finishQueue.wanted[bookId] == want,
+                        "A failed finished request keeps the change queued for later",
+                        expected: "\(want)", got: "\(devs[d].finishQueue.wanted[bookId].map(String.init) ?? "nil")")
+        } else if server.setFinished(bookId, want) {
+            devs[d].finishQueue.drop(bookId)
+            truth.deviceFinishedWanted[d][bookId] = nil
+            devs[d].shelf = devs[d].finishQueue.applied(to: server.books)
+        }
 
         let shown = devs[d].finishQueue.applied(to: devs[d].shelf)
         stage.check("finish.immediate", shown.first { $0.id == bookId }?.finished == want,
                     "Marking a book finished or unfinished shows on the shelf at once",
                     expected: "\(want)", got: "\(shown.first { $0.id == bookId }?.finished.map(String.init) ?? "nil")")
-
-        guard devs[d].online, !server.down else { return }
-        if choice == 2 {
-            // Transient 503 failure: must wait and remain in queue.
-            stage.check("finish.waits503", FinishQueue.shouldWait(APIError.status(503)) && !FinishQueue.isRefused(APIError.status(503)),
-                        "A 503 keeps the finished change queued for later",
-                        expected: "shouldWait", got: "dropped")
-            return
-        }
-        if server.setFinished(bookId, want) {
-            devs[d].finishQueue.sent(bookId, want)
-            devs[d].shelf = server.books
-        }
     }
 
     private func markChapter(dev d: Int, novelId: String, choice: Int) {
@@ -741,14 +826,49 @@ final class PlacesArea: Area {
         for ch in list where marks.contains(where: { $0.chapterId == ch.id || $0.throughId != nil || ($0.chapterId == nil && $0.throughId == nil) }) {
             truth.chapterTouchedBy[novelId, default: [:]][ch.title, default: []].insert(d)
         }
+        let beforeOrdered = list.sorted { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }
+        let beforeFurthest = beforeOrdered.lastIndex(where: \.isRead)
         devs[d].enqueue(marks)
         ReadMarks.apply(marks, to: &list)
         devs[d].chapters[novelId] = list
         if let resume = ReadMarks.resume(in: list) { devs[d].novelPlace[novelId] = resume.id }
+        checkNovelMarks(list, novelId: novelId, addedReadIdx: (read && choice != 5) ? idx : nil, beforeFurthest: beforeFurthest)
+    }
+
+    private func checkNovelMarks(_ list: [ChapterSummary], novelId: String, addedReadIdx: Int? = nil, beforeFurthest: Int? = nil) {
+        let ordered = list.sorted { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }
+        let furthest = ordered.lastIndex(where: \.isRead)
+        if let beforeFurthest, addedReadIdx != nil {
+            stage.check("novel.furthestNotBackwards", (furthest ?? -1) >= beforeFurthest,
+                        "Marking a chapter read never moves the furthest read chapter backwards",
+                        expected: ">= \(beforeFurthest)", got: "\(furthest ?? -1)")
+        }
+        let expectedUnread = furthest.map { ordered.count - 1 - $0 } ?? ordered.count
         let unreadCount = ReadMarks.unread(in: list)
-        stage.check("novel.unreadNonNeg", unreadCount >= 0 && unreadCount <= list.count,
-                    "Unread chapter count stays within the novel's chapters",
-                    expected: "0...\(list.count)", got: "\(unreadCount)")
+        stage.check("novel.unreadCount", unreadCount == expectedUnread,
+                    "Unread count equals chapters after the furthest read chapter",
+                    expected: "\(expectedUnread)", got: "\(unreadCount)")
+        let expectedResume = furthest.map { ordered[min($0 + 1, ordered.count - 1)].id }
+        let actualResume = ReadMarks.resume(in: list)?.id
+        stage.check("novel.resumeAfterFurthest", actualResume == expectedResume,
+                    "Reading continues at the chapter after the furthest read chapter",
+                    expected: expectedResume ?? "nil", got: actualResume ?? "nil")
+        stage.check("novel.isBehindMatches", !ReadMarks.isBehind(list, unread: expectedUnread, place: expectedResume),
+                    "A chapter list up to date with the furthest read chapter is not marked behind",
+                    expected: "false", got: "true")
+        if ordered.count >= 4 {
+            let earlier = ordered[0].id, later = ordered[2].id
+            let pickedLeft = ReadMarks.left(of: [earlier, later], for: ordered[1].id, in: list)
+            stage.check("novel.leftPicksFurthest", pickedLeft == later,
+                        "Remembering where a passage left off keeps the furthest place",
+                        expected: later, got: pickedLeft ?? "nil")
+            if ordered.count >= 5 {
+                let pickedHome = ReadMarks.home(of: [earlier, later], opening: ordered[ordered.count - 1].id, in: list)
+                stage.check("novel.homePicksFurthest", pickedHome == later,
+                            "Opening a distant chapter compares against the furthest reading place",
+                            expected: later, got: pickedHome ?? "nil")
+            }
+        }
     }
 
     private func readOnNovel(dev d: Int, novelId: String, choice: Int) {
@@ -766,10 +886,12 @@ final class PlacesArea: Area {
             let mark = ReadMark(chapterId: lookedId, read: true, novelId: novelId, at: PlaceLogic.stamp(stage.now(for: d)), id: stage.nextUUID().uuidString, title: lookedTitle)
             truth.novelTouchedBy[novelId, default: []].insert(d)
             truth.chapterTouchedBy[novelId, default: [:]][lookedTitle, default: []].insert(d)
+            let beforeFurthest = list.sorted { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }.lastIndex(where: \.isRead)
             devs[d].enqueue([mark])
             ReadMarks.apply([mark], to: &list)
             devs[d].chapters[novelId] = list
             devs[d].novelPlace[novelId] = next.id
+            checkNovelMarks(list, novelId: novelId, addedReadIdx: list.firstIndex { $0.id == lookedId }, beforeFurthest: beforeFurthest)
             stage.say(d, "reads on into \(next.title) of \(novelId)")
         }
     }
@@ -785,6 +907,7 @@ final class PlacesArea: Area {
         var merged = srvList
         ReadMarks.apply(devs[d].marks(since: ticket), to: &merged)
         devs[d].chapters[novelId] = merged
+        checkNovelMarks(merged, novelId: novelId)
         stage.say(d, "refreshes \(novelId) chapters")
     }
 
@@ -823,20 +946,49 @@ final class PlacesArea: Area {
             }
             let remote = server.locators[bookId]
             let note = devs[d].placeNotes[bookId]
+            let ver = truth.serverPlaceVersion[bookId] ?? 0
+            let owner = truth.serverPlaceOwner[bookId] ?? nil
+            let unheardOther = (owner == 1 - d) && ((truth.deviceHeardVersion[d][bookId] ?? 0) < ver)
+            let matchesUnsure = (truth.unsureSpots[d][bookId] ?? []).contains {
+                $0.resourceId == remote?.resourceId && abs($0.progression - (remote?.progression ?? 0)) < 0.0005
+            }
+            let diffFromOurs = remote.map { spotsDiffer($0, ours) } ?? true
+            let diffFromKnown = remote.flatMap { r in note?.known.map { spotsDiffer(r, $0) } } ?? true
+
             let action = UnsentPlaces.replay(remote: remote, ours: ours, note: note)
+            let noConflict = ((truth.deviceHeardVersion[d][bookId] ?? 0) >= ver) || (owner == d && matchesUnsure)
+            if unheardOther && !matchesUnsure && diffFromOurs && diffFromKnown {
+                stage.check("place.replayLeavesConflict", action == .leave,
+                            "An unsent place never goes over another device's newer place unasked",
+                            expected: "leave", got: "\(action)")
+            } else if noConflict {
+                stage.check("place.replaySendsWithoutConflict", action != .leave,
+                            "An unsent place is sent or dropped when no other device read meanwhile",
+                            expected: "send or drop", got: "leave")
+            }
             switch action {
             case .drop:
                 devs[d].unsentPlaces.drop(bookId)
                 if let remote { devs[d].placeNotes[bookId] = PlaceNote(known: remote, unsure: []) }
+                truth.deviceHeardVersion[d][bookId] = max(truth.deviceHeardVersion[d][bookId] ?? 0, ver)
+                truth.unsureSpots[d][bookId] = []
             case .send:
+                let newVer = (truth.serverPlaceVersion[bookId] ?? 0) + 1
                 if mode == 2 {
                     // Simulate lost answer on replay!
                     _ = server.setLocator(ours, for: bookId, at: stage.serverNow)
+                    truth.serverPlaceVersion[bookId] = newVer
+                    truth.serverPlaceOwner[bookId] = d
+                    truth.unsureSpots[d][bookId, default: []].append((ours.resourceId, ours.progression ?? 0))
                     var updatedNote = note ?? PlaceNote()
                     updatedNote.unsure.append(ours)
                     devs[d].placeNotes[bookId] = updatedNote
                 } else {
                     let saved = server.setLocator(ours, for: bookId, at: stage.serverNow)
+                    truth.serverPlaceVersion[bookId] = newVer
+                    truth.serverPlaceOwner[bookId] = d
+                    truth.deviceHeardVersion[d][bookId] = newVer
+                    truth.unsureSpots[d][bookId] = []
                     devs[d].localPlaces[bookId] = saved
                     devs[d].placeNotes[bookId] = PlaceNote(known: saved, unsure: [])
                     devs[d].unsentPlaces.drop(bookId)
@@ -851,8 +1003,23 @@ final class PlacesArea: Area {
 
         // 2. Drain FinishQueue.
         for (bookId, want) in devs[d].finishQueue.wanted.sorted(by: { $0.key < $1.key }) {
+            if mode == 1 {
+                // Simulate transient failure while draining the finish queue.
+                let err = transientError(choice: stage.ids.roll(10))
+                if FinishQueue.isRefused(err) {
+                    devs[d].finishQueue.sent(bookId, want)
+                }
+                stage.check("finish.keptOnSendError", devs[d].finishQueue.wanted[bookId] == want,
+                            "A finished mark waiting to be sent is kept when sending fails",
+                            expected: "\(want)", got: "\(devs[d].finishQueue.wanted[bookId].map(String.init) ?? "nil")")
+                break
+            }
             if server.setFinished(bookId, want) {
                 devs[d].finishQueue.sent(bookId, want)
+                truth.deviceFinishedWanted[d][bookId] = nil
+                stage.check("finish.clearedOnSend", devs[d].finishQueue.wanted[bookId] == nil,
+                            "A finished mark is removed from the queue once sent",
+                            expected: "nil", got: "\(devs[d].finishQueue.wanted[bookId].map(String.init) ?? "nil")")
             }
         }
         devs[d].shelf = devs[d].finishQueue.applied(to: server.books)
@@ -883,21 +1050,27 @@ final class PlacesArea: Area {
                     var list = srvList
                     ReadMarks.apply(devs[d].outbox.filter { $0.novelId == nid }, to: &list)
                     devs[d].chapters[nid] = list
+                    checkNovelMarks(list, novelId: nid)
                 }
             }
         }
     }
 
     private func openAndAdoptBooks(_ d: Int) {
+        let ver = truth.serverPlaceVersion
         for bookId in bookIDs {
             guard !devs[d].unsentPlaces.ids.contains(bookId), let remote = server.locators[bookId] else { continue }
             let local = devs[d].localPlaces[bookId]
             if let local, PlaceLogic.same(local, remote, near: 0.001) {
                 devs[d].placeNotes[bookId] = PlaceNote(known: remote, unsure: [])
+                truth.deviceHeardVersion[d][bookId] = max(truth.deviceHeardVersion[d][bookId] ?? 0, ver[bookId] ?? 0)
+                truth.unsureSpots[d][bookId] = []
                 continue
             }
             devs[d].localPlaces[bookId] = remote
             devs[d].placeNotes[bookId] = PlaceNote(known: remote, unsure: [])
+            truth.deviceHeardVersion[d][bookId] = max(truth.deviceHeardVersion[d][bookId] ?? 0, ver[bookId] ?? 0)
+            truth.unsureSpots[d][bookId] = []
         }
     }
 
@@ -907,7 +1080,7 @@ final class PlacesArea: Area {
         devs[d].pendingGets = []
         for g in items {
             guard let remote = g.response else { continue }
-            applyRemoteOnOpen(remote, bookId: g.bookId, dev: d, shownFor: 5)
+            applyRemoteOnOpen(remote, bookId: g.bookId, dev: d, shownFor: 5, remoteVersion: g.serverVersion, remoteOwner: g.serverOwner)
         }
     }
 
@@ -923,6 +1096,8 @@ final class PlacesArea: Area {
                     devs[d].localPlaces[s.bookId] = saved
                     devs[d].placeNotes[s.bookId] = PlaceNote(known: saved, unsure: [])
                     devs[d].unsentPlaces.drop(s.bookId)
+                    truth.deviceHeardVersion[d][s.bookId] = s.serverVersion
+                    truth.unsureSpots[d][s.bookId] = []
                 }
             }
         }
@@ -937,6 +1112,7 @@ final class PlacesArea: Area {
             let pendingAfter = devs[d].marks(since: f.ticket)
             ReadMarks.apply(pendingAfter, to: &merged)
             devs[d].chapters[f.novelId] = merged
+            checkNovelMarks(merged, novelId: f.novelId)
         }
     }
 

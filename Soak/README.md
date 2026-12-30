@@ -34,13 +34,14 @@ night. A seed belongs to a build: after a change here or in the app, it can be a
 ## What it plays
 
 - **Places**: two devices reading the same books and novels, offline and online by turns, places kept until
-  sent, server answers late, lost, or twice, clocks a little apart, finish queue, history, and reading on
-  (`UnsentPlaces`, `BookPlace`, `ReadMarks`, `FinishQueue`, `HistoryLogic`, `ReadingOn`).
+  sent, server answers late, lost, or twice, clocks a little apart, finish queue with failed sends, history,
+  and reading on (`UnsentPlaces`, `BookPlace`, `ReadMarks`, `FinishQueue`, `HistoryLogic`, `ReadingOn`).
 - **Saved**: highlights and words added, changed, noted, deleted on two devices, pushes answered partly or not
   at all, pages of news in between, older versions, damaged or unreadable entries, and restarts at any moment
   (`SavedPassages`, `SavedSyncRules`).
 - **Word practice**: days of answers, undo (both unsent and with the server), midnight, other time zones and
-  DST transitions, changed clocks, server restarts/deletions/joins, and state persistence (`WordPractice`).
+  DST transitions, changed clocks, server restarts/deletions/joins, decks arriving while answers wait, and
+  state persistence (`WordPractice`).
 - **Downloads**: failing and retried chapter and picture downloads, kept-next counts, source migrations with
   copy replacements, prologue shifts, disk write failures, and `OfflineStore` restarts (`DownloadRules`,
   `DownloadRetry`, `CopyReplacement`).
