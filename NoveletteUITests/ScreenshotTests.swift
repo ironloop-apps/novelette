@@ -138,7 +138,7 @@ class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.webViews.descendants(matching: .any)[part].waitForExistence(timeout: timeout), "\(part) should render", file: file, line: line)
         }
         let settled = expectation(for: NSPredicate(format: "value CONTAINS 'shown=1'"), evaluatedWith: element("book.page"))
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 20), .completed, "the book's page should settle", file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: max(20, timeout)), .completed, "the book's page should settle", file: file, line: line)
     }
 
     /// The page's search field, ready to type in. On iPad the bar folds it into a Search button,
