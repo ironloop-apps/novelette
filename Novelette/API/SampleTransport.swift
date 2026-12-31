@@ -300,12 +300,15 @@ struct SampleTransport: Transport {
             let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
             return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/content"):
+            // `-bookLinks`: every paragraph goes to the last part.
+            let link = ProcessInfo.processInfo.arguments.contains("-bookLinks")
+                ? ("<a href=\"/api/v1/publications/b-1/resources/res-2\">", "</a>") : ("", "")
             let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
                              "textLength": Sample.paragraphs(i).joined().count,
                              "contentHtml": "<h2>Part \(i + 1)</h2>" + Sample.plate + Sample.paragraphs(i).enumerated()
-                                .map { "<p\($0 == Sample.prose.count * 2 ? " id=\"wall\"" : "")>\($1)</p>" }.joined()] as J,
+                                .map { "<p\($0 == Sample.prose.count * 2 ? " id=\"wall\"" : "")>\(link.0)\($1)\(link.1)</p>" }.joined()] as J,
             ], position: i) }
             return ok(["publicationId": "b-1", "revisionId": "r1", "start": 0, "limit": 32, "items": items, "total": 3])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/progress"):

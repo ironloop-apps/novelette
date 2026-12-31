@@ -5108,6 +5108,8 @@ struct BookWebView: UIViewRepresentable {
         private var placed: Bool { gate.placed }
         var queued: [String] = []
         private var lastHighlightTap = Date.distantPast
+        /// A page tap that still waits must not turn the page a link has just gone to.
+        private var linkFollowed = Date.distantPast
         /// A finger is down on a highlight; its tap belongs to the highlight sheet.
         private var highlightDown = false
         /// A finger came down on a picture; a tap there waits to see whether it is the first of two.
@@ -5433,6 +5435,7 @@ struct BookWebView: UIViewRepresentable {
         }
 
         private func followLink(_ url: URL) {
+            linkFollowed = Date()
             // Resolved links point at /api/v1/publications/{id}/resources/{rid}#fragment.
             let parts = url.path.split(separator: "/")
             let target: String?
@@ -5942,13 +5945,15 @@ struct BookWebView: UIViewRepresentable {
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let picture = Date().timeIntervalSince(pictureTouched) < 0.5
             guard press == .slow, loaded else { return tapped(at: point, in: web, picture: picture) }
+            let ended = Date()
             Task { [weak self, weak web] in
                 // Whatever the hold started reaches the page before the question does.
                 try? await Task.sleep(nanoseconds: 60_000_000)
                 guard let web else { return }
                 let selected = (try? await web.evaluateJavaScript("(() => { const s = getSelection(); return !!s && !s.isCollapsed; })()")) as? Bool
                 guard let self, selected != true, !self.hasSelection, !self.highlightDown,
-                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4 else { return }
+                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4,
+                      self.linkFollowed.timeIntervalSince(ended) < -0.4 else { return }
                 self.tapped(at: point, in: web, picture: picture)
             }
         }

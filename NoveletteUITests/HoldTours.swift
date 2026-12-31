@@ -9,6 +9,30 @@ final class HoldTours: ScreenshotTests {
     func testHeldInABookCurl() { holds("curl", ["-readerTurn", "curl"]) }
     func testHeldInABookInstant() { holds("instant", ["-readerTurn", "none"]) }
 
+    /// A link near the edge is followed, however slow the tap, and the page isn't turned as well.
+    func testLinkNearTheEdge() {
+        executionTimeAllowance = 600
+        var ends: [String] = []
+        for held in [0.05, 0.3, 0.36, 0.42] {
+            launch(["-bookLinks"])
+            wait("library.shelf", 10)
+            app.segmentedControls.buttons["Books"].tap()
+            scrollTo("book.b-1").tap()
+            wait("bookdetail.read").tap()
+            waitForBookPage(timeout: 60)
+            sleep(1)
+            if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
+            let before = page
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.42)).press(forDuration: held)
+            sleep(3)
+            print("LINK \(held): \(before) -> \(page)")
+            XCTAssertNotEqual(page, before, "\(held): the link is followed")
+            ends.append(page)
+            if held != 0.05 { snap("link-\(Int(held * 100))") }
+        }
+        XCTAssertEqual(Set(ends).count, 1, "each ends on the same page: \(ends)")
+    }
+
     private func holds(_ name: String, _ arguments: [String]) {
         executionTimeAllowance = 600
         launch(arguments)

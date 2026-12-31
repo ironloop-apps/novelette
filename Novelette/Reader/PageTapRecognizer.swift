@@ -7,7 +7,7 @@ final class PageTapRecognizer: UITapGestureRecognizer {
     private var began: TimeInterval?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if began == nil { began = touches.map(\.timestamp).min() }
+        if began == nil { began = touches.map(\.timestamp).min(); heldFor = 0 }
         super.touchesBegan(touches, with: event)
     }
 
