@@ -300,9 +300,9 @@ struct SampleTransport: Transport {
             let hits = Sample.novels.filter { term.isEmpty || $0.title.lowercased().contains(term) }
             return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/content"):
-            // `-bookLinks`: every paragraph goes to the last part.
+            // `-bookLinks`: every paragraph goes back to the first part.
             let link = ProcessInfo.processInfo.arguments.contains("-bookLinks")
-                ? ("<a href=\"/api/v1/publications/b-1/resources/res-2\">", "</a>") : ("", "")
+                ? ("<a href=\"/api/v1/publications/b-1/resources/res-0\">", "</a>") : ("", "")
             let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",

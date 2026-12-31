@@ -26,7 +26,7 @@ final class HoldTours: ScreenshotTests {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.42)).press(forDuration: held)
             sleep(3)
             print("LINK \(held): \(before) -> \(page)")
-            XCTAssertNotEqual(page, before, "\(held): the link is followed")
+            XCTAssertTrue(page.hasPrefix("Page 1 "), "\(held): the link is followed, and nothing turned after it: \(page)")
             ends.append(page)
             if held != 0.05 { snap("link-\(Int(held * 100))") }
         }
