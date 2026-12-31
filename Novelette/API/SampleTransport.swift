@@ -301,8 +301,9 @@ struct SampleTransport: Transport {
             return ok(["items": hits.map { Sample.summaryJSON($0) } as [J], "hasNextPage": false])
         case path.hasPrefix("/api/v1/publications/") && path.hasSuffix("/content"):
             // `-bookLinks`: every paragraph goes back to the first part, with no gap between them to hit.
+            // The hidden dot: a link that is the whole of a chapter's first lines is made plain text (BooksView).
             let link = ProcessInfo.processInfo.arguments.contains("-bookLinks")
-                ? ("<a style=\"display:block;padding:1em 0;margin:-1em 0\" href=\"/api/v1/publications/b-1/resources/res-0\">", "</a>") : ("", "")
+                ? ("<a style=\"display:block;padding:1em 0;margin:-1em 0\" href=\"/api/v1/publications/b-1/resources/res-0\">", "</a><span hidden>.</span>") : ("", "")
             let items: [J] = (0..<3).map { i in SampleAI.withRecap([
                 "position": i, "linear": true, "readable": true,
                 "resource": ["id": "res-\(i)", "href": "ch\(i).xhtml", "mediaType": "application/xhtml+xml",
