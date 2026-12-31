@@ -120,7 +120,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
     /// The text's laid-out height, measured when it is set: contentSize can still be zero or
     /// the last chapter's right after a jump.
     private var measuredHeight: CGFloat = 0
-    private let tap = PageTapRecognizer()
+    private let tap = UITapGestureRecognizer()
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         if size.width != view.bounds.width, chapterId != nil { sizeAnchor = keptOnTopLine() ?? topCharacter() }
@@ -423,15 +423,6 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
     }
 
     @objc private func handleTap() {
-        switch PageTap.press(heldFor: tap.heldFor) {
-        case .tap: tapped()
-        // Whether it marked a word is known a moment later.
-        case .slow: DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in self?.tapped() }
-        case .hold: break
-        }
-    }
-
-    private func tapped() {
         if endFind() { return }
         if textView.selectedRange.length > 0 { return }
         // A tap on the page behind an open panel closes the panel, and does nothing else.

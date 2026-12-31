@@ -20,14 +20,6 @@ enum PageTap {
         return Answer(closesCard: true, then: turns && !controls ? zone : nil)
     }
 
-    /// What a finger that came off without moving meant, by how long it was down. A page's text selects the
-    /// word under a finger held for half a second, and says so only later: taken for a tap as well, the
-    /// page turned under the word that had just been marked.
-    enum Press { case tap, slow, hold }
-
-    /// `.slow`: most likely a tap, but the page is asked first whether words are selected now.
-    static func press(heldFor seconds: Double) -> Press { seconds < 0.25 ? .tap : seconds < 0.5 ? .slow : .hold }
-
     /// Whether a tap on a picture waits, to see if it is the first of the two that open it. One that turns
     /// the page doesn't, in the outer quarters: the page would hang under every turn. A full-page picture
     /// opens by two taps nearer its middle, or held.
