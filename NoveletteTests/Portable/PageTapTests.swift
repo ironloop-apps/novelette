@@ -4,6 +4,12 @@ import XCTest
 final class PageTapTests: XCTestCase {
     typealias Answer = PageTap.Answer
 
+    func testAFingerHeldIsNoTap() {
+        for quick in [0, 0.05, 0.2] { XCTAssertEqual(PageTap.press(heldFor: quick), .tap, "\(quick)") }
+        for slow in [0.25, 0.4, 0.49] { XCTAssertEqual(PageTap.press(heldFor: slow), .slow, "\(slow)") }
+        for held in [0.5, 0.55, 2] { XCTAssertEqual(PageTap.press(heldFor: held), .hold, "\(held)") }
+    }
+
     func testATapBesideTheTextTurnsThePageThoughACardShows() {
         XCTAssertEqual(PageTap.answer(.next, card: .opening, controls: false), Answer(closesCard: true, then: .next))
         XCTAssertEqual(PageTap.answer(.previous, card: .opening, controls: false), Answer(closesCard: true, then: .previous))

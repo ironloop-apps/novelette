@@ -5052,7 +5052,7 @@ struct BookWebView: UIViewRepresentable {
             guard let web, web.window != nil else { return }
             web.becomeFirstResponder()
         }
-        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
+        let tap = PageTapRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = coordinator
         web.pageTap = tap
         coordinator.web = web
@@ -5930,9 +5930,10 @@ struct BookWebView: UIViewRepresentable {
         /// For the tours: how many taps came through.
         private var taps = 0
 
-        @objc func tapped(_ tap: UITapGestureRecognizer) {
+        @objc func tapped(_ tap: PageTapRecognizer) {
             taps += 1
-            guard let web, !highlightDown, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
+            let press = PageTap.press(heldFor: tap.heldFor)
+            guard press != .hold, let web, !highlightDown, Date().timeIntervalSince(lastHighlightTap) > 0.4 else { return }
             // A tap with a selection only clears it (WebKit does that); the selection report can
             // land just before or after this tap, so a just-cleared selection counts too.
             if hasSelection || Date().timeIntervalSince(selectionClearedAt) < 0.35 { return }
@@ -5940,10 +5941,23 @@ struct BookWebView: UIViewRepresentable {
             let p = tap.location(in: web)
             let point = CGPoint(x: p.x / max(web.bounds.width, 1), y: p.y / max(web.bounds.height, 1))
             let picture = Date().timeIntervalSince(pictureTouched) < 0.5
+            guard press == .slow, loaded else { return tapped(at: point, in: web, picture: picture) }
+            Task { [weak self, weak web] in
+                // Whatever the hold started reaches the page before the question does.
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard let web else { return }
+                let selected = (try? await web.evaluateJavaScript("(() => { const s = getSelection(); return !!s && !s.isCollapsed; })()")) as? Bool
+                guard let self, selected != true, !self.hasSelection, !self.highlightDown,
+                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4 else { return }
+                self.tapped(at: point, in: web, picture: picture)
+            }
+        }
+
+        private func tapped(at point: CGPoint, in web: WKWebView, picture: Bool) {
             guard model.hasNotes, loaded else { return tapped(at: point, picture: picture) }
             // The page tells of a finger on a mark by itself, but a busy page only after the tap has
             // turned it. Asked, it answers in a moment.
-            web.evaluateJavaScript("noteAt(\(p.x), \(p.y))") { [weak self] hit, _ in
+            web.evaluateJavaScript("noteAt(\(point.x * web.bounds.width), \(point.y * web.bounds.height))") { [weak self] hit, _ in
                 if (hit as? Bool) != true { self?.tapped(at: point, picture: picture) }
             }
         }

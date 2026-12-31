@@ -1,0 +1,41 @@
+import XCTest
+
+/// A word held for shorter and longer: the page turns, or the word is marked, never both.
+final class HoldTours: ScreenshotTests {
+    private var page: String { element("book.page").label }
+    private var define: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Define")).firstMatch }
+
+    func testHeldInABookSlide() { holds("slide", []) }
+    func testHeldInABookCurl() { holds("curl", ["-readerTurn", "curl"]) }
+    func testHeldInABookInstant() { holds("instant", ["-readerTurn", "none"]) }
+
+    private func holds(_ name: String, _ arguments: [String]) {
+        executionTimeAllowance = 600
+        launch(arguments)
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        sleep(1)
+        if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
+        var wrong: [String] = [], marked = 0
+        // There and back, so that the book never ends.
+        for (i, held) in [0.05, 0.3, 0.35, 0.4, 0.45, 0.48, 0.5, 0.52, 0.55, 0.6, 0.65, 0.7, 0.8, 1.2].enumerated() {
+            let before = page
+            app.coordinate(withNormalizedOffset: CGVector(dx: i % 2 == 0 ? 0.85 : 0.12, dy: 0.42)).press(forDuration: held)
+            usleep(1_300_000)
+            let turned = page != before, chosen = define.exists
+            print("HOLD \(name) \(held): turned=\(turned) marked=\(chosen) \(before) -> \(page)")
+            if turned && chosen { wrong.append("\(held): turned and marked") }
+            if held < 0.1 && !turned { wrong.append("\(held): a tap turns the page") }
+            if held >= 0.55 && turned { wrong.append("\(held): held, and the page turned") }
+            if turned && held > 0.4 || held == 0.7 { snap("hold-\(name)-\(Int(held * 100))") }
+            if chosen { marked += 1 }
+            // A tap with words marked only clears them.
+            if !turned { tapAt(0.5, 0.42); usleep(900_000); if element("book.close").exists { tapAt(0.5, 0.42); usleep(900_000) } }
+        }
+        XCTAssertGreaterThan(marked, 1, "holding marks a word")
+        XCTAssertEqual(wrong, [])
+    }
+}
