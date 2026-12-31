@@ -532,7 +532,10 @@ final class PlacesArea: Area {
         stage.check("place.unsentAdded", devs[d].unsentPlaces.ids.contains(bookId),
                     "Saving a reading place keeps it in unsent places until sent",
                     expected: "\(bookId) in unsentPlaces", got: "missing")
-        truth.bookTouchedBy[bookId, default: []].insert(d)
+        // Only rivals when neither had heard of the other's place: a book read on both in turn has one last place.
+        let unheard = devs[1 - d].unsentPlaces.ids.contains(bookId)
+            || (truth.deviceHeardVersion[d][bookId] ?? 0) < (truth.serverPlaceVersion[bookId] ?? 0)
+        truth.bookTouchedBy[bookId] = unheard ? (truth.bookTouchedBy[bookId] ?? []).union([d]) : [d]
         truth.bookLastReadBy[bookId] = loc
 
         // Check shelf immediately reflects local unsent place when server is older.
@@ -761,10 +764,21 @@ final class PlacesArea: Area {
         return errs[choice % errs.count]
     }
 
+    /// Marks of both devices that all arrived, and that this one shows, are no rivals of the next ones.
+    private func forgetSettledRivals(_ novelId: String, dev d: Int) {
+        guard !devs.contains(where: { $0.outbox.contains { $0.novelId == novelId } }),
+              devs[d].chapters[novelId]?.map(\.isRead) == server.novels[novelId]?.map(\.isRead) else { return }
+        truth.novelTouchedBy[novelId] = []
+        truth.novelWholeTouchedBy[novelId] = []
+        truth.chapterTouchedBy[novelId] = [:]
+    }
+
     private func finishBook(dev d: Int, bookId: String, choice: Int) {
         let want = choice != 1
         stage.say(d, "marks \(bookId) \(want ? "finished" : "unfinished")")
-        truth.finishTouchedBy[bookId, default: []].insert(d)
+        let unheard = devs[1 - d].finishQueue.wanted[bookId] != nil
+            || devs[d].shelf.first { $0.id == bookId }?.finished != server.book(bookId)?.finished
+        truth.finishTouchedBy[bookId] = unheard ? (truth.finishTouchedBy[bookId] ?? []).union([d]) : [d]
         truth.expectedFinished[bookId] = want
         truth.deviceFinishedWanted[d][bookId] = want
 
@@ -819,6 +833,7 @@ final class PlacesArea: Area {
             marks = [ReadMark(chapterId: ch.id, read: read, novelId: novelId, at: PlaceLogic.stamp(stage.now(for: d)), id: stage.nextUUID().uuidString, title: ch.title)]
             stage.say(d, "marks \(ch.title) of \(novelId) \(read ? "read" : "unread")")
         }
+        forgetSettledRivals(novelId, dev: d)
         truth.novelTouchedBy[novelId, default: []].insert(d)
         if marks.contains(where: { $0.chapterId == nil }) {
             truth.novelWholeTouchedBy[novelId, default: []].insert(d)
@@ -884,7 +899,8 @@ final class PlacesArea: Area {
             // Reading on into next marks `lookedId` read and moves place to `next`.
             let lookedTitle = list.first { $0.id == lookedId }?.title ?? lookedId
             let mark = ReadMark(chapterId: lookedId, read: true, novelId: novelId, at: PlaceLogic.stamp(stage.now(for: d)), id: stage.nextUUID().uuidString, title: lookedTitle)
-            truth.novelTouchedBy[novelId, default: []].insert(d)
+            forgetSettledRivals(novelId, dev: d)
+        truth.novelTouchedBy[novelId, default: []].insert(d)
             truth.chapterTouchedBy[novelId, default: [:]][lookedTitle, default: []].insert(d)
             let beforeFurthest = list.sorted { ($0.chapterIndex ?? Int($0.number)) < ($1.chapterIndex ?? Int($1.number)) }.lastIndex(where: \.isRead)
             devs[d].enqueue([mark])
