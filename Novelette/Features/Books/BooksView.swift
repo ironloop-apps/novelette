@@ -5952,8 +5952,7 @@ struct BookWebView: UIViewRepresentable {
                 guard let web else { return }
                 let selected = (try? await web.evaluateJavaScript("(() => { const s = getSelection(); return !!s && !s.isCollapsed; })()")) as? Bool
                 guard let self, selected != true, !self.hasSelection, !self.highlightDown,
-                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4,
-                      self.linkFollowed.timeIntervalSince(ended) < -0.4 else { return }
+                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4 else { return }
                 self.tapped(at: point, in: web, picture: picture)
             }
         }
