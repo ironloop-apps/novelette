@@ -638,7 +638,7 @@ final class BookAITours: ScreenshotTests {
         // test runner, though nothing on screen moved.
         wait("discover.filter").tap()
         app.buttons["All Sources"].tap()
-        openSearch("Title or Author").typeText("Lune")
+        openSearch("Title, Author, or What It's About").typeText("Lune")
         XCTAssertTrue(wait("discover.row.105").exists, "search finds a book by its author")
         XCTAssertFalse(element("discover.row.101").exists, "and narrows the list")
         snap("x-19b-discover-search")
