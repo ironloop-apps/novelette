@@ -23,7 +23,8 @@ final class HoldTours: ScreenshotTests {
             sleep(1)
             if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
             let before = page
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.42)).press(forDuration: held)
+            // Where a tap turns the page, but still on the words: an iPad's margins are wider.
+            app.coordinate(withNormalizedOffset: CGVector(dx: UIDevice.current.userInterfaceIdiom == .pad ? 0.78 : 0.85, dy: 0.42)).press(forDuration: held)
             sleep(3)
             print("LINK \(held): \(before) -> \(page)")
             XCTAssertTrue(page.hasPrefix("Page 1 "), "\(held): the link is followed, and nothing turned after it: \(page)")

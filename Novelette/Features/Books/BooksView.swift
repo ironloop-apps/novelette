@@ -3468,7 +3468,7 @@ enum BookHTML {
           });
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
-        // and about a finger on a highlight or a link (its tap must not also turn the page).
+        // and about a finger on a highlight (its tap must not also turn the page).
         let lastSel = false, lastSelText = '';
         document.addEventListener('selectionchange', () => {
           const s = window.getSelection(), on = !!(s && !s.isCollapsed);
@@ -3477,7 +3477,7 @@ enum BookHTML {
         });
         let hlDown = false;
         document.addEventListener('touchstart', (e) => {
-          hlDown = !!(e.touches.length === 1 && e.target.closest && e.target.closest('mark.nv-hl, .nv-note, a[href]'));
+          hlDown = !!(e.touches.length === 1 && e.target.closest && e.target.closest('mark.nv-hl, .nv-note'));
           if (hlDown) post({ type: 'highlightTouch', down: true });
         }, { passive: true, capture: true });
         const hlUp = () => { if (hlDown) { hlDown = false; post({ type: 'highlightTouch', down: false }); } };
