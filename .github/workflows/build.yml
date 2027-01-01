@@ -42,7 +42,7 @@ jobs:
   build:
     needs: number
     runs-on: xcode-27
-    timeout-minutes: ${{ github.ref == 'refs/heads/main' && 30 || 270 }}
+    timeout-minutes: ${{ inputs.tours && 270 || 30 }}
     env:
       BUILD_NUMBER: ${{ needs.number.outputs.build }}
     steps:
@@ -87,15 +87,15 @@ jobs:
           path: build/Novelette.ipa
           retention-days: 7
 
-      # Off main nothing is released, so the tours follow on the machine already held.
+      # Only some tours: they follow on the machine already held.
       - name: UI tours
-        if: github.ref != 'refs/heads/main'
+        if: inputs.tours
         env:
           TOURS: ${{ inputs.tours }}
         run: scripts/ui-tours.sh "$BUILD_NUMBER"
 
       - uses: actions/upload-artifact@v4
-        if: always() && github.ref != 'refs/heads/main'
+        if: always() && inputs.tours
         with:
           name: screenshots-${{ github.run_number }}
           path: |
@@ -103,12 +103,17 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # On main the tours run after the build, so they never hold up the release. All of them share one
-  # machine: GitHub hands out macOS machines slowly, and a job left waiting is dropped after
-  # 15 minutes.
+  # All the tours, after the build, so on main they never hold up the release. On one machine they
+  # need more than the six hours a job may take, so four share them (scripts/ui-tours.sh deals them
+  # out). GitHub hands out macOS machines slowly and drops a job left waiting for 15 minutes: run
+  # only that part again.
   ui:
     needs: [number, build]
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !inputs.tours }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: xcode-27
     timeout-minutes: 240
     env:
@@ -128,12 +133,14 @@ jobs:
           xcodegen generate
 
       - name: UI tours
+        env:
+          PART: ${{ matrix.part }}/4
         run: scripts/ui-tours.sh "$BUILD_NUMBER"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots-${{ github.run_number }}
+          name: screenshots-${{ github.run_number }}-${{ matrix.part }}
           path: |
             build/tours
           retention-days: 14

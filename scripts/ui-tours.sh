@@ -6,6 +6,26 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 BUILD_NUMBER=$1
 TOURS="${TOURS:-iphone:HoldTours ipad:HoldTours iphone:ReaderCloseTours ipad:ReaderCloseTours ipad:SheetTours ipad:PadLayoutTours ipad11:PadLayoutTours ipad11:ReturnTours iphone:ReturnTours iphone:ListTours ipad:ListTours iphone:PeopleTours ipad:PeopleTours iphone:MomentTours ipad:MomentTours iphone:BookAIFeatureTours ipad:BookAIFeatureTours iphone:BookToolTours ipad:BookToolTours iphone:NotebookTours ipad:NotebookTours iphone:NovelEveningTours ipad:NovelEveningTours iphone:NovelDailyTours ipad:NovelDailyTours iphone:BookAITours iphone:ReaderTours iphone:LibraryTours iphone:NovelTours iphone:AppTours}"
+# PART=2/4: the second of four machines. The longest tours are dealt first, each to the machine with
+# the least to do so far. Minutes as measured on 1 January 2027; one not listed counts as 20.
+if [ -n "${PART:-}" ]; then
+  TOURS=$(python3 - "$PART" $TOURS <<'PY'
+import sys
+part, of = map(int, sys.argv[1].split("/"))
+took = {"PeopleTours": 58, "BookToolTours": 28, "MomentTours": 26, "BookAITours": 24, "BookAIFeatureTours": 18,
+        "NovelDailyTours": 19, "ReaderTours": 18, "LibraryTours": 16, "NotebookTours": 11, "NovelEveningTours": 10,
+        "ListTours": 7, "AppTours": 7, "NovelTours": 6}
+loads = [[0, []] for _ in range(of)]
+for tour in sorted(sys.argv[2:], key=lambda t: -took.get(t.split(":")[1], 20)):
+    least = min(loads, key=lambda l: l[0])
+    least[0] += took.get(tour.split(":")[1], 20)
+    least[1].append(tour)
+# iPhone first, then the iPads: changing the simulator costs a start.
+print(*sorted(loads[part - 1][1], key=lambda t: t.split(":")[0] != "iphone"))
+PY
+  ) || exit 1
+  echo "part $PART: $TOURS"
+fi
 DD="$PWD/build/tours-dd"
 mkdir -p build/tours
 
