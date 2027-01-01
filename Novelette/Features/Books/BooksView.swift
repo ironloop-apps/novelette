@@ -3469,9 +3469,21 @@ enum BookHTML {
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
         // and about a finger on a highlight (its tap must not also turn the page).
-        let lastSel = false, lastSelText = '';
+        let lastSel = false, lastSelText = '', finger = 0, fingers = 0;
+        for (const t of ['touchstart', 'touchend', 'touchcancel']) {
+          document.addEventListener(t, e => { fingers = e.touches.length; finger = Date.now(); }, { passive: true, capture: true });
+        }
+        // Held under the last line, WebKit marks the nearest words, which can be on another page: the
+        // menu came up with nothing marked on this one.
+        const markedElsewhere = s => {
+          if (!fingers && Date.now() - finger > 400) return false;
+          const seen = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 0);
+          return seen.length > 0 && seen.every(r => r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight);
+        };
         document.addEventListener('selectionchange', () => {
-          const s = window.getSelection(), on = !!(s && !s.isCollapsed);
+          const s = window.getSelection();
+          if (!lastSel && s && s.rangeCount && !s.isCollapsed && markedElsewhere(s)) { s.removeAllRanges(); return; }
+          const on = !!(s && !s.isCollapsed);
           const text = on ? s.toString().slice(0, 120) : '';
           if (on !== lastSel || text !== lastSelText) { lastSel = on; lastSelText = text; post({ type: 'selection', active: on, text }); }
         });

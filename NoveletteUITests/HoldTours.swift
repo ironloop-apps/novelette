@@ -34,6 +34,31 @@ final class HoldTours: ScreenshotTests {
         XCTAssertEqual(Set(ends).count, 1, "each ends on the same page: \(ends)")
     }
 
+    /// Held where nothing is written, no menu comes up with nothing marked.
+    func testHoldingEmptySpace() {
+        launch([])
+        wait("library.shelf", 10)
+        app.segmentedControls.buttons["Books"].tap()
+        scrollTo("book.b-1").tap()
+        wait("bookdetail.read").tap()
+        waitForBookPage(timeout: 60)
+        sleep(1)
+        if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
+        // The last page of the part: a few lines, and nothing under them.
+        for _ in 0..<12 where !page.isEmpty {
+            let parts = page.split(separator: " ")
+            guard parts.count >= 4, parts[1] != parts[3] else { break }
+            tapAt(0.92, 0.5)
+            sleep(1)
+        }
+        for held in [0.7, 1.2] {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: held)
+            usleep(1_300_000)
+            snap("hold-empty-\(Int(held * 10))")
+            XCTAssertFalse(define.exists, "\(held): a menu for words that can't be seen")
+        }
+    }
+
     private func holds(_ name: String, _ arguments: [String]) {
         executionTimeAllowance = 600
         launch(arguments)
