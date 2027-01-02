@@ -3473,12 +3473,13 @@ enum BookHTML {
         for (const t of ['touchstart', 'touchend', 'touchcancel']) {
           document.addEventListener(t, e => { fingers = e.touches.length; finger = Date.now(); }, { passive: true, capture: true });
         }
-        // Held under the last line, WebKit marks the nearest words, which can be on another page: the
-        // menu came up with nothing marked on this one.
+        // Held under the last line, WebKit marks the nearest words, which can be on another page, or
+        // nothing but a gap: the menu came up with nothing marked on this one.
         const markedElsewhere = s => {
           if (!fingers && Date.now() - finger > 400) return false;
-          const seen = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 0);
-          return seen.length > 0 && seen.every(r => r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight);
+          if (!s.toString().trim()) return true;
+          return ![...s.getRangeAt(0).getClientRects()].some(r => r.width > 0 && r.height > 0
+            && r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight);
         };
         document.addEventListener('selectionchange', () => {
           const s = window.getSelection();

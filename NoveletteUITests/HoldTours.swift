@@ -55,7 +55,11 @@ final class HoldTours: ScreenshotTests {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: held)
             usleep(1_300_000)
             snap("hold-empty-\(Int(held * 10))")
-            XCTAssertFalse(define.exists, "\(held): a menu for words that can't be seen")
+            guard define.exists else { continue }
+            define.tap()
+            sleep(2)
+            snap("hold-empty-\(Int(held * 10))-word")
+            return XCTFail("\(held): a menu for words that can't be seen")
         }
     }
 
