@@ -84,8 +84,8 @@ final class HoldTours: ScreenshotTests {
             let at = page.split(separator: " ")
             if at.count >= 4, at[1] == at[3] { tapAt(0.08, 0.5); sleep(1) }
             let before = page
-            // On the words, which leave wide margins on the iPad.
-            let right = pad ? 0.72 : 0.85, left = pad ? 0.25 : 0.12
+            // On the words (wide margins on the iPad) and outside the middle, where a tap shows the bars.
+            let right = pad ? 0.78 : 0.85, left = pad ? 0.22 : 0.12
             app.coordinate(withNormalizedOffset: CGVector(dx: i % 2 == 0 ? right : left, dy: 0.42)).press(forDuration: held)
             usleep(1_300_000)
             let turned = page != before, chosen = define.exists
