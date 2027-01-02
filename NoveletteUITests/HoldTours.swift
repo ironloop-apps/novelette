@@ -77,10 +77,16 @@ final class HoldTours: ScreenshotTests {
         sleep(1)
         if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
         var wrong: [String] = [], marked = 0
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
         // There and back, so that the book never ends.
         for (i, held) in [0.05, 0.3, 0.35, 0.4, 0.45, 0.48, 0.5, 0.52, 0.55, 0.6, 0.65, 0.7, 0.8, 1.2].enumerated() {
+            // The last page of a part is a few lines: held under them, no word is touched.
+            let at = page.split(separator: " ")
+            if at.count >= 4, at[1] == at[3] { tapAt(0.08, 0.5); sleep(1) }
             let before = page
-            app.coordinate(withNormalizedOffset: CGVector(dx: i % 2 == 0 ? 0.85 : 0.12, dy: 0.42)).press(forDuration: held)
+            // On the words, which leave wide margins on the iPad.
+            let right = pad ? 0.72 : 0.85, left = pad ? 0.25 : 0.12
+            app.coordinate(withNormalizedOffset: CGVector(dx: i % 2 == 0 ? right : left, dy: 0.42)).press(forDuration: held)
             usleep(1_300_000)
             let turned = page != before, chosen = define.exists
             print("HOLD \(name) \(held): turned=\(turned) marked=\(chosen) \(before) -> \(page)")
