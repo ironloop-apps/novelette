@@ -5974,8 +5974,10 @@ struct BookWebView: UIViewRepresentable {
                 try? await Task.sleep(nanoseconds: 60_000_000)
                 guard let web else { return }
                 let selected = (try? await web.evaluateJavaScript("(() => { const s = getSelection(); return !!s && !s.isCollapsed; })()")) as? Bool
+                // A picture may have opened meanwhile, from this very tap: the page under it stays.
                 guard let self, selected != true, !self.hasSelection, !self.highlightDown,
-                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4 else { return }
+                      Date().timeIntervalSince(self.lastHighlightTap) > 0.4,
+                      self.model.picture == nil, Date().timeIntervalSince(self.pictureOpened) > 0.6 else { return }
                 self.tapped(at: point, in: web, picture: picture)
             }
         }
