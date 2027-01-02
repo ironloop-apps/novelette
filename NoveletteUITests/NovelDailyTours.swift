@@ -495,12 +495,7 @@ final class NovelDailyTours: ScreenshotTests {
         app.typeText("burn only what")
         sleep(2)
         let next = element("reader.nextAtEnd")
-        // The keyboard covers the chapter's end: put away, with the bar still open.
-        for key in ["Hide keyboard", "Dismiss"] where app.keyboards.buttons[key].exists {
-            app.keyboards.buttons[key].tap()
-            break
-        }
-        sleep(1)
+        // The bar and its keyboard stay open: the chapter's end scrolls up above them.
         for _ in 0..<40 where !(next.exists && next.isHittable) {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
                 .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)), withVelocity: .fast, thenHoldForDuration: 0)

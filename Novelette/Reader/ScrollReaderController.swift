@@ -57,6 +57,25 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         anchorProbe.accessibilityIdentifier = "reader.anchor"
         anchorProbe.isUserInteractionEnabled = false
         view.addSubview(anchorProbe)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    /// With the Find bar open the keyboard lies over the page: the chapter's last lines and
+    /// the way on to the next one scroll up above it.
+    @objc private func keyboardMoves(_ note: Notification) {
+        var covered: CGFloat = 0
+        if note.name != UIResponder.keyboardWillHideNotification, let window = view.window,
+           let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+            let keyboard = view.convert(window.convert(frame, from: window.screen.coordinateSpace), from: window)
+            // Only one that sits at the bottom; a floating one can be moved out of the way.
+            if keyboard.maxY >= view.bounds.maxY - 1, keyboard.width >= view.bounds.width - 1 { covered = max(view.bounds.maxY - keyboard.minY, 0) }
+        }
+        guard covered != textView.contentInset.bottom else { return }
+        textView.contentInset.bottom = covered
+        textView.verticalScrollIndicatorInsets.bottom = covered
+        let furthest = max(textView.contentSize.height - textView.bounds.height + covered, 0)
+        if textView.contentOffset.y > furthest { textView.setContentOffset(CGPoint(x: 0, y: furthest), animated: false) }
     }
 
     // MARK: On to the next chapter
@@ -289,7 +308,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
         guard chapterId != nil else { return }
         let height = measuredHeight > 0 ? measuredHeight : textView.contentSize.height
         let from = keyTarget ?? textView.contentOffset.y
-        let y = min(max(from + (forward ? distance : -distance), 0), max(height - textView.bounds.height, 0))
+        let y = min(max(from + (forward ? distance : -distance), 0), max(height - textView.bounds.height + textView.contentInset.bottom, 0))
         // At the end: the controls, with Next, as pulling past it shows them.
         guard abs(y - textView.contentOffset.y) > 0.5 else { if forward { model.chromeVisible = true }; return }
         kept = nil
@@ -322,7 +341,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         // Pulling well past the end reveals the chrome with the Next button.
-        let overscroll = scrollView.contentOffset.y - (scrollView.contentSize.height - scrollView.bounds.height)
+        let overscroll = scrollView.contentOffset.y - (scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
         if overscroll > 60 { model.chromeVisible = true }
     }
 
