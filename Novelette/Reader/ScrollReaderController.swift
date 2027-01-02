@@ -385,13 +385,15 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     /// The words found that are being shown, and the mark over them, which scrolls with the text.
     private var found: NSRange?
+    /// The chapter they are in: gone on to another with the Find bar open, its text may be shorter.
+    private var foundIn: String?
     private let foundMark = CAShapeLayer()
 
     override var findable: (chapter: String, text: NSString)? { chapterId.map { ($0, textView.textStorage.string as NSString) } }
     override var firstShown: Int { topCharacter() ?? 0 }
 
     override func show(found range: NSRange?) {
-        found = range
+        (found, foundIn) = (range, chapterId)
         markFound()
         guard let range, let box = box(of: range),
               box.minY < textView.textContainerInset.top || box.maxY > view.bounds.height - 120 else { return }
@@ -407,7 +409,7 @@ final class ScrollReaderController: ReaderKeyController, UITextViewDelegate, UIG
 
     private func markFound() {
         let path = UIBezierPath()
-        if let found {
+        if let found, foundIn == chapterId, NSMaxRange(found) <= textView.textStorage.length {
             let layout = textView.layoutManager
             let inset = textView.textContainerInset
             layout.enumerateEnclosingRects(forGlyphRange: layout.glyphRange(forCharacterRange: found, actualCharacterRange: nil),

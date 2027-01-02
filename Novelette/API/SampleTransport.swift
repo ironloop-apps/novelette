@@ -632,7 +632,9 @@ enum Sample {
         if ProcessInfo.processInfo.arguments.contains("-chapterPicture") {
             add("p", "", html: "<img src=\"https://img.example.invalid/chart-\(number).png\" alt=\"A chart\">")
         }
-        for round in 0..<4 {
+        // `-shortNext`: the chapter after the one being read is much shorter.
+        let rounds = number == 4 && ProcessInfo.processInfo.arguments.contains("-shortNext") ? 1 : 4
+        for round in 0..<rounds {
             for (i, p) in prose.enumerated() {
                 if round == 0 && i == 2 {
                     add("p", "It was, she thought, entirely too warm for a map.",

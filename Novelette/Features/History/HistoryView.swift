@@ -271,7 +271,11 @@ struct HistoryView: View {
     }
 
     private func dayLabel(_ day: String) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        // The server's day, whatever calendar the phone is set to.
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
         guard let date = f.date(from: day) else { return day }
         return WireDate.dayLabel(date)
     }

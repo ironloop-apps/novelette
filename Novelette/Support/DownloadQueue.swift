@@ -156,6 +156,8 @@ final class DownloadQueue {
     @ObservationIgnored private var persisting = false
 
     private func restore() {
+        // Before anything is added to it: a background slice never goes through `resume`.
+        if pictureless.isEmpty { pictureless = store.read([String].self, key: "download-pictures") ?? [] }
         guard queue.isEmpty, active == nil, worker == nil else { return }
         if failed.isEmpty { failed = (store.read([Job].self, key: "download-failed") ?? []).filter { !downloaded.contains($0.id) } }
         guard let saved = store.read([Job].self, key: "download-queue"), !saved.isEmpty else { return }
@@ -169,7 +171,6 @@ final class DownloadQueue {
         waiting = false
         storageFull = false
         start()
-        if pictureless.isEmpty { pictureless = store.read([String].self, key: "download-pictures") ?? [] }
         fetchPictures()
         // Pictures that came while the chapter was read, or the app was stopped in between.
         for id in store.awaitedCopies().keys where downloaded.contains(id) { replaceOld(with: id) }
@@ -200,6 +201,8 @@ final class DownloadQueue {
         restore()
         guard worker == nil, active == nil, !draining else { return 0 }
         draining = true
+        // Those of earlier chapters too.
+        fetchPictures()
         var done = 0
         while done < limit, !queue.isEmpty, !Task.isCancelled {
             guard await fetchNext() == .saved else { break }

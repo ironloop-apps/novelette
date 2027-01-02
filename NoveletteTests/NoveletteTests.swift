@@ -379,3 +379,40 @@ final class DownloadQueueTests: XCTestCase {
         queue.cancelAll()
     }
 }
+
+extension DownloadQueueTests {
+    func testBackgroundDrainKeepsPendingPicturesFromEarlierChapters() async {
+        final class OfflinePictures: Transport, @unchecked Sendable {
+            let inner: ChapterTransport
+            var failPictures = true
+            init(_ inner: ChapterTransport) { self.inner = inner }
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                if failPictures, request.url!.lastPathComponent == "pic-1" {
+                    throw URLError(.notConnectedToInternet)
+                }
+                return try await inner.send(request)
+            }
+        }
+
+        let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let inner = ChapterTransport()
+        inner.pictures = ["c1": ["https://sample.example/pic-1"], "c2": ["https://sample.example/pic-2"]]
+        let transport = OfflinePictures(inner)
+        let api = APIClient(transport: transport, credentials: Credentials(baseURL: "https://sample.example", apiKey: "k"))
+
+        store.write([DownloadQueue.Job(id: "c1", novelId: "n1", title: "One")], key: "download-queue")
+        let first = DownloadQueue(store: store)
+        first.api = api
+        _ = await first.drain(limit: 1)
+        XCTAssertEqual(store.read([String].self, key: "download-pictures"), ["c1"])
+
+        transport.failPictures = false
+        store.write([DownloadQueue.Job(id: "c2", novelId: "n1", title: "Two")], key: "download-queue")
+        let background = DownloadQueue(store: store)
+        background.api = api
+        _ = await background.drain(limit: 1)
+
+        XCTAssertTrue(store.hasPicture("https://sample.example/pic-1", novel: "n1"))
+        XCTAssertTrue(store.hasPicture("https://sample.example/pic-2", novel: "n1"))
+    }
+}

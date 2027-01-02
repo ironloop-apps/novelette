@@ -661,12 +661,14 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     /// The words found that are being shown.
     private var found: NSRange?
+    /// The chapter they are in: turned on to another with the Find bar open, its text may be shorter.
+    private var foundIn: String?
 
     override var findable: (chapter: String, text: NSString)? { visible.map { ($0.chapterId, $0.layout.storage.string as NSString) } }
     override var firstShown: Int { visible.map { $0.layout.startOffset(ofPage: $0.page) } ?? 0 }
 
     override func show(found range: NSRange?) {
-        found = range
+        (found, foundIn) = (range, visible?.chapterId)
         if let range, let visible, !isTurning {
             let page = visible.layout.page(containing: range.location)
             if page < visible.page || page > visible.lastPage {
@@ -680,7 +682,7 @@ final class PagedReaderController: ReaderKeyController, UIPageViewControllerData
 
     private func markFound() {
         guard picked == nil else { return }
-        for case let page as PageTextView in visible?.view.subviews ?? [] { page.marked = found }
+        for case let page as PageTextView in visible?.view.subviews ?? [] { page.marked = foundIn == visible?.chapterId ? found : nil }
     }
 
     override var dragOwner: ReaderSwipeClose.Owner { picked == nil ? .nobody : .words }

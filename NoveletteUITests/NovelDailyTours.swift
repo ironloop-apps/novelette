@@ -481,6 +481,32 @@ final class NovelDailyTours: ScreenshotTests {
         }
     }
 
+    /// On to the next chapter with the Find bar open: the last one's words are not looked for in it.
+    func testFindLeftOpenIntoTheNextChapter() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "keyboards are for the iPad")
+        launch(["-readerMode", "scroll", "-shortNext"])
+        openFirstNovel()
+        wait("novel.read").tap()
+        let text = wait("reader.scroll")
+        sleep(2)
+        if element("reader.close").exists { tapAt(0.5, 0.3); sleep(1) }
+        pressFind { app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists }
+        sleep(1)
+        app.typeText("burn only what")
+        sleep(2)
+        let next = element("reader.nextAtEnd")
+        for _ in 0..<30 where !(next.exists && next.isHittable) { text.swipeUp(velocity: .fast) }
+        XCTAssertTrue(waitHittable(next, 4), "the chapter ends at a button for the next")
+        next.tap()
+        // The first tap may only put the bar away.
+        sleep(2)
+        if next.exists && next.isHittable { next.tap() }
+        let loaded = expectation(for: NSPredicate(format: "value CONTAINS 'Chapter 4'"), evaluatedWith: text)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed, "the next chapter is there")
+        XCTAssertEqual(app.state, .runningForeground)
+        snap("day-22-find-next-chapter")
+    }
+
     /// The controls from the keyboard, and the search of the page on show.
     func testKeysReachEverything() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "keyboards are for the iPad")
