@@ -78,11 +78,12 @@ final class HoldTours: ScreenshotTests {
         if element("book.close").exists { tapAt(0.5, 0.5); sleep(1) }
         var wrong: [String] = [], marked = 0
         let pad = UIDevice.current.userInterfaceIdiom == .pad
-        // There and back, so that the book never ends.
+        let start = page, parts = start.split(separator: " ")
+        XCTAssertTrue(parts.count >= 4 && parts[1] != parts[3], "a page full of words: \(start)")
         for (i, held) in [0.05, 0.3, 0.35, 0.4, 0.45, 0.48, 0.5, 0.52, 0.55, 0.6, 0.65, 0.7, 0.8, 1.2].enumerated() {
-            // The last page of a part is a few lines: held under them, no word is touched.
-            let at = page.split(separator: " ")
-            if at.count >= 4, at[1] == at[3] { tapAt(0.08, 0.5); sleep(1) }
+            // Both sides turn forward: always back to the full page, as under the last lines no word is touched.
+            for _ in 0..<3 where page != start { swipeBack() }
+            XCTAssertEqual(page, start, "\(held): held on the full page")
             let before = page
             // On the words (wide margins on the iPad) and outside the middle, where a tap shows the bars.
             let right = pad ? 0.78 : 0.85, left = pad ? 0.22 : 0.12
@@ -100,5 +101,11 @@ final class HoldTours: ScreenshotTests {
         }
         XCTAssertGreaterThan(marked, 1, "holding marks a word")
         XCTAssertEqual(wrong, [])
+    }
+
+    private func swipeBack() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4)))
+        usleep(1_300_000)
     }
 }
