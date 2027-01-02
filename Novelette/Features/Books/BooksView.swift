@@ -3525,8 +3525,7 @@ enum BookHTML {
         document.addEventListener('selectstart', e => { if (onPicture) e.preventDefault(); });
         const letPictureGo = () => { clearTimeout(pictureTimer); picture = null; };
         const openPicture = p => { letPictureGo(); pictureTap = null; window.getSelection().removeAllRanges(); post({ type: 'picture', src: p.src, alt: p.alt }); };
-        // A mouse's two clicks come further apart than a finger's two taps.
-        const pictureDown = (target, at, now, within = 460) => {
+        const pictureDown = (target, at, now) => {
           letPictureGo(); onPicture = false;
           const p = openable(target); if (!p) { pictureTap = null; return; }
           // A hold while words are selected belongs to them.
@@ -3534,8 +3533,8 @@ enum BookHTML {
           picture = p; pictureX = at.clientX; pictureY = at.clientY;
           // The second of two by when it comes down: a mouse's button can stay down for longer than a tap.
           // When that was, not when a busy page came to hear of it.
-          pictureTwice = !!pictureTap && pictureTap.e === p.e && now - pictureTap.at < within;
-          post({ type: 'pictureTouch', twice: pictureTwice, mouse: within > 460 });
+          pictureTwice = !!pictureTap && pictureTap.e === p.e && now - pictureTap.at < 400;
+          post({ type: 'pictureTouch', twice: pictureTwice });
           if (!held) pictureTimer = setTimeout(() => openPicture(p), 500);
         };
         // The second of two that turns into something else: the first was a tap by itself after all.
@@ -3556,7 +3555,7 @@ enum BookHTML {
         document.addEventListener('touchcancel', e => { dropPicture(); settleDropped(e); }, true);
         // A mouse or a trackpad touches nothing: its clicks come as these.
         const mouse = work => e => { if (e.pointerType === 'mouse' && e.isPrimary) work(e); };
-        document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e, e.timeStamp, 650); else letPictureGo(); }), true);
+        document.addEventListener('pointerdown', mouse(e => { if (e.button === 0) pictureDown(e.target, e, e.timeStamp); else letPictureGo(); }), true);
         document.addEventListener('pointermove', mouse(pictureMove), true);
         document.addEventListener('pointerup', mouse(e => { pictureUp(e.timeStamp); settleDropped(e); }), true);
         document.addEventListener('pointercancel', mouse(e => { dropPicture(); settleDropped(e); }), true);
@@ -5138,7 +5137,6 @@ struct BookWebView: UIViewRepresentable {
         private var highlightDown = false
         /// A finger came down on a picture; a tap there waits to see whether it is the first of two.
         private var pictureTouched = Date.distantPast
-        private var pictureByMouse = false
         private var pictureOpened = Date.distantPast
         /// A tap on a picture has turned the page: a second one right after it is another turn.
         private var turnedOnPicture = Date.distantPast
@@ -5257,7 +5255,6 @@ struct BookWebView: UIViewRepresentable {
             case "held": model.heldMoved(words: Self.rect(body["rect"]), mark: Self.rect(body["mark"]))
             case "pictureTouch":
                 pictureTouched = Date()
-                pictureByMouse = (body["mouse"] as? Bool) == true
                 // The tap before it was the first of two, however long this one stays down.
                 if (body["twice"] as? Bool) == true { pictureTap?.cancel() } else { firstPictureTap = nil }
             case "pictureNot":
@@ -6003,10 +6000,8 @@ struct BookWebView: UIViewRepresentable {
             }
             pictureTap?.cancel()
             firstPictureTap = point
-            // Longer than the page waits for the second of two, or one that comes late would count as neither.
-            let wait: UInt64 = pictureByMouse ? 720_000_000 : 500_000_000
             pictureTap = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: wait)
+                try? await Task.sleep(nanoseconds: 480_000_000)
                 if !Task.isCancelled { self?.firstPictureTap = nil; self?.act(at: point) }
             }
         }
