@@ -425,6 +425,8 @@ final class BookToolTours: ScreenshotTests {
         XCTAssertEqual(element("book.page").label, page, "and the page has not turned")
         // A trackpad or a mouse has no finger to tap with.
         if pad, XCUIDevice.shared.supportsPointerInteraction {
+            // The pointer comes back to the page a moment after the picture has gone.
+            sleep(1)
             picture.doubleClick()
             XCTAssertTrue(wait("picture.view", 10).exists, "two clicks open it: \(element("book.page").value ?? "")")
             wait("picture.close").tap()

@@ -495,7 +495,11 @@ final class NovelDailyTours: ScreenshotTests {
         app.typeText("burn only what")
         sleep(2)
         let next = element("reader.nextAtEnd")
-        for _ in 0..<30 where !(next.exists && next.isHittable) { text.swipeUp(velocity: .fast) }
+        // Above the keyboard, which is up: a swipe across the whole page would begin on a key.
+        for _ in 0..<40 where !(next.exists && next.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+                .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
         XCTAssertTrue(waitHittable(next, 4), "the chapter ends at a button for the next")
         next.tap()
         // The first tap may only put the bar away.
