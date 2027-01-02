@@ -387,7 +387,7 @@ extension DownloadQueueTests {
             var failPictures = true
             init(_ inner: ChapterTransport) { self.inner = inner }
             func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-                if failPictures, request.url!.lastPathComponent == "pic-1" {
+                if failPictures, request.url!.absoluteString.contains("pic-1") {
                     throw URLError(.notConnectedToInternet)
                 }
                 return try await inner.send(request)
@@ -396,7 +396,7 @@ extension DownloadQueueTests {
 
         let store = OfflineStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         let inner = ChapterTransport()
-        inner.pictures = ["c1": ["https://sample.example/pic-1"], "c2": ["https://sample.example/pic-2"]]
+        inner.pictures = ["c1": ["pic-1"], "c2": ["pic-2"]]
         let transport = OfflinePictures(inner)
         let api = APIClient(transport: transport, credentials: Credentials(baseURL: "https://sample.example", apiKey: "k"))
 
@@ -412,7 +412,11 @@ extension DownloadQueueTests {
         background.api = api
         _ = await background.drain(limit: 1)
 
-        XCTAssertTrue(store.hasPicture("https://sample.example/pic-1", novel: "n1"))
-        XCTAssertTrue(store.hasPicture("https://sample.example/pic-2", novel: "n1"))
+        XCTAssertEqual(inner.picturesAsked.sorted(), ["pic-1", "pic-2"])
+        // Written beside the work, so a moment later.
+        func there(_ name: String) -> Bool { store.hasPicture("https://pictures.example.invalid/\(name)", novel: "n") }
+        for _ in 0..<40 where !there("pic-1") || !there("pic-2") { try? await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(there("pic-1"), "the earlier chapter's picture is lost")
+        XCTAssertTrue(there("pic-2"))
     }
 }
