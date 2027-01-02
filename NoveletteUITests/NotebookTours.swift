@@ -268,6 +268,8 @@ final class NotebookTours: ScreenshotTests {
 
     /// In the page's foot, one less with each page turned, counted anew in another size, and gone with its switch.
     func testGoodPlacesToStop() {
+        // Upright and on its side on the iPad: over five minutes on a slow Mac.
+        executionTimeAllowance = 600
         for wide in pad ? [false, true] : [false] {
             XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
             launch(["-castDemo", "-notebook", "-aiOff", "timeline", "-readerTheme", wide ? "dark" : "sepia"])
