@@ -3469,21 +3469,26 @@ enum BookHTML {
         }
         // The native side needs to know about a selection (taps and page drags must leave it alone)
         // and about a finger on a highlight (its tap must not also turn the page).
-        let lastSel = false, lastSelText = '', finger = 0, fingers = 0;
-        for (const t of ['touchstart', 'touchend', 'touchcancel']) {
-          document.addEventListener(t, e => { fingers = e.touches.length; finger = Date.now(); }, { passive: true, capture: true });
-        }
-        // Held under the last line, WebKit marks the nearest words, which can be on another page, or
-        // nothing but a gap: the menu came up with nothing marked on this one.
-        const markedElsewhere = s => {
-          if (!fingers && Date.now() - finger > 400) return false;
-          if (!s.toString().trim()) return true;
-          return ![...s.getRangeAt(0).getClientRects()].some(r => r.width > 0 && r.height > 0
-            && r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight);
+        let lastSel = false, lastSelText = '', onNothing = false;
+        // Held where nothing is written, under the last line for one, the system brings its menu up all
+        // the same, with nothing marked. The native side hears of it at the touch, before the menu.
+        const nothingNear = (x, y) => {
+          for (const dy of [0, -24, 24, -48, 48]) for (const at of [x, innerWidth / 4, innerWidth / 2, innerWidth * 3 / 4]) {
+            const e = document.elementFromPoint(at, y + dy);
+            if (e && (/^(img|image|svg|video|a)$/i.test(e.tagName) || [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))) return false;
+          }
+          return true;
         };
+        // Told at every touch: after a new chapter the native side may still have the last page's answer.
+        const setNothing = on => { onNothing = on; post({ type: 'nothingHeld', on }); };
+        document.addEventListener('touchstart', e => {
+          const t = e.touches[0];
+          setNothing(e.touches.length === 1 && !lastSel && nothingNear(t.clientX, t.clientY));
+        }, { passive: true, capture: true });
+        document.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') setNothing(false); }, true);
         document.addEventListener('selectionchange', () => {
           const s = window.getSelection();
-          if (!lastSel && s && s.rangeCount && !s.isCollapsed && markedElsewhere(s)) { s.removeAllRanges(); return; }
+          if (onNothing && !lastSel && s && !s.isCollapsed) { s.removeAllRanges(); return; }
           const on = !!(s && !s.isCollapsed);
           const text = on ? s.toString().slice(0, 120) : '';
           if (on !== lastSel || text !== lastSelText) { lastSel = on; lastSelText = text; post({ type: 'selection', active: on, text }); }
@@ -4965,9 +4970,16 @@ final class BookWKWebView: WKWebView, FindsWords {
     }
     private var windowInsets: UIEdgeInsets?
 
+    /// The finger is where nothing is written: no menu for it.
+    var nothingHeld = false
+
     override func buildMenu(with builder: UIMenuBuilder) {
         if builder.system == .main {
             super.buildMenu(with: builder)
+            return
+        }
+        if nothingHeld {
+            builder.replaceChildren(ofMenu: .root) { _ in [] }
             return
         }
         let define = UIAction(title: "Define", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in self?.onMenu?("define") }
@@ -5227,6 +5239,8 @@ struct BookWebView: UIViewRepresentable {
             case "selection":
                 (web as? BookWKWebView)?.selectedText = (body["text"] as? String) ?? ""
                 setSelection((body["active"] as? Bool) ?? false)
+            case "nothingHeld":
+                (web as? BookWKWebView)?.nothingHeld = (body["on"] as? Bool) ?? false
             case "highlightTouch":
                 highlightDown = (body["down"] as? Bool) ?? false
                 if !highlightDown { lastHighlightTap = Date() }
